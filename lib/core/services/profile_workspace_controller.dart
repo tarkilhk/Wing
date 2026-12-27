@@ -145,7 +145,6 @@ class ProfileChat {
   bool _needsPostSettleHistoryRefresh = false;
   final Set<String> _savingExpiredApprovalRules = {};
   final Map<String, String> _expiredApprovalRuleErrors = {};
-  final Map<String, String> _expiredApprovalRuleStatuses = {};
   double _lastActive = DateTime.now().millisecondsSinceEpoch / 1000;
   String? _projectId;
   bool _projectLoading = false;
@@ -246,8 +245,6 @@ class ProfileChat {
       _savingExpiredApprovalRules.contains(requestId);
   String? expiredApprovalRuleError(String requestId) =>
       _expiredApprovalRuleErrors[requestId];
-  String? expiredApprovalRuleStatus(String requestId) =>
-      _expiredApprovalRuleStatuses[requestId];
   List<GitReviewWorktree> get worktrees => List.unmodifiable(_worktrees);
   double get lastActive => _lastActive;
   String? get projectId => _projectId;
@@ -470,7 +467,6 @@ class ProfileWorkspaceData {
   bool get creatingProject => _creatingProject;
   String? get projectsError => _projectsError;
   Map<String, ProfileChat> get chats => Map.unmodifiable(_chats);
-  Map<String, String> get clientNames => Map.unmodifiable(_clientNames);
   int get clientNamesRevision => _clientNamesRevision;
   String? clientNameFor(String sessionId) => _clientNames[sessionId];
   bool _recordClientName(String sessionId, String clientName) {
@@ -647,11 +643,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }
 
   static const _maxReviewNotices = 20;
-
-  /// App-owned failure; distinguish it from opaque command output in the UI.
-  static const markReadFailureNotice =
-      'The viewed answer could not be marked as read. '
-      'Return to Chats and choose Mark as read.';
 
   final ConnectionAccess access;
   late SavedConnection _connection = access.connection;
@@ -1050,7 +1041,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._processesLoading ||
       chat._processes.any((process) => process.isRunning) ||
       chat._stoppingProcessIds.isNotEmpty ||
-      (chat.composer.observation.preparing ? 1 : 0) > 0 ||
+      chat.composer.observation.preparing ||
       chat._replacingExpiredRuntime ||
       chat._replacementCompletion != null ||
       chat.composer.admittedWrites != null ||
@@ -1123,7 +1114,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     settled.sort((a, b) => b.$2.lastActive.compareTo(a.$2.lastActive));
     var removed = false;
     for (final entry in settled.skip(settledChatLimit)) {
-      _cancelImagePreparation(entry.$2);
+      entry.$2.composer.cancelPreparation();
       entry.$1._chats.remove(entry.$2._key.sessionId);
       entry.$2._runtime.dispose();
       entry.$2.reading.dispose();
@@ -1756,51 +1747,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
   static const _recentsObservationCacheLimit = 120;
   String get _recentsObservationCacheKey =>
       'recents_observations_v1_$connectionIdentity';
-  Map<
-    String,
-    ({
-      double lastActive,
-      int messageCount,
-      bool rowUnread,
-      double? lastRead,
-      int? localRead,
-      double? time,
-      String preview,
-      bool unread,
-    })
-  >?
-  _recentsObservationCache;
+  Map<String, _RecentObservationCacheEntry>? _recentsObservationCache;
   bool _recentsObservationCacheDirty = false;
 
-  Map<
-    String,
-    ({
-      double lastActive,
-      int messageCount,
-      bool rowUnread,
-      double? lastRead,
-      int? localRead,
-      double? time,
-      String preview,
-      bool unread,
-    })
-  >
-  _loadRecentsObservationCache() {
+  Map<String, _RecentObservationCacheEntry> _loadRecentsObservationCache() {
     if (_recentsObservationCache case final loaded?) return loaded;
-    final loaded =
-        <
-          String,
-          ({
-            double lastActive,
-            int messageCount,
-            bool rowUnread,
-            double? lastRead,
-            int? localRead,
-            double? time,
-            String preview,
-            bool unread,
-          })
-        >{};
+    final loaded = <String, _RecentObservationCacheEntry>{};
     final raw = preferences.getString(_recentsObservationCacheKey);
     if (raw != null && raw.isNotEmpty) {
       try {
@@ -1851,6 +1803,37 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return _recentsObservationCache = loaded;
   }
 
+  int? _recentLocalReadThrough(
+    WorkspaceScope scope,
+    String id, {
+    required bool checkUnread,
+    required num? lastRead,
+  }) => checkUnread && lastRead == 0
+      ? null
+      : ConversationReadingRegistry(
+          preferences,
+        ).chat(ProfileSessionKey(scope, id)).position.readThrough;
+
+  ({bool rowUnread, double? lastRead, int? localRead})
+  _recentObservationMetadata(
+    ProfileWorkspaceData resource,
+    Map<String, dynamic> row,
+    String id,
+  ) {
+    final rowUnread = row['unread'] == true;
+    final rawLastRead = row['last_read_at'];
+    final lastRead = rawLastRead is num && rawLastRead.isFinite
+        ? rawLastRead.toDouble()
+        : null;
+    final localRead = _recentLocalReadThrough(
+      resource.scope,
+      id,
+      checkUnread: rowUnread,
+      lastRead: lastRead,
+    );
+    return (rowUnread: rowUnread, lastRead: lastRead, localRead: localRead);
+  }
+
   ({double? time, String preview, bool unread})? _cachedRecentObservation(
     ProfileWorkspaceData resource,
     Map<String, dynamic> row,
@@ -1872,21 +1855,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final cache = _loadRecentsObservationCache();
     final cached = cache['${resource.scope.profileName}/$id'];
     if (cached == null) return null;
-    final rowUnread = row['unread'] == true;
-    final rawLastRead = row['last_read_at'];
-    final lastRead = rawLastRead is num && rawLastRead.isFinite
-        ? rawLastRead.toDouble()
-        : null;
-    final localRead = rowUnread && lastRead == 0
-        ? null
-        : ConversationReadingRegistry(
-            preferences,
-          ).chat(ProfileSessionKey(resource.scope, id)).position.readThrough;
+    final meta = _recentObservationMetadata(resource, row, id);
     if (cached.lastActive != lastActive.toDouble() ||
         cached.messageCount != messageCount ||
-        cached.rowUnread != rowUnread ||
-        cached.lastRead != lastRead ||
-        cached.localRead != localRead) {
+        cached.rowUnread != meta.rowUnread ||
+        cached.lastRead != meta.lastRead ||
+        cached.localRead != meta.localRead) {
       return null;
     }
     return (time: cached.time, preview: cached.preview, unread: cached.unread);
@@ -1907,23 +1881,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
       return;
     }
     final id = row['id'] as String;
-    final rowUnread = row['unread'] == true;
-    final rawLastRead = row['last_read_at'];
-    final lastRead = rawLastRead is num && rawLastRead.isFinite
-        ? rawLastRead.toDouble()
-        : null;
-    final localRead = rowUnread && lastRead == 0
-        ? null
-        : ConversationReadingRegistry(
-            preferences,
-          ).chat(ProfileSessionKey(resource.scope, id)).position.readThrough;
+    final meta = _recentObservationMetadata(resource, row, id);
     final cache = _loadRecentsObservationCache();
     cache['${resource.scope.profileName}/$id'] = (
       lastActive: lastActive.toDouble(),
       messageCount: messageCount,
-      rowUnread: rowUnread,
-      lastRead: lastRead,
-      localRead: localRead,
+      rowUnread: meta.rowUnread,
+      lastRead: meta.lastRead,
+      localRead: meta.localRead,
       time: observation.time,
       preview: observation.preview,
       unread: observation.unread,
@@ -1996,11 +1961,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
     var preview = recentChatMessagePreview(page.rows);
     final watermark = lastRead is num && lastRead.isFinite ? lastRead : null;
     // Stock zero is an explicit unread choice, independent of local progress.
-    final localRead = checkUnread && watermark == 0
-        ? null
-        : ConversationReadingRegistry(
-            preferences,
-          ).chat(ProfileSessionKey(resource.scope, id)).position.readThrough;
+    final localRead = _recentLocalReadThrough(
+      resource.scope,
+      id,
+      checkUnread: checkUnread,
+      lastRead: watermark,
+    );
     bool? unread = checkUnread || watermark != null || localRead != null
         ? _recentUnreadAnswer(page.rows, watermark, readThrough: localRead)
         : false;
@@ -2324,6 +2290,38 @@ class ProfileWorkspaceController extends ChangeNotifier {
           }
           final items = <ProfileSessionKey, ProfileRecentChat>{};
           final rows = <ProfileSessionKey, Map<String, dynamic>>{};
+          void recordRecentRow(
+            ProfileSessionKey key,
+            Map<String, dynamic> row, {
+            required double time,
+            required String preview,
+            required bool unread,
+          }) {
+            rows[key] = {...row, 'unread': unread};
+            _recentMessageTimes[key] = time;
+            _recentMessagePreviews[key] = preview;
+            final title = row['title'] as String?;
+            final rowClientName = parseSessionClientName(row);
+            if (rowClientName != null) {
+              resource._recordClientName(key.sessionId, rowClientName);
+            }
+            items[key] = ProfileRecentChat(
+              key: key,
+              title: title == null || title.trim().isEmpty
+                  ? 'Chat'
+                  : title.trim(),
+              source: row['source'] as String?,
+              clientName:
+                  rowClientName ?? resource._clientNames[key.sessionId],
+              lastActive: time,
+              messagePreview: preview,
+              parentSessionId: _serverParent(
+                row['parent_session_id'],
+                key.sessionId,
+              ),
+            );
+          }
+
           final checkedSessions = <String>{};
           final listedSessions = <String>{};
           String? profileError;
@@ -2433,28 +2431,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
                     resource.scope,
                     row['id'] as String,
                   );
-                  rows[key] = {...row, 'unread': result.unread};
-                  _recentMessageTimes[key] = time;
-                  _recentMessagePreviews[key] = result.preview;
-                  final title = row['title'] as String?;
-                  final rowClientName = parseSessionClientName(row);
-                  if (rowClientName != null) {
-                    resource._recordClientName(key.sessionId, rowClientName);
-                  }
-                  items[key] = ProfileRecentChat(
-                    key: key,
-                    title: title == null || title.trim().isEmpty
-                        ? 'Chat'
-                        : title.trim(),
-                    source: row['source'] as String?,
-                    clientName:
-                        rowClientName ?? resource._clientNames[key.sessionId],
-                    lastActive: time,
-                    messagePreview: result.preview,
-                    parentSessionId: _serverParent(
-                      row['parent_session_id'],
-                      key.sessionId,
-                    ),
+                  recordRecentRow(
+                    key,
+                    row,
+                    time: time,
+                    preview: result.preview,
+                    unread: result.unread,
                   );
                 }
               }
@@ -2519,29 +2501,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 )) {
                   continue;
                 }
-                rows[observation.key] = {...row, 'unread': observation.unread};
-                _recentMessageTimes[observation.key] = time;
-                _recentMessagePreviews[observation.key] = observation.preview;
-                final rowClientName = parseSessionClientName(row);
-                if (rowClientName != null) {
-                  resource._recordClientName(
-                    observation.key.sessionId,
-                    rowClientName,
-                  );
-                }
-                items[observation.key] = ProfileRecentChat(
-                  key: observation.key,
-                  title: row['title'] as String? ?? 'Chat',
-                  source: row['source'] as String?,
-                  clientName:
-                      rowClientName ??
-                      resource._clientNames[observation.key.sessionId],
-                  lastActive: time,
-                  messagePreview: observation.preview,
-                  parentSessionId: _serverParent(
-                    row['parent_session_id'],
-                    observation.key.sessionId,
-                  ),
+                recordRecentRow(
+                  observation.key,
+                  row,
+                  time: time,
+                  preview: observation.preview,
+                  unread: observation.unread,
                 );
               }
             }
@@ -2858,6 +2823,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       await recoverDraft(key, destination);
     } finally {
       _openingSavedDraft = false;
+      _scheduleRetention();
     }
   }
 
@@ -2883,7 +2849,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
               chat == _current?.chat ||
               chat.composer.observation.saving ||
               chat.composer.observation.draining ||
-              (chat.composer.observation.preparing ? 1 : 0) > 0 ||
+              chat.composer.observation.preparing ||
               chat._replacingExpiredRuntime ||
               chat.composer.observation.sending)) {
         throw StateError('This draft is in use. Close the chat and try again.');
@@ -2913,6 +2879,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _changed();
     } finally {
       _openingSavedDraft = false;
+      _scheduleRetention();
     }
   }
 
@@ -4668,16 +4635,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
                     final title = metadata['title'];
                     final sourceName = metadata['source'];
                     final lastActive = metadata['last_active'];
-                    final shortId = row.sessionId.length <= 8
-                        ? row.sessionId
-                        : row.sessionId.substring(row.sessionId.length - 8);
                     next[key] = ProfileLiveActivity(
                       workspace: scope,
                       runtimeId: null,
                       sessionId: row.sessionId,
                       title: title is String && title.trim().isNotEmpty
                           ? title.trim()
-                          : 'Hermes session · $shortId',
+                          : _fallbackSessionTitle(row.sessionId),
                       source: sourceName is String ? sourceName : null,
                       lastActive: lastActive is num && lastActive.isFinite
                           ? lastActive.toDouble()
@@ -4898,9 +4862,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
           hidden++;
           continue;
         }
-        final shortId = sessionId.length <= 8
-            ? sessionId
-            : sessionId.substring(0, 8);
         items.add(
           ProfileLiveActivity(
             workspace: owner.scope,
@@ -4908,7 +4869,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
             sessionId: sessionId,
             source: source,
             title: title == null || title.isEmpty
-                ? 'Hermes session · $shortId'
+                ? _fallbackSessionTitle(sessionId)
                 : title,
             lastActive: (row['last_active'] as num?)?.toDouble() ?? 0,
             state: row['_activity_state'] as ProfileLiveActivityState,
@@ -4944,8 +4905,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
     }
   }
-
-  Future<void> retry() => resumeConnection();
 
   /// Profile navigation always enters that profile's root tree, never a stale
   /// project or chat retained from an earlier visit. Running owners are kept.
@@ -5100,7 +5059,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
         storedSessionId: chat.key.sessionId,
         release: filesClient.close,
       ),
-      isCurrent: () => !_closed && identical(_owned(chat), resource),
+      isCurrent: () =>
+          !_closed &&
+          identical(_resources[chat._key.workspace], resource) &&
+          _isOwnedChat(chat),
       rootPath: initialDir,
       rootLabel: projectLabel.isNotEmpty ? projectLabel : chat.title,
       filePicker: pickServerUploadFile,
@@ -5743,16 +5705,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return worktrees;
   }
 
-  /// Passive runtime-bound refresh of server-reported worktrees for Activity.
-  /// Never guesses from cwd and ignores unavailable/older-server failures.
-  Future<void> refreshWorktrees(ProfileChat chat) async {
-    try {
-      await readGitWorktrees(chat);
-    } catch (_) {
-      // Passive enrichment never interrupts chat reading or supervision.
-    }
-  }
-
   Future<EmailDraft> readEmailDraft(
     ProfileChat chat,
     EmailDraftReference reference,
@@ -5783,7 +5735,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
       throw StateError('This tool has no saved output to load.');
     }
     final row = await resource.gateway.savedToolOutput(stored, id);
-    if (!identical(_owned(chat), resource) ||
+    if (_closed ||
+        !identical(_resources[key.workspace], resource) ||
+        !identical(resource._chats[key.sessionId], chat) ||
         chat.key != key ||
         chat.reading.historySessionId != stored ||
         resource.blocksSession(key.sessionId)) {
@@ -6560,7 +6514,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       final response = await resource.gateway.call('session.control.read', {
         'session_id': runtime,
       });
-      if (!_sessionControlIsCurrent(resource, chat, runtime) ||
+      if (!_processOwnerIsCurrent(resource, chat, runtime) ||
           chat._sessionControlGeneration != generation ||
           chat._sessionControlEventRevision != eventRevision) {
         return;
@@ -6572,13 +6526,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._sessionControl = snapshot;
       chat._sessionControlError = null;
     } catch (_) {
-      if (_sessionControlIsCurrent(resource, chat, runtime) &&
+      if (_processOwnerIsCurrent(resource, chat, runtime) &&
           chat._sessionControlGeneration == generation &&
           chat._sessionControlEventRevision == eventRevision) {
         chat._sessionControlError = 'Could not refresh session controls.';
       }
     } finally {
-      if (_sessionControlIsCurrent(resource, chat, runtime) &&
+      if (_processOwnerIsCurrent(resource, chat, runtime) &&
           chat._sessionControlGeneration == generation) {
         chat._sessionControlLoading = false;
         _changed();
@@ -6622,7 +6576,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         'action': action.wireValue,
         'args': requestArgs,
       });
-      if (!_sessionControlIsCurrent(resource, chat, runtime)) return false;
+      if (!_processOwnerIsCurrent(resource, chat, runtime)) return false;
       final snapshot = SessionControlSnapshot.parse(response);
       final dispatch = _sessionControlDispatch(response['dispatch']);
       if (snapshot == null || dispatch == null) {
@@ -6652,13 +6606,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
           goalResume: goalResume,
         );
         if (!accepted) {
-          if (_sessionControlIsCurrent(resource, chat, runtime)) {
+          if (_processOwnerIsCurrent(resource, chat, runtime)) {
             chat._sessionControlError = _sessionContinuationError;
           }
           return false;
         }
       }
-      if (!_sessionControlIsCurrent(resource, chat, runtime)) return false;
+      if (!_processOwnerIsCurrent(resource, chat, runtime)) return false;
       final feedback = dispatch.type == 'exec'
           ? dispatch.output ?? dispatch.notice
           : dispatch.notice;
@@ -6666,7 +6620,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           GatewayNotice.safeLine(feedback, 1000) ?? 'Session controls updated.';
       return true;
     } catch (_) {
-      if (_sessionControlIsCurrent(resource, chat, runtime)) {
+      if (_processOwnerIsCurrent(resource, chat, runtime)) {
         chat._sessionControlError =
             chat._sessionControlEventRevision != eventRevision
             ? 'Session controls changed, but the action was not confirmed. Refresh before trying again.'
@@ -6674,7 +6628,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       return false;
     } finally {
-      if (_sessionControlIsCurrent(resource, chat, runtime)) {
+      if (_processOwnerIsCurrent(resource, chat, runtime)) {
         chat._sessionControlWorking = false;
         _changed();
       }
@@ -6702,8 +6656,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
   /// Resumes a paused goal (optionally granting a specific [turns] budget via
   /// `/goal continue <N>` when supplied, otherwise using `goal.resume`).
   Future<bool> continueGoal(
-    ProfileChat chat,
-    SessionGoal goal, {
+    ProfileChat chat, {
     int? turns,
     bool Function()? canDispatch,
   }) async {
@@ -6732,9 +6685,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         name: 'goal',
         argument: 'continue $turns',
         canDispatch: () =>
-            admitted() && _sessionControlIsCurrent(resource, chat, runtime),
+            admitted() && _processOwnerIsCurrent(resource, chat, runtime),
       );
-      if (!_sessionControlIsCurrent(resource, chat, runtime)) return false;
+      if (!_processOwnerIsCurrent(resource, chat, runtime)) return false;
       if (result['type'] == 'send' &&
           result['message'] is String &&
           (result['message'] as String).trim().isNotEmpty) {
@@ -6746,7 +6699,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           goalResume: result['goal_resume'],
         );
         if (!accepted) {
-          if (_sessionControlIsCurrent(resource, chat, runtime)) {
+          if (_processOwnerIsCurrent(resource, chat, runtime)) {
             chat._sessionControlError = _sessionContinuationError;
           }
           return false;
@@ -6755,13 +6708,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
       unawaited(refreshSessionControl(chat));
       return true;
     } catch (_) {
-      if (_sessionControlIsCurrent(resource, chat, runtime)) {
+      if (_processOwnerIsCurrent(resource, chat, runtime)) {
         chat._sessionControlError =
             'Could not continue this goal. Refresh before trying again.';
       }
       return false;
     } finally {
-      if (_sessionControlIsCurrent(resource, chat, runtime)) {
+      if (_processOwnerIsCurrent(resource, chat, runtime)) {
         chat._sessionControlWorking = false;
         _changed();
       }
@@ -6770,24 +6723,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
 
   /// Dismisses a stale or completed goal via `goal.clear`.
   Future<bool> dismissStaleGoal(
-    ProfileChat chat,
-    SessionGoal goal, {
+    ProfileChat chat, {
     bool Function()? canDispatch,
   }) => controlSession(
     chat,
     SessionControlAction.goalClear,
     canDispatch: canDispatch ?? () => !_closed && _isOwnedChat(chat),
   );
-
-  bool _sessionControlIsCurrent(
-    ProfileWorkspaceData resource,
-    ProfileChat chat,
-    String runtime,
-  ) =>
-      !_closed &&
-      identical(_resources[chat._key.workspace], resource) &&
-      identical(resource._chats[chat._key.sessionId], chat) &&
-      chat.runtime.runtimeId == runtime;
 
   ({
     String type,
@@ -6982,7 +6924,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
       resource._sessions = _readonlyWorkspaceRows(
         _enrichClientNames(
           resource,
-          _mergeSessionRows(resource._sessions, page.rows),
+          _mergeSessionRows(resource._sessions, page.rows)
+              .where((row) => !resource.blocksSession(row['id'] as String))
+              .toList(),
         ),
       );
       resource._nextSessionOffset = page.nextOffset;
@@ -7662,7 +7606,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
             sessionRow?['archived'] == 1 ||
             resource._archivedOnly;
         if (resource.blocksSession(key.sessionId)) {
-          _cancelImagePreparation(chat);
+          chat.composer.cancelPreparation();
           resource._chats.remove(key.sessionId);
           chat._runtime.dispose();
           chat.reading.dispose();
@@ -8003,7 +7947,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._composer = replacementComposer;
 
       final wasPending = _unrestoredPending.remove(oldKey);
-      _cancelImagePreparation(chat);
+      chat.composer.cancelPreparation();
       resource._chats.remove(oldKey.sessionId);
       chat._intelligenceRevision++;
       chat
@@ -8014,7 +7958,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
         .._stagedMediaByRef.clear()
         .._savingExpiredApprovalRules.clear()
         .._expiredApprovalRuleErrors.clear()
-        .._expiredApprovalRuleStatuses.clear()
         ..reading.resetHistorySegment()
         .._runtime.replaceRuntime(newRuntime);
       final replacementInfo = created['info'] is Map
@@ -8295,7 +8238,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         resource._quarantinedSessions.remove(id);
         resource._deletedSessions.add(id);
         if (chat != null) {
-          _cancelImagePreparation(chat);
+          chat.composer.cancelPreparation();
           chat._runtime.dispose();
           chat.reading.dispose();
         }
@@ -8391,7 +8334,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     resource._deletedSessions.add(id);
     final chat = resource._chats.remove(id);
     if (chat != null) {
-      _cancelImagePreparation(chat);
+      chat.composer.cancelPreparation();
       chat._runtime.dispose();
       chat.reading.dispose();
     }
@@ -8572,7 +8515,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
           throw const FormatException('Project page did not advance');
         }
       } while (cursor != null);
-      resource._projectSessions = _readonlyWorkspaceRows(rows.values);
+      resource._projectSessions = _readonlyWorkspaceRows(
+        _enrichClientNames(
+          resource,
+          rows.values
+              .where((row) => !resource.blocksSession(row['id'] as String))
+              .toList(),
+        ),
+      );
       resource._projectSessionsError = null;
     } catch (e) {
       if (_closed || generation != resource._projectGeneration) return;
@@ -8763,19 +8713,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   });
 
-  static List<String>? _parseProjectAgentsList(Object? raw) {
-    if (raw is! List) return null;
-    final seen = <String>{};
-    final result = <String>[];
-    for (final entry in raw) {
-      if (entry is! String) continue;
-      final name = entry.trim();
-      if (name.isEmpty || !seen.add(name)) continue;
-      result.add(name);
-    }
-    return List.unmodifiable(result);
-  }
-
   /// Reads the agents attached to [projectId] via `projects.get`.
   /// Returns `null` when the server omits `agents` (older Hermes versions).
   Future<List<String>?> readProjectAgents(
@@ -8787,7 +8724,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       projectId,
       canDispatch: () => !_closed && _resources[owner] == resource,
     );
-    final agents = _parseProjectAgentsList(project['agents']);
+    final agents = parseProjectAgents(project['agents']);
     if (!_closed && agents != null) {
       final updated = [
         for (final existing in resource._projects)
@@ -8823,8 +8760,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
     if (_closed) return confirmed;
     final nextAgents =
-        _parseProjectAgentsList(confirmed['agents']) ??
-        _parseProjectAgentsList(agents) ??
+        parseProjectAgents(confirmed['agents']) ??
+        parseProjectAgents(agents) ??
         const <String>[];
     final remainsOnOwner = nextAgents.contains(owner.profileName);
     if (!remainsOnOwner) {
@@ -8875,7 +8812,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         .firstOrNull;
     final currentAgents =
         await readProjectAgents(owner, projectId) ??
-        _parseProjectAgentsList(cached?['agents']);
+        parseProjectAgents(cached?['agents']);
     if (currentAgents == null || currentAgents.length <= 1) {
       throw StateError(
         'This project is only attached to ${owner.profileName}. Delete it instead.',
@@ -8885,11 +8822,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
       for (final agent in currentAgents)
         if (agent != owner.profileName) agent,
     ];
-    if (remaining.isEmpty) {
-      throw StateError(
-        'This project is only attached to ${owner.profileName}. Delete it instead.',
-      );
-    }
     await setProjectAgents(
       owner,
       projectId,
@@ -8919,9 +8851,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
     _browserMutated(ProjectBrowserMutation(resource.scope, id, null));
   });
-
-  void _cancelImagePreparation(ProfileChat chat) =>
-      chat.composer.cancelPreparation();
 
   Future<void> addAttachments(
     ProfileChat chat,
@@ -9567,7 +9496,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
     void requireCurrent() {
       final current = resource.gateway.canonical.session(runtime);
       if (_closed ||
-          !identical(_owned(chat), resource) ||
+          !identical(_resources[chat._key.workspace], resource) ||
+          !_isOwnedChat(chat) ||
           chat.runtime.runtimeId != runtime ||
           authority == null ||
           current?.authorityEpoch != authority.authorityEpoch ||
@@ -9604,22 +9534,32 @@ class ProfileWorkspaceController extends ChangeNotifier {
         'profile_mismatch',
       }.contains(error.reason);
 
-  Future<void> continueFailedTurn(
+  void _requireFailedTurnAdmission(
     ProfileChat chat,
-    TurnFailure expected,
-  ) async {
-    final gateway = _commandOwner(chat).gateway;
+    ProfileGateway gateway,
+    TurnFailure expected, {
+    required bool requireCanContinue,
+    required String rejectedMessage,
+  }) {
     if (!identical(chat.runtime.failure, expected) ||
-        !expected.canContinue ||
+        (requireCanContinue && !expected.canContinue) ||
         gateway.canonical.session(chat.runtime.runtimeId)?.pending.isNotEmpty ==
             true ||
         chat.runtime.blocksTurnAdmission ||
         chat.composer.observation.sending ||
         chat.composer.observation.preparing ||
         _current?.chat != chat) {
-      throw StateError('Review the current conversation before continuing.');
+      throw StateError(rejectedMessage);
     }
-    await _submitRevisionPrompt(chat, 'continue');
+  }
+
+  Future<void> _submitFailedTurnRecovery(
+    ProfileChat chat,
+    ProfileGateway gateway,
+    TurnFailure expected,
+    String prompt,
+  ) async {
+    await _submitRevisionPrompt(chat, prompt);
     if (identical(chat.runtime.failure, expected) &&
         gateway.canonical
                 .session(chat.runtime.runtimeId)
@@ -9631,20 +9571,33 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
+  Future<void> continueFailedTurn(
+    ProfileChat chat,
+    TurnFailure expected,
+  ) async {
+    final gateway = _commandOwner(chat).gateway;
+    _requireFailedTurnAdmission(
+      chat,
+      gateway,
+      expected,
+      requireCanContinue: true,
+      rejectedMessage: 'Review the current conversation before continuing.',
+    );
+    await _submitFailedTurnRecovery(chat, gateway, expected, 'continue');
+  }
+
   /// Retries a retryable or rate-limit-recovered failed turn by re-submitting
   /// the last user prompt (or `'continue'` when continuation is offered)
   /// without disturbing the user's current composer draft.
   Future<void> retryFailedTurn(ProfileChat chat, TurnFailure expected) async {
     final gateway = _commandOwner(chat).gateway;
-    if (!identical(chat.runtime.failure, expected) ||
-        gateway.canonical.session(chat.runtime.runtimeId)?.pending.isNotEmpty ==
-            true ||
-        chat.runtime.blocksTurnAdmission ||
-        chat.composer.observation.sending ||
-        chat.composer.observation.preparing ||
-        _current?.chat != chat) {
-      throw StateError('Review the current conversation before retrying.');
-    }
+    _requireFailedTurnAdmission(
+      chat,
+      gateway,
+      expected,
+      requireCanContinue: false,
+      rejectedMessage: 'Review the current conversation before retrying.',
+    );
     String? prompt;
     for (var i = chat.reading.messages.length - 1; i >= 0; i--) {
       final entry = chat.reading.messages[i];
@@ -9665,16 +9618,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       throw StateError('No previous prompt is available to retry.');
     }
-    await _submitRevisionPrompt(chat, prompt);
-    if (identical(chat.runtime.failure, expected) &&
-        gateway.canonical
-                .session(chat.runtime.runtimeId)
-                ?.pending
-                .any((row) => !row.queued) ==
-            true) {
-      chat._runtime.beginTurn(submitting: false);
-      _changed();
-    }
+    await _submitFailedTurnRecovery(chat, gateway, expected, prompt);
   }
 
   Future<void> _submitRevisionPrompt(ProfileChat chat, String text) async {
@@ -10737,19 +10681,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       throw ArgumentError('Unsupported reasoning effort');
     }
     final runtime = chat.runtime.runtimeId;
-    void requireCurrent() {
-      _commandOwner(chat);
-      if (_closed ||
-          switching ||
-          _current?.chat != chat ||
-          chat.runtime.runtimeId != runtime ||
-          chat.runtime.opening ||
-          chat.runtime.reconnecting ||
-          chat.runtime.commandRunning ||
-          chat.runtime.changingAnswer) {
-        throw StateError('Chat changed. Choose the model again.');
-      }
-    }
+    void requireCurrent() => _requireIntelligenceChatCurrent(chat, runtime);
 
     await gateway.requireProfile();
     requireCurrent();
@@ -10928,6 +10860,45 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return true;
   }
 
+  void _requireIntelligenceChatCurrent(ProfileChat chat, String runtime) {
+    _commandOwner(chat);
+    if (_closed ||
+        switching ||
+        _current?.chat != chat ||
+        chat.runtime.runtimeId != runtime ||
+        chat.runtime.opening ||
+        chat.runtime.reconnecting ||
+        chat.runtime.commandRunning ||
+        chat.runtime.changingAnswer) {
+      throw StateError('Chat changed. Choose the model again.');
+    }
+  }
+
+  Future<T> _runIntelligenceChange<T>(
+    ProfileChat chat,
+    Future<T> Function(String? previousModel, String? previousProvider) action,
+  ) async {
+    chat._intelligenceRevision++;
+    chat._changingIntelligence = true;
+    final previousModel = chat.model;
+    final previousProvider = chat.provider;
+    _changed();
+    try {
+      return await action(previousModel, previousProvider);
+    } on JsonRpcError catch (error) {
+      final refusal = SettingsWriteRejected.fromFailure(error);
+      if (refusal != null) throw StateError(refusal.message);
+      rethrow;
+    } finally {
+      _observeCanonicalPending(chat);
+      chat._changingIntelligence = false;
+      if (chat.model != previousModel || chat.provider != previousProvider) {
+        unawaited(refreshContext(chat));
+      }
+      _changed();
+    }
+  }
+
   Future<bool> setIntelligence(
     ProfileChat chat,
     ChatIntelligenceSelection selection, {
@@ -10948,12 +10919,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
         'Wait for this chat to be ready before changing its model.',
       );
     }
-    chat._intelligenceRevision++;
-    chat._changingIntelligence = true;
-    final previousModel = chat.model;
-    final previousProvider = chat.provider;
-    _changed();
-    try {
+    return _runIntelligenceChange<bool>(chat, (
+      previousModel,
+      previousProvider,
+    ) async {
       final applied = await _writeIntelligence(
         chat,
         selection,
@@ -10973,26 +10942,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
         );
       }
       return true;
-    } on JsonRpcError catch (error) {
-      final refusal = SettingsWriteRejected.fromFailure(error);
-      if (refusal != null) throw StateError(refusal.message);
-      rethrow;
-    } finally {
-      _observeCanonicalPending(chat);
-      chat._changingIntelligence = false;
-      if (chat.model != previousModel || chat.provider != previousProvider) {
-        unawaited(refreshContext(chat));
-      }
-      _changed();
-    }
+    });
   }
 
   Future<void> confirmPendingIntelligence(
     ProfileChat chat,
     PendingIntelligenceConfirmation confirmation,
   ) async {
-    _commandOwner(chat);
-    final resource = _owned(chat);
+    final resource = _commandOwner(chat);
     final runtime = chat.runtime.runtimeId;
     if (_closed ||
         switching ||
@@ -11008,26 +10965,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
         confirmation.runtimeId != runtime) {
       throw StateError('Chat changed. Choose the model again.');
     }
-    void requireCurrent() {
-      _commandOwner(chat);
-      if (_closed ||
-          switching ||
-          _current?.chat != chat ||
-          chat.runtime.runtimeId != runtime ||
-          chat.runtime.opening ||
-          chat.runtime.reconnecting ||
-          chat.runtime.commandRunning ||
-          chat.runtime.changingAnswer) {
-        throw StateError('Chat changed. Choose the model again.');
-      }
-    }
+    void requireCurrent() => _requireIntelligenceChatCurrent(chat, runtime);
 
-    chat._intelligenceRevision++;
-    chat._changingIntelligence = true;
-    final previousModel = chat.model;
-    final previousProvider = chat.provider;
-    _changed();
-    try {
+    await _runIntelligenceChange<void>(chat, (
+      previousModel,
+      previousProvider,
+    ) async {
       await resource.gateway.requireProfile();
       requireCurrent();
       final result = await resource.gateway.mutateSession(runtime, 'model', {
@@ -11056,7 +10999,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
             model: confirmation.targetModel,
           ),
           reasoningEffort:
-              confirmation.reasoningEffort ?? chat.reasoningEffort ?? 'default',
+              confirmation.reasoningEffort ?? chat.reasoningEffort ?? 'medium',
           fastMode: chat.fastMode ?? ChatFastMode.normal,
         );
       } else {
@@ -11106,18 +11049,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       chat._intelligenceRevision++;
       chat._intelligenceRuntime = runtime;
-    } on JsonRpcError catch (error) {
-      final refusal = SettingsWriteRejected.fromFailure(error);
-      if (refusal != null) throw StateError(refusal.message);
-      rethrow;
-    } finally {
-      _observeCanonicalPending(chat);
-      chat._changingIntelligence = false;
-      if (chat.model != previousModel || chat.provider != previousProvider) {
-        unawaited(refreshContext(chat));
-      }
-      _changed();
-    }
+    });
   }
 
   void dismissPendingIntelligenceConfirmation(
@@ -11214,20 +11146,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
     await commandCatalog(chat);
     requireCaptured();
   }
-
-  Future<MentionCompletion> completeMention(
-    ProfileChat chat,
-    MentionQuery query, {
-    required BotsSession bots,
-    required bool Function() canRead,
-    String? directory,
-  }) => _completeMention(
-    chat,
-    query,
-    bots: bots,
-    canRead: canRead,
-    directory: directory,
-  );
 
   Future<SlashCompletion> completeCommand(ProfileChat chat, String text) async {
     final resource = _owned(chat);
@@ -11394,38 +11312,26 @@ class ProfileWorkspaceController extends ChangeNotifier {
         final wantsSlashAttachments =
             slashExecAttachmentCommands.contains(name) &&
             chat.composer.observation.attachments.isNotEmpty;
-        ComposerSubmission? slashAttachmentTicket;
+        ComposerSubmission? slashAttachmentTicket =
+            await _beginOptionalStagedAttachments(
+              chat,
+              prompt: original,
+              capture: wantsSlashAttachments,
+            );
         ComposerDelivery? slashAttachmentSettlement;
         var slashDispatched = false;
         var slashConsumedMediaKeys = const <String>[];
         final runtimeId = chat.runtime.runtimeId;
         Map<String, dynamic> result;
-        if (wantsSlashAttachments) {
-          slashAttachmentTicket = await chat.composer.beginSubmission(
-            prompt: original,
-            preserveComposer: true,
-            captureAttachments: true,
-            durableOutbox: false,
-          );
-        }
         try {
           List<Map<String, dynamic>>? slashMediaAttachments;
           String? slashCommandArgument;
           if (slashAttachmentTicket != null) {
-            final uploaded = await chat.composer.upload(
-              slashAttachmentTicket,
-              runtimeId: runtimeId,
-              upload: (file) => _uploadDraftAttachment(
-                resource,
-                chat,
-                runtime: runtimeId,
-                file: file,
-              ),
-            );
-            final partitioned = _partitionUploadedAttachments(
+            final partitioned = await _uploadAndPartitionAttachments(
+              resource,
               chat,
-              fileReferences: uploaded.fileReferences,
-              images: uploaded.images,
+              slashAttachmentTicket,
+              runtime: runtimeId,
             );
             // Pass `attachments` even when empty (plain `@file:` refs only) so
             // stock Hermes validates attachment capability for the command.
@@ -11572,10 +11478,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
             throw FormatException('Unsupported command response: $type');
           }
         } catch (error) {
-          slashAttachmentSettlement ??=
-              slashDispatched && !_isExplicitGatewayRefusal(error)
-              ? ComposerDelivery.uncertain
-              : ComposerDelivery.definitelyUnsent;
+          slashAttachmentSettlement ??= _failedAttachmentSettlement(
+            dispatched: slashDispatched,
+            error: error,
+          );
           rethrow;
         } finally {
           if (slashAttachmentTicket != null) {
@@ -12057,20 +11963,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return true;
   }
 
-  static bool _isMediaMethodUnsupported(Object error) {
-    if (error is JsonRpcError) {
-      if (error.code == -32601 || error.reason == 'method_not_found') {
-        return true;
-      }
-      final lower = error.message.toLowerCase();
-      return lower.contains('unknown method') ||
-          lower.contains('method not found') ||
-          lower.contains('not supported');
-    }
-    if (error is DashboardHttpException && error.statusCode == 404) {
+  static bool _isMediaMethodUnsupported(JsonRpcError error) {
+    if (error.code == -32601 || error.reason == 'method_not_found') {
       return true;
     }
-    return false;
+    final lower = error.message.toLowerCase();
+    return lower.contains('unknown method') ||
+        lower.contains('method not found') ||
+        lower.contains('not supported');
   }
 
   Future<AttachmentUploadReceipt> _uploadDraftAttachment(
@@ -12221,6 +12121,59 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return FileAttachmentReceipt(ref);
   }
 
+  Future<ComposerSubmission?> _beginOptionalStagedAttachments(
+    ProfileChat chat, {
+    required String prompt,
+    required bool capture,
+  }) async {
+    if (!capture || chat.composer.observation.attachments.isEmpty) {
+      return null;
+    }
+    return chat.composer.beginSubmission(
+      prompt: prompt,
+      preserveComposer: true,
+      captureAttachments: true,
+      durableOutbox: false,
+    );
+  }
+
+  Future<
+    ({
+      List<String> plainFileRefs,
+      List<Map<String, dynamic>> mediaAttachments,
+      List<String> consumedMediaKeys,
+    })
+  >
+  _uploadAndPartitionAttachments(
+    ProfileWorkspaceData resource,
+    ProfileChat chat,
+    ComposerSubmission ticket, {
+    required String runtime,
+  }) async {
+    final uploaded = await chat.composer.upload(
+      ticket,
+      runtimeId: runtime,
+      upload: (file) => _uploadDraftAttachment(
+        resource,
+        chat,
+        runtime: runtime,
+        file: file,
+      ),
+    );
+    return _partitionUploadedAttachments(
+      chat,
+      fileReferences: uploaded.fileReferences,
+      images: uploaded.images,
+    );
+  }
+
+  ComposerDelivery _failedAttachmentSettlement({
+    required bool dispatched,
+    required Object error,
+  }) => dispatched && !_isExplicitGatewayRefusal(error)
+      ? ComposerDelivery.uncertain
+      : ComposerDelivery.definitelyUnsent;
+
   ({
     List<String> plainFileRefs,
     List<Map<String, dynamic>> mediaAttachments,
@@ -12280,36 +12233,23 @@ class ProfileWorkspaceController extends ChangeNotifier {
     chat._replaceableUnsubmittedRuntime = false;
     _commandOwner(chat);
     final runtime = chat.runtime.runtimeId;
-    ComposerSubmission? attachmentTicket;
+    final attachmentTicket = await _beginOptionalStagedAttachments(
+      chat,
+      prompt: prompt,
+      capture: true,
+    );
     ComposerDelivery? settlement;
     var dispatched = false;
     var consumedMediaKeys = const <String>[];
-    if (chat.composer.observation.attachments.isNotEmpty) {
-      attachmentTicket = await chat.composer.beginSubmission(
-        prompt: prompt,
-        preserveComposer: true,
-        captureAttachments: true,
-        durableOutbox: false,
-      );
-    }
     try {
       var plainFileRefs = const <String>[];
       var mediaAttachments = const <Map<String, dynamic>>[];
       if (attachmentTicket != null) {
-        final uploaded = await chat.composer.upload(
-          attachmentTicket,
-          runtimeId: runtime,
-          upload: (file) => _uploadDraftAttachment(
-            resource,
-            chat,
-            runtime: runtime,
-            file: file,
-          ),
-        );
-        final partitioned = _partitionUploadedAttachments(
+        final partitioned = await _uploadAndPartitionAttachments(
+          resource,
           chat,
-          fileReferences: uploaded.fileReferences,
-          images: uploaded.images,
+          attachmentTicket,
+          runtime: runtime,
         );
         plainFileRefs = partitioned.plainFileRefs;
         mediaAttachments = partitioned.mediaAttachments;
@@ -12374,9 +12314,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
       }
     } catch (error) {
-      settlement ??= dispatched && !_isExplicitGatewayRefusal(error)
-          ? ComposerDelivery.uncertain
-          : ComposerDelivery.definitelyUnsent;
+      settlement ??= _failedAttachmentSettlement(
+        dispatched: dispatched,
+        error: error,
+      );
       rethrow;
     } finally {
       if (attachmentTicket != null) {
@@ -12817,37 +12758,23 @@ class ProfileWorkspaceController extends ChangeNotifier {
         'Reconnect to refresh the running turn before steering.',
       );
     }
-    ComposerSubmission? attachmentTicket;
+    final attachmentTicket = await _beginOptionalStagedAttachments(
+      chat,
+      prompt: text,
+      capture: includeStagedAttachments,
+    );
     ComposerDelivery? settlement;
     var dispatched = false;
     var consumedMediaKeys = const <String>[];
-    if (includeStagedAttachments &&
-        chat.composer.observation.attachments.isNotEmpty) {
-      attachmentTicket = await chat.composer.beginSubmission(
-        prompt: text,
-        preserveComposer: true,
-        captureAttachments: true,
-        durableOutbox: false,
-      );
-    }
     try {
       var plainFileRefs = const <String>[];
       var mediaAttachments = const <Map<String, dynamic>>[];
       if (attachmentTicket != null) {
-        final uploaded = await chat.composer.upload(
-          attachmentTicket,
-          runtimeId: runtime,
-          upload: (file) => _uploadDraftAttachment(
-            resource,
-            chat,
-            runtime: runtime,
-            file: file,
-          ),
-        );
-        final partitioned = _partitionUploadedAttachments(
+        final partitioned = await _uploadAndPartitionAttachments(
+          resource,
           chat,
-          fileReferences: uploaded.fileReferences,
-          images: uploaded.images,
+          attachmentTicket,
+          runtime: runtime,
         );
         plainFileRefs = partitioned.plainFileRefs;
         mediaAttachments = partitioned.mediaAttachments;
@@ -12911,9 +12838,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
       settlement = ComposerDelivery.uncertain;
       throw const FormatException('Unsupported steering response.');
     } catch (error) {
-      settlement ??= dispatched && !_isExplicitGatewayRefusal(error)
-          ? ComposerDelivery.uncertain
-          : ComposerDelivery.definitelyUnsent;
+      settlement ??= _failedAttachmentSettlement(
+        dispatched: dispatched,
+        error: error,
+      );
       rethrow;
     } finally {
       if (attachmentTicket != null) {
@@ -13021,8 +12949,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
   Future<bool> _serverQueueControl(
     ProfileChat chat,
     ComposerQueueId id,
-    String action,
-  ) async {
+    String action, {
+    bool exitEdit = false,
+  }) async {
     final row = chat.composer.serverAdmission(id);
     if (row == null) return false;
     if (chat.readOnlyReason != null ||
@@ -13033,6 +12962,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       );
     }
     final gateway = _commandOwner(chat).gateway;
+    var shouldRefresh = false;
+    var bestEffortRefresh = false;
     await chat.composer.serverQueueAction(() async {
       final runtime = chat.runtime.runtimeId;
       try {
@@ -13051,7 +12982,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
               : (row.inputId.isNotEmpty ? row.inputId : null);
           _appendAcceptedSteer(chat, row.text, submissionId: submissionId);
         }
-        await _refreshCanonicalPending(chat);
+        if (exitEdit) {
+          shouldRefresh = true;
+        } else {
+          await _refreshCanonicalPending(chat);
+        }
       } catch (error) {
         if (action != 'prompt.steer_queued' || row.unknown) rethrow;
         final mayHaveDelivered =
@@ -13081,6 +13016,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
           }
         }
         if (evidence == 'consumed') {
+          if (exitEdit) {
+            shouldRefresh = true;
+            bestEffortRefresh = true;
+            return;
+          }
           try {
             await _refreshCanonicalPending(chat);
           } catch (_) {
@@ -13103,6 +13043,20 @@ class ProfileWorkspaceController extends ChangeNotifier {
         rethrow;
       }
     });
+    if (shouldRefresh) {
+      await chat.composer.cancelEdit();
+      await chat.composer.serverQueueAction(() async {
+        if (bestEffortRefresh) {
+          try {
+            await _refreshCanonicalPending(chat);
+          } catch (_) {
+            // Reconnect/refresh will converge if the socket is still settling.
+          }
+        } else {
+          await _refreshCanonicalPending(chat);
+        }
+      });
+    }
     return true;
   }
 
@@ -13257,9 +13211,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
           chat._submissionReplyQuotes[receipt.id] = replyTo;
         }
         _observeVoiceAdmission(chat, receipt);
-        await _refreshCanonicalPending(chat);
       });
       await chat.composer.cancelEdit();
+      await chat.composer.serverQueueAction(
+        () => _refreshCanonicalPending(chat),
+      );
     } else {
       await chat.composer.saveEdit();
       await _drainQueuedPrompts(chat);
@@ -13271,7 +13227,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final editing = chat.composer.observation.editing;
     if (editing != null && chat.composer.serverAdmission(editing) != null) {
       if (!chat.composer.queueActions(editing).canSteer) return false;
-      return _serverQueueControl(chat, editing, 'prompt.steer_queued');
+      return _serverQueueControl(
+        chat,
+        editing,
+        'prompt.steer_queued',
+        exitEdit: true,
+      );
     }
     final accepted = await chat.composer.steerEdit(
       (text, references) => _steerRuntime(chat, text, selected: references),
@@ -13453,13 +13414,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
-  void _receiveApproval(
-    ProfileChat chat,
-    Map<String, dynamic> request, {
-    bool notify = true,
-  }) {
+  void _receiveApproval(ProfileChat chat, Map<String, dynamic> request) {
     final added = chat._runtime.receiveApproval(request);
-    if (added && notify) {
+    if (added) {
       final issued = chat.runtime.approvals
           .where((a) => a.requestId == request['request_id'])
           .firstOrNull;
@@ -13624,22 +13581,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
-  Future<void> respondToApproval(
-    ProfileChat chat,
-    String choice, {
-    required String requestId,
-    Object? correlation,
-    String? reason,
-    List<int>? include,
-  }) => approve(
-    chat,
-    choice,
-    requestId: requestId,
-    correlation: correlation,
-    reason: reason,
-    include: include,
-  );
-
   Future<void> approve(
     ProfileChat chat,
     String choice, {
@@ -13723,7 +13664,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }
 
   /// Saves a timed-out approval's proposed rule via `approval.save_rule`.
-  /// Never re-runs the expired command. Exposes pending/error/status state on
+  /// Never re-runs the expired command. Exposes pending/error state on
   /// [chat] for `ExpiredApprovalRuleCard`.
   Future<String?> saveExpiredApprovalRule(
     ProfileChat chat,
@@ -13744,7 +13685,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (_closed || !_isOwnedChat(chat) || chat.runtime.runtimeId != runtime) {
         return null;
       }
-      chat._expiredApprovalRuleStatuses[requestId] = status;
       switch (status) {
         case 'saved':
         case 'already_covered':
@@ -13796,7 +13736,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (_closed || !_isOwnedChat(chat)) return;
     chat._savingExpiredApprovalRules.remove(requestId);
     chat._expiredApprovalRuleErrors.remove(requestId);
-    chat._expiredApprovalRuleStatuses.remove(requestId);
     chat._runtime.dismissExpiredApprovalRule(requestId);
     _changed(saveReading: false);
   }
@@ -14209,7 +14148,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
                   confirmation.reasoningEffort ??
                   chat.pendingIntelligence?.reasoningEffort ??
                   chat.reasoningEffort ??
-                  'default',
+                  'medium',
               fastMode:
                   chat.pendingIntelligence?.fastMode ??
                   chat.fastMode ??
@@ -14896,31 +14835,22 @@ class ProfileWorkspaceController extends ChangeNotifier {
       };
       return;
     }
-    final callback = onAttention;
     for (final item in inbox) {
       if (item.running) continue;
       final isNew = baseline.add(item.sessionId);
-      if (!isNew || !item.unread || callback == null) continue;
+      if (!isNew || !item.unread || onAttention == null) continue;
       final key = ProfileSessionKey(scope, item.sessionId);
       final suppressAlert = visible && _current?.chat?._key == key;
-      final notification = ProfileNotification(
-        key: key,
-        title: item.title,
-        connectionLabel: connection.label,
-        content: ChatNotificationContent.inboxResult(item.preview),
-        eventId: 'inbox:${item.sessionId}',
-        focus: NotificationFocus('inbox', item.sessionId),
-        alert: !suppressAlert,
-      );
-      _pendingNotifications++;
-      _changed();
-      unawaited(
-        Future<void>.sync(
-          () => callback(notification),
-        ).catchError((Object _) {}).whenComplete(() {
-          _pendingNotifications--;
-          _changed();
-        }),
+      _enqueueAttentionNotification(
+        ProfileNotification(
+          key: key,
+          title: item.title,
+          connectionLabel: connection.label,
+          content: ChatNotificationContent.inboxResult(item.preview),
+          eventId: 'inbox:${item.sessionId}',
+          focus: NotificationFocus('inbox', item.sessionId),
+          alert: !suppressAlert,
+        ),
       );
     }
   }
@@ -15469,7 +15399,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         _notificationInputs(chat).isEmpty;
     void rollback() {
       if (existing == null) {
-        _cancelImagePreparation(chat);
+        chat.composer.cancelPreparation();
         owner._chats.remove(session);
         chat._runtime.dispose();
         chat.reading.dispose();
@@ -15499,7 +15429,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         // Resolution during the read does not justify deleting saved reading
         // state. Only discard an idle placeholder created solely by this read.
         if (existing == null && !chat.runtime.blocksTurnAdmission) {
-          _cancelImagePreparation(chat);
+          chat.composer.cancelPreparation();
           owner._chats.remove(session);
           chat._runtime.dispose();
           chat.reading.dispose();
@@ -15784,7 +15714,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           rethrow;
         }
         if (_closed || resource._restartReconnect) return;
-        if (!item.read.owned()) return;
+        if (!item.continuation.owned()) return;
         final stillCurrent = item.continuation.current();
         final stayedLive =
             resource._liveConnectionGeneration == liveGeneration &&
@@ -16212,7 +16142,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._stagedMediaByRef.clear();
       chat._savingExpiredApprovalRules.clear();
       chat._expiredApprovalRuleErrors.clear();
-      chat._expiredApprovalRuleStatuses.clear();
       chat._needsPostSettleHistoryRefresh = false;
       chat._connectionOperationAction = null;
       chat._intelligenceRevision++;
@@ -16338,9 +16267,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // Metadata failure must not prevent recovering the running turn.
       // Activity refresh can resolve the title when the profile is reachable.
     }
+    return _fallbackSessionTitle(sessionId);
+  }
+
+  static String _fallbackSessionTitle(String sessionId) {
+    // Date-prefixed session IDs share their leading characters.
     final shortId = sessionId.length <= 8
         ? sessionId
-        : sessionId.substring(0, 8);
+        : sessionId.substring(sessionId.length - 8);
     return 'Hermes session · $shortId';
   }
 
@@ -16575,12 +16509,10 @@ Map<String, dynamic> _readonlyWorkspaceRow(Map<String, dynamic> row) =>
 
 final class _WorkspaceRow extends UnmodifiableMapView<String, dynamic> {
   _WorkspaceRow(Map<String, dynamic> row)
-    : super(
-        Map.unmodifiable({
-          for (final entry in row.entries)
-            entry.key: _readonlyWorkspaceValue(entry.value),
-        }),
-      );
+    : super({
+        for (final entry in row.entries)
+          entry.key: _readonlyWorkspaceValue(entry.value),
+      });
 }
 
 Object? _readonlyWorkspaceValue(Object? value) => switch (value) {
@@ -16778,3 +16710,14 @@ final class PromptEditTarget {
   final bool hasAttachments;
   final String? submissionId;
 }
+
+typedef _RecentObservationCacheEntry = ({
+  double lastActive,
+  int messageCount,
+  bool rowUnread,
+  double? lastRead,
+  int? localRead,
+  double? time,
+  String preview,
+  bool unread,
+});

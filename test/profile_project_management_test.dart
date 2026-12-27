@@ -654,20 +654,9 @@ void main() {
   );
 
   group('U18 shared projects delete guard and agent sharing UI', () {
-    test('parseProjectAgents and ChatBrowserData.projectAgents parse metadata', () async {
+    test('parseProjectAgents parses metadata', () {
       expect(parseProjectAgents(null), isNull);
       expect(parseProjectAgents(['a', ' b ', '', 'a', 42]), ['a', 'b']);
-
-      host.projects['a'] = [
-        {
-          ...host.projects['a']!.single,
-          'agents': ['a', 'b'],
-        },
-      ];
-      await controller.refresh();
-      final browser = ChatBrowserData(controller);
-      addTearDown(browser.dispose);
-      expect(browser.projectAgents('a', 'project-a'), ['a', 'b']);
     });
 
     testWidgets(

@@ -44,8 +44,6 @@ enum ProviderAuthHealthStatus {
     'absent' => ProviderAuthHealthStatus.absent,
     _ => null,
   };
-
-  String get wireValue => name;
 }
 
 /// Immutable observation parsed from Hermes `ProviderAuthChangedPayload`
@@ -80,7 +78,6 @@ class ProviderAuthHealth {
 
   bool get isHealthy => status == ProviderAuthHealthStatus.healthy;
   bool get isStale => status == ProviderAuthHealthStatus.stale;
-  bool get isAbsent => status == ProviderAuthHealthStatus.absent;
 
   /// Parses a `ProviderAuthChangedPayload` map. Throws [FormatException] when
   /// required `provider` or `status` fields are missing or invalid.
@@ -182,17 +179,6 @@ class ProviderAuthHealth {
     String? fallbackProfile,
   }) => tryFromJson(result['health'], fallbackProfile: fallbackProfile);
 
-  Map<String, dynamic> toJson() => {
-    'provider': provider,
-    'provider_label': providerLabel,
-    'status': status.wireValue,
-    'cli_command': cliCommand,
-    'checked_at': checkedAt.millisecondsSinceEpoch / 1000.0,
-    if (reason != null) 'reason': reason,
-    if (detail != null) 'detail': detail,
-    if (profile != null) 'profile': profile,
-  };
-
   /// Returns a copy with [profile] explicitly populated.
   ProviderAuthHealth withProfile(String profileName) => ProviderAuthHealth(
     provider: provider,
@@ -263,10 +249,8 @@ class ProviderAuthRefreshOutcome {
   final String? message;
 
   bool get isHealthy => status == ProviderAuthRefreshOutcomeStatus.healthy;
-  bool get isStale => status == ProviderAuthRefreshOutcomeStatus.stale;
   bool get isUnsupported =>
       status == ProviderAuthRefreshOutcomeStatus.unsupported;
-  bool get isFailed => status == ProviderAuthRefreshOutcomeStatus.failed;
 }
 
 /// Profile-scoped store for live OAuth provider health (`provider.auth.changed`
@@ -287,11 +271,6 @@ class ProviderAuthHealthStore extends ChangeNotifier {
 
   bool get supportsRefresh => _refreshRpc != null && !_refreshUnsupported;
 
-  bool isRefreshing(String profile, String provider) => _refreshing.contains((
-    _normalizeProfileKey(profile),
-    normalizeProviderAuthSlug(provider),
-  ));
-
   ProviderAuthHealth? healthFor(String profile, String provider) => _entries[(
     _normalizeProfileKey(profile),
     normalizeProviderAuthSlug(provider),
@@ -309,17 +288,6 @@ class ProviderAuthHealthStore extends ChangeNotifier {
   List<ProviderAuthHealth> staleForProfile(String profile) => List.unmodifiable(
     allForProfile(profile).where((item) => item.isStale),
   );
-
-  List<ProviderAuthHealth> get staleProviders {
-    final items = [
-      for (final value in _entries.values)
-        if (value.isStale) value,
-    ]..sort((a, b) {
-        final byProfile = a.normalizedProfile.compareTo(b.normalizedProfile);
-        return byProfile != 0 ? byProfile : a.provider.compareTo(b.provider);
-      });
-    return List.unmodifiable(items);
-  }
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -507,21 +475,6 @@ class ProviderAuthHealthStore extends ChangeNotifier {
     }
   }
 
-  void clearProfile(String profile) {
-    if (_disposed) return;
-    final key = _normalizeProfileKey(profile);
-    final before = _entries.length;
-    _entries.removeWhere((k, _) => k.$1 == key);
-    if (_entries.length != before) _notify();
-  }
-
-  void clear() {
-    if (_disposed) return;
-    if (_entries.isEmpty) return;
-    _entries.clear();
-    _notify();
-  }
-
   @override
   void dispose() {
     _disposed = true;
@@ -532,18 +485,12 @@ class ProviderAuthHealthStore extends ChangeNotifier {
 }
 
 class ProviderRecovery extends ChangeNotifier {
-  ProviderRecovery(
-    this._profile, {
-    required this.providerId,
-    ProviderAuthRefreshRpc? refreshAuth,
-  }) : _fileBefore = null,
-       // ignore: prefer_initializing_formals
-       _refreshAuth = refreshAuth {
+  ProviderRecovery(this._profile, {required this.providerId})
+    : _fileBefore = null {
     _profile.server.retain();
   }
   ProviderRecovery.forFileReview(this._profile, ProviderAccess before)
     : providerId = before.id,
-      _refreshAuth = null,
       _access = ProviderAccess(
         _freezeProviderRow(before.row),
         now: before.checkedAt,
@@ -556,8 +503,6 @@ class ProviderRecovery extends ChangeNotifier {
   }
   final ProfileAdministration _profile;
   final String providerId;
-  final ProviderAuthRefreshRpc? _refreshAuth;
-  bool get supportsLiveAuthRefresh => _refreshAuth != null;
   String get scopeLabel => _profile.label;
   String get connectionLabel => _profile.server.connectionLabel;
   ProviderAccess? _access;
@@ -692,93 +637,6 @@ class ProviderRecovery extends ChangeNotifier {
     _ensureAuthority();
     _access = observed;
   }, checking: true);
-
-  /// Runs a one-tap live OAuth refresh (`provider.auth.refresh`) via the
-  /// injected RPC callback, re-observing provider status on `healthy` and
-  /// degrading gracefully when the server does not support the method.
-  Future<ProviderAuthRefreshOutcome> refreshProviderAuth() async {
-    final rpc = _refreshAuth;
-    if (_disposed || rpc == null) {
-      return const ProviderAuthRefreshOutcome(
-        status: ProviderAuthRefreshOutcomeStatus.unsupported,
-        message:
-            'Live credential refresh is unavailable on this server. Sign in instead.',
-      );
-    }
-    ProviderAuthRefreshOutcome outcome = const ProviderAuthRefreshOutcome(
-      status: ProviderAuthRefreshOutcomeStatus.failed,
-      message: 'Another operation is already in progress.',
-    );
-    await _run(() async {
-      final slug = normalizeProviderAuthSlug(providerId);
-      try {
-        final result = await rpc(slug, profile: _profile.name);
-        final parsed = ProviderAuthHealth.decodeRefreshResult(
-          result,
-          fallbackProfile: _profile.name,
-        );
-        if (parsed == null) {
-          outcome = const ProviderAuthRefreshOutcome(
-            status: ProviderAuthRefreshOutcomeStatus.failed,
-            message:
-                'Hermes did not return updated credential health. Sign in instead.',
-          );
-          _error = outcome.message;
-          return;
-        }
-        final scoped = parsed.withProfile(_profile.name);
-        if (scoped.isHealthy) {
-          _profile.server.notifyProfileMutation(_profile.name, const {
-            ProfileHealthMutation.providerAccess,
-          });
-          try {
-            final observed = await observe(providerId);
-            if (!_disposed) _access = observed;
-          } catch (_) {
-            // Live refresh already succeeded; keep its confirmation message.
-          }
-          outcome = ProviderAuthRefreshOutcome(
-            status: ProviderAuthRefreshOutcomeStatus.healthy,
-            health: scoped,
-            message: 'Credentials refreshed.',
-          );
-          if (!_disposed) _message = outcome.message;
-        } else if (scoped.isStale) {
-          outcome = ProviderAuthRefreshOutcome(
-            status: ProviderAuthRefreshOutcomeStatus.stale,
-            health: scoped,
-            message:
-                scoped.detail ??
-                'Credentials are still stale. Sign in again.',
-          );
-          if (!_disposed) _error = outcome.message;
-        } else {
-          outcome = ProviderAuthRefreshOutcome(
-            status: ProviderAuthRefreshOutcomeStatus.absent,
-            health: scoped,
-            message: scoped.detail ?? 'No saved credentials found. Sign in.',
-          );
-          if (!_disposed) _error = outcome.message;
-        }
-      } on Object catch (error) {
-        if (_isUnsupportedAuthMethodError(error)) {
-          outcome = const ProviderAuthRefreshOutcome(
-            status: ProviderAuthRefreshOutcomeStatus.unsupported,
-            message:
-                'Live credential refresh is unavailable on this server. Sign in instead.',
-          );
-          if (!_disposed) _error = outcome.message;
-          return;
-        }
-        outcome = ProviderAuthRefreshOutcome(
-          status: ProviderAuthRefreshOutcomeStatus.failed,
-          message: providerRecoveryError(error),
-        );
-        rethrow;
-      }
-    }, renewing: true);
-    return outcome;
-  }
 
   Future<void> renewAccess({
     required Future<ProviderCredential?> Function(List<ProviderCredential>)

@@ -169,52 +169,23 @@ class SessionGoal {
     return idle != null && idle >= staleAfter;
   }
 
-  /// Whether this goal is currently stale relative to [DateTime.now].
-  bool get isStale => isStaleAt(DateTime.now());
-
-  /// Done goals and stale goals can be dismissed in one tap without losing
-  /// active work.
-  bool isDismissableAt(DateTime now, {bool sessionBusy = false}) =>
-      status == SessionGoalStatus.done ||
-      isStaleAt(now, sessionBusy: sessionBusy);
-
-  bool get isDismissable => isDismissableAt(DateTime.now());
-
   /// Builds wire arguments for `goal.edit` with optimistic round guards.
-  Map<String, dynamic> editArgs(String text) =>
-      buildGoalEditArgs(this, text: text);
+  Map<String, dynamic> editArgs(String text) => {
+    'text': text.trim(),
+    'expected_title': title,
+    if (createdAt != null) 'expected_created_at': createdAt,
+  };
 
   /// Builds wire arguments for `subgoal.add`, optionally guarded by this
   /// goal's round identity (`expected_title` / `expected_created_at`).
   Map<String, dynamic> addSubgoalArgs(
     String text, {
     bool includeRoundGuards = true,
-  }) => buildSubgoalAddArgs(
-    text,
-    expectedTitle: includeRoundGuards ? title : null,
-    expectedCreatedAt: includeRoundGuards ? createdAt : null,
-  );
-
-  /// Builds wire arguments for `goal.edit` guarded by [goal]'s title and
-  /// optional creation timestamp.
-  static Map<String, dynamic> buildGoalEditArgs(
-    SessionGoal goal, {
-    required String text,
   }) => {
     'text': text.trim(),
-    'expected_title': goal.title,
-    if (goal.createdAt != null) 'expected_created_at': goal.createdAt,
-  };
-
-  /// Builds wire arguments for `subgoal.add` with optional round guards.
-  static Map<String, dynamic> buildSubgoalAddArgs(
-    String text, {
-    String? expectedTitle,
-    num? expectedCreatedAt,
-  }) => {
-    'text': text.trim(),
-    'expected_title': ?expectedTitle,
-    'expected_created_at': ?expectedCreatedAt,
+    if (includeRoundGuards) 'expected_title': title,
+    if (includeRoundGuards && createdAt != null)
+      'expected_created_at': createdAt,
   };
 }
 
@@ -330,13 +301,6 @@ class SessionControlSnapshot {
   static SessionGoal? _parseGoal(dynamic value) {
     final map = _record(value);
     if (map == null ||
-        !map.containsKey('title') ||
-        !map.containsKey('status') ||
-        !map.containsKey('turns_used') ||
-        !map.containsKey('max_turns') ||
-        !map.containsKey('contract') ||
-        !map.containsKey('subgoals') ||
-        !map.containsKey('gates') ||
         map['title'] is! String ||
         map['status'] is! String ||
         map['turns_used'] is! int ||
@@ -389,23 +353,7 @@ class SessionControlSnapshot {
 
   static SessionLoop? _parseLoop(dynamic value) {
     final map = _record(value);
-    const required = [
-      'prompt',
-      'status',
-      'mode',
-      'interval_seconds',
-      'current_delay',
-      'times',
-      'until',
-      'max_ticks',
-      'ticks_fired',
-      'created_at',
-      'last_fired_at',
-      'next_due_at',
-      'awaiting_response',
-      'deferred_by_goal',
-    ];
-    if (map == null || required.any((key) => !map.containsKey(key))) {
+    if (map == null) {
       return null;
     }
     final status = switch (map['status']) {
@@ -461,15 +409,7 @@ class SessionControlSnapshot {
 
   static SessionHeartbeat? _parseHeartbeat(dynamic value) {
     final map = _record(value);
-    const required = [
-      'prompt',
-      'status',
-      'interval_seconds',
-      'created_at',
-      'last_fired_at',
-      'fire_count',
-    ];
-    if (map == null || required.any((key) => !map.containsKey(key))) {
+    if (map == null) {
       return null;
     }
     final status = switch (map['status']) {
@@ -520,10 +460,6 @@ class SessionControlSnapshot {
   static SessionGoalGate? _parseGate(dynamic value) {
     final map = _record(value);
     if (map == null ||
-        !map.containsKey('command') ||
-        !map.containsKey('timeout_seconds') ||
-        !map.containsKey('max_retries') ||
-        !map.containsKey('attempts') ||
         !map.containsKey('last_exit_code') ||
         map['command'] is! String ||
         map['timeout_seconds'] is! int ||
@@ -548,7 +484,6 @@ class SessionControlSnapshot {
     }
     switch (map['type']) {
       case 'until':
-        if (!map.containsKey('until_at')) return null;
         return map['until_at'] is num && (map['until_at'] as num).isFinite
             ? SessionGoalWaitBarrier.until(
                 untilAt: map['until_at'] as num,
@@ -556,7 +491,6 @@ class SessionControlSnapshot {
               )
             : null;
       case 'session':
-        if (!map.containsKey('target')) return null;
         return map['target'] is String
             ? SessionGoalWaitBarrier.session(
                 target: map['target'] as String,
@@ -564,7 +498,6 @@ class SessionControlSnapshot {
               )
             : null;
       case 'pid':
-        if (!map.containsKey('target')) return null;
         return map['target'] is int
             ? SessionGoalWaitBarrier.pid(
                 target: map['target'] as int,

@@ -228,11 +228,6 @@ class GitReviewSession extends ChangeNotifier {
     notifyListeners();
     try {
       requireCurrent();
-      if (!_worktrees.any((entry) => entry.path == _workspace)) {
-        throw StateError(
-          'The workspace changed. Return to changed files and refresh.',
-        );
-      }
       final result = await server.read(
         comparison == GitReviewComparison.staged
             ? 'git/review/diff'

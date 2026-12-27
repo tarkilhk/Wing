@@ -11,6 +11,7 @@ class _MessageDraftWrites {
   final tails = <String, Future<void>>{};
   final pending = <String, String?>{};
   final revisions = <String, int>{};
+  final failed = <String>{};
 }
 
 /// Device-owned room pins, prompts and message drafts, scoped by instance/room.
@@ -168,6 +169,9 @@ class BotsPreferences {
   int messageDraftRevision(String identity, String roomId) =>
       _writes.revisions[_messageDraftKey(identity, roomId)] ?? 0;
 
+  bool messageDraftSaveFailed(String identity, String roomId) =>
+      _writes.failed.contains(_messageDraftKey(identity, roomId));
+
   Future<void> writeMessageDraft(
     String identity,
     String roomId,
@@ -197,17 +201,24 @@ class BotsPreferences {
           });
     final writes = _writes;
     writes.pending[key] = encoded;
+    writes.failed.remove(key);
     final revision = writes.revisions[key] = (writes.revisions[key] ?? 0) + 1;
     final operation = (writes.tails[key] ?? Future<void>.value())
         .catchError((Object _) {})
         .then((_) async {
-          final saved = encoded == null
-              ? await _preferences.remove(key)
-              : await _preferences.setString(key, encoded);
-          if (!saved) {
-            throw StateError('Group message draft could not be saved');
+          try {
+            final saved = encoded == null
+                ? await _preferences.remove(key)
+                : await _preferences.setString(key, encoded);
+            if (!saved) {
+              throw StateError('Group message draft could not be saved');
+            }
+          } catch (_) {
+            if (writes.revisions[key] == revision) writes.failed.add(key);
+            rethrow;
+          } finally {
+            if (writes.revisions[key] == revision) writes.pending.remove(key);
           }
-          if (writes.revisions[key] == revision) writes.pending.remove(key);
         });
     writes.tails[key] = operation;
     return operation.whenComplete(() {

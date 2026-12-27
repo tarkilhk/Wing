@@ -34,11 +34,6 @@ class TechnicalSessionsFixture extends ProfileBrowserFixture {
   String technicalSource = 'oneshot';
   final extraRows = <Map<String, dynamic>>[];
   @override
-  List<Map<String, dynamic>> searchRows(String profile, String query) => [
-    for (final row in sessions(profile))
-      if (row['id'] == query) {...row, 'session_id': row['id']},
-  ];
-  @override
   List<Map<String, dynamic>> sessions(String profile) =>
       profile != 'personal' || empty
       ? []

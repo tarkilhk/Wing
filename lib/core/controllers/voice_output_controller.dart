@@ -158,13 +158,6 @@ class VoiceOutputController extends ChangeNotifier {
     }
   });
 
-  Future<void> playAudio(Object owner, Future<Uint8List> Function() load) =>
-      _play(owner, (id) async {
-        final audio = await load();
-        if (_id != id || _disposed) return;
-        await device.play(id, audio);
-      });
-
   Future<void> _play(
     Object message,
     Future<void> Function(String id) play,

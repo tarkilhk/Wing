@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/results.dart';
@@ -12,6 +11,7 @@ import 'package:analyzer/src/generated/source.dart' show SourceFactory;
 import '../dart_sdk.dart';
 import '../model.dart';
 import '../semantic_context.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_PROFILE_COLOURS_VIEW';
 const views = {
@@ -281,32 +281,14 @@ void _validate(
       throw const FormatException('Actual part outside parsed ownership');
     }
   }
-  for (final path in primary.partTargets) {
-    final part = snapshot.sources[path];
-    if (part == null ||
-        part.ast.directives.length != 1 ||
-        snapshot.partOwners[path]?.length != 1 ||
-        snapshot.partOwners[path]?.single != library ||
-        (part.partOf != library && !part.namedPartOf)) {
-      throw const FormatException('Invalid colour part owner');
-    }
-    if (part.namedPartOf) {
-      final name = primary.ast.directives
-          .whereType<LibraryDirective>()
-          .singleOrNull
-          ?.name
-          ?.toSource();
-      if (name == null ||
-          part.ast.directives
-                  .whereType<PartOfDirective>()
-                  .singleOrNull
-                  ?.libraryName
-                  ?.toSource() !=
-              name) {
-        throw const FormatException('Invalid named colour part');
-      }
-    }
-  }
+  validateLibraryParts(
+    snapshot,
+    library,
+    primary,
+    ownershipMessage: 'Invalid colour part owner',
+    namedPartMessage: 'Invalid named colour part',
+    requireSingleDirective: true,
+  );
   for (final source in snapshot.sources.values.where(
     (s) => snapshot.libraries[s.path] == library,
   )) {
@@ -519,15 +501,7 @@ Future<List<Finding>> check(
 }) async {
   root = Directory(root).resolveSymbolicLinksSync();
   final sdk = dartSdkPath(root, configured: sdkPath);
-  final config = File('$root/.dart_tool/package_config.json');
-  final json = jsonDecode(config.readAsStringSync()) as Map;
-  final packages = <String, Uri>{};
-  for (final package in (json['packages'] as List).cast<Map>()) {
-    final base = config.uri.resolve(package['rootUri'] as String);
-    packages[package['name'] as String] = base
-        .replace(path: base.path.endsWith('/') ? base.path : '${base.path}/')
-        .resolve(package['packageUri'] as String? ?? '');
-  }
+  final packages = readRequiredPackageRoots(root);
   final contexts = semanticContextCollection(
     root: root,
     sdk: sdk,
@@ -715,14 +689,6 @@ class _Candidates extends RecursiveAstVisitor<void> {
   void visitConstructorName(ConstructorName node) {
     if (names.contains(node.type.name.lexeme)) found = true;
     super.visitConstructorName(node);
-  }
-
-  @override
-  void visitMethodInvocation(MethodInvocation node) {
-    if (node.target == null && names.contains(node.methodName.name)) {
-      found = true;
-    }
-    super.visitMethodInvocation(node);
   }
 }
 
@@ -949,55 +915,10 @@ class _Resolved extends RecursiveAstVisitor<void> {
   }
 }
 
-Future<void> main(List<String> args) async {
-  try {
-    var root = Directory.current.path;
-    String? roles, sdk;
-    var json = false;
-    final seen = <String>{};
-    for (var i = 0; i < args.length; i++) {
-      final option = args[i];
-      if (!seen.add(option)) throw const FormatException('Duplicate argument');
-      if (option == '--json') {
-        json = true;
-        continue;
-      }
-      if (!{'--root', '--roles', '--sdk'}.contains(option) ||
-          i + 1 == args.length) {
-        throw const FormatException('Invalid argument');
-      }
-      final value = args[++i];
-      switch (option) {
-        case '--root':
-          root = value;
-        case '--roles':
-          roles = value;
-        case '--sdk':
-          sdk = value;
-      }
-    }
-    root = Directory(root).resolveSymbolicLinksSync();
-    final snapshot = Snapshot.load(
-      root,
-      roles ?? '$root/tools/architecture/roles.json',
-    );
-    final findings = await check(snapshot, root, sdkPath: sdk);
-    if (json) {
-      stdout.writeln(
-        jsonEncode({
-          'id': id,
-          'files': snapshot.sources.length,
-          'findings': findings.map((f) => f.toJson()).toList(),
-        }),
-      );
-    } else {
-      findings.forEach(stdout.writeln);
-    }
-    exitCode = findings.isEmpty ? 0 : 1;
-  } catch (_) {
-    stderr.writeln(
+Future<void> main(List<String> args) => runStrictSnapshotRuleCli(
+  args,
+  id: id,
+  check: check,
+  formatInputError: (_) =>
       '[$id INPUT] Invalid colour scope, namespace, SDK or semantic candidate.',
-    );
-    exitCode = 2;
-  }
-}
+);

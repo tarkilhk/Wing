@@ -653,7 +653,7 @@ void main() {
       );
       expect(child.runtime.approval?.requestId, 'sched-1');
       await expectLater(
-        controller.respondToApproval(
+        controller.approve(
           child,
           'once',
           requestId: 'sched-1',
@@ -661,7 +661,7 @@ void main() {
         ),
         throwsArgumentError,
       );
-      await controller.respondToApproval(
+      await controller.approve(
         child,
         'once',
         requestId: 'sched-1',
@@ -838,12 +838,12 @@ void main() {
         'expected_title': 'Ship v2.1.0 release',
         'expected_created_at': 1234.5,
       });
-      expect(await controller.continueGoal(child, goal), isTrue);
+      expect(await controller.continueGoal(child), isTrue);
       expect(
         rpcCalls.lastWhere((c) => c.$1 == 'session.control').$2['action'],
         'goal.resume',
       );
-      expect(await controller.dismissStaleGoal(child, goal), isTrue);
+      expect(await controller.dismissStaleGoal(child), isTrue);
       expect(
         rpcCalls.lastWhere((c) => c.$1 == 'session.control').$2['action'],
         'goal.clear',
@@ -1079,23 +1079,7 @@ void main() {
       ))!;
 
       // M3: goal.resume and /goal continue <N> forward opaque goal_resume on prompt.submit.
-      const goal = SessionGoal(
-        title: 'Ship',
-        status: SessionGoalStatus.paused,
-        turnsUsed: 5,
-        maxTurns: 5,
-        createdAt: 10.0,
-        contract: SessionGoalContract(
-          outcome: 'Ship',
-          verification: '',
-          constraints: '',
-          boundaries: '',
-          stopWhen: '',
-        ),
-        subgoals: [],
-        gates: [],
-      );
-      expect(await controller.continueGoal(child, goal), isTrue);
+      expect(await controller.continueGoal(child), isTrue);
       expect(submittedPayloads.last['goal_resume'], 'opaque-resume-token-1');
 
       gw.onEvent?.call(
@@ -1108,7 +1092,7 @@ void main() {
       );
       await Future<void>.delayed(const Duration(milliseconds: 10));
 
-      expect(await controller.continueGoal(child, goal, turns: 3), isTrue);
+      expect(await controller.continueGoal(child, turns: 3), isTrue);
       expect(submittedPayloads.last['goal_resume'], 'opaque-resume-token-2');
 
       // M8: Superseded commands.catalog read is discarded when skills.changed arrives in flight.

@@ -38,11 +38,7 @@ String normaliseDisplayText(String text) {
 /// True when a stored message is a tool result rather than user-visible chat.
 bool isToolResultMessage(Map<String, dynamic> message) {
   final role = (message['role']?.toString() ?? '').trim().toLowerCase();
-  if (role == 'tool' ||
-      role == 'tool_result' ||
-      role == 'tool-result' ||
-      role == 'function' ||
-      role.contains('tool')) {
+  if (role == 'function' || role.contains('tool')) {
     return true;
   }
 
@@ -52,30 +48,9 @@ bool isToolResultMessage(Map<String, dynamic> message) {
 /// True when message text contains Hermes' raw tool-result wrapper.
 bool looksLikeToolResultText(String text) {
   final trimmed = text.trimLeft();
-  return trimmed.startsWith('<untrusted_tool_result') ||
-      trimmed.contains('<untrusted_tool_result') ||
+  return trimmed.contains('<untrusted_tool_result') ||
       trimmed.startsWith('{"tool_call_id"') ||
       trimmed.startsWith('{"toolCallId"');
-}
-
-/// Remove embedded raw tool-result blocks from assistant text.
-///
-/// If the whole message is tool output, this returns an empty string so the chat
-/// screen can suppress the bubble and show only the compact tool progress card.
-String stripToolResultText(String text) {
-  final normalised = normaliseDisplayText(text);
-  final stripped = normalised
-      .replaceAll(
-        RegExp(
-          r'<untrusted_tool_result\b[^>]*>[\s\S]*?</untrusted_tool_result>',
-          multiLine: true,
-        ),
-        '',
-      )
-      .trim();
-
-  if (looksLikeToolResultText(stripped)) return '';
-  return stripped;
 }
 
 String _contentPartToText(dynamic part) {

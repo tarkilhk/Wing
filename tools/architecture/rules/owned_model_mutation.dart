@@ -8,6 +8,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import '../model.dart';
 import '../semantic_context.dart';
 import '../dart_sdk.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_OWNED_MODEL_MUTATION';
 const owners = {
@@ -175,25 +176,5 @@ class _Owner extends RecursiveAstVisitor<void> {
   }
 }
 
-Future<void> main(List<String> args) async {
-  try {
-    var root = '.';
-    String? sdkPath;
-    final seen = <String>{};
-    for (var index = 0; index < args.length; index += 2) {
-      if (index + 1 == args.length ||
-          !{'--root', '--sdk'}.contains(args[index]) ||
-          !seen.add(args[index])) {
-        throw const FormatException('Use [--root PATH] [--sdk PATH]');
-      }
-      if (args[index] == '--root') root = args[index + 1];
-      if (args[index] == '--sdk') sdkPath = args[index + 1];
-    }
-    final findings = await check(Directory(root), sdkPath: sdkPath);
-    findings.forEach(stdout.writeln);
-    exitCode = findings.isEmpty ? 0 : 1;
-  } on Object catch (error) {
-    stderr.writeln('[$id INPUT] $error');
-    exitCode = 2;
-  }
-}
+Future<void> main(List<String> args) =>
+    runRootSdkRuleCli(args, id: id, check: check);

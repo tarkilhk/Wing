@@ -66,7 +66,7 @@ class WingTypography {
     required this.mono,
   });
 
-  static WingTypography ramp(Brightness brightness) {
+  static WingTypography ramp() {
     return const WingTypography(
       display: TextStyle(
         fontFamily: sans,
@@ -206,7 +206,7 @@ class WingTokens extends ThemeExtension<WingTokens> {
       danger: const Color(0xFFF87171),
       running: const Color(0xFF60A5FA),
       blocked: const Color(0xFFF59E0B),
-      typography: WingTypography.ramp(Brightness.dark),
+      typography: WingTypography.ramp(),
     );
   }
 
@@ -224,7 +224,7 @@ class WingTokens extends ThemeExtension<WingTokens> {
       danger: const Color(0xFFB91C1C),
       running: const Color(0xFF1D4ED8),
       blocked: const Color(0xFF9A5B00),
-      typography: WingTypography.ramp(Brightness.light),
+      typography: WingTypography.ramp(),
     );
   }
 

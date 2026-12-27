@@ -3,6 +3,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 
 import '../cli.dart' as cli;
 import '../model.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_RETIRED_ANSWER_VERSIONS_NAMESPACE';
 const library = 'lib/core/services/profile_workspace_controller.dart';
@@ -10,51 +11,13 @@ const prefix = 'answer_versions_v1_';
 
 /// Exact retired literal namespace in its former containing workspace library.
 /// This does not evaluate aliases, arbitrary expressions or storage behavior.
-List<Source> _namespace(Snapshot snapshot) {
-  final source = snapshot.sources[library];
-  if (source == null ||
-      snapshot.libraries[library] != library ||
-      source.partOf != null ||
-      source.namedPartOf) {
-    throw const FormatException(
-      'Canonical retired-answer namespace containing library required',
-    );
-  }
-  final targets = source.partTargets.toSet();
-  if (targets.length !=
-      source.ast.directives.whereType<PartDirective>().length) {
-    throw const FormatException(
-      'Unresolved or duplicate retired-answer namespace parts',
-    );
-  }
-  final units = <Source>[source];
-  for (final target in targets) {
-    final part = snapshot.sources[target];
-    final owners = snapshot.partOwners[target] ?? const <String>[];
-    if (part == null ||
-        part.partOf != library ||
-        part.namedPartOf ||
-        part.partTargets.isNotEmpty ||
-        owners.length != 1 ||
-        owners.single != library ||
-        snapshot.libraries[target] != library) {
-      throw FormatException(
-        'Unsupported reciprocal retired-answer namespace part: $target',
-      );
-    }
-    units.add(part);
-  }
-  if (snapshot.sources.values.any(
-    (part) => part.partOf == library && !targets.contains(part.path),
-  )) {
-    throw const FormatException('Orphan retired-answer namespace part');
-  }
-  return units;
-}
-
 List<Finding> check(Snapshot snapshot) {
   final findings = <Finding>[];
-  for (final source in _namespace(snapshot)) {
+  for (final source in validateUriOnlyLibraryNamespace(
+    snapshot,
+    library,
+    label: 'retired-answer namespace',
+  )) {
     final literals = _RetiredLiterals(source);
     source.ast.accept(literals);
     findings.addAll(literals.findings);

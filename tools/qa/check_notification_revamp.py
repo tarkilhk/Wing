@@ -163,15 +163,6 @@ def tap(resource=None, text=None):
     adb('shell', 'input', 'tap', str((x1 + x2)//2), str((y1 + y2)//2))
 
 
-def scroll_through_answer(answer):
-    """Scroll a visible answer toward newer messages."""
-    until(lambda: any(answer in (node.get('text'), node.get('content-desc'))
-                      for node in nodes()), 'The exact answer is not visible')
-    width, height = map(int, re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))[-1])
-    adb('shell', 'input', 'swipe', str(width // 2), str(height * 2 // 3),
-        str(width // 2), str(height // 3), '400')
-
-
 def shade(*, expand=True):
     width, height = map(int, re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))[-1])
 

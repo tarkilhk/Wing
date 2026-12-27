@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:re_editor/re_editor.dart';
@@ -17,6 +16,7 @@ import 'package:wing/core/widgets/source_code_text.dart';
 import 'package:wing/core/widgets/tool_activity_details.dart';
 
 import 'helpers/pump_markdown_widget.dart';
+import 'support/profile_test_helpers.dart';
 
 const python =
     '# Keep indentation and Unicode: café 🦋\n'
@@ -238,22 +238,7 @@ void main() {
     (tester) async {
       final source =
           '{"unicode": "${'café 👨‍👩‍👧‍👦 🦋 ' * 1200}", "ready": true}\r\n';
-      String? copied;
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') {
-            copied = (call.arguments as Map)['text'] as String;
-          }
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
-        ),
-      );
+      final copied = installTestClipboardRecorder(tester);
       Widget app(bool wrap) => MaterialApp(
         home: Scaffold(
           body: SizedBox(
@@ -282,7 +267,7 @@ void main() {
         controller.selectAll();
         expect(controller.selectedText, source);
         await controller.copy();
-        expect(copied, source);
+        expect(copied.text, source);
         await tester.pump();
         final semantics = tester.getSemantics(
           find.bySemanticsLabel('Source text'),
@@ -630,22 +615,7 @@ void main() {
     'retirement',
   ]) {
     testWidgets('source $intent preserves the document', (tester) async {
-      String? copied;
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') {
-            copied = (call.arguments as Map)['text'] as String;
-          }
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
-        ),
-      );
+      final copied = installTestClipboardRecorder(tester);
       Widget app(String text, Brightness brightness) => MaterialApp(
         theme: wingTheme(brightness),
         home: Scaffold(
@@ -719,7 +689,7 @@ void main() {
           expect(selected(tester.widget(find.byType(CodeEditor))), python);
           await tester.tap(find.byTooltip('Copy code'));
           await tester.pump();
-          expect(copied, python);
+          expect(copied.text, python);
         case 'large source copy':
           final source = python * 400;
           await tester.pumpWidget(app(source, Brightness.light));
@@ -733,7 +703,7 @@ void main() {
           );
           await tester.tap(find.byTooltip('Copy code'));
           await tester.pump();
-          expect(copied, source);
+          expect(copied.text, source);
         case 'retirement':
           await tester.pumpWidget(app('print("pending")', Brightness.light));
           expect(find.byType(CodeEditor), findsOneWidget);
@@ -758,20 +728,7 @@ void main() {
         addTearDown(tester.view.reset);
         final semantics = tester.ensureSemantics();
         try {
-          String? copied;
-          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            SystemChannels.platform,
-            (call) async {
-              if (call.method == 'Clipboard.setData') {
-                copied = (call.arguments as Map)['text'] as String;
-              }
-              return null;
-            },
-          );
-          addTearDown(
-            () => tester.binding.defaultBinaryMessenger
-                .setMockMethodCallHandler(SystemChannels.platform, null),
-          );
+          final copied = installTestClipboardRecorder(tester);
           for (final block in [
             ToolDetailBlock(
               label: 'Code',
@@ -872,25 +829,15 @@ void main() {
                 await tester.pumpAndSettle();
               }
               if (const bool.fromEnvironment('CAPTURE_SOURCE')) {
-                await tester.runAsync(() async {
-                  final render =
-                      boundary.currentContext!.findRenderObject()!
-                          as RenderRepaintBoundary;
-                  final image = await render.toImage();
-                  final bytes = await image.toByteData(
-                    format: ui.ImageByteFormat.png,
-                  );
-                  final file = File(
-                    'build/source-highlighting-review/viewer-${block.label}-${brightness.name}-${scale.toInt()}-$wrap.png',
-                  );
-                  await file.parent.create(recursive: true);
-                  await file.writeAsBytes(bytes!.buffer.asUint8List());
-                  image.dispose();
-                });
+                await captureBoundaryPng(
+                  tester,
+                  boundary,
+                  'build/source-highlighting-review/viewer-${block.label}-${brightness.name}-${scale.toInt()}-$wrap.png',
+                );
               }
               await tester.tap(find.byTooltip('Copy ${block.label}'));
               await tester.pump();
-              expect(copied, block.copyText);
+              expect(copied.text, block.copyText);
               await tester.pump(const Duration(seconds: 2));
               await tester.tap(find.byTooltip(label));
               await tester.pumpAndSettle();
@@ -911,8 +858,6 @@ void main() {
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
           final boundary = GlobalKey();
-          final scroll = ScrollController();
-          addTearDown(scroll.dispose);
           final blocks = family == 'execution'
               ? ToolActivityDetails.project(
                   name: 'terminal',
@@ -942,7 +887,7 @@ void main() {
                 body: RepaintBoundary(
                   key: boundary,
                   child: SingleChildScrollView(
-                    controller: scroll,
+                    primary: false,
                     padding: const EdgeInsets.all(8),
                     child: family == 'chat'
                         ? Column(
@@ -1018,21 +963,11 @@ void main() {
             expect(selected(rendered), element.text);
           }
           if (const bool.fromEnvironment('CAPTURE_SOURCE')) {
-            await tester.runAsync(() async {
-              final render =
-                  boundary.currentContext!.findRenderObject()!
-                      as RenderRepaintBoundary;
-              final image = await render.toImage();
-              final bytes = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final destination = File(
-                'build/source-highlighting-review/$family-${brightness.name}-${scale.toInt()}.png',
-              );
-              await destination.parent.create(recursive: true);
-              await destination.writeAsBytes(bytes!.buffer.asUint8List());
-              image.dispose();
-            });
+            await captureBoundaryPng(
+              tester,
+              boundary,
+              'build/source-highlighting-review/$family-${brightness.name}-${scale.toInt()}.png',
+            );
           }
           await tester.pumpWidget(const SizedBox());
         });

@@ -3,9 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -17,6 +15,8 @@ import 'package:wing/core/services/diagnostic_export.dart';
 import 'package:wing/core/services/server_connection_status.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 
+import 'support/test_harness_helpers.dart';
+
 const _native = MethodChannel('com.tarkilhk.wing/diagnostics');
 const _share = MethodChannel('dev.fluttercommunity.plus/share');
 const _capture = bool.fromEnvironment('CAPTURE_DIAGNOSTICS');
@@ -26,36 +26,14 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
-  setUpAll(() async {
-    if (!_capture) return;
-    const directory = String.fromEnvironment('CAPTURE_FONT_DIR');
-    for (final entry in {
-      'Roboto': ['Roboto-Regular.ttf', 'Roboto-Medium.ttf', 'Roboto-Bold.ttf'],
-      'MaterialIcons': ['MaterialIcons-Regular.otf'],
-    }.entries) {
-      final loader = FontLoader(entry.key);
-      for (final name in entry.value) {
-        loader.addFont(
-          Future.value(
-            ByteData.sublistView(File('$directory/$name').readAsBytesSync()),
-          ),
-        );
-      }
-      await loader.load();
-    }
-    await (FontLoader('WingProjectIcons')..addFont(
-          File(
-            'assets/fonts/codicons.ttf',
-          ).readAsBytes().then(ByteData.sublistView),
-        ))
-        .load();
-    await (FontLoader('WingIcons')..addFont(
-          File(
-            'assets/fonts/wing-icons.ttf',
-          ).readAsBytes().then(ByteData.sublistView),
-        ))
-        .load();
-  });
+  setUpAll(
+    () => loadCaptureFonts(
+      enabled: _capture,
+      multiWeightRoboto: true,
+      includeWingProjectIcons: true,
+      includeWingIcons: true,
+    ),
+  );
 
   tearDown(() {
     messenger.setMockMethodCallHandler(_native, null);
@@ -218,7 +196,6 @@ void main() {
                     preferences: preferences,
                     pluginServer: null,
                     createVoiceSession: () => throw StateError('not used'),
-                    onChanged: () {},
                   ),
                 ),
               ),
@@ -247,25 +224,13 @@ void main() {
             isNull,
           );
           await tester.pump(const Duration(milliseconds: 150));
-          if (_capture) {
-            final boundary = tester.renderObject<RenderRepaintBoundary>(
-              find.byKey(const Key('capture')),
-            );
-            await tester.runAsync(() async {
-              final image = await boundary.toImage();
-              final bytes = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final directory = Directory(
-                'build/feature-verification/diagnostics',
-              );
-              await directory.create(recursive: true);
-              await File(
-                '${directory.path}/pending-${brightness.name}-$scale.png',
-              ).writeAsBytes(bytes!.buffer.asUint8List());
-              image.dispose();
-            });
-          }
+          await captureBoundaryPng(
+            tester,
+            enabled: _capture,
+            key: const Key('capture'),
+            outputPath:
+                'build/feature-verification/diagnostics/pending-${brightness.name}-$scale.png',
+          );
           prepared.completeError(PlatformException(code: 'disk_full'));
           await tester.pumpAndSettle();
           expect(

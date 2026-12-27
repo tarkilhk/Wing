@@ -14,6 +14,7 @@ import 'package:wing/core/widgets/tool_activity_details.dart';
 
 import 'helpers/pump_markdown_widget.dart';
 import 'chat_inline_image_test.dart' show settleImages;
+import 'support/profile_test_helpers.dart';
 
 void main() {
   const capture = bool.fromEnvironment('CAPTURE_ACTIVITY_CATALOG');
@@ -39,19 +40,11 @@ void main() {
   );
   setUpAll(() async {
     if (!capture) return;
-    const root = String.fromEnvironment('CAPTURE_FONT_DIR');
-    for (final (family, file) in [
-      ('Roboto', 'Roboto-Regular.ttf'),
-      ('MaterialIcons', 'MaterialIcons-Regular.otf'),
-      ('monospace', 'DejaVuSansMono.ttf'),
-    ]) {
-      await (FontLoader(family)..addFont(
-            File(
-              '$root/$file',
-            ).readAsBytes().then((b) => b.buffer.asByteData()),
-          ))
-          .load();
-    }
+    await loadCaptureFontsFromDir(const {
+      'Roboto': ['Roboto-Regular.ttf'],
+      'MaterialIcons': ['MaterialIcons-Regular.otf'],
+      'monospace': ['DejaVuSansMono.ttf'],
+    });
   });
   test(
     'stock source corpus accounts for supported contracts and dormant captions',

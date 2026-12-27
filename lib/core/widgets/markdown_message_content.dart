@@ -163,6 +163,7 @@ class _MarkdownMessageContentState extends State<MarkdownMessageContent> {
         widget.loadImage != oldWidget.loadImage ||
         widget.videoThumbnailScope != oldWidget.videoThumbnailScope ||
         widget.documentPath != oldWidget.documentPath ||
+        (widget.onHeadings == null) != (oldWidget.onHeadings == null) ||
         widget.onOpenRemoteFile != oldWidget.onOpenRemoteFile ||
         widget.onDownloadRemoteFile != oldWidget.onDownloadRemoteFile) {
       _markdownBuilders = null;
@@ -430,8 +431,6 @@ class _MarkdownMessageContentState extends State<MarkdownMessageContent> {
     BuildContext context, {
     List<MarkdownSegment>? prepared,
   }) {
-    MediaQuery.sizeOf(context);
-    MediaQuery.textScalerOf(context);
     final theme = Theme.of(context);
     final styleSheet = _styleSheet ??= profileMarkdownStyle(theme);
     final markdownTheme = _markdownTheme ??= profileMarkdownTheme(theme);

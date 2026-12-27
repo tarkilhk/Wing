@@ -1,5 +1,6 @@
 import 'support/wing_client_identity_fixture.dart';
 import 'support/form_family_capture.dart';
+import 'support/test_harness_helpers.dart';
 import 'package:wing/core/widgets/gateway_clarify_dialog.dart';
 import 'package:wing/core/widgets/chat_notice_activity_scope.dart';
 import 'package:wing/core/models/recent_conversation.dart';
@@ -558,18 +559,7 @@ void main() {
   setUpAll(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(BotScreenWindow.channel, (_) async => null);
-    if (!_export) return;
-    for (final entry in {
-      'Roboto': 'build/studio-roboto.ttf',
-      'MaterialIcons': 'build/studio-icons.otf',
-      'WingIcons': 'assets/fonts/wing-icons.ttf',
-      'monospace': 'build/studio-mono.ttf',
-    }.entries) {
-      await (FontLoader(entry.key)..addFont(
-            File(entry.value).readAsBytes().then(ByteData.sublistView),
-          ))
-          .load();
-    }
+    await loadStudioReviewFonts(enabled: _export);
   });
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
@@ -1967,6 +1957,77 @@ void main() {
     },
   );
 
+  Future<void> pumpBotsRosterApp(
+    WidgetTester tester, {
+    required BotsSession session,
+    required Brightness brightness,
+    required double scale,
+    required GlobalKey frame,
+    List<String>? opened,
+    ServerConnectionStatus? connectionScopeStatus,
+  }) async {
+    var view = const BotsViewState();
+    tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: wingTheme(brightness),
+        builder: (context, child) {
+          Widget body = RepaintBoundary(key: frame, child: child!);
+          if (connectionScopeStatus != null) {
+            body = ServerConnectionScope(
+              status: connectionScopeStatus,
+              child: body,
+            );
+          }
+          return MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(scale),
+              disableAnimations: true,
+            ),
+            child: body,
+          );
+        },
+        home: StatefulBuilder(
+          builder: (context, setState) => BotsContent(
+            instanceHeader: const Align(
+              alignment: Alignment.centerLeft,
+              child: ServerConnectionLabel(label: 'Home server'),
+            ),
+            session: session,
+            viewState: view,
+            onViewChanged: (next) => setState(() => view = next),
+            onOpenMenu: () {},
+            onOpenGroupMemberChat: (_, _) async {},
+            onOpenChat: (bot) async {
+              final key = await session.open(bot, canUse: () => true);
+              if (key != null) opened?.add(key.sessionId);
+            },
+            onOpenGroup: (group) => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => BotGroupScreen(
+                  stopVoicePlayback: () async {},
+                  voiceInputSettings: () =>
+                      const LocalVoiceInputSettings(language: ''),
+                  createSession: () => session.openGroup(group),
+                  onEdit: (group) => openGroupEditor(
+                    context,
+                    session,
+                    group,
+                    onOpenMemberChat: (_, _) async {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(
@@ -1979,59 +2040,16 @@ void main() {
           final session = BotsSession((_) async => [fixture.repository]);
           try {
             await session.refresh();
-            var view = const BotsViewState();
             final opened = <String>[];
             final frame = GlobalKey();
-            tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
-            tester.view.devicePixelRatio = 1;
-            addTearDown(tester.view.reset);
-            await tester.pumpWidget(
-              MaterialApp(
-                debugShowCheckedModeBanner: false,
-                theme: wingTheme(brightness),
-                builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(context).copyWith(
-                    textScaler: TextScaler.linear(scale),
-                    disableAnimations: true,
-                  ),
-                  child: RepaintBoundary(key: frame, child: child!),
-                ),
-                home: StatefulBuilder(
-                  builder: (context, setState) => BotsContent(
-                    instanceHeader: const Align(
-                      alignment: Alignment.centerLeft,
-                      child: ServerConnectionLabel(label: 'Home server'),
-                    ),
-                    session: session,
-                    viewState: view,
-                    onViewChanged: (next) => setState(() => view = next),
-                    onOpenMenu: () {},
-                    onOpenGroupMemberChat: (_, _) async {},
-                    onOpenChat: (bot) async {
-                      final key = await session.open(bot, canUse: () => true);
-                      if (key != null) opened.add(key.sessionId);
-                    },
-                    onOpenGroup: (group) => Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) => BotGroupScreen(
-                          stopVoicePlayback: () async {},
-                          voiceInputSettings: () =>
-                              const LocalVoiceInputSettings(language: ''),
-                          createSession: () => session.openGroup(group),
-                          onEdit: (group) => openGroupEditor(
-                            context,
-                            session,
-                            group,
-                            onOpenMemberChat: (_, _) async {},
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            await pumpBotsRosterApp(
+              tester,
+              session: session,
+              brightness: brightness,
+              scale: scale,
+              frame: frame,
+              opened: opened,
             );
-            await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);
             final atlas = find.byKey(const ValueKey('bot-instance-1/atlas'));
             final forge = find.byKey(const ValueKey('bot-instance-1/forge'));
@@ -2152,59 +2170,14 @@ void main() {
           final session = BotsSession((_) async => [fixture.repository]);
           try {
             await session.refresh();
-            var view = const BotsViewState();
-            final opened = <String>[];
             final frame = GlobalKey();
-            tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
-            tester.view.devicePixelRatio = 1;
-            addTearDown(tester.view.reset);
-            await tester.pumpWidget(
-              MaterialApp(
-                debugShowCheckedModeBanner: false,
-                theme: wingTheme(brightness),
-                builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(context).copyWith(
-                    textScaler: TextScaler.linear(scale),
-                    disableAnimations: true,
-                  ),
-                  child: RepaintBoundary(key: frame, child: child!),
-                ),
-                home: StatefulBuilder(
-                  builder: (context, setState) => BotsContent(
-                    instanceHeader: const Align(
-                      alignment: Alignment.centerLeft,
-                      child: ServerConnectionLabel(label: 'Home server'),
-                    ),
-                    session: session,
-                    viewState: view,
-                    onViewChanged: (next) => setState(() => view = next),
-                    onOpenMenu: () {},
-                    onOpenGroupMemberChat: (_, _) async {},
-                    onOpenChat: (bot) async {
-                      final key = await session.open(bot, canUse: () => true);
-                      if (key != null) opened.add(key.sessionId);
-                    },
-                    onOpenGroup: (group) => Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) => BotGroupScreen(
-                          stopVoicePlayback: () async {},
-                          voiceInputSettings: () =>
-                              const LocalVoiceInputSettings(language: ''),
-                          createSession: () => session.openGroup(group),
-                          onEdit: (group) => openGroupEditor(
-                            context,
-                            session,
-                            group,
-                            onOpenMemberChat: (_, _) async {},
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            await pumpBotsRosterApp(
+              tester,
+              session: session,
+              brightness: brightness,
+              scale: scale,
+              frame: frame,
             );
-            await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);
             await tester.tap(find.byTooltip('Actions for Atlas'));
             await tester.pumpAndSettle();
@@ -2392,59 +2365,14 @@ void main() {
           final session = BotsSession((_) async => [fixture.repository]);
           try {
             await session.refresh();
-            var view = const BotsViewState();
-            final opened = <String>[];
             final frame = GlobalKey();
-            tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
-            tester.view.devicePixelRatio = 1;
-            addTearDown(tester.view.reset);
-            await tester.pumpWidget(
-              MaterialApp(
-                debugShowCheckedModeBanner: false,
-                theme: wingTheme(brightness),
-                builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(context).copyWith(
-                    textScaler: TextScaler.linear(scale),
-                    disableAnimations: true,
-                  ),
-                  child: RepaintBoundary(key: frame, child: child!),
-                ),
-                home: StatefulBuilder(
-                  builder: (context, setState) => BotsContent(
-                    instanceHeader: const Align(
-                      alignment: Alignment.centerLeft,
-                      child: ServerConnectionLabel(label: 'Home server'),
-                    ),
-                    session: session,
-                    viewState: view,
-                    onViewChanged: (next) => setState(() => view = next),
-                    onOpenMenu: () {},
-                    onOpenGroupMemberChat: (_, _) async {},
-                    onOpenChat: (bot) async {
-                      final key = await session.open(bot, canUse: () => true);
-                      if (key != null) opened.add(key.sessionId);
-                    },
-                    onOpenGroup: (group) => Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) => BotGroupScreen(
-                          stopVoicePlayback: () async {},
-                          voiceInputSettings: () =>
-                              const LocalVoiceInputSettings(language: ''),
-                          createSession: () => session.openGroup(group),
-                          onEdit: (group) => openGroupEditor(
-                            context,
-                            session,
-                            group,
-                            onOpenMemberChat: (_, _) async {},
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            await pumpBotsRosterApp(
+              tester,
+              session: session,
+              brightness: brightness,
+              scale: scale,
+              frame: frame,
             );
-            await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);
             session.setVisible(false);
             await tester.tap(find.byTooltip('Create bot'));
@@ -2530,63 +2458,16 @@ void main() {
           final fixture = BotsFixture(server: server);
           final session = BotsSession((_) async => [fixture.repository]);
           await session.refresh();
-          var view = const BotsViewState();
-          final opened = <String>[];
           final frame = GlobalKey();
-          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.reset);
           addTearDown(session.dispose);
-          await tester.pumpWidget(
-            MaterialApp(
-              debugShowCheckedModeBanner: false,
-              theme: wingTheme(brightness),
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(context).copyWith(
-                  textScaler: TextScaler.linear(scale),
-                  disableAnimations: true,
-                ),
-                child: ServerConnectionScope(
-                  status: otherStatus,
-                  child: RepaintBoundary(key: frame, child: child!),
-                ),
-              ),
-              home: StatefulBuilder(
-                builder: (context, setState) => BotsContent(
-                  instanceHeader: const Align(
-                    alignment: Alignment.centerLeft,
-                    child: ServerConnectionLabel(label: 'Home server'),
-                  ),
-                  session: session,
-                  viewState: view,
-                  onViewChanged: (next) => setState(() => view = next),
-                  onOpenMenu: () {},
-                  onOpenGroupMemberChat: (_, _) async {},
-                  onOpenChat: (bot) async {
-                    final key = await session.open(bot, canUse: () => true);
-                    if (key != null) opened.add(key.sessionId);
-                  },
-                  onOpenGroup: (group) => Navigator.of(context).push<void>(
-                    MaterialPageRoute(
-                      builder: (_) => BotGroupScreen(
-                        stopVoicePlayback: () async {},
-                        voiceInputSettings: () =>
-                            const LocalVoiceInputSettings(language: ''),
-                        createSession: () => session.openGroup(group),
-                        onEdit: (group) => openGroupEditor(
-                          context,
-                          session,
-                          group,
-                          onOpenMemberChat: (_, _) async {},
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+          await pumpBotsRosterApp(
+            tester,
+            session: session,
+            brightness: brightness,
+            scale: scale,
+            frame: frame,
+            connectionScopeStatus: otherStatus,
           );
-          await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           fixture.readHook = (_, method, _) async => method == 'display.status'
               ? {
@@ -2751,22 +2632,7 @@ void main() {
             onOpenMenu: () {},
             onOpenGroupMemberChat: (_, _) async {},
             onOpenChat: (_) async {},
-            onOpenGroup: (group) => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => BotGroupScreen(
-                  stopVoicePlayback: () async {},
-                  voiceInputSettings: () =>
-                      const LocalVoiceInputSettings(language: ''),
-                  createSession: () => session.openGroup(group),
-                  onEdit: (group) => openGroupEditor(
-                    context,
-                    session,
-                    group,
-                    onOpenMemberChat: (_, _) async {},
-                  ),
-                ),
-              ),
-            ),
+            onOpenGroup: (_) async {},
           ),
         ),
       ),

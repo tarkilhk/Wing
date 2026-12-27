@@ -512,34 +512,13 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                                   (authStore.supportsRefresh ||
                                       widget.onRefreshAuth != null)
                                   ? () async {
-                                      final ProviderAuthRefreshOutcome outcome;
-                                      if (authStore.supportsRefresh) {
-                                        outcome = await authStore
-                                            .refreshProviderAuth(
-                                              health.provider,
-                                              profile: _session.profileName,
-                                            );
-                                      } else {
-                                        final tempStore =
-                                            ProviderAuthHealthStore(
-                                              refreshRpc: widget.onRefreshAuth,
-                                            );
-                                        try {
-                                          outcome = await tempStore
-                                              .refreshProviderAuth(
-                                                health.provider,
-                                                profile: _session.profileName,
-                                              );
-                                          if (outcome.health != null) {
-                                            authStore.recordChanged(
-                                              outcome.health!,
-                                              profile: _session.profileName,
-                                            );
-                                          }
-                                        } finally {
-                                          tempStore.dispose();
-                                        }
-                                      }
+                                      final outcome =
+                                          await refreshLiveProviderAuth(
+                                            providerId: health.provider,
+                                            profileName: _session.profileName,
+                                            store: authStore,
+                                            refreshRpc: widget.onRefreshAuth,
+                                          );
                                       if (outcome.isHealthy && mounted) {
                                         unawaited(
                                           _session.refreshSource(
@@ -813,12 +792,12 @@ class _AppConnectionCard extends StatelessWidget {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(item.name, style: theme.textTheme.titleMedium),
-                          _Badge(
+                          AdminStatusPill(
                             label: item.kind.label,
                             color: tokens.muted,
                             filled: false,
                           ),
-                          _Badge(
+                          AdminStatusPill(
                             label: item.statusLabel,
                             color: statusColor,
                             filled: true,
@@ -972,7 +951,7 @@ class _AppConnectionCard extends StatelessWidget {
                                     fontWeight: FontWeight.w500,
                                   ),
                                 ),
-                                _Badge(
+                                AdminStatusPill(
                                   label: account.statusLabel,
                                   color: account.state == 'active'
                                       ? tokens.success
@@ -1208,38 +1187,6 @@ class _CliProviderSignInDialogState extends State<_CliProviderSignInDialog> {
   );
 }
 
-class _Badge extends StatelessWidget {
-  const _Badge({
-    required this.label,
-    required this.color,
-    required this.filled,
-  });
-
-  final String label;
-  final Color color;
-  final bool filled;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(
-      horizontal: WingSpacing.sm,
-      vertical: 2,
-    ),
-    decoration: BoxDecoration(
-      color: filled ? color.withValues(alpha: 0.14) : Colors.transparent,
-      borderRadius: WingRadius.control,
-      border: Border.all(color: color.withValues(alpha: filled ? 0.35 : 0.4)),
-    ),
-    child: Text(
-      label,
-      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-        color: color,
-        fontWeight: FontWeight.w600,
-      ),
-    ),
-  );
-}
-
 class _QuotaRow extends StatelessWidget {
   const _QuotaRow({super.key, required this.quota, required this.now});
 
@@ -1273,7 +1220,7 @@ class _QuotaRow extends StatelessWidget {
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-        _Badge(
+        AdminStatusPill(
           label: quota.summaryLabel(now),
           color: color,
           filled: !quota.isUnavailable && (!active || hot),

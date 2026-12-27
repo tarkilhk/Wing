@@ -120,8 +120,6 @@ class ChatQuestions {
   int get pendingCount => questions
       .where((q) => q.questionId == null || !answeredIds.contains(q.questionId))
       .length;
-  int get pendingNumber =>
-      pending == null ? 0 : questions.indexOf(pending!) + 1;
 }
 
 /// Passive facts only. Secret response values are never captured here.

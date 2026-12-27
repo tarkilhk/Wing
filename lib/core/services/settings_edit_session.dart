@@ -92,7 +92,6 @@ class SettingsEditSession extends ChangeNotifier {
   int _generation = 0;
   String? _error;
   int get requestedCount => _requested.length;
-  String get profileName => profile.name;
   bool _owns(int generation) => !_disposed && generation == _generation;
   void _emit() {
     if (!_disposed) {

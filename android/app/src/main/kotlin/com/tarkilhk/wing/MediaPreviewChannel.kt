@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
-import android.os.Build
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
@@ -387,16 +386,12 @@ private fun scaledVideoFrame(
     timeUs: Long,
     maxWidth: Int,
     maxHeight: Int,
-): Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-    retriever.getScaledFrameAtTime(
-        timeUs,
-        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-        maxWidth,
-        maxHeight,
-    )
-} else {
-    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-}
+): Bitmap? = retriever.getScaledFrameAtTime(
+    timeUs,
+    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+    maxWidth,
+    maxHeight,
+)
 
 private fun boundBitmap(bitmap: Bitmap, maxWidth: Int, maxHeight: Int): Bitmap {
     val width = bitmap.width

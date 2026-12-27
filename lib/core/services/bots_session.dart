@@ -76,7 +76,6 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
   int _refreshes = 0, _explicitRefreshes = 0;
   final _recentsReaders = <Object>{};
   RecentGroupMessages? _groupMessages;
-  RecentGroupMessages? get groupMessages => _groupMessages;
 
   final _observationSources = <GroupObservations>{};
   final _seenGroupObservations = <String, GroupMessageObservation>{};
@@ -529,9 +528,7 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
               _now(),
             );
             if (changed || entry.bytes != null) {
-              for (final borrower in _avatars.borrowers.toList()) {
-                borrower.changed();
-              }
+              _publishAvatarChange();
               notifyListeners();
             }
             return;
@@ -559,9 +556,7 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
           final hadBytes = entry.bytes != null;
           final changed = _avatars.accept(scope, outcome, _now());
           if (changed || hadBytes != (entry.bytes != null)) {
-            for (final borrower in _avatars.borrowers.toList()) {
-              borrower.changed();
-            }
+            _publishAvatarChange();
             notifyListeners();
           }
         } finally {
@@ -1771,11 +1766,9 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
     }
   }
 
-  String newRoomId() => const Uuid().v4();
   Future<bool> groupAction(
     BotGroup group,
     String action, {
-    String? name,
     required bool Function() canUse,
   }) async =>
       await _mutate(
@@ -1786,7 +1779,6 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
             const Uuid().v4(),
             active,
             sent,
-            name: name,
           );
           if (action == 'disband' && active()) {
             final identity = group.scope.connectionIdentity;

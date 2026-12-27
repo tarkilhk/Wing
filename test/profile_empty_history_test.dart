@@ -1,18 +1,16 @@
 import 'support/wing_client_identity_fixture.dart';
-import 'package:wing/core/models/transcript_presentation.dart';
-import 'package:wing/core/models/transcript_timeline.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:wing/core/screens/profile_transcript.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/server_connection_status.dart';
 import 'support/profile_history_fixture.dart';
+import 'support/profile_test_helpers.dart';
 
 void main() {
   late ProfileWorkspaceController controller;
@@ -257,34 +255,10 @@ void main() {
           home: Scaffold(
             body: ListenableBuilder(
               listenable: controller,
-              builder: (_, _) => ProfileTranscript(
-                presentation: TranscriptPresentation.capture(
-                  identity: chat.key,
-                  reader: chat.reading,
-                  timeline: TranscriptTimeline.project(
-                    [...chat.reading.messages, ?chat.reading.streamingMessage],
-                    presentationId: chat.reading.messagePresentationId,
-                    liveMessageIndex: chat.reading.streamingMessage == null
-                        ? null
-                        : chat.reading.messages.length,
-                  ),
-                  needsInput: chat.runtime.needsInput,
-                  turnAdmissionBlocked: chat.runtime.blocksTurnAdmission,
-                ),
-                openingContent: chat.runtime.opening
-                    ? ProfileTranscriptOpening(
-                        status: controller.connectionStatus,
-                        error: chat.runtime.openingError,
-                        onRetry: controller.resumeConnection,
-                      )
-                    : null,
-                notificationReading: chat.reading,
-                onAnswerRead: (target) =>
-                    controller.notificationAnswerRead(chat, target),
-                onRefreshHistory: () => controller.refreshHistory(chat),
-                onLoadOlder: () => controller.loadOlderMessages(chat),
+              builder: (_, _) => buildTestProfileTranscript(
+                controller: controller,
+                chat: chat,
                 messageBuilder: (message) => Text(message.message.text),
-                tail: const [],
               ),
             ),
           ),

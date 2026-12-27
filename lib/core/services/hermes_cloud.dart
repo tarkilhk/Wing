@@ -9,6 +9,18 @@ import 'package:uuid/uuid.dart';
 import '../models/dashboard_oauth_grant.dart';
 import 'dashboard_oauth_session.dart';
 
+const _nonConnectableCloudStates = <String>{
+  'stopped',
+  'stopping',
+  'deleted',
+  'deleting',
+  'provisioning',
+  'creating',
+  'failed',
+  'error',
+  'starting',
+};
+
 class CloudOrganization {
   const CloudOrganization(this.id, this.name);
   final String id, name;
@@ -24,18 +36,7 @@ class CloudInstance {
   final String id, name, state;
   final String? dashboardUrl;
   bool get canConnect =>
-      dashboardUrl != null &&
-      !{
-        'stopped',
-        'stopping',
-        'deleted',
-        'deleting',
-        'provisioning',
-        'creating',
-        'failed',
-        'error',
-        'starting',
-      }.contains(state);
+      dashboardUrl != null && !_nonConnectableCloudStates.contains(state);
   String get statusLabel => switch (state) {
     'running' || 'ready' || 'online' => 'Available to connect',
     'stopped' => 'Stopped',
@@ -83,18 +84,7 @@ class CloudDiscovery {
         return CloudInstance(
           id: row['id'] as String,
           name: row['name'] as String? ?? row['id'] as String,
-          state:
-              {
-                'stopped',
-                'stopping',
-                'deleted',
-                'deleting',
-                'provisioning',
-                'creating',
-                'failed',
-                'error',
-                'starting',
-              }.contains(status)
+          state: _nonConnectableCloudStates.contains(status)
               ? status
               : row['dashboardGatewayState'] as String? ?? status,
           dashboardUrl: url,

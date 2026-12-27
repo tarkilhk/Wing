@@ -47,14 +47,17 @@ class AdminMessagingPlatformPage extends StatefulWidget {
 class _AdminMessagingPlatformPageState
     extends State<AdminMessagingPlatformPage> {
   final Map<String, TextEditingController> _controllers = {};
+  final Set<TextEditingController> _retiredControllers = {};
   final Set<String> _clearedKeys = {};
   bool? _enabledDraft;
+  MessagingPlatform? _seededPlatform;
   String? _seededSignature;
 
   @override
   void initState() {
     super.initState();
     _seedFromPlatform(widget.session.platformById(widget.platformId));
+    widget.session.addListener(_onSessionChanged);
     if (!widget.session.hasObservation && !widget.session.loading) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(widget.session.refresh());
@@ -62,36 +65,125 @@ class _AdminMessagingPlatformPageState
     }
   }
 
+  @override
+  void didUpdateWidget(AdminMessagingPlatformPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final sessionChanged = !identical(oldWidget.session, widget.session);
+    if (sessionChanged) {
+      oldWidget.session.removeListener(_onSessionChanged);
+      widget.session.addListener(_onSessionChanged);
+    }
+    if (sessionChanged || oldWidget.platformId != widget.platformId) {
+      _seededSignature = null;
+      _seededPlatform = null;
+      _enabledDraft = null;
+      _clearedKeys.clear();
+      for (final controller in _controllers.values) {
+        _retireController(controller);
+      }
+      _controllers.clear();
+      _seedFromPlatform(widget.session.platformById(widget.platformId));
+      if (!widget.session.hasObservation && !widget.session.loading) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(widget.session.refresh());
+        });
+      }
+    }
+  }
+
+  void _onSessionChanged() {
+    if (!mounted) return;
+    _seedFromPlatform(widget.session.platformById(widget.platformId));
+  }
+
+  void _retireController(TextEditingController controller) {
+    _retiredControllers.add(controller);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_retiredControllers.remove(controller)) {
+        controller.dispose();
+      }
+    });
+  }
+
   void _seedFromPlatform(MessagingPlatform? platform) {
     if (platform == null) return;
     final sig =
-        '${platform.id}:${platform.enabled}:${platform.envVars.map((e) => '${e.key}=${e.isSet}:${e.value}').join(',')}';
+        '${platform.id}\x1f${platform.enabled}\x1f${platform.envVars.map((e) => '${e.key}\x1e${e.isSet}\x1e${e.isSecret}\x1e${e.value}').join('\x1d')}';
     if (_seededSignature == sig) return;
+    final previous = _seededPlatform;
+    final freshSeed = previous == null || previous.id != platform.id;
     _seededSignature = sig;
-    _enabledDraft = platform.enabled;
-    _clearedKeys.clear();
+    _seededPlatform = platform;
     final keepKeys = {for (final ev in platform.envVars) ev.key};
+    final retireAll = previous != null && previous.id != platform.id;
     _controllers.removeWhere((key, controller) {
-      if (!keepKeys.contains(key)) {
-        controller.dispose();
+      if (retireAll || !keepKeys.contains(key)) {
+        _retireController(controller);
         return true;
       }
       return false;
     });
+    if (freshSeed) {
+      _enabledDraft = platform.enabled;
+      _clearedKeys.clear();
+      for (final ev in platform.envVars) {
+        final initialText = ev.isSecret ? '' : (ev.value ?? '');
+        final existing = _controllers[ev.key];
+        if (existing == null) {
+          _controllers[ev.key] = TextEditingController(text: initialText);
+        } else {
+          existing.text = initialText;
+        }
+      }
+      return;
+    }
+
+    final enabledDirty =
+        _enabledDraft != null && _enabledDraft != previous.enabled;
+    if (!enabledDirty) {
+      _enabledDraft = platform.enabled;
+    }
+    _clearedKeys.removeWhere((key) => !keepKeys.contains(key));
+    final previousByKey = {for (final ev in previous.envVars) ev.key: ev};
     for (final ev in platform.envVars) {
-      final controller = _controllers.putIfAbsent(
-        ev.key,
-        () => TextEditingController(),
-      );
-      controller.text = ev.isSecret ? '' : (ev.value ?? '');
+      final initialText = ev.isSecret ? '' : (ev.value ?? '');
+      final prev = previousByKey[ev.key];
+      final existing = _controllers[ev.key];
+      if (existing == null || prev == null) {
+        if (existing == null) {
+          _controllers[ev.key] = TextEditingController(text: initialText);
+        } else {
+          existing.text = initialText;
+        }
+        _clearedKeys.remove(ev.key);
+        continue;
+      }
+      if (_clearedKeys.contains(ev.key)) {
+        if (!ev.isSet) {
+          _clearedKeys.remove(ev.key);
+        }
+        continue;
+      }
+      if (ev.isSecret) {
+        continue;
+      }
+      final fieldDirty = existing.text.trim() != (prev.value ?? '').trim();
+      if (!fieldDirty && existing.text != initialText) {
+        existing.text = initialText;
+      }
     }
   }
 
   @override
   void dispose() {
+    widget.session.removeListener(_onSessionChanged);
     for (final controller in _controllers.values) {
       controller.dispose();
     }
+    for (final controller in _retiredControllers) {
+      controller.dispose();
+    }
+    _retiredControllers.clear();
     super.dispose();
   }
 
@@ -132,6 +224,7 @@ class _AdminMessagingPlatformPageState
     );
     if (ok && mounted) {
       _seededSignature = null;
+      _seededPlatform = null;
       _seedFromPlatform(widget.session.platformById(platform.id));
       setState(() {});
     }
@@ -142,9 +235,6 @@ class _AdminMessagingPlatformPageState
     listenable: widget.session,
     builder: (context, _) {
       final platform = widget.session.platformById(widget.platformId);
-      if (platform != null && _seededSignature == null) {
-        _seedFromPlatform(platform);
-      }
       final tokens = WingTokens.of(context);
       final testResult = widget.session.testResultFor(widget.platformId);
       final testing = widget.session.testingPlatformId == widget.platformId;
@@ -353,16 +443,17 @@ class _AdminMessagingPlatformPageState
                       for (final ev in platform.envVars) ...[
                         _EnvVarField(
                           envVar: ev,
-                          controller: _controllers[ev.key]!,
+                          controller: _controllers.putIfAbsent(
+                            ev.key,
+                            () => TextEditingController(
+                              text: ev.isSecret ? '' : (ev.value ?? ''),
+                            ),
+                          ),
                           cleared: _clearedKeys.contains(ev.key),
                           disabled: widget.session.mutating,
-                          onChanged: () {
-                            if (_clearedKeys.remove(ev.key)) {
-                              setState(() {});
-                            } else {
-                              setState(() {});
-                            }
-                          },
+                          onChanged: () => setState(() {
+                            _clearedKeys.remove(ev.key);
+                          }),
                           onClear: ev.isSet
                               ? () => setState(() {
                                   _clearedKeys.add(ev.key);

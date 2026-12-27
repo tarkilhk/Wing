@@ -1,6 +1,5 @@
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_error.dart';
-import '../../widgets/studio_form_actions.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'dart:async';
@@ -96,9 +95,7 @@ class _AdminIdentityPageState extends State<AdminIdentityPage> {
     _syncText();
     setState(() {});
     if (_state.error != null && _state.error != _visibleError) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) revealAdminNotice(context, _noticeAnchor);
-      });
+      revealAdminNotice(context, _noticeAnchor);
     }
     _visibleError = _state.error;
   }
@@ -114,23 +111,15 @@ class _AdminIdentityPageState extends State<AdminIdentityPage> {
   Future<void> _close() async {
     var decision = _session.requestClose();
     if (decision.needsDiscardConfirmation) {
-      final discard = await showDialog<bool>(
-        context: context,
-        builder: (context) => StudioDialog(
-          title: const Text('Discard unsaved changes?'),
-          content: const Text('Edits that were not saved will be lost.'),
-          actions: [
-            StudioFormActions(
-              onCancel: () => Navigator.pop(context, false),
-              onConfirm: () => Navigator.pop(context, true),
-              confirmLabel: 'Discard edits',
-              confirmIcon: Icons.delete_outline,
-              destructive: true,
-            ),
-          ],
-        ),
+      final discard = await adminConfirm(
+        context,
+        'Discard unsaved changes?',
+        'Edits that were not saved will be lost.',
+        action: 'Discard edits',
+        actionIcon: Icons.delete_outline,
+        destructive: true,
       );
-      if (discard != true || !mounted) return;
+      if (!discard || !mounted) return;
       decision = _session.requestClose(discard: true);
     }
     if (decision.canClose) await _finish(decision.result);
@@ -222,7 +211,7 @@ class _AdminIdentityPageState extends State<AdminIdentityPage> {
                 padding: const EdgeInsets.all(16),
                 child: AdminNotice.error(
                   _state.error!,
-                  retry: _state.loading ? null : _session.load,
+                  retry: _session.load,
                 ),
               )
             : SingleChildScrollView(

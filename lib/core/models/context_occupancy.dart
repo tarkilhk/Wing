@@ -96,9 +96,6 @@ class PromptCacheWindow {
       return null;
     }
     final milliseconds = value * 1000;
-    if (!milliseconds.isFinite || milliseconds.abs() > 8640000000000000) {
-      return null;
-    }
     return DateTime.fromMillisecondsSinceEpoch(
       milliseconds.round(),
       isUtc: true,

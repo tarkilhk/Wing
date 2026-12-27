@@ -68,7 +68,6 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
 
   PluginMultiProfileDeployState _state;
   PluginMultiProfileDeployState get state => _state;
-  Map<String, String>? get capabilityConsent => _capabilityConsent;
   Map<String, PluginRemoteProfileRefusal> get remoteProfileRefusals =>
       Map.unmodifiable(_remoteProfileRefusals);
 

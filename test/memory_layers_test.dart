@@ -648,6 +648,114 @@ void main() {
         expect(sessionC.state.activeConfig?.name, 'hindsight');
       },
     );
+
+    test(
+      'concurrent refresh during switchProvider or saveProviderConfig does not wedge busy state',
+      () async {
+        final f = AdministrationFixture();
+        var activeProvider = 'hindsight';
+        var bankId = 'hermes-main';
+        final holdSwitch = Completer<void>();
+        final holdFailedSwitch = Completer<void>();
+        final holdSave = Completer<void>();
+        var memoryGets = 0;
+
+        f.override = (method, path, query, body) async {
+          if (method == 'GET' && path == 'memory') {
+            memoryGets++;
+            return _hindsightMemoryStatus(active: activeProvider);
+          }
+          if (method == 'GET' && path == 'config') {
+            return {
+              'memory': {
+                'memory_enabled': true,
+                'user_profile_enabled': true,
+                'provider': activeProvider,
+              },
+            };
+          }
+          if (method == 'GET' && path == 'memory/providers/hindsight/config') {
+            return _hindsightProviderConfig(bankId: bankId);
+          }
+          if (method == 'PUT' && path == 'memory/provider') {
+            final requested = body?['provider'] as String? ?? '';
+            if (requested == 'retaindb') {
+              await holdFailedSwitch.future;
+              throw const DashboardHttpException(
+                400,
+                'memory/provider',
+                responseDetail: 'Provider retaindb is not ready.',
+              );
+            }
+            await holdSwitch.future;
+            activeProvider = requested;
+            return {'ok': true, 'active': activeProvider};
+          }
+          if (method == 'PUT' && path == 'memory/providers/hindsight/config') {
+            await holdSave.future;
+            final values = body?['values'] as Map?;
+            if (values?['bank_id'] is String) {
+              bankId = values!['bank_id'] as String;
+            }
+            activeProvider = 'hindsight';
+            return {'ok': true, 'active': 'hindsight'};
+          }
+          throw StateError('Unexpected $method $path');
+        };
+
+        final session = MemoryLayersSession(f.server.profile('personal'));
+        addTearDown(session.dispose);
+        await session.refresh();
+        final getsBeforeSwitch = memoryGets;
+
+        // Concurrent refresh during successful switchProvider must not wedge _switching.
+        final switching = session.switchProvider('');
+        await Future<void>.delayed(Duration.zero);
+        expect(session.state.switching, isTrue);
+        expect(session.state.busy, isTrue);
+
+        await session.refresh();
+        expect(memoryGets, getsBeforeSwitch);
+
+        holdSwitch.complete();
+        expect(await switching, isTrue);
+        expect(session.state.switching, isFalse);
+        expect(session.state.busy, isFalse);
+        expect(
+          session.state.snapshot?.verification,
+          MemoryProviderVerification.builtinOnly,
+        );
+
+        // Concurrent refresh during a failing switchProvider must also release _switching.
+        final failingSwitch = session.switchProvider('retaindb');
+        await Future<void>.delayed(Duration.zero);
+        expect(session.state.switching, isTrue);
+
+        await session.refresh();
+        holdFailedSwitch.complete();
+        expect(await failingSwitch, isFalse);
+        expect(session.state.switching, isFalse);
+        expect(session.state.busy, isFalse);
+        expect(session.state.actionError, contains('not ready'));
+
+        // Subsequent saveProviderConfig succeeds and survives a concurrent refresh.
+        final saving = session.saveProviderConfig('hindsight', {
+          'bank_id': 'after-switch',
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(session.state.savingConfig, isTrue);
+
+        await session.refresh();
+        holdSave.complete();
+        expect(await saving, isTrue);
+        expect(session.state.savingConfig, isFalse);
+        expect(session.state.busy, isFalse);
+        expect(
+          session.state.activeConfig?.initialValues()['bank_id'],
+          'after-switch',
+        );
+      },
+    );
   });
 
   group('AdminMemoryPage & AdminMemoryProviderConfigPage widgets', () {

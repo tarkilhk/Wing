@@ -7,7 +7,6 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 
-import '../models/app_preferences.dart';
 import '../models/server_reference.dart';
 import 'android_file_delivery_service.dart';
 import 'connection_manager.dart' show DashboardRequestNotSentException;
@@ -17,7 +16,6 @@ import 'remote_file_saver.dart';
 import 'remote_files_client.dart';
 import 'server_files_browser.dart';
 import 'server_files_repository.dart';
-import 'web_preview.dart';
 
 @immutable
 final class PickedUploadFile {
@@ -118,10 +116,9 @@ final class EditableTextDocument {
 }
 
 final class RemoteFileConflictException implements Exception {
-  const RemoteFileConflictException(this.message, {this.latest});
+  const RemoteFileConflictException(this.message);
 
   final String message;
-  final ServerReferenceEntry? latest;
 
   @override
   String toString() => message;
@@ -137,7 +134,6 @@ final class ServerFileDocumentHandle extends ChangeNotifier {
   bool _closed = false;
 
   String get path => _path;
-  bool get closed => _closed;
 
   void _applyRename(String oldPath, String newPath) {
     if (_closed) return;
@@ -148,37 +144,9 @@ final class ServerFileDocumentHandle extends ChangeNotifier {
     }
   }
 
-  Future<ServerReferenceEntry?> stat() {
-    _requireOpen();
-    return _session.statFile(_path);
-  }
-
-  Future<RemoteFileStatCheck> checkChanged(RemoteFileFingerprint? baseline) {
-    _requireOpen();
-    return _session.checkFileChanged(_path, baseline);
-  }
-
-  Future<EditableTextDocument> readTextForEdit() {
-    _requireOpen();
-    return _session.readTextForEdit(_path);
-  }
-
-  Future<ServerReferenceEntry?> saveTextEdit(
-    String content,
-    RemoteFileFingerprint? baseline,
-  ) {
-    _requireOpen();
-    return _session.saveTextEdit(_path, content, baseline);
-  }
-
   Future<RemoteTextPreview> readText() {
     _requireOpen();
     return _session.readText(_path);
-  }
-
-  Future<RemoteFileDownload> download() {
-    _requireOpen();
-    return _session.download(_path);
   }
 
   void close() => dispose();
@@ -224,7 +192,6 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     this.rootPath,
     this.rootLabel,
     this.filePicker,
-    this.ownsRemoteFiles = true,
     Future<void> Function(RemoteFileDownload)? deliver,
     Future<bool> Function(RemoteFileDownload)? saveFile,
     AndroidFileDeliveryService fileDelivery =
@@ -247,7 +214,6 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
   final String? rootPath;
   final String? rootLabel;
   final ServerUploadFilePicker? filePicker;
-  final bool ownsRemoteFiles;
   final Future<void> Function(RemoteFileDownload) _deliver;
   final Future<bool> Function(RemoteFileDownload) _saveFile;
   final AndroidFileDeliveryService _fileDelivery;
@@ -268,19 +234,15 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
 
   ServerReferenceDirectory? get directory => _browser.directory;
   List<ServerReferenceEntry> get entries => _browser.entries;
-  List<ServerReferenceEntry> get folders => _browser.folders;
-  List<ServerReferenceEntry> get files => _browser.files;
   Set<String> get changedPaths => _browser.changedPaths;
   String? get displayedPath => _browser.displayedPath;
   String? get error => _actionError ?? _browser.error;
   bool get loading => _browser.busy;
-  bool get mutating => _mutating;
   bool get busy => _browser.busy || _mutating;
   bool get showHeaderLoading => _mutating || (_browser.busy && !_quietRefresh);
   String? get activeOperationLabel =>
       _operationLabel ??
       (_browser.creating ? 'Creating folder' : 'Loading files');
-  String get profileName => _remoteFiles.profileName;
   String? get storedSessionId => _remoteFiles.storedSessionId;
 
   bool get canGoBack => _active && _browser.canGoBack;
@@ -304,9 +266,6 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
       filePicker != null;
 
   bool get fsRenameSupported => _fsRenameSupported && _repository.canRename;
-
-  bool get canRename =>
-      !busy && _active && directory != null && fsRenameSupported;
 
   bool get canDelete => _repository.canDelete;
 
@@ -354,12 +313,6 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     if (!_active) {
       throw StateError('This files workspace is closed.');
     }
-  }
-
-  void clearError() {
-    if (_actionError == null || _disposed) return;
-    _actionError = null;
-    notifyListeners();
   }
 
   void clearChangedFlag(String path) => _browser.clearChangedPath(path);
@@ -414,8 +367,7 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     if (!_active || _mutating) return;
     if (quiet && (_browser.busy || directory == null)) return;
     unawaited(_loadRenameCapability());
-    final isQuiet = quiet && directory != null;
-    await _runNavigation('Refreshing files', _browser.refresh, quiet: isQuiet);
+    await _runNavigation('Refreshing files', _browser.refresh, quiet: quiet);
   }
 
   Future<void> retry() async {
@@ -518,31 +470,30 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     }
   }
 
-  Future<ServerReferenceEntry?> uploadPickedFile([
-    PickedUploadFile? picked,
-  ]) async {
+  Future<ServerReferenceEntry?> uploadPickedFile() async {
     final current = directory;
-    if (!_active || busy || current == null || !_repository.canUpload) {
+    final picker = filePicker;
+    if (!_active ||
+        busy ||
+        current == null ||
+        !_repository.canUpload ||
+        picker == null) {
       return null;
     }
-    PickedUploadFile? file = picked;
-    if (file == null) {
-      final picker = filePicker;
-      if (picker == null) return null;
-      try {
-        file = await picker();
-      } catch (error) {
-        if (_active) {
-          _actionError = _friendlyError(
-            error,
-            fallback: 'Could not read the selected file from this device.',
-          );
-          notifyListeners();
-        }
-        return null;
+    final PickedUploadFile? file;
+    try {
+      file = await picker();
+    } catch (error) {
+      if (_active) {
+        _actionError = _friendlyError(
+          error,
+          fallback: 'Could not read the selected file from this device.',
+        );
+        notifyListeners();
       }
-      if (file == null || !_active) return null;
+      return null;
     }
+    if (file == null || !_active) return null;
     _mutating = true;
     _actionError = null;
     _operationLabel = 'Uploading file';
@@ -673,9 +624,8 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
       }
       final latestFingerprint = RemoteFileFingerprint.fromStat(latest);
       if (!baseline.matches(latestFingerprint)) {
-        throw RemoteFileConflictException(
+        throw const RemoteFileConflictException(
           'This file changed on the server since you opened it. Reload to avoid overwriting newer changes.',
-          latest: latest.toEntry(),
         );
       }
     }
@@ -745,16 +695,6 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     );
   }
 
-  Future<void> openLink(String target, WebLinkDestination? destination) async {
-    _requireActive();
-    final uri = externalWebLink(target);
-    if (uri == null ||
-        destination == null ||
-        !await openWebLink(uri, destination)) {
-      throw StateError('Could not open link');
-    }
-  }
-
   String _friendlyError(Object error, {required String fallback}) {
     if (error is StateError) return error.message.toString();
     if (error is FormatException) return error.message;
@@ -771,9 +711,7 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     }
     _browser.removeListener(_browserChanged);
     _browser.dispose();
-    if (ownsRemoteFiles) {
-      _remoteFiles.dispose();
-    }
+    _remoteFiles.dispose();
     super.dispose();
   }
 }

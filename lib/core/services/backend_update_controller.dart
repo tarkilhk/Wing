@@ -248,10 +248,6 @@ class BackendUpdateController extends ChangeNotifier {
       channel != null &&
       channel!.canSelect;
 
-  Future<(BackendUpdateCheck, BackendUpdateChannel?)> _readUpdateCheck() async {
-    return _channels.check();
-  }
-
   void _publishCheck(BackendUpdateCheck next, BackendUpdateChannel? track) {
     if (_requestOutstanding) return;
     check = next;
@@ -320,11 +316,7 @@ class BackendUpdateController extends ChangeNotifier {
     }
     if (!await _loadTracking() || _disposed) return;
     if (_requestOutstanding) return refreshStatus();
-    if (channelSaving ||
-        starting ||
-        _requestOutstanding ||
-        phase == BackendUpdatePhase.running ||
-        _disposed) {
+    if (channelSaving || starting || phase == BackendUpdatePhase.running) {
       return;
     }
     return _availabilityRead ??= _refreshAvailability();
@@ -351,7 +343,7 @@ class BackendUpdateController extends ChangeNotifier {
     checking = true;
     _notify();
     try {
-      final (next, track) = await _readUpdateCheck();
+      final (next, track) = await _channels.check();
       if (!_currentCheck(generation) ||
           _observedRequestId != observedRequestId) {
         return;
@@ -381,7 +373,6 @@ class BackendUpdateController extends ChangeNotifier {
   }) async {
     if (!cloudManaged && (!await _loadTracking() || _disposed)) return false;
     if (cloudManaged ||
-        _disposed ||
         !canDispatch() ||
         channelSaving ||
         starting ||
@@ -401,7 +392,7 @@ class BackendUpdateController extends ChangeNotifier {
     var posted = false;
     BackendUpdateAttempt? attempt;
     try {
-      final (fresh, track) = await _readUpdateCheck();
+      final (fresh, track) = await _channels.check();
       if (!_currentCheck(generation)) return false;
       if (!canDispatch()) {
         phase = BackendUpdatePhase.refused;

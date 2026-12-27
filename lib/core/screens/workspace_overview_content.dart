@@ -265,7 +265,6 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
     BuildContext context, {
     required List<WorkspaceRecentItem> items,
     required int inboxUnread,
-    required DateTime now,
     required bool loadingActive,
     required String loadingLabel,
     required Widget Function(
@@ -513,7 +512,6 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
             context,
             items: items,
             inboxUnread: inboxUnread,
-            now: now,
             loadingActive: loadingActive,
             loadingLabel: loadingLabel,
             cardBuilder: (item, displayed) =>

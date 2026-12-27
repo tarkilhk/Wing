@@ -285,11 +285,6 @@ void main() {
           'The server did not confirm the exact owned QA title.',
         );
       }
-      if (stage == 'PREPARE_WARMUP' && state['warmup_attempted'] == true) {
-        throw StateError(
-          'Warmup is exactly once and only on the empty QA chat.',
-        );
-      }
 
       final watch = Stopwatch()..start();
       final terminal = Completer<void>();

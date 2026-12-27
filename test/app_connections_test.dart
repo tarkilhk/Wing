@@ -25,8 +25,6 @@ class _ConnectionsFixture {
   final http = AdministrationFixture();
   bool failHosted = false;
   bool failProviders = false;
-  bool failMcp = false;
-  bool failMcpRuntime = false;
 
   _ConnectionsFixture() {
     http.override = (method, path, query, body) async {
@@ -106,7 +104,6 @@ class _ConnectionsFixture {
         };
       }
       if (path == 'mcp/servers') {
-        if (failMcp) throw StateError('MCP list unavailable');
         return {
           'servers': [
             {
@@ -187,7 +184,6 @@ class _ConnectionsFixture {
         };
       }
       if (method == 'mcp.servers.status') {
-        if (failMcpRuntime) throw StateError('Runtime status unavailable');
         return {
           'checked_at': DateTime.now().millisecondsSinceEpoch,
           'servers': [

@@ -25,9 +25,9 @@ def requires_full(path):
             or path.startswith('test/architecture_')
             or path in {
                 'pubspec.yaml', 'pubspec.lock', 'analysis_options.yaml', 'dart_test.yaml',
-                'test/architecture_contract_test.dart', 'test/image_codec_confinement_test.dart',
+                'test/image_codec_confinement_test.dart',
                 'test/image_codec_provenance_test.dart', 'test/required_quality_gates_test.dart',
-                'test/test_batches_test.dart', 'test/architecture_proof_process_test.dart',
+                'test/test_batches_test.dart',
             }
             or path.endswith('flutter_test_config.dart'))
 

@@ -35,7 +35,6 @@ class ConversationExportSheet extends StatefulWidget {
 
 class _ConversationExportSheetState extends State<ConversationExportSheet> {
   late final ConversationExportSession _session = widget.createSession();
-  bool _allowPop = false;
 
   @override
   void initState() {
@@ -52,14 +51,12 @@ class _ConversationExportSheetState extends State<ConversationExportSheet> {
   Future<void> _save() async {
     final outcome = await _session.save();
     if (!mounted || outcome != ConversationExportOutcome.saved) return;
-    _allowPop = true;
     Navigator.of(context).pop(outcome);
   }
 
   Future<void> _share() async {
     final outcome = await _session.share();
     if (!mounted || outcome != ConversationExportOutcome.shared) return;
-    _allowPop = true;
     Navigator.of(context).pop(outcome);
   }
 
@@ -78,7 +75,7 @@ class _ConversationExportSheetState extends State<ConversationExportSheet> {
 
     return StudioLoadingFrame(
       child: PopScope(
-        canPop: !state.busy || _allowPop,
+        canPop: !state.busy,
         child: StudioPageLoading(
           active: state.loading,
           label: 'Loading conversation history',
@@ -102,7 +99,7 @@ class _ConversationExportSheetState extends State<ConversationExportSheet> {
                 Text(
                   state.isEmpty
                       ? 'No saved messages to export.'
-                      : _summaryLabel(state),
+                      : _summaryLabel(context, state),
                   key: const Key('conversation-export-summary'),
                   style: summaryStyle,
                 ),
@@ -315,25 +312,18 @@ class _ConversationExportSheetState extends State<ConversationExportSheet> {
   }
 }
 
-String _summaryLabel(ConversationExportObservation state) {
+String _summaryLabel(
+  BuildContext context,
+  ConversationExportObservation state,
+) {
+  final localizations = MaterialLocalizations.of(context);
   final parts = <String>[
-    '${_formatCount(state.messageCount)} ${state.messageCount == 1 ? 'message' : 'messages'}',
+    '${localizations.formatDecimal(state.messageCount)} ${state.messageCount == 1 ? 'message' : 'messages'}',
     if (state.toolSummaryCount > 0)
-      '${_formatCount(state.toolSummaryCount)} ${state.toolSummaryCount == 1 ? 'tool' : 'tools'}',
+      '${localizations.formatDecimal(state.toolSummaryCount)} ${state.toolSummaryCount == 1 ? 'tool' : 'tools'}',
     _formatBytes(state.byteLength),
   ];
   return parts.join(' · ');
-}
-
-String _formatCount(int value) {
-  final digits = value.toString();
-  final firstGroup = digits.length % 3;
-  final buffer = StringBuffer();
-  for (var index = 0; index < digits.length; index++) {
-    if (index > 0 && (index - firstGroup) % 3 == 0) buffer.write(',');
-    buffer.write(digits[index]);
-  }
-  return buffer.toString();
 }
 
 String _formatBytes(int bytes) {

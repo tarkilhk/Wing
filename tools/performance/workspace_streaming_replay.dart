@@ -193,7 +193,6 @@ class WorkspaceStreamingReplayState extends State<WorkspaceStreamingReplay>
   var _collecting = false;
   var _run = 0;
   var _replyTurn = 0;
-  var _replySegment = 0;
   var _replyOffset = 0;
   ProfileWorkspaceController? _probeOwner;
   Stopwatch? _probeWatch;
@@ -516,7 +515,6 @@ class WorkspaceStreamingReplayState extends State<WorkspaceStreamingReplay>
     // turn as its event stream, including while keyboard preparation settles.
     if (type == 'message.start') {
       _replyTurn++;
-      _replySegment = 0;
       _replyOffset = 0;
       data = {...data, 'turn_id': 'offline-replay-turn-$_replyTurn'};
       _fixture!.liveSource = '';
@@ -534,21 +532,13 @@ class WorkspaceStreamingReplayState extends State<WorkspaceStreamingReplay>
         data = {
           ...data,
           'turn_id': 'offline-replay-turn-$_replyTurn',
-          'segment': _replySegment,
+          'segment': 0,
           'offset': _replyOffset,
         };
         // Stock offsets and Dart String.length both count UTF-16 code units.
         _replyOffset += text.length;
       }
       _fixture!.liveSource = '${_fixture!.liveSource ?? ''}${data['text']}';
-    } else if (type == 'message.interim') {
-      data = {
-        ...data,
-        'turn_id': 'offline-replay-turn-$_replyTurn',
-        'segment': _replySegment,
-      };
-      _replySegment++;
-      _replyOffset = 0;
     } else if (type == 'message.complete') {
       _fixture!.liveSource = null;
       _fixture!.liveSessions.clear();

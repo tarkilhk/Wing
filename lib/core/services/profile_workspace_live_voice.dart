@@ -80,7 +80,7 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
     final delegation = _admissions[admission];
     if (delegation != null) {
       _completed[delegation] = text;
-    } else if (_submissions.isNotEmpty || _pendingSteers.contains(admission)) {
+    } else if (_submissions.isNotEmpty) {
       // Completion can precede the submit ACK. This is only a call-local
       // transport buffer; Hermes remains the owner of work and saved history.
       _results[admission] = text;

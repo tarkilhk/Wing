@@ -2,19 +2,15 @@ import 'dart:async';
 
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/models/profile_session_key.dart';
-import 'package:wing/core/services/app_preferences.dart';
-import 'package:wing/core/services/connection_access.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/screens/chat_outputs_screen.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
-import 'package:wing/core/services/connection_manager.dart';
-import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/widgets/chat_find_sheet.dart';
 import 'helpers/pump_markdown_widget.dart';
 
 import 'support/profile_history_fixture.dart';
+import 'support/test_harness_helpers.dart';
 
 class _LargeChat extends ProfileHistoryFixture {
   bool appendReply = false;
@@ -42,29 +38,11 @@ void main() {
   testWidgets('Find opens a large chat without loading its entire transcript', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({});
     final host = _LargeChat();
-    final preferences = await SharedPreferences.getInstance();
-    final appPreferences = AppPreferences(preferences);
-    addTearDown(appPreferences.dispose);
-    final controller = ProfileWorkspaceController(
-      access: ConnectionAccess(
-        connection: SavedConnection(
-          id: 'host',
-          label: 'Test',
-          host: 'localhost',
-          port: 1,
-          apiKey: '',
-        ),
-        dashboardOAuth: null,
-      ),
-      connectionIdentity: 'test',
-      preferences: preferences,
-      appPreferences: appPreferences,
-      gatewayFactory: host.gateway,
-    );
-    addTearDown(controller.dispose);
-    await controller.initialize();
+    final (:controller, appPreferences: _) =
+        await createInitializedWorkspaceController(
+          gatewayFactory: host.gateway,
+        );
     await controller.openSession(
       ProfileSessionKey(controller.current!.scope, 'chat-0'),
     );
@@ -187,29 +165,11 @@ void main() {
   testWidgets(
     'Chat items opens a large chat and jumps to the exact saved message',
     (tester) async {
-      SharedPreferences.setMockInitialValues({});
       final host = _LargeChat();
-      final preferences = await SharedPreferences.getInstance();
-      final appPreferences = AppPreferences(preferences);
-      addTearDown(appPreferences.dispose);
-      final controller = ProfileWorkspaceController(
-        access: ConnectionAccess(
-          connection: SavedConnection(
-            id: 'host',
-            label: 'Test',
-            host: 'localhost',
-            port: 1,
-            apiKey: '',
-          ),
-          dashboardOAuth: null,
-        ),
-        connectionIdentity: 'test',
-        preferences: preferences,
-        appPreferences: appPreferences,
-        gatewayFactory: host.gateway,
-      );
-      addTearDown(controller.dispose);
-      await controller.initialize();
+      final (:controller, appPreferences: _) =
+          await createInitializedWorkspaceController(
+            gatewayFactory: host.gateway,
+          );
       await controller.openSession(
         ProfileSessionKey(controller.current!.scope, 'chat-0'),
       );

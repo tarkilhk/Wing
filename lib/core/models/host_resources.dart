@@ -76,12 +76,9 @@ class HostPressureStatus {
     required this.memory,
     required this.disk,
     this.memorySampledAt,
-    this.previousBootUnclean = false,
-    this.previousBootSuspectedOom = false,
   });
   final HostPressure memory, disk;
   final DateTime? memorySampledAt;
-  final bool previousBootUnclean, previousBootSuspectedOom;
 
   // Current upstream tolerates 150 seconds between gateway heartbeats.
   HostPressure memoryAt(DateTime now) {

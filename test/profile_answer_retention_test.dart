@@ -1,5 +1,3 @@
-import 'package:wing/core/models/transcript_presentation.dart';
-import 'package:wing/core/models/transcript_timeline.dart';
 import 'support/composer_fixture.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
@@ -10,7 +8,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:wing/core/screens/profile_transcript.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/widgets/background_markdown_content.dart';
@@ -22,6 +19,7 @@ import '../tools/performance/streaming_replay_fixture.dart';
 import 'helpers/pump_markdown_widget.dart';
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'support/profile_history_fixture.dart';
+import 'support/test_harness_helpers.dart';
 
 class _HistoryHost extends ProfileHistoryFixture {
   List<Map<String, dynamic>> rows = [
@@ -132,35 +130,11 @@ Widget _screen(
         Expanded(
           child: ListenableBuilder(
             listenable: controller,
-            builder: (_, _) => ProfileTranscript(
+            builder: (_, _) => buildTestProfileTranscript(
               key: ValueKey(chat.key),
-              presentation: TranscriptPresentation.capture(
-                identity: chat.key,
-                reader: chat.reading,
-                timeline: TranscriptTimeline.project(
-                  [...chat.reading.messages, ?chat.reading.streamingMessage],
-                  presentationId: chat.reading.messagePresentationId,
-                  liveMessageIndex: chat.reading.streamingMessage == null
-                      ? null
-                      : chat.reading.messages.length,
-                ),
-                needsInput: chat.runtime.needsInput,
-                turnAdmissionBlocked: chat.runtime.blocksTurnAdmission,
-              ),
-              openingContent: chat.runtime.opening
-                  ? ProfileTranscriptOpening(
-                      status: controller.connectionStatus,
-                      error: chat.runtime.openingError,
-                      onRetry: controller.resumeConnection,
-                    )
-                  : null,
-              notificationReading: chat.reading,
-              onAnswerRead: (target) =>
-                  controller.notificationAnswerRead(chat, target),
-              onRefreshHistory: () => controller.refreshHistory(chat),
-              onLoadOlder: () => controller.loadOlderMessages(chat),
+              controller: controller,
+              chat: chat,
               messageBuilder: (row) => ProfileMessage(message: row.message),
-              tail: const [],
             ),
           ),
         ),
@@ -183,39 +157,11 @@ void main() {
   testWidgets(
     'completion and confirmed history retain the same answer rendering',
     (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final host = _HistoryHost();
-      final preferences = await SharedPreferences.getInstance();
-      final appPreferences = AppPreferences(preferences);
-      addTearDown(appPreferences.dispose);
-      final controller = ProfileWorkspaceController(
-        access: ConnectionAccess(
-          connection: identityTestConnection(),
-          dashboardOAuth: null,
-        ),
-        connectionIdentity: 'answer-retention',
-        preferences: preferences,
-        appPreferences: appPreferences,
-        gatewayFactory: host.gateway,
-      );
-      addTearDown(controller.dispose);
-      await controller.initialize();
-      final chat = await openFixtureChat(
-        controller: controller,
-        key: ProfileSessionKey(controller.current!.scope, 'chat-0'),
-        title: 'Mixed response',
-      );
-
-      await controller.refreshHistory(chat);
-      tester.view.physicalSize = const Size(360, 760);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
       final source = _mixedSource();
       const finalParagraph =
           'Final extra tokens are available after completion.';
       final finalSource = '$source$finalParagraph';
-      emitChatEvent(controller, chat, 'message.start');
-      chat.reading.updateStreaming(source);
+      final (:controller, :chat, :host) = await _open(tester, source);
       final draft = TextEditingController(text: 'Fresh composer text');
       final draftFocus = FocusNode();
       addTearDown(draft.dispose);

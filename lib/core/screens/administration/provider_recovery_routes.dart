@@ -12,6 +12,63 @@ import 'admin_provider_credentials.dart';
 import 'admin_provider_detail.dart';
 import 'admin_widgets.dart';
 
+/// Builds a [ProfileQuotaSession] wired to standard Hermes quota endpoints for
+/// [profile], optionally scoped to [providerFilter].
+ProfileQuotaSession createProfileQuotaSession(
+  ProfileAdministration profile, {
+  String? providerFilter,
+}) => ProfileQuotaSession(
+  profiles: [profile.name],
+  providerFilter: providerFilter,
+  cacheKey: providerFilter == null
+      ? '${profile.server.connectionIdentity}:${profile.name}'
+      : '${profile.server.connectionIdentity}:${profile.name}:$providerFilter',
+  // Never pass refresh=1 to model/options for quotas: in stock Hermes
+  // refresh=1 triggers a slow blocking catalog & pricing re-probe and
+  // does not change account_usage_cache.
+  readModelOptions: (_, {required refresh}) => profile.read('model/options'),
+  readPickerUsage: (_) =>
+      profile.read('model/options', const {'picker_usage': '1'}),
+  readQuotaHistory: (_, {required days}) => profile.optionalRead(
+    'plugins/wing/quota-history/v1',
+    {'days': '$days'},
+  ),
+);
+
+/// Refreshes live OAuth health for [providerId] on [profileName] via [store]
+/// when it supports refresh, otherwise via a temporary store backed by
+/// [refreshRpc] whose updated health is mirrored back into [store].
+Future<ProviderAuthRefreshOutcome> refreshLiveProviderAuth({
+  required String providerId,
+  required String profileName,
+  ProviderAuthHealthStore? store,
+  ProviderAuthRefreshRpc? refreshRpc,
+}) async {
+  if (store != null && store.supportsRefresh) {
+    return store.refreshProviderAuth(providerId, profile: profileName);
+  }
+  if (refreshRpc == null) {
+    return const ProviderAuthRefreshOutcome(
+      status: ProviderAuthRefreshOutcomeStatus.unsupported,
+      message:
+          'Live credential refresh is unavailable on this server. Sign in instead.',
+    );
+  }
+  final tempStore = ProviderAuthHealthStore(refreshRpc: refreshRpc);
+  try {
+    final outcome = await tempStore.refreshProviderAuth(
+      providerId,
+      profile: profileName,
+    );
+    if (outcome.health != null) {
+      store?.recordChanged(outcome.health!, profile: profileName);
+    }
+    return outcome;
+  } finally {
+    tempStore.dispose();
+  }
+}
+
 /// Captures the selected profile at route construction. The completed detail
 /// library receives only its typed recovery factory and navigation callbacks.
 ///
@@ -30,22 +87,9 @@ Widget providerRecoveryPage({
     createSession: () => ProviderRecovery(
       profile,
       providerId: providerId,
-      refreshAuth: onRefreshAuth,
     ),
-    createQuotaSession: () => ProfileQuotaSession(
-      profiles: [profile.name],
-      providerFilter: providerId,
-      cacheKey: '${profile.server.connectionIdentity}:${profile.name}:$providerId',
-      readModelOptions: (_, {required refresh}) => profile.read('model/options'),
-      readPickerUsage: (_) => profile.read(
-        'model/options',
-        const {'picker_usage': '1'},
-      ),
-      readQuotaHistory: (_, {required days}) => profile.optionalRead(
-        'plugins/wing/quota-history/v1',
-        {'days': '$days'},
-      ),
-    ),
+    createQuotaSession: () =>
+        createProfileQuotaSession(profile, providerFilter: providerId),
     onDeviceSignIn: (context, target) => adminPushProfile(
       context,
       profile,
@@ -137,49 +181,22 @@ class _ProviderRecoveryLiveRouteState
   }
 
   Future<ProviderAuthRefreshOutcome> _refreshLiveAuth() async {
-    final store = widget.authHealthStore;
-    if (store != null && store.supportsRefresh) {
-      final outcome = await store.refreshProviderAuth(
-        widget.providerId,
-        profile: widget.profile.name,
-      );
-      if (outcome.isHealthy) {
-        widget.profile.server.notifyProfileMutation(widget.profile.name, const {
-          ProfileHealthMutation.providerAccess,
-        });
-      }
-      return outcome;
+    final usedStore = widget.authHealthStore?.supportsRefresh ?? false;
+    final outcome = await refreshLiveProviderAuth(
+      providerId: widget.providerId,
+      profileName: widget.profile.name,
+      store: widget.authHealthStore,
+      refreshRpc: widget.onRefreshAuth,
+    );
+    if (!usedStore && outcome.health != null && mounted) {
+      setState(() => _localHealth = outcome.health);
     }
-    final rpc = widget.onRefreshAuth;
-    if (rpc == null) {
-      return const ProviderAuthRefreshOutcome(
-        status: ProviderAuthRefreshOutcomeStatus.unsupported,
-        message:
-            'Live credential refresh is unavailable on this server. Sign in instead.',
-      );
+    if (outcome.isHealthy) {
+      widget.profile.server.notifyProfileMutation(widget.profile.name, const {
+        ProfileHealthMutation.providerAccess,
+      });
     }
-    final tempStore = ProviderAuthHealthStore(refreshRpc: rpc);
-    try {
-      final outcome = await tempStore.refreshProviderAuth(
-        widget.providerId,
-        profile: widget.profile.name,
-      );
-      if (outcome.health != null) {
-        widget.authHealthStore?.recordChanged(
-          outcome.health!,
-          profile: widget.profile.name,
-        );
-        if (mounted) setState(() => _localHealth = outcome.health);
-      }
-      if (outcome.isHealthy) {
-        widget.profile.server.notifyProfileMutation(widget.profile.name, const {
-          ProfileHealthMutation.providerAccess,
-        });
-      }
-      return outcome;
-    } finally {
-      tempStore.dispose();
-    }
+    return outcome;
   }
 
   Future<void> _openSignIn() async {
@@ -384,11 +401,20 @@ class _ProviderAuthRecoveryBannerState
   Future<void> _handleSignIn() async {
     final signIn = widget.onSignIn;
     if (signIn == null || _refreshing || _signingIn) return;
-    setState(() => _signingIn = true);
+    setState(() {
+      _signingIn = true;
+      _error = null;
+    });
     try {
       await signIn();
-    } finally {
-      if (mounted) setState(() => _signingIn = false);
+      if (!mounted) return;
+      setState(() => _signingIn = false);
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _signingIn = false;
+        _error = providerRecoveryError(error);
+      });
     }
   }
 

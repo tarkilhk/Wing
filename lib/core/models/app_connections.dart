@@ -45,10 +45,6 @@ final class AppConnectionSourceError {
   final bool retryable;
 }
 
-/// Formats a positive countdown duration (`14m`, `2h 15m`, `1d 3h`, `45s`).
-String formatQuotaCountdownDuration(Duration remaining) =>
-    formatShortQuotaDuration(remaining);
-
 /// One subscription plan quota or rate-limit reset window parsed from stock
 /// `/api/model/options` via [ProviderQuotaSnapshot.decodeModelOptions].
 final class AppConnectionQuotaWindow {
@@ -92,7 +88,7 @@ final class AppConnectionQuotaWindow {
     if (reset == null) return 'Ready';
     final remaining = reset.difference(now);
     if (remaining <= Duration.zero) return 'Ready';
-    return 'Resets in ${formatQuotaCountdownDuration(remaining)}';
+    return 'Resets in ${formatShortQuotaDuration(remaining)}';
   }
 
   String summaryLabel(DateTime now) {
@@ -213,9 +209,6 @@ final class AppConnectionItem {
   final bool cliLoginAccounts;
 
   bool get hasActiveAccount => kind == AppConnectionKind.hostedApp && connected;
-
-  bool matches(String query, AppConnectionsFilter filter) =>
-      matchesNormalized(query.trim().toLowerCase(), filter);
 
   bool matchesNormalized(String normalizedQuery, AppConnectionsFilter filter) {
     final filterMatch = switch (filter) {
@@ -729,7 +722,4 @@ final class AppConnectionsState {
   }();
 
   int countFor(AppConnectionsFilter candidate) => _counts[candidate] ?? 0;
-
-  bool get hasErrors => sourceErrors.isNotEmpty;
-  bool get hasRetryableError => sourceErrors.any((e) => e.retryable);
 }

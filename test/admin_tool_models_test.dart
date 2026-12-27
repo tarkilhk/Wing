@@ -265,6 +265,80 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'opening Models from AdminToolSetupPage loads without notifying during build',
+    (tester) async {
+      final fixture = AdministrationFixture();
+      fixture.override = (method, path, query, body) async {
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'personal', 'is_default': false},
+            ],
+          };
+        }
+        if (path == 'profiles/active') {
+          return {'current': 'personal', 'active': 'personal'};
+        }
+        if (path == 'tools/toolsets/image_gen/config') {
+          return {
+            'name': 'image_gen',
+            'has_category': true,
+            'active_provider': 'example',
+            'providers': [
+              {
+                'name': 'example',
+                'badge': '',
+                'tag': '',
+                'env_vars': [],
+                'requires_nous_auth': false,
+                'status': 'ready',
+                'is_active': true,
+              },
+            ],
+          };
+        }
+        if (path == 'tools/toolsets/image_gen/models') {
+          return _catalog('old-model');
+        }
+        throw StateError('Unexpected $method $path');
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: AdminToolSetupPage(
+            createSession: () => ProfileToolSetupSession(
+              fixture.server.profile('personal'),
+              tool: 'image_gen',
+            ),
+            onCredential: (_, _) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Models'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('example models'), findsOneWidget);
+      expect(
+        find.byKey(const Key('tool-model-example-old-model')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('tool-model-example-new-model')),
+        findsOneWidget,
+      );
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('image_gen setup'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 Map<String, dynamic> _catalog(String current) => {

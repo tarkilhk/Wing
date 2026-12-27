@@ -3,16 +3,14 @@ import 'support/composer_fixture.dart';
 import 'package:wing/core/services/chat_browser_data.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
-import 'package:wing/core/services/connection_access.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'support/profile_history_fixture.dart';
+import 'support/profile_test_helpers.dart';
 import 'helpers/pump_markdown_widget.dart';
 
 void main() {
@@ -23,26 +21,11 @@ void main() {
   String? runningAssistant;
   var disableAnimations = false;
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
     host = ProfileHistoryFixture();
     runningAssistant = null;
     disableAnimations = false;
-    final preferences = await SharedPreferences.getInstance();
-    appPreferences = AppPreferences(preferences);
-    controller = ProfileWorkspaceController(
-      access: ConnectionAccess(
-        connection: SavedConnection(
-          id: 'host',
-          label: 'Test',
-          host: 'localhost',
-          port: 1,
-          apiKey: '',
-        ),
-        dashboardOAuth: null,
-      ),
-      connectionIdentity: 'test',
-      preferences: preferences,
-      appPreferences: appPreferences,
+    final workspace = await createTestProfileWorkspaceController(
+      registerTearDown: false,
       gatewayFactory: (scope) {
         final gateway = host.gateway(scope);
         return ProfileGateway(
@@ -69,7 +52,8 @@ void main() {
         );
       },
     );
-    await controller.initialize();
+    appPreferences = workspace.appPreferences;
+    controller = workspace.controller;
     browser = ChatBrowserData(controller);
   });
   tearDown(() {

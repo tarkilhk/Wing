@@ -90,7 +90,8 @@ class MemoryLayersSession extends ChangeNotifier {
       error: _error,
       configError: _configError,
       actionError: _actionError,
-      canRecover: !_disposed && !_loading && _retryable,
+      canRecover:
+          !_disposed && !_loading && !_switching && !_savingConfig && _retryable,
     );
   }
 
@@ -111,6 +112,11 @@ class MemoryLayersSession extends ChangeNotifier {
   }
 
   Future<void> refresh() async {
+    if (_disposed || _switching || _savingConfig) return;
+    await _refresh();
+  }
+
+  Future<void> _refresh() async {
     if (_disposed) return;
     final generation = ++_generation;
     final configGeneration = ++_configGeneration;
@@ -305,34 +311,25 @@ class MemoryLayersSession extends ChangeNotifier {
     if (_disposed) return null;
     final trimmed = providerName.trim();
     if (trimmed.isEmpty) return null;
-    return _loadProviderConfigInternal(trimmed, setGlobalConfigError: true);
-  }
-
-  Future<MemoryProviderConfig?> _loadProviderConfigInternal(
-    String providerName, {
-    required bool setGlobalConfigError,
-  }) async {
     final generation = ++_configGeneration;
     _loadingConfig = true;
-    if (setGlobalConfigError) {
-      _configError = null;
-    }
+    _configError = null;
     profile.server.retain();
     try {
       _emit();
       if (!_ownsConfig(generation)) return null;
       final response = await profile.read(
-        'memory/providers/${Uri.encodeComponent(providerName)}/config',
+        'memory/providers/${Uri.encodeComponent(trimmed)}/config',
       );
       if (!_ownsConfig(generation)) return null;
       final decoded = MemoryProviderConfig.fromJson(response);
-      _providerConfigs[providerName] = decoded;
+      _providerConfigs[trimmed] = decoded;
       if (_snapshot != null) {
         profile.maybeInventory?.cacheMemoryLayers(_snapshot!, _providerConfigs);
       }
       return decoded;
     } catch (failure) {
-      if (_ownsConfig(generation) && setGlobalConfigError) {
+      if (_ownsConfig(generation)) {
         _configError = _describeReadError(failure);
       }
       return null;
@@ -350,7 +347,10 @@ class MemoryLayersSession extends ChangeNotifier {
   Future<bool> switchProvider(String providerNameOrEmpty) async {
     if (_disposed || _switching || _savingConfig) return false;
     final target = normalizeExternalMemoryProvider(providerNameOrEmpty);
-    final generation = ++_generation;
+    ++_generation;
+    ++_configGeneration;
+    _loading = false;
+    _loadingConfig = false;
     var dispatchActive = true;
     var dispatched = false;
     var ok = false;
@@ -359,30 +359,30 @@ class MemoryLayersSession extends ChangeNotifier {
     profile.server.retain();
     try {
       _emit();
-      if (!_owns(generation)) return false;
+      if (_disposed) return false;
 
       final response = await profile.server.ownedMutation(
         'PUT',
         'memory/provider',
         {'profile': profile.name},
         {'provider': target},
-        () => dispatchActive && _owns(generation),
+        () => dispatchActive && !_disposed,
         () => dispatched = true,
       );
-      if (!_owns(generation)) return false;
+      if (_disposed) return false;
       if (response['ok'] != true) {
         throw AdministrationFailure.rejected(response);
       }
       ok = true;
     } catch (failure) {
-      if (_owns(generation)) {
+      if (!_disposed) {
         _actionError = _describeWriteError(failure, dispatched: dispatched);
       }
       return false;
     } finally {
       dispatchActive = false;
       profile.server.release();
-      if (!ok && _owns(generation)) {
+      if (!ok) {
         _switching = false;
         _emit();
       }
@@ -393,7 +393,7 @@ class MemoryLayersSession extends ChangeNotifier {
       return false;
     }
     try {
-      await refresh();
+      await _refresh();
     } finally {
       _switching = false;
       _emit();
@@ -431,7 +431,10 @@ class MemoryLayersSession extends ChangeNotifier {
       }
     }
 
-    final generation = ++_generation;
+    ++_generation;
+    ++_configGeneration;
+    _loading = false;
+    _loadingConfig = false;
     var dispatchActive = true;
     var dispatched = false;
     var ok = false;
@@ -440,30 +443,30 @@ class MemoryLayersSession extends ChangeNotifier {
     profile.server.retain();
     try {
       _emit();
-      if (!_owns(generation)) return false;
+      if (_disposed) return false;
 
       final response = await profile.server.ownedMutation(
         'PUT',
         'memory/providers/${Uri.encodeComponent(trimmed)}/config',
         {'profile': profile.name},
         {'values': sanitized},
-        () => dispatchActive && _owns(generation),
+        () => dispatchActive && !_disposed,
         () => dispatched = true,
       );
-      if (!_owns(generation)) return false;
+      if (_disposed) return false;
       if (response['ok'] != true) {
         throw AdministrationFailure.rejected(response);
       }
       ok = true;
     } catch (failure) {
-      if (_owns(generation)) {
+      if (!_disposed) {
         _actionError = _describeWriteError(failure, dispatched: dispatched);
       }
       return false;
     } finally {
       dispatchActive = false;
       profile.server.release();
-      if (!ok && _owns(generation)) {
+      if (!ok) {
         _savingConfig = false;
         _emit();
       }
@@ -474,7 +477,7 @@ class MemoryLayersSession extends ChangeNotifier {
       return false;
     }
     try {
-      await refresh();
+      await _refresh();
       if (!_disposed &&
           (_snapshot?.effectiveExternalProvider ?? '') != trimmed) {
         await loadProviderConfig(trimmed);

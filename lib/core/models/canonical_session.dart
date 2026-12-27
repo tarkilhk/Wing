@@ -23,8 +23,6 @@ final class CanonicalAdmission {
   final Set<String> controls;
   bool get queued => status == 'queued';
   bool get unknown => status == 'unknown';
-  bool get steerConsumed => steerEvidence == 'consumed';
-  bool get steerNeedsConfirmation => steerEvidence == 'needs_confirmation';
 
   factory CanonicalAdmission.fromJson(Map value) {
     final ref = value['ref'];

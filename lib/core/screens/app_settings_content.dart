@@ -30,6 +30,7 @@ import '../widgets/activity_display_settings_card.dart';
 import '../widgets/quota_display_settings_card.dart';
 import '../widgets/composer_action_settings.dart';
 import '../widgets/voice_preferences_card.dart';
+import 'desktop_pane_header.dart';
 import 'privacy_policy_screen.dart';
 import '../widgets/diagnostic_logs_tile.dart';
 
@@ -73,7 +74,6 @@ class AppSettingsContent extends StatefulWidget {
     required this.preferences,
     required this.pluginServer,
     required this.createVoiceSession,
-    required this.onChanged,
     this.activeProfileName,
     this.openCardsChat,
     this.onRunPluginCommand,
@@ -81,7 +81,6 @@ class AppSettingsContent extends StatefulWidget {
     this.backgroundMonitoringState,
     this.retryBackgroundMonitoring,
     this.openMonitoringBatterySettings,
-    this.backupOperation,
   });
 
   final AppPreferences preferences;
@@ -90,12 +89,10 @@ class AppSettingsContent extends StatefulWidget {
   final ValueChanged<WingCardsChatRequest>? openCardsChat;
   final void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand;
   final VoicePreferencesSession Function() createVoiceSession;
-  final VoidCallback onChanged;
   final Future<void> Function()? enableNotifications;
   final ValueListenable<BackgroundMonitoringState>? backgroundMonitoringState;
   final Future<void> Function()? retryBackgroundMonitoring;
   final Future<void> Function()? openMonitoringBatterySettings;
-  final StudioOperationController? backupOperation;
 
   @override
   State<AppSettingsContent> createState() => _AppSettingsContentState();
@@ -113,21 +110,7 @@ class _AppSettingsContentState extends State<AppSettingsContent> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _backupOperation = _backupOperationHandle.sync(
-      context,
-      explicit: widget.backupOperation,
-    );
-  }
-
-  @override
-  void didUpdateWidget(AppSettingsContent oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.backupOperation != widget.backupOperation) {
-      _backupOperation = _backupOperationHandle.sync(
-        context,
-        explicit: widget.backupOperation,
-      );
-    }
+    _backupOperation = _backupOperationHandle.sync(context);
   }
 
   @override
@@ -667,13 +650,14 @@ class _AppSettingsContentState extends State<AppSettingsContent> {
           _SettingsCategory.about => _buildAboutSection(context),
         };
 
-    bool categoryHasWarning(_SettingsCategory category) {
+    bool categoryHasWarning(
+      _SettingsCategory category,
+      BackgroundMonitoringState? monitoring,
+    ) {
       if (category == _SettingsCategory.appearance) {
         return state.needsAppearanceRepair;
       }
-      if (category == _SettingsCategory.notifications &&
-          widget.backgroundMonitoringState != null) {
-        final monitoring = widget.backgroundMonitoringState!.value;
+      if (category == _SettingsCategory.notifications && monitoring != null) {
         return monitoring == BackgroundMonitoringState.failed ||
             monitoring == BackgroundMonitoringState.batteryRestricted ||
             monitoring == BackgroundMonitoringState.permissionRequired;
@@ -728,7 +712,31 @@ class _AppSettingsContentState extends State<AppSettingsContent> {
                         itemBuilder: (context, index) {
                           final category = categories[index];
                           final selected = category == activeCategory;
-                          final showDot = categoryHasWarning(category);
+                          if (category == _SettingsCategory.notifications &&
+                              widget.backgroundMonitoringState != null) {
+                            return ValueListenableBuilder<
+                              BackgroundMonitoringState
+                            >(
+                              valueListenable:
+                                  widget.backgroundMonitoringState!,
+                              builder: (context, monitoring, _) =>
+                                  _SettingsCategoryTile(
+                                    key: ValueKey(
+                                      'settings-category-${category.name}',
+                                    ),
+                                    category: category,
+                                    selected: selected,
+                                    showAttentionDot: categoryHasWarning(
+                                      category,
+                                      monitoring,
+                                    ),
+                                    onTap: () => setState(
+                                      () => _selectedCategory = category,
+                                    ),
+                                  ),
+                            );
+                          }
+                          final showDot = categoryHasWarning(category, null);
                           return _SettingsCategoryTile(
                             key: ValueKey('settings-category-${category.name}'),
                             category: category,
@@ -751,17 +759,7 @@ class _AppSettingsContentState extends State<AppSettingsContent> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  height: 44,
-                  padding: const EdgeInsets.only(left: 20, right: 8),
-                  decoration: BoxDecoration(
-                    color: tokens.surface,
-                    border: Border(
-                      bottom: BorderSide(
-                        color: tokens.border.withValues(alpha: 0.65),
-                      ),
-                    ),
-                  ),
+                DesktopPaneHeader(
                   child: Row(
                     children: [
                       Expanded(

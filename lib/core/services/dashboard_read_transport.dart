@@ -49,9 +49,6 @@ class DashboardReadTransport {
   String? _scopeIdentity;
   bool _closed = false;
 
-  /// Current default scope identity applied to conditional GET cache entries.
-  String? get scopeIdentity => _scopeIdentity;
-
   /// Number of entries currently stored in the bounded ETag cache.
   int get cachedEntryCount => _etagCache.length;
 
@@ -125,7 +122,6 @@ class DashboardReadTransport {
     int? maxBytes,
     Duration? inactivityTimeout,
     String? scopeIdentity,
-    bool bypassCache = false,
   }) async {
     final normalizedMethod = method.toUpperCase();
     final callerSuppliedIfNoneMatch = _headerValue(headers, 'if-none-match') != null;
@@ -144,9 +140,7 @@ class DashboardReadTransport {
               uri: uri.toString(),
             )
           : null;
-      final cached = (cacheKey != null && !bypassCache)
-          ? _peekCache(cacheKey)
-          : null;
+      final cached = cacheKey != null ? _peekCache(cacheKey) : null;
       final requestHeaders = cached != null
           ? <String, String>{...headers, 'If-None-Match': cached.etag}
           : headers;

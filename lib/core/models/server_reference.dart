@@ -43,7 +43,8 @@ final class ServerReferencePath {
         pathContext.normalize(path) != path) {
       throw const FormatException('A canonical server path is required.');
     }
-    final parts = pathContext.split(path).map((s) => s.toLowerCase()).toList();
+    final lower = path.toLowerCase();
+    final parts = pathContext.split(lower);
     const dirs = {
       '.ssh',
       '.aws',
@@ -82,12 +83,12 @@ final class ServerReferencePath {
     };
     if (parts.any(dirs.contains) ||
         files.contains(parts.last) ||
-        path.contains('/.config/gh/') ||
-        path.endsWith('/.config/gh') ||
-        path.contains('/.config/gcloud/') ||
-        path.endsWith('/.config/gcloud') ||
-        path.contains('/skills/.hub/') ||
-        path.endsWith('/skills/.hub')) {
+        lower.contains('/.config/gh/') ||
+        lower.endsWith('/.config/gh') ||
+        lower.contains('/.config/gcloud/') ||
+        lower.endsWith('/.config/gcloud') ||
+        lower.contains('/skills/.hub/') ||
+        lower.endsWith('/skills/.hub')) {
       throw const FormatException(
         'Credential and internal paths cannot be referenced.',
       );

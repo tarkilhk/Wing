@@ -129,10 +129,10 @@ internal class PdfPreviewChannel(
             documents[documentId] = OpenDocument(file, descriptor, renderer)
             return mapOf("documentId" to documentId, "pageCount" to renderer.pageCount)
         } catch (error: PreviewException) {
-            closeFailedOpen(file, renderer, descriptor)
+            closeResources(file, renderer, descriptor)
             throw error
         } catch (_: Exception) {
-            closeFailedOpen(file, renderer, descriptor)
+            closeResources(file, renderer, descriptor)
             throw PreviewException("pdf_invalid", "The PDF could not be opened.")
         }
     }
@@ -207,7 +207,7 @@ internal class PdfPreviewChannel(
             ?.forEach { it.delete() }
     }
 
-    private fun closeFailedOpen(
+    private fun closeResources(
         file: File,
         renderer: PdfRenderer?,
         descriptor: ParcelFileDescriptor?,
@@ -224,15 +224,7 @@ internal class PdfPreviewChannel(
     }
 
     private fun closeDocument(document: OpenDocument) {
-        try {
-            document.renderer.close()
-        } catch (_: Exception) {
-        }
-        try {
-            document.descriptor.close()
-        } catch (_: Exception) {
-        }
-        document.file.delete()
+        closeResources(document.file, document.renderer, document.descriptor)
     }
 
     private fun postSuccess(result: MethodChannel.Result, value: Any?) {

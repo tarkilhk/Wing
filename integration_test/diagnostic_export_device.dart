@@ -31,7 +31,6 @@ void main() async {
           pluginServer: null,
           createVoiceSession: () =>
               throw StateError('Voice is outside this fixture'),
-          onChanged: () {},
         ),
       ),
     ),

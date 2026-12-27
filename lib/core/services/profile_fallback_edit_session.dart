@@ -215,7 +215,6 @@ class ProfileFallbackEditSession extends ChangeNotifier {
           'Save not confirmed. Your edits are kept. Refresh before retrying.',
         );
       }
-      if (!_owns(generation)) return;
       _rows = List.unmodifiable(next);
       _baseline = wire;
       _pending = null;

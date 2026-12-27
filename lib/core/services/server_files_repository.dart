@@ -370,6 +370,7 @@ final class ServerFilesRepository {
     if (trimmed.isEmpty ||
         trimmed == '.' ||
         trimmed == '..' ||
+        trimmed.contains('/') ||
         ServerReferencePath.pathContext.basename(trimmed) != trimmed ||
         trimmed.contains('\\')) {
       throw const FormatException(

@@ -56,7 +56,6 @@ class _ProfileBackgroundWorkPanelState
   }
 
   Future<void> _refresh() => widget.session.refreshControl();
-  Future<void> _refreshSessionControl() => widget.session.refreshControl();
   Future<void> _control(SessionControlAction action) async {
     await widget.session.control(action);
   }
@@ -104,7 +103,6 @@ class _ProfileBackgroundWorkPanelState
         icon: Icons.work_history_outlined,
         label: 'Background work',
         summary: Text(chat.backgroundSummary),
-        childrenPadding: EdgeInsets.zero,
         children: [
           if (snapshot?.loop case final loop?)
             _LoopSection(
@@ -130,7 +128,7 @@ class _ProfileBackgroundWorkPanelState
             StudioRetryNotice(
               message: error,
               busy: refreshing,
-              onRetry: working ? null : _refreshSessionControl,
+              onRetry: working ? null : _refresh,
             ),
           if (chat.actionError case final error?)
             Align(alignment: Alignment.centerLeft, child: StudioError(error)),

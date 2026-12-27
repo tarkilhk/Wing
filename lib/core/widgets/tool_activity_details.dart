@@ -275,11 +275,7 @@ class ToolActivityDetailsView extends StatelessWidget {
                 key: ValueKey((i, blocks[i].label)),
                 block: blocks[i],
                 leading: Icon(
-                  _sectionIcon(
-                    call.name,
-                    blocks[i],
-                    details.request.contains(blocks[i]),
-                  ),
+                  _sectionIcon(blocks[i]),
                   size: 16,
                   color: colors.muted,
                 ),
@@ -294,11 +290,7 @@ class ToolActivityDetailsView extends StatelessWidget {
               key: ValueKey((i, blocks[i].label)),
               block: blocks[i],
               leading: Icon(
-                _sectionIcon(
-                  call.name,
-                  blocks[i],
-                  details.request.contains(blocks[i]),
-                ),
+                _sectionIcon(blocks[i]),
                 size: 16,
                 color: colors.muted,
               ),
@@ -541,8 +533,7 @@ class _ActivityReceiptHeader extends StatelessWidget {
   }
 }
 
-IconData _sectionIcon(String tool, ToolDetailBlock block, bool request) =>
-    switch (block.role) {
+IconData _sectionIcon(ToolDetailBlock block) => switch (block.role) {
       ToolDetailRole.code => Icons.code_rounded,
       ToolDetailRole.command || ToolDetailRole.output => Icons.terminal_rounded,
       ToolDetailRole.question => Icons.help_outline,
@@ -1076,7 +1067,6 @@ class ActivityDetailSection extends StatefulWidget {
 
 class _ActivityDetailSectionState extends State<ActivityDetailSection> {
   bool _wrap = true;
-  final _sourceKey = GlobalKey();
   bool _contentOverflows = false;
   late bool _collapsed = widget.initiallyCollapsed;
   final _scroll = ScrollController();
@@ -1150,7 +1140,6 @@ class _ActivityDetailSectionState extends State<ActivityDetailSection> {
             : text.split('\n');
         final content = block.format == ToolDetailFormat.source
             ? SourceCodeText(
-                key: _sourceKey,
                 text: text,
                 language: block.language,
                 numberedLines: block.numberedLines,
@@ -1453,37 +1442,32 @@ class _ActivityTextViewerState extends State<_ActivityTextViewer> {
             ),
         ],
       ),
-      body: Builder(
-        builder: (context) {
-          final body = SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+      body: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ActivityDetailsCard(
               children: [
-                ActivityDetailsCard(
-                  children: [
-                    ActivityDetailSection(
-                      block: _raw
-                          ? ToolDetailBlock(
-                              label: block.label,
-                              text: block.copyText,
-                              format: ToolDetailFormat.source,
-                            )
-                          : block,
-                      loadImage: widget.loadImage,
-                      documentPath: widget.documentPath,
-                      onOpenRemoteFile: widget.onOpenRemoteFile,
-                      full: true,
-                      wrapLines: _wrap,
-                      showHeader: false,
-                      copyable: false,
-                    ),
-                  ],
+                ActivityDetailSection(
+                  block: _raw
+                      ? ToolDetailBlock(
+                          label: block.label,
+                          text: block.copyText,
+                          format: ToolDetailFormat.source,
+                        )
+                      : block,
+                  loadImage: widget.loadImage,
+                  documentPath: widget.documentPath,
+                  onOpenRemoteFile: widget.onOpenRemoteFile,
+                  full: true,
+                  wrapLines: _wrap,
+                  showHeader: false,
+                  copyable: false,
                 ),
               ],
             ),
-          );
-          return body;
-        },
+          ],
+        ),
       ),
     );
   }

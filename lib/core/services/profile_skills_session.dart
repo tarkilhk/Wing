@@ -794,6 +794,7 @@ class ProfileSkillsSession extends ChangeNotifier {
         final (preview, previewRevoked) = await _readHubPreview(
           route.skill.identifier,
         );
+        if (_disposed || !identical(_previewRoute, route)) return;
         if (preview == null && previewRevoked != null) {
           _preview = null;
           _previewScan = SkillSecurityScan.revoked(previewRevoked);
@@ -801,6 +802,7 @@ class ProfileSkillsSession extends ChangeNotifier {
           throw AdministrationFailure(previewRevoked);
         }
         final (scan, scanError) = await _readHubScan(route.skill.identifier);
+        if (_disposed || !identical(_previewRoute, route)) return;
         if (scan == null) {
           final detail = scanError != null && scanError.isNotEmpty
               ? ' $scanError'
@@ -957,6 +959,9 @@ class ProfileSkillsSession extends ChangeNotifier {
       return active();
     } catch (error) {
       if (live()) {
+        if (!dispatched && !acknowledged && !active()) {
+          return false;
+        }
         if (error is _ReviewedScanChangedFailure &&
             !dispatched &&
             !acknowledged) {

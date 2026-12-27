@@ -37,15 +37,6 @@ final class ConversationExportOptions {
     format: format ?? this.format,
     includeToolSummaries: includeToolSummaries ?? this.includeToolSummaries,
   );
-
-  @override
-  bool operator ==(Object other) =>
-      other is ConversationExportOptions &&
-      other.format == format &&
-      other.includeToolSummaries == includeToolSummaries;
-
-  @override
-  int get hashCode => Object.hash(format, includeToolSummaries);
 }
 
 /// Passive metadata describing the exported conversation snapshot.
@@ -202,7 +193,6 @@ String conversationExportFilename(
 
   // 5. Standalone Bearer tokens.
   text = replace(_bearerTokenPattern, (match) {
-    if (match.group(2) == _redactedToken) return match.group(0)!;
     return '${match.group(1)} $_redactedToken';
   });
 
@@ -315,15 +305,8 @@ ConversationExportDocument buildConversationExport({
     final message = entry.message;
     switch (message.kind) {
       case TranscriptMessageKind.hidden:
-        continue;
       case TranscriptMessageKind.tool:
-        if (!options.includeToolSummaries) continue;
-        final tool = entry.tool ?? message.tool;
-        if (tool == null) continue;
-        final line = _formatToolSummary(tool, scrub);
-        if (line.isEmpty) continue;
-        items.add(_ExportItem.tool(line));
-        toolSummaryCount++;
+        continue;
       case TranscriptMessageKind.dialogue:
       case TranscriptMessageKind.voice:
       case TranscriptMessageKind.discussion:

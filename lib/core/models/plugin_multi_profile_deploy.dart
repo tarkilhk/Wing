@@ -203,7 +203,6 @@ final class ProfilePluginDeployStatus {
       inventoryError == null &&
       installed != null &&
       installed!.isUserInstall;
-  bool get isBundled => !loading && installed != null && !installed!.isUserInstall;
 
   /// Whether the user may toggle this profile row in [mode].
   ///

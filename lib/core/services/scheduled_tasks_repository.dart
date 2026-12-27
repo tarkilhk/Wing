@@ -97,22 +97,7 @@ class ScheduledTasksRepository {
     final endpoint = 'cron/jobs/paused/${Uri.encodeComponent(id)}';
     await profile.requireProfile();
 
-    late final Map<String, dynamic> target;
-    try {
-      target = await profile.read(endpoint);
-    } on DashboardHttpException catch (error) {
-      if (error.statusCode == 404) {
-        throw const TaskPreflightFailure(
-          'This Hermes server does not support saving paused tasks. Update Hermes or create the task normally.',
-        );
-      }
-      if (error.statusCode == 409) {
-        throw const TaskPreflightFailure(
-          'The target server or profile changed before saving. Refresh and try again.',
-        );
-      }
-      rethrow;
-    }
+    final target = await _runPausedDraftRequest(() => profile.read(endpoint));
 
     final expectedProfile = target['profile'];
     final expectedInstall = target['install_id'];
@@ -130,9 +115,8 @@ class ScheduledTasksRepository {
       );
     }
 
-    late final Map<String, dynamic> response;
-    try {
-      response = await profile.server.request(
+    final response = await _runPausedDraftRequest(
+      () => profile.server.request(
         'POST',
         endpoint,
         {
@@ -141,7 +125,24 @@ class ScheduledTasksRepository {
           'expected_install': expectedInstall,
         },
         {...values, 'paused': true, 'profile': profile.name},
-      );
+      ),
+    );
+    if (response['ok'] == false && response['confirm_required'] != true) {
+      throw AdministrationFailure.rejected(response);
+    }
+    final result = _mutationResult(response);
+    _verifyOutputWrapping(result, values['wrap_response']);
+    if (result.enabled) {
+      throw const TaskMutationUncertain();
+    }
+    return result;
+  }
+
+  Future<Map<String, dynamic>> _runPausedDraftRequest(
+    Future<Map<String, dynamic>> Function() action,
+  ) async {
+    try {
+      return await action();
     } on DashboardHttpException catch (error) {
       if (error.statusCode == 404) {
         throw const TaskPreflightFailure(
@@ -155,15 +156,6 @@ class ScheduledTasksRepository {
       }
       rethrow;
     }
-    if (response['ok'] == false && response['confirm_required'] != true) {
-      throw AdministrationFailure.rejected(response);
-    }
-    final result = _mutationResult(response);
-    _verifyOutputWrapping(result, values['wrap_response']);
-    if (result.enabled) {
-      throw const TaskMutationUncertain();
-    }
-    return result;
   }
 
   void _verifyOutputWrapping(ScheduledTask result, Object? requested) {

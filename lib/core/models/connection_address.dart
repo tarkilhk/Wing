@@ -9,9 +9,6 @@ class ConnectionAddress {
   int get port => uri.port;
   bool get useHttps => uri.scheme == 'https';
   String get path => uri.path == '/' ? '' : uri.path;
-  String get socketUrl => uri
-      .replace(scheme: useHttps ? 'wss' : 'ws', path: '$path/api/ws')
-      .toString();
 
   static ConnectionAddress parse(String input) {
     final raw = input.trim();

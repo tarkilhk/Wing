@@ -221,88 +221,16 @@ final class ChatOutputsSession extends ChangeNotifier {
 
   Future<void> openLink(String target, WebLinkDestination? destination) async {
     _requireActive();
-    final uri = externalWebLink(target);
-    if (uri == null ||
-        destination == null ||
-        !await openWebLink(uri, destination)) {
-      throw StateError('Could not open link');
-    }
+    await openExternalOutputLink(target, destination);
   }
 
-  Future<OutputPreview> prepare(ChatOutput output) async {
-    _requireActive();
-    final path = output.path;
-    if (output.kind == ChatOutputKind.image) {
-      RemoteFileDownload? file;
-      Uri? uri;
-      if (path == null &&
-          !output.url!.startsWith('data:image/') &&
-          (output.isSvg || isSvgFilename(output.label))) {
-        return OutputPreview(kind: OutputPreviewKind.external);
-      }
-      if (path != null) {
-        file = await download(path);
-      } else if (output.url!.startsWith('data:image/')) {
-        final data = decodeEmbeddedImage(output.url!);
-        final extension =
-            const {
-              'image/png': 'png',
-              'image/jpeg': 'jpg',
-              'image/gif': 'gif',
-              'image/webp': 'webp',
-              'image/svg+xml': 'svg',
-            }[data.mimeType] ??
-            'img';
-        file = RemoteFileDownload(
-          filename: 'image.$extension',
-          bytes: data.bytes,
-        );
-      } else {
-        uri = externalWebLink(output.url!);
-        if (uri == null) throw StateError('Invalid image link');
-      }
-      _requireActive();
-      if (file != null && file.bytes.length > maxFilePreviewBytes) {
-        throw const FormatException('Image attachment too large');
-      }
-      if (file != null && (output.isSvg || isSvgFilename(file.filename))) {
-        return OutputPreview(
-          kind: OutputPreviewKind.svg,
-          file: file,
-          svgSource: utf8.decode(file.bytes),
-        );
-      }
-      return OutputPreview(kind: OutputPreviewKind.image, file: file, uri: uri);
-    }
-    if (path == null) {
-      return OutputPreview(kind: OutputPreviewKind.external);
-    }
-    if (_hasHtmlExtension(path) || _hasHtmlExtension(output.label)) {
-      return OutputPreview(kind: OutputPreviewKind.html);
-    }
-    if (isPdfResource(path: path, label: output.label)) {
-      return OutputPreview(kind: OutputPreviewKind.pdf);
-    }
-    final text = await _previewText(path);
-    _requireActive();
-    if (_isHtmlPreview(output, text)) {
-      return OutputPreview(kind: OutputPreviewKind.html);
-    }
-    if (isPdfResource(
-      path: text.path,
-      label: output.label,
-      mimeType: text.mimeType,
-    )) {
-      return OutputPreview(kind: OutputPreviewKind.pdf);
-    }
-    return OutputPreview(
-      kind: OutputPreviewKind.text,
-      text: text,
-      canOpen: true,
-      canPlay: _player.supportsType(output.label, mimeType: text.mimeType),
-      isMarkdown: _isMarkdownPreview(output, text),
-    );
-  }
+  Future<OutputPreview> prepare(ChatOutput output) => prepareOutputPreview(
+    output: output,
+    download: download,
+    readText: _previewText,
+    supportsPlay: _player.supportsType,
+    requireActive: _requireActive,
+  );
 
   void _notify() {
     if (!_active) return;
@@ -324,6 +252,99 @@ final class ChatOutputsSession extends ChangeNotifier {
   }
 }
 
+Future<void> openExternalOutputLink(
+  String target,
+  WebLinkDestination? destination,
+) async {
+  final uri = externalWebLink(target);
+  if (uri == null ||
+      destination == null ||
+      !await openWebLink(uri, destination)) {
+    throw StateError('Could not open link');
+  }
+}
+
+Future<OutputPreview> prepareOutputPreview({
+  required ChatOutput output,
+  required Future<RemoteFileDownload> Function(String path) download,
+  required Future<RemoteTextPreview> Function(String path) readText,
+  required bool Function(String label, {String? mimeType}) supportsPlay,
+  required void Function() requireActive,
+}) async {
+  requireActive();
+  final path = output.path;
+  if (output.kind == ChatOutputKind.image) {
+    RemoteFileDownload? file;
+    Uri? uri;
+    if (path == null &&
+        !output.url!.startsWith('data:image/') &&
+        (output.isSvg || isSvgFilename(output.label))) {
+      return const OutputPreview(kind: OutputPreviewKind.external);
+    }
+    if (path != null) {
+      file = await download(path);
+    } else if (output.url!.startsWith('data:image/')) {
+      final data = decodeEmbeddedImage(output.url!);
+      final extension =
+          const {
+            'image/png': 'png',
+            'image/jpeg': 'jpg',
+            'image/gif': 'gif',
+            'image/webp': 'webp',
+            'image/svg+xml': 'svg',
+          }[data.mimeType] ??
+          'img';
+      file = RemoteFileDownload(
+        filename: 'image.$extension',
+        bytes: data.bytes,
+      );
+    } else {
+      uri = externalWebLink(output.url!);
+      if (uri == null) throw StateError('Invalid image link');
+    }
+    requireActive();
+    if (file != null && file.bytes.length > maxFilePreviewBytes) {
+      throw const FormatException('Image attachment too large');
+    }
+    if (file != null && (output.isSvg || isSvgFilename(file.filename))) {
+      return OutputPreview(
+        kind: OutputPreviewKind.svg,
+        file: file,
+        svgSource: utf8.decode(file.bytes),
+      );
+    }
+    return OutputPreview(kind: OutputPreviewKind.image, file: file, uri: uri);
+  }
+  if (path == null) {
+    return const OutputPreview(kind: OutputPreviewKind.external);
+  }
+  if (_hasHtmlExtension(path) || _hasHtmlExtension(output.label)) {
+    return const OutputPreview(kind: OutputPreviewKind.html);
+  }
+  if (isPdfResource(path: path, label: output.label)) {
+    return const OutputPreview(kind: OutputPreviewKind.pdf);
+  }
+  final text = await readText(path);
+  requireActive();
+  if (_isHtmlPreview(output, text)) {
+    return const OutputPreview(kind: OutputPreviewKind.html);
+  }
+  if (isPdfResource(
+    path: text.path,
+    label: output.label,
+    mimeType: text.mimeType,
+  )) {
+    return const OutputPreview(kind: OutputPreviewKind.pdf);
+  }
+  return OutputPreview(
+    kind: OutputPreviewKind.text,
+    text: text,
+    canOpen: true,
+    canPlay: supportsPlay(output.label, mimeType: text.mimeType),
+    isMarkdown: _isMarkdownPreview(output, text),
+  );
+}
+
 bool _isMarkdownPreview(ChatOutput output, RemoteTextPreview preview) {
   if (preview.binary) return false;
   final language = preview.language.trim().toLowerCase();
@@ -342,13 +363,9 @@ bool _isMarkdownPreview(ChatOutput output, RemoteTextPreview preview) {
 bool _isHtmlPreview(ChatOutput output, RemoteTextPreview preview) {
   if (preview.binary) return false;
   final mimeType = preview.mimeType.split(';').first.trim().toLowerCase();
-  final label = output.label.toLowerCase();
-  final path = preview.path.toLowerCase();
   return mimeType == 'text/html' ||
-      label.endsWith('.html') ||
-      label.endsWith('.htm') ||
-      path.endsWith('.html') ||
-      path.endsWith('.htm');
+      _hasHtmlExtension(output.label) ||
+      _hasHtmlExtension(preview.path);
 }
 
 bool _hasHtmlExtension(String name) {

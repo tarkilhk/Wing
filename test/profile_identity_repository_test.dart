@@ -17,7 +17,6 @@ class _Host {
   Map<String, dynamic>? listing;
   Map<String, dynamic> Function(Map<String, dynamic>)? corruptResponse;
   Object? soulWriteError;
-  bool malformedAck = false;
   Completer<void>? authentication;
   final authenticationEntered = Completer<void>();
   void Function()? afterDescriptionAck;
@@ -85,7 +84,6 @@ class _Host {
     if (!canDispatch()) throw StateError('Retired before physical dispatch');
     onDispatched();
     writes.add((path, {...body}));
-    if (malformedAck) return {'ok': true};
     if (path.endsWith('/description')) {
       description = body['description'] as String;
       afterDescriptionAck?.call();

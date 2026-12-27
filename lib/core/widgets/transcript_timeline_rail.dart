@@ -405,7 +405,9 @@ class _TranscriptTimelineRailState extends State<TranscriptTimelineRail>
             final slice = _visibleSlice(focusIndex, count);
             final sliceCount = slice.end - slice.start;
             final pointerInSlice = _scrubbing && _pointerFraction != null
-                ? _pointerFraction! * (sliceCount - 1)
+                ? (_pointerFraction! * (count - 1) - slice.start)
+                      .clamp(0.0, (sliceCount - 1).toDouble())
+                      .toDouble()
                 : null;
             final visibleOpacity =
                 _awake || _scrubbing || _focused || widget.busyRowId != null

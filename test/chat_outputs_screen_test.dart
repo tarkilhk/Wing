@@ -1,5 +1,6 @@
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'support/pull_refresh_helper.dart';
+import 'support/test_harness_helpers.dart';
 import 'package:wing/core/screens/html_preview_screen.dart';
 import 'package:wing/core/services/chat_outputs_session.dart';
 import 'package:wing/core/services/chat_reading_source.dart';
@@ -1544,25 +1545,7 @@ void main() {
       String? downloadedPath;
       const source =
           '<svg xmlns="http://www.w3.org/2000/svg"><text>Hi</text></svg>';
-      final nativeCalls = <MethodCall>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform_views,
-        (call) async {
-          nativeCalls.add(call);
-          if (call.method == 'create') return 1;
-          if (call.method == 'resize') {
-            final args = call.arguments as Map;
-            return {'width': args['width'], 'height': args['height']};
-          }
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform_views,
-          null,
-        ),
-      );
+      mockPlatformViewsChannel(tester);
       await tester.pumpWidget(
         _screen(
           loadHistory: () async => [
@@ -1608,25 +1591,7 @@ void main() {
       String? downloadedPath;
       const source =
           '<!doctype html><style>p{color:red}</style><p>Full file</p>';
-      final nativeCalls = <MethodCall>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform_views,
-        (call) async {
-          nativeCalls.add(call);
-          if (call.method == 'create') return 1;
-          if (call.method == 'resize') {
-            final args = call.arguments as Map;
-            return {'width': args['width'], 'height': args['height']};
-          }
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform_views,
-          null,
-        ),
-      );
+      final nativeCalls = mockPlatformViewsChannel(tester);
       await tester.pumpWidget(
         _screen(
           loadHistory: () async => [
@@ -1699,20 +1664,7 @@ void main() {
   ) async {
     var downloads = 0;
     final pending = Completer<RemoteFileDownload>();
-    final nativeCalls = <MethodCall>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform_views,
-      (call) async {
-        nativeCalls.add(call);
-        return call.method == 'create' ? 1 : null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform_views,
-        null,
-      ),
-    );
+    final nativeCalls = mockPlatformViewsChannel(tester);
     await tester.pumpWidget(
       _screen(
         loadHistory: () async => [

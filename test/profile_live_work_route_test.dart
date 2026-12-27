@@ -4,10 +4,8 @@ import 'package:wing/core/screens/profile_transcript.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -32,6 +30,7 @@ import 'package:wing/core/widgets/transcript_latest_button.dart';
 import 'helpers/pump_markdown_widget.dart';
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'profile_workspace_controller_test.dart' show Host;
+import 'support/profile_test_helpers.dart';
 
 class _LiveWorkHost extends Host {
   Completer<Map<String, dynamic>>? pendingRoster;
@@ -243,21 +242,11 @@ void main() {
           await settle();
           expect(find.text('Finished task 0'), findsOneWidget);
           if (const bool.fromEnvironment('CAPTURE_LIVE_WORK_DOCK')) {
-            await tester.runAsync(() async {
-              final bitmap =
-                  await (frame.currentContext!.findRenderObject()!
-                          as RenderRepaintBoundary)
-                      .toImage();
-              final bytes = await bitmap.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final dir = Directory('build/design-previews/completed-tasks')
-                ..createSync(recursive: true);
-              await File(
-                '${dir.path}/${brightness.name}-$scale.png',
-              ).writeAsBytes(bytes!.buffer.asUint8List());
-              bitmap.dispose();
-            });
+            await captureBoundaryPng(
+              tester,
+              frame,
+              'build/design-previews/completed-tasks/${brightness.name}-$scale.png',
+            );
           }
           for (var round = 0; round < 3; round++) {
             host.event('a', 'message.start');
@@ -369,22 +358,11 @@ void main() {
 
           Future<void> picture(String state) async {
             if (!capture) return;
-            await tester.runAsync(() async {
-              final image =
-                  await (frame.currentContext!.findRenderObject()!
-                          as RenderRepaintBoundary)
-                      .toImage();
-              final bytes = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final dir = Directory(
-                'build/design-previews/background-processes',
-              )..createSync(recursive: true);
-              await File(
-                '${dir.path}/${brightness.name}-$scale-$state.png',
-              ).writeAsBytes(bytes!.buffer.asUint8List());
-              image.dispose();
-            });
+            await captureBoundaryPng(
+              tester,
+              frame,
+              'build/design-previews/background-processes/${brightness.name}-$scale-$state.png',
+            );
           }
 
           Finder tab(int id, bool overlay) =>
@@ -892,24 +870,11 @@ void main() {
             expect(bounds.right, lessThanOrEqualTo(scale == 1 ? 390 : 320));
           }
           if (capture) {
-            await tester.runAsync(() async {
-              final bitmap =
-                  await (frame.currentContext!.findRenderObject()!
-                          as RenderRepaintBoundary)
-                      .toImage(pixelRatio: 1);
-              try {
-                final bytes = await bitmap.toByteData(
-                  format: ui.ImageByteFormat.png,
-                );
-                final target = File(
-                  'build/design-previews/live-work-native/route-${brightness.name}-$scale-timed-activity.png',
-                );
-                await target.parent.create(recursive: true);
-                await target.writeAsBytes(bytes!.buffer.asUint8List());
-              } finally {
-                bitmap.dispose();
-              }
-            });
+            await captureBoundaryPng(
+              tester,
+              frame,
+              'build/design-previews/live-work-native/route-${brightness.name}-$scale-timed-activity.png',
+            );
           }
           final sections = find.descendant(
             of: find.byType(ProfileLiveExecution),
@@ -1057,24 +1022,11 @@ void main() {
 
         Future<void> picture(String state) async {
           if (!capture) return;
-          await tester.runAsync(() async {
-            final bitmap =
-                await (frame.currentContext!.findRenderObject()!
-                        as RenderRepaintBoundary)
-                    .toImage();
-            try {
-              final bytes = await bitmap.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final dir = Directory('build/design-previews/live-work-native')
-                ..createSync(recursive: true);
-              await File(
-                '${dir.path}/route-${brightness.name}-$scale-$state.png',
-              ).writeAsBytes(bytes!.buffer.asUint8List());
-            } finally {
-              bitmap.dispose();
-            }
-          });
+          await captureBoundaryPng(
+            tester,
+            frame,
+            'build/design-previews/live-work-native/route-${brightness.name}-$scale-$state.png',
+          );
         }
 
         Finder tab(int i, {bool overlay = true}) =>
@@ -1684,24 +1636,11 @@ void main() {
 
           Future<void> picture(String state) async {
             if (!capture) return;
-            await tester.runAsync(() async {
-              final bitmap =
-                  await (frame.currentContext!.findRenderObject()!
-                          as RenderRepaintBoundary)
-                      .toImage();
-              try {
-                final bytes = await bitmap.toByteData(
-                  format: ui.ImageByteFormat.png,
-                );
-                final dir = Directory('build/design-previews/live-work-native')
-                  ..createSync(recursive: true);
-                await File(
-                  '${dir.path}/handoff-${brightness.name}-$scale-$state.png',
-                ).writeAsBytes(bytes!.buffer.asUint8List());
-              } finally {
-                bitmap.dispose();
-              }
-            });
+            await captureBoundaryPng(
+              tester,
+              frame,
+              'build/design-previews/live-work-native/handoff-${brightness.name}-$scale-$state.png',
+            );
           }
 
           await settle();

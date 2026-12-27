@@ -62,10 +62,6 @@ class _AdminRuntimeHealthState extends State<AdminRuntimeHealth> {
     super.dispose();
   }
 
-  Future<void> _runAll() async {
-    await health.runAllDiagnostics();
-  }
-
   Future<void> _run(
     AdministrationDiagnostic kind,
     String scope, {
@@ -197,7 +193,7 @@ class _AdminRuntimeHealthState extends State<AdminRuntimeHealth> {
             attempted: health.serverAttemptedAt != null,
             refresh: StudioRefreshMorphButton(
               tooltip: 'Run all diagnostics',
-              onPressed: canRunAll ? _runAll : null,
+              onPressed: canRunAll ? health.runAllDiagnostics : null,
             ),
           ),
           AdminGroup(

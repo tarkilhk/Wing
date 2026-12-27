@@ -850,15 +850,17 @@ class ReplyReadVisibilityTest(unittest.TestCase):
             read_acks.append({'profile': 'a', 'session': 'same'})
 
         with patch.object(driver, 'state', side_effect=state), \
-             patch.object(driver, 'adb'), patch.object(driver, 'shade'), \
+             patch.object(driver, 'adb') as adb, patch.object(driver, 'shade'), \
              patch.object(driver, 'screenshot'), \
              patch.object(driver, 'tap', side_effect=open_answer), \
              patch.object(driver, 'nodes', return_value=[ET.Element('node', {
                  'text': 'The mobile layout is ready. Read the result before publishing.',
-             })]), \
-             patch.object(driver, 'scroll_through_answer') as scroll:
+             })]):
             driver.check_reply_read(Path('unused'))
-        scroll.assert_not_called()
+        self.assertFalse(
+            any('swipe' in call.args for call in adb.call_args_list),
+            f'Unexpected swipe via adb: {adb.call_args_list}',
+        )
         self.assertEqual(read_acks, [{'profile': 'a', 'session': 'same'}])
 
 

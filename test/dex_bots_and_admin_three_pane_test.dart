@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/admin_hermes_guide.dart';
-import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/screens/administration/admin_identity_page.dart';
 import 'package:wing/core/screens/administration/admin_memory_page.dart';
 import 'package:wing/core/screens/administration/admin_settings_page.dart';
@@ -13,9 +12,7 @@ import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_manager.dart';
-import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
-import 'package:wing/core/services/profiles_repository.dart';
 import 'package:wing/core/services/scheduled_tasks_controller.dart';
 import 'package:wing/core/theme/profile_workspace_theme.dart';
 import 'package:wing/core/theme/wing_theme.dart';
@@ -27,30 +24,6 @@ import 'support/administration_fixture.dart';
 import 'support/bots_fixture.dart';
 import 'support/profile_browser_fixture.dart';
 import 'support/scheduled_tasks_fixture.dart';
-import 'support/wing_client_identity_fixture.dart';
-
-class _AdminProfilesFixture extends ProfileBrowserFixture {
-  final ProfileDiscovery discovery = const ProfileDiscovery(
-    profiles: [
-      HermesProfile(name: 'personal'),
-      HermesProfile(name: 'work'),
-    ],
-    currentName: 'personal',
-    activeName: 'personal',
-  );
-
-  @override
-  ProfileGateway gateway(WorkspaceScope scope) {
-    final wire = super.gateway(scope);
-    return ProfileGateway(
-      loadClientIdentity: loadTestWingClientIdentity,
-      scope: scope,
-      discover: () async => discovery,
-      get: wire.read,
-      rpc: wire.call,
-    );
-  }
-}
 
 Widget _appShell(Widget child, {Brightness brightness = Brightness.dark}) =>
     MaterialApp(
@@ -289,17 +262,75 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'wide group inspector pin button pins and unpins locally via setGroupPinned',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final fixture = BotsFixture();
+        final session = BotsSession((_) async => [fixture.repository]);
+        addTearDown(session.dispose);
+        await session.refresh();
+
+        var viewState = const BotsViewState(tab: 1);
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        Future<void> flush() async {
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+
+        await tester.pumpWidget(
+          _appShell(
+            StatefulBuilder(
+              builder: (context, setState) => BotsContent(
+                session: session,
+                instanceHeader: const Text('Home server'),
+                viewState: viewState,
+                onViewChanged: (next) => setState(() => viewState = next),
+                onOpenMenu: () {},
+                onOpenChat: (_) async {},
+                onOpenGroupMemberChat: (_, _) async {},
+                onOpenGroup: (_) async {},
+              ),
+            ),
+          ),
+        );
+        await flush();
+
+        final pinButton = find.byKey(const ValueKey('groups-inspector-pin'));
+        expect(pinButton, findsOneWidget);
+        expect(session.state.groups.single.pinned, isFalse);
+        expect(tester.widget<IconButton>(pinButton).tooltip, 'Pin to top');
+
+        await tester.tap(pinButton);
+        await flush();
+        expect(tester.takeException(), isNull);
+        expect(fixture.commands, isEmpty);
+        expect(session.state.groups.single.pinned, isTrue);
+        expect(tester.widget<IconButton>(pinButton).tooltip, 'Unpin');
+
+        await tester.tap(pinButton);
+        await flush();
+        expect(tester.takeException(), isNull);
+        expect(fixture.commands, isEmpty);
+        expect(session.state.groups.single.pinned, isFalse);
+        expect(tester.widget<IconButton>(pinButton).tooltip, 'Pin to top');
+      },
+    );
   });
 
   group('Phase 2 DeX 3-pane — Administration & Hermes guide', () {
     late ProfileWorkspaceController controller;
-    late _AdminProfilesFixture profiles;
+    late ProfileBrowserFixture profiles;
     late AppPreferences appPreferences;
     late AdministrationFixture admin;
 
     setUp(() async {
       SharedPreferences.setMockInitialValues({});
-      profiles = _AdminProfilesFixture();
+      profiles = ProfileBrowserFixture();
       admin = AdministrationFixture();
       final preferences = await SharedPreferences.getInstance();
       appPreferences = AppPreferences(preferences);

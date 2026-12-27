@@ -492,7 +492,9 @@ class _SkillReaderNavigationState extends State<_SkillReaderNavigation>
           ),
           if (_held)
             Positioned(
-              top: (y - 20).clamp(8.0, box.maxHeight - 100).toDouble(),
+              top: (y - 20)
+                  .clamp(8.0, math.max(8.0, box.maxHeight - 100))
+                  .toDouble(),
               right: 68,
               width: math.min(280.0, box.maxWidth - 80),
               child: IgnorePointer(

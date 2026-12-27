@@ -22,25 +22,31 @@ class AdministrationHealthSession extends ChangeNotifier {
     ServerConnectionStatus? connectionStatus,
     DateTime Function()? now,
     this.ownsServer = false,
-  }) : _now = now ?? DateTime.now,
-       health = AdministrationHealth(
-         server,
-         connectionStatus: connectionStatus,
-         now: now,
-       ) {
+  }) : _now = now ?? DateTime.now {
+    var restoredHealth = AdministrationHealth(
+      server,
+      connectionStatus: connectionStatus,
+      now: now,
+    );
     final saved = preferences.getString(_key);
     if (saved != null) {
       try {
         final value = jsonDecode(saved) as Map;
-        health.restore(value['health'] as Map);
-        _savedProfiles.addAll(
-          Map<String, dynamic>.from(value['profiles'] as Map),
-        );
+        final profiles = Map<String, dynamic>.from(value['profiles'] as Map);
+        restoredHealth.restore(value['health'] as Map);
+        _savedProfiles.addAll(profiles);
       } on Object {
         // A damaged local snapshot is not evidence of a completed check.
         _savedProfiles.clear();
+        restoredHealth.dispose();
+        restoredHealth = AdministrationHealth(
+          server,
+          connectionStatus: connectionStatus,
+          now: now,
+        );
       }
     }
+    health = restoredHealth;
     health.addListener(_changed);
     server.connectorInventory.addListener(_connectorsChanged);
     server.addProfileMutationListener(_profileMutated);
@@ -49,7 +55,7 @@ class AdministrationHealthSession extends ChangeNotifier {
 
   final AdministrationRepository server;
   final SharedPreferences preferences;
-  final AdministrationHealth health;
+  late final AdministrationHealth health;
   final bool ownsServer;
   final DateTime Function() _now;
   final _overviews = <String, AdministrationOverview>{};

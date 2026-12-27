@@ -564,3 +564,18 @@ final class BrowserReadState {
   final String? searchError;
   final Map<String, BrowserProfileRead> profiles;
 }
+
+/// Parses optional server-confirmed `agents` list on project metadata (`U18`).
+List<String>? parseProjectAgents(Object? raw) {
+  if (raw is! List) return null;
+  final seen = <String>{};
+  final result = <String>[];
+  for (final item in raw) {
+    if (item is! String) continue;
+    final trimmed = item.trim();
+    if (trimmed.isNotEmpty && seen.add(trimmed)) {
+      result.add(trimmed);
+    }
+  }
+  return List.unmodifiable(result);
+}

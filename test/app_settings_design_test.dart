@@ -2,8 +2,6 @@ import 'package:wing/core/services/voice_preferences_session.dart';
 import 'package:wing/core/services/android_voice.dart';
 import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/services/app_preferences.dart';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -18,6 +16,8 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/theme/wing_icons.dart';
 import 'package:wing/core/widgets/support_wing_section.dart';
 
+import 'support/test_harness_helpers.dart';
+
 const _capture = bool.fromEnvironment('CAPTURE_SETTINGS');
 const _frame = Key('settings-frame');
 
@@ -31,18 +31,12 @@ Future<void> _captureFrame(WidgetTester tester, String name) async {
     );
   });
   await tester.pumpAndSettle();
-  final boundary = tester.renderObject<RenderRepaintBoundary>(
-    find.byKey(_frame),
+  await captureBoundaryPng(
+    tester,
+    enabled: _capture,
+    key: _frame,
+    outputPath: 'build/settings-review/$name.png',
   );
-  await tester.runAsync(() async {
-    final image = await boundary.toImage();
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    Directory('build/settings-review').createSync(recursive: true);
-    await File(
-      'build/settings-review/$name.png',
-    ).writeAsBytes(bytes!.buffer.asUint8List());
-    image.dispose();
-  });
 }
 
 Future<void> _show(
@@ -74,7 +68,6 @@ Future<void> _show(
               hermesProfileLabel: null,
               openHermesSettings: null,
             ),
-            onChanged: () {},
             enableNotifications: () async {},
           ),
         ),
@@ -85,36 +78,14 @@ Future<void> _show(
 }
 
 void main() {
-  setUpAll(() async {
-    if (!_capture) return;
-    const directory = String.fromEnvironment('CAPTURE_FONT_DIR');
-    for (final entry in {
-      'Roboto': ['Roboto-Regular.ttf', 'Roboto-Medium.ttf', 'Roboto-Bold.ttf'],
-      'MaterialIcons': ['MaterialIcons-Regular.otf'],
-    }.entries) {
-      final loader = FontLoader(entry.key);
-      for (final name in entry.value) {
-        loader.addFont(
-          Future.value(
-            ByteData.sublistView(File('$directory/$name').readAsBytesSync()),
-          ),
-        );
-      }
-      await loader.load();
-    }
-    await (FontLoader('WingProjectIcons')..addFont(
-          File(
-            'assets/fonts/codicons.ttf',
-          ).readAsBytes().then(ByteData.sublistView),
-        ))
-        .load();
-    await (FontLoader('WingIcons')..addFont(
-          File(
-            'assets/fonts/wing-icons.ttf',
-          ).readAsBytes().then(ByteData.sublistView),
-        ))
-        .load();
-  });
+  setUpAll(
+    () => loadCaptureFonts(
+      enabled: _capture,
+      multiWeightRoboto: true,
+      includeWingProjectIcons: true,
+      includeWingIcons: true,
+    ),
+  );
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});

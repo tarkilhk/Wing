@@ -12,6 +12,7 @@ import 'package:analyzer/src/generated/source.dart' show SourceFactory;
 import '../dart_sdk.dart';
 import '../model.dart';
 import '../semantic_context.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_NOTIFICATION_JOURNAL_ACK';
 const owner = 'lib/core/services/chat_notification_coordinator.dart';
@@ -368,32 +369,14 @@ void _namespace(
       }
     }
   }
-  for (final path in source.partTargets) {
-    final part = snapshot.sources[path];
-    if (part == null ||
-        part.ast.directives.length != 1 ||
-        snapshot.partOwners[path]?.length != 1 ||
-        snapshot.partOwners[path]?.single != library ||
-        (part.partOf != library && !part.namedPartOf)) {
-      throw const FormatException('Invalid part ownership');
-    }
-    if (part.namedPartOf) {
-      final name = source.ast.directives
-          .whereType<LibraryDirective>()
-          .singleOrNull
-          ?.name
-          ?.toSource();
-      if (name == null ||
-          part.ast.directives
-                  .whereType<PartOfDirective>()
-                  .singleOrNull
-                  ?.libraryName
-                  ?.toSource() !=
-              name) {
-        throw const FormatException('Invalid named part ownership');
-      }
-    }
-  }
+  validateLibraryParts(
+    snapshot,
+    library,
+    source,
+    ownershipMessage: 'Invalid part ownership',
+    namedPartMessage: 'Invalid named part ownership',
+    requireSingleDirective: true,
+  );
   for (final directive
       in source.ast.directives.whereType<NamespaceDirective>()) {
     if (directive.configurations.isNotEmpty) {
@@ -652,37 +635,13 @@ Future<List<Finding>> check(
 
 Future<void> main(List<String> args) async {
   try {
-    var root = '.';
-    String? sdk, roles;
-    var json = false;
-    final seen = <String>{};
-    for (var i = 0; i < args.length; i++) {
-      final option = args[i];
-      if (!seen.add(option)) throw const FormatException('Duplicate argument');
-      if (option == '--json') {
-        json = true;
-        continue;
-      }
-      if (!{'--root', '--sdk', '--roles'}.contains(option) ||
-          i + 1 == args.length) {
-        throw const FormatException('Invalid argument');
-      }
-      final value = args[++i];
-      switch (option) {
-        case '--root':
-          root = value;
-        case '--sdk':
-          sdk = value;
-        case '--roles':
-          roles = value;
-      }
-    }
+    final options = parseStrictRuleCliOptions(args, defaultRoot: '.');
     final findings = await check(
-      Directory(root),
-      sdkPath: sdk,
-      rolesPath: roles,
+      Directory(options.root),
+      sdkPath: options.sdk,
+      rolesPath: options.roles,
     );
-    if (json) {
+    if (options.json) {
       stdout.writeln(
         jsonEncode({
           'id': id,

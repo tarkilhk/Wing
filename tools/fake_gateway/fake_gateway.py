@@ -10,7 +10,6 @@ import binascii
 import hashlib
 import json
 import threading
-import time
 from datetime import datetime, timezone
 from ipaddress import ip_address
 from pathlib import Path
@@ -84,7 +83,6 @@ class GatewayState:
         }
         self.session_models: dict[str, dict[str, str]] = {}
         self.session_reasoning: dict[str, str] = {}
-        self.attachments: dict[str, list[dict[str, object]]] = {}
         self.disconnect_ledger = self._new_disconnect_ledger()
 
     @staticmethod
@@ -757,10 +755,7 @@ async def handle_rpc(
             "ref_text": ref_text,
             "bytes": len(attachment_bytes),
             "sha256": digest,
-            "source_channel": str(params.get("source_channel") or ""),
-            "source_profile": str(params.get("source_profile") or ""),
         }
-        state.attachments.setdefault(session_id, []).append(metadata)
         state.log({**log_record, **metadata, "accepted": True})
         await ws.send_str(
             rpc_result(
@@ -771,14 +766,6 @@ async def handle_rpc(
                     "name": name,
                     "path": remote_path,
                     "ref_text": ref_text,
-                    "atlas_intake": {
-                        "accepted": True,
-                        "status": "accepted",
-                        "relative_path": (
-                            "00_Inbox/Hermes-Mobile/"
-                            f"fixture/{metadata['source_profile']}/{name}"
-                        ),
-                    },
                 },
             )
         )

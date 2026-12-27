@@ -50,15 +50,6 @@ class _ProfileDefaultModelSheetState extends State<ProfileDefaultModelSheet> {
   late final String _connectionLabel;
   bool _allowPop = false;
 
-  bool get _dirty => _edit.dirty;
-  bool get _loading => _edit.loading;
-  bool get _saving => _edit.saving;
-  String? get _error => _edit.error;
-  String? get _notice => _edit.notice;
-  String get _profileName => _edit.profileName;
-  List<ModelChoice> get _choices => _edit.choices;
-  ModelChoice? get _selected => _edit.selected;
-
   @override
   void initState() {
     super.initState();
@@ -77,9 +68,6 @@ class _ProfileDefaultModelSheetState extends State<ProfileDefaultModelSheet> {
     _edit.dispose();
     super.dispose();
   }
-
-  Future<void> _load() => _edit.load();
-  Future<List<ModelChoice>> _refreshChoices() => _edit.refreshChoices();
 
   Future<bool> _confirm(String message) async =>
       await showDialog<bool>(
@@ -170,7 +158,7 @@ class _ProfileDefaultModelSheetState extends State<ProfileDefaultModelSheet> {
     );
     return StudioLoadingFrame(
       child: PopScope(
-        canPop: !_saving || _allowPop,
+        canPop: !_edit.saving || _allowPop,
         child: AnimatedPadding(
           duration: WingMotion.standard,
           curve: WingMotion.curve,
@@ -188,14 +176,11 @@ class _ProfileDefaultModelSheetState extends State<ProfileDefaultModelSheet> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   subtitle: Text(
-                    '$_profileName on $_connectionLabel',
+                    '${_edit.profileName} on $_connectionLabel',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [const StudioLoadingSlot()],
-                  ),
+                  trailing: const StudioLoadingSlot(),
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(
@@ -208,19 +193,19 @@ class _ProfileDefaultModelSheetState extends State<ProfileDefaultModelSheet> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                if (_error != null)
+                if (_edit.error != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: WingSpacing.lg,
                     ),
-                    child: _choices.isEmpty
+                    child: _edit.choices.isEmpty
                         ? StudioRetryNotice(
                             key: const Key('profile-model-retry'),
-                            message: _error!,
-                            onRetry: _loading ? null : _load,
+                            message: _edit.error!,
+                            onRetry: _edit.loading ? null : _edit.load,
                           )
                         : StudioError(
-                            _error!,
+                            _edit.error!,
                             key: const Key('profile-model-error'),
                           ),
                   ),
@@ -242,35 +227,35 @@ class _ProfileDefaultModelSheetState extends State<ProfileDefaultModelSheet> {
                       ),
                     ),
                   ),
-                if (_notice != null)
+                if (_edit.notice != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: WingSpacing.lg,
                     ),
                     child: Text(
-                      _notice!,
+                      _edit.notice!,
                       key: const Key('profile-model-notice'),
                     ),
                   ),
                 Expanded(
-                  child: _loading
+                  child: _edit.loading
                       ? const StudioPageLoading.waiting(label: 'Loading models')
-                      : _error != null && _choices.isEmpty
+                      : _edit.error != null && _edit.choices.isEmpty
                       ? const SizedBox.shrink()
                       : ModelChooser(
-                          choices: _choices,
-                          selected: _selected == null
+                          choices: _edit.choices,
+                          selected: _edit.selected == null
                               ? null
-                              : ModelSelection.model(_selected!),
+                              : ModelSelection.model(_edit.selected!),
                           onSelected: (selection) {
                             final choice = selection.choice;
-                            if (_saving || choice == null) return;
+                            if (_edit.saving || choice == null) return;
                             _edit.select(choice);
                           },
-                          onRefresh: _refreshChoices,
-                          scopeLabel: 'Models for $_profileName',
+                          onRefresh: _edit.refreshChoices,
+                          scopeLabel: 'Models for ${_edit.profileName}',
                           keyPrefix: 'profile-model',
-                          enabled: !_saving,
+                          enabled: !_edit.saving,
                         ),
                 ),
                 Padding(
@@ -281,15 +266,15 @@ class _ProfileDefaultModelSheetState extends State<ProfileDefaultModelSheet> {
                     WingSpacing.md,
                   ),
                   child: StudioFormActions(
-                    onCancel: _saving
+                    onCancel: _edit.saving
                         ? null
                         : () => Navigator.pop(context, false),
-                    onConfirm: _dirty && !_saving && !_edit.reviewing
+                    onConfirm: _edit.dirty && !_edit.saving && !_edit.reviewing
                         ? _save
                         : null,
                     confirmLabel: 'Save default',
                     confirmKey: const Key('profile-model-save'),
-                    busy: _saving,
+                    busy: _edit.saving,
                     progressLabel: 'Saving default model',
                   ),
                 ),

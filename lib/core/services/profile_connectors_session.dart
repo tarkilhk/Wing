@@ -2,11 +2,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../models/profile_connectors.dart';
 import 'administration_repository.dart';
-import 'connection_manager.dart' show DashboardHttpException;
+import 'connection_manager.dart' show isDashboardClientRejection;
 import 'mcp_error.dart';
 import 'mcp_oauth.dart';
 import 'mcp_setup.dart';
 import 'mcp_tool_access_session.dart';
+import 'oauth_loopback.dart';
 import 'workspace_connection_failure.dart';
 import 'ws_client.dart';
 
@@ -199,7 +200,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
       connector(route)?.canSignIn == true;
   McpOAuth createSignIn(
     ConnectorDetailRoute route, {
-    required McpLoopbackFactory bindLoopback,
+    required OAuthLoopbackFactory bindLoopback,
   }) {
     if (!canSignIn(route)) {
       throw const AdministrationFailure(
@@ -483,7 +484,11 @@ class ProfileConnectorsSession extends ChangeNotifier {
         _failureScope = acknowledged
             ? ConnectorFailureScope.read
             : ConnectorFailureScope.command;
-        _review = !probe && dispatched && !acknowledged && !_rejected(failure);
+        _review =
+            !probe &&
+            dispatched &&
+            !acknowledged &&
+            !isDashboardClientRejection(failure);
         if (probe) {
           _probe = ConnectorProbe(
             tools: const [],
@@ -656,10 +661,6 @@ class ProfileConnectorsSession extends ChangeNotifier {
     if (_notificationDepth == 0) super.dispose();
   }
 }
-
-bool _rejected(Object failure) =>
-    failure is DashboardHttpException &&
-    const {400, 401, 403, 404, 405, 409, 422}.contains(failure.statusCode);
 
 /// Issued route authority. It never transfers an old profile's observations.
 final class ConnectorDetailRoute {

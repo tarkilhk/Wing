@@ -36,6 +36,61 @@ Future<void> _showResult(
   ),
 );
 
+Future<void> _runConfirmedSkillOperation({
+  required BuildContext context,
+  required bool Function() isMounted,
+  required ProfileSkillsSession session,
+  required StudioOperationController operation,
+  required Future<bool> Function() confirm,
+  required String startTitle,
+  required String startDetail,
+  required String startSemanticsLabel,
+  required String resultTitle,
+  required String successTitle,
+  required String Function() successDetail,
+  required String successSemanticsLabel,
+  required Future<void> Function({
+    required Future<bool> Function() confirm,
+    required Future<void> Function(AdministrationOperationSession operation)
+    showResult,
+  })
+  execute,
+}) async {
+  var confirmed = false;
+  var openedResult = false;
+  await execute(
+    confirm: () async {
+      final ok = await confirm();
+      if (ok && isMounted()) {
+        confirmed = true;
+        operation.start(
+          title: startTitle,
+          detail: startDetail,
+          semanticsLabel: startSemanticsLabel,
+        );
+      }
+      return ok;
+    },
+    showResult: (resultOp) async {
+      if (isMounted()) {
+        openedResult = true;
+        operation.clear();
+        await _showResult(context, session, resultOp, resultTitle);
+      }
+    },
+  );
+  if (!isMounted() || !confirmed) return;
+  if (session.state.error != null || !openedResult) {
+    operation.clear();
+    return;
+  }
+  operation.succeed(
+    title: successTitle,
+    detail: successDetail(),
+    semanticsLabel: successSemanticsLabel,
+  );
+}
+
 class AdminSkillLibraryPage extends StatefulWidget {
   const AdminSkillLibraryPage({super.key, required this.createSession});
   final ProfileSkillsSession Function() createSession;
@@ -260,49 +315,29 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
     }
   }
 
-  Future<void> _uninstall() async {
-    var confirmed = false;
-    var openedResult = false;
-    await _session.uninstall(
-      _route,
-      confirm: () async {
-        final ok = await adminConfirm(
-          context,
-          'Uninstall ${_route.skill.name}?',
-          'Remove this Hub skill from ${_session.profileName}.',
-          action: 'Uninstall',
-          actionIcon: Icons.delete_outline,
-          destructive: true,
-        );
-        if (ok && mounted) {
-          confirmed = true;
-          _operation.start(
-            title: 'Uninstalling ${_route.skill.name}…',
-            detail: 'Starting skill uninstall on Hermes',
-            semanticsLabel: 'Uninstalling ${_route.skill.name}',
-          );
-        }
-        return ok;
-      },
-      showResult: (operation) async {
-        if (mounted) {
-          openedResult = true;
-          _operation.clear();
-          await _showResult(context, _session, operation, 'Uninstall skill');
-        }
-      },
-    );
-    if (!mounted || !confirmed) return;
-    if (_session.state.error != null || !openedResult) {
-      _operation.clear();
-      return;
-    }
-    _operation.succeed(
-      title: 'Skill uninstall finished',
-      detail: 'Skill inventory refreshed.',
-      semanticsLabel: 'Skill uninstall finished',
-    );
-  }
+  Future<void> _uninstall() => _runConfirmedSkillOperation(
+    context: context,
+    isMounted: () => mounted,
+    session: _session,
+    operation: _operation,
+    confirm: () => adminConfirm(
+      context,
+      'Uninstall ${_route.skill.name}?',
+      'Remove this Hub skill from ${_session.profileName}.',
+      action: 'Uninstall',
+      actionIcon: Icons.delete_outline,
+      destructive: true,
+    ),
+    startTitle: 'Uninstalling ${_route.skill.name}…',
+    startDetail: 'Starting skill uninstall on Hermes',
+    startSemanticsLabel: 'Uninstalling ${_route.skill.name}',
+    resultTitle: 'Uninstall skill',
+    successTitle: 'Skill uninstall finished',
+    successDetail: () => 'Skill inventory refreshed.',
+    successSemanticsLabel: 'Skill uninstall finished',
+    execute: ({required confirm, required showResult}) =>
+        _session.uninstall(_route, confirm: confirm, showResult: showResult),
+  );
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _session,
@@ -623,48 +658,29 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
     await _session.refresh(automatic: true);
   }
 
-  Future<void> _update() async {
-    var confirmed = false;
-    var openedResult = false;
-    await _session.update(
-      confirm: () async {
-        final ok = await adminConfirm(
-          context,
-          'Update installed Hub skills?',
-          'Hermes will update installed Hub skills in ${_session.profileName} as a group.',
-          action: 'Update skills',
-          actionIcon: Icons.system_update_alt,
-          destructive: false,
-        );
-        if (ok && mounted) {
-          confirmed = true;
-          _operation.start(
-            title: 'Updating Hub skills…',
-            detail: 'Starting skill update on Hermes',
-            semanticsLabel: 'Updating Hub skills',
-          );
-        }
-        return ok;
-      },
-      showResult: (operation) async {
-        if (mounted) {
-          openedResult = true;
-          _operation.clear();
-          await _showResult(context, _session, operation, 'Update skills');
-        }
-      },
-    );
-    if (!mounted || !confirmed) return;
-    if (_session.state.error != null || !openedResult) {
-      _operation.clear();
-      return;
-    }
-    _operation.succeed(
-      title: 'Hub skill update finished',
-      detail: 'Catalog and update status refreshed.',
-      semanticsLabel: 'Hub skill update finished',
-    );
-  }
+  Future<void> _update() => _runConfirmedSkillOperation(
+    context: context,
+    isMounted: () => mounted,
+    session: _session,
+    operation: _operation,
+    confirm: () => adminConfirm(
+      context,
+      'Update installed Hub skills?',
+      'Hermes will update installed Hub skills in ${_session.profileName} as a group.',
+      action: 'Update skills',
+      actionIcon: Icons.system_update_alt,
+      destructive: false,
+    ),
+    startTitle: 'Updating Hub skills…',
+    startDetail: 'Starting skill update on Hermes',
+    startSemanticsLabel: 'Updating Hub skills',
+    resultTitle: 'Update skills',
+    successTitle: 'Hub skill update finished',
+    successDetail: () => 'Catalog and update status refreshed.',
+    successSemanticsLabel: 'Hub skill update finished',
+    execute: ({required confirm, required showResult}) =>
+        _session.update(confirm: confirm, showResult: showResult),
+  );
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _session,
@@ -936,52 +952,37 @@ class _AdminSkillPreviewState extends State<AdminSkillPreview> {
       ) ??
       false;
 
-  Future<void> _install() async {
-    var confirmed = false;
-    var openedResult = false;
+  Future<void> _install() {
     final scan = _session.state.previewScan;
-    await _session.install(
-      _route,
-      reviewedScan: scan,
-      confirm: () async {
-        final ok = scan != null && scan.requiresReviewConfirmation
-            ? await _confirmAskInstall(scan)
-            : await adminConfirm(
-                context,
-                'Install this skill?',
-                'Install ${_route.skill.identifier} into ${_session.profileName}. Review its source and instructions first.',
-                action: 'Install',
-                actionIcon: Icons.download_outlined,
-                destructive: false,
-              );
-        if (ok && mounted) {
-          confirmed = true;
-          _operation.start(
-            title: 'Installing ${_route.skill.name}…',
-            detail: 'Starting skill install on Hermes',
-            semanticsLabel: 'Installing ${_route.skill.name}',
-          );
-        }
-        return ok;
-      },
-      showResult: (operation) async {
-        if (mounted) {
-          openedResult = true;
-          _operation.clear();
-          await _showResult(context, _session, operation, 'Install skill');
-        }
-      },
-    );
-    if (!mounted || !confirmed) return;
-    if (_session.state.error != null || !openedResult) {
-      _operation.clear();
-      return;
-    }
-    _operation.succeed(
-      title: 'Skill install finished',
-      detail:
+    return _runConfirmedSkillOperation(
+      context: context,
+      isMounted: () => mounted,
+      session: _session,
+      operation: _operation,
+      confirm: () => scan != null && scan.requiresReviewConfirmation
+          ? _confirmAskInstall(scan)
+          : adminConfirm(
+              context,
+              'Install this skill?',
+              'Install ${_route.skill.identifier} into ${_session.profileName}. Review its source and instructions first.',
+              action: 'Install',
+              actionIcon: Icons.download_outlined,
+              destructive: false,
+            ),
+      startTitle: 'Installing ${_route.skill.name}…',
+      startDetail: 'Starting skill install on Hermes',
+      startSemanticsLabel: 'Installing ${_route.skill.name}',
+      resultTitle: 'Install skill',
+      successTitle: 'Skill install finished',
+      successDetail: () =>
           'Inventory refreshed (${_session.state.installed.length} installed skills).',
-      semanticsLabel: 'Skill install finished',
+      successSemanticsLabel: 'Skill install finished',
+      execute: ({required confirm, required showResult}) => _session.install(
+        _route,
+        reviewedScan: scan,
+        confirm: confirm,
+        showResult: showResult,
+      ),
     );
   }
 

@@ -32,6 +32,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'answer_versions_test.dart' show AnswerHost;
 import 'helpers/pump_markdown_widget.dart';
+import 'support/profile_test_helpers.dart';
 
 const _capture = bool.fromEnvironment('STUDIO_REVIEW');
 const _reviewFrame = ValueKey('saved-edit-review-frame');
@@ -434,22 +435,7 @@ void main() {
             },
           ]);
         await controller.refreshHistory(original);
-        String? copied;
-        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          (call) async {
-            if (call.method == 'Clipboard.setData') {
-              copied = (call.arguments as Map)['text'] as String;
-            }
-            return null;
-          },
-        );
-        addTearDown(
-          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            SystemChannels.platform,
-            null,
-          ),
-        );
+        final copied = installTestClipboardRecorder(tester);
         await tester.pumpWidget(
           RepaintBoundary(
             key: _reviewFrame,
@@ -503,7 +489,7 @@ void main() {
         await tester.ensureVisible(answerCopy);
         await tester.tap(answerCopy);
         await tester.pump();
-        expect(copied, contains('already reported upstream'));
+        expect(copied.text, contains('already reported upstream'));
         expect(
           find.text('Checked upstream issue and pull request.'),
           findsNothing,
@@ -1119,22 +1105,7 @@ void main() {
     final target = tester.getRect(edit);
     expect(target.width, greaterThanOrEqualTo(48));
     expect(target.height, greaterThanOrEqualTo(32));
-    String? copied;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied = (call.arguments as Map)['text'] as String;
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
+    final copied = installTestClipboardRecorder(tester);
     final prompt = find.ancestor(
       of: edit,
       matching: find.byType(ProfileMessage),
@@ -1148,7 +1119,7 @@ void main() {
     expect(copyTarget.height, greaterThanOrEqualTo(32));
     await tester.tapAt(Offset(copyTarget.right - 2, copyTarget.bottom - 2));
     await tester.pumpAndSettle();
-    expect(copied, 'Follow-up');
+    expect(copied.text, 'Follow-up');
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
     await tester.ensureVisible(edit);
@@ -1698,16 +1669,44 @@ void main() {
             isNotNull,
           );
 
-          // Older saved bubble also keeps Edit enabled while turn is running.
-          final olderEdit = find.byKey(const ValueKey('edit-message-4'));
-          if (olderEdit.evaluate().isNotEmpty) {
-            expect(tester.widget<IconButton>(olderEdit).onPressed, isNotNull);
-          }
           await capture(
             tester,
             'inflight-bubble-${brightness.name}-$scale',
           );
 
+          // Older saved bubble also keeps Edit enabled while turn is running.
+          final olderEdit = find.byKey(const ValueKey('edit-message-4'));
+          final transcriptScroll = find
+              .descendant(
+                of: find.byKey(const ValueKey('profile-transcript')),
+                matching: find.byType(Scrollable),
+              )
+              .first;
+          if (olderEdit.evaluate().isEmpty) {
+            await tester.scrollUntilVisible(
+              olderEdit,
+              160,
+              scrollable: transcriptScroll,
+            );
+          }
+          expect(olderEdit, findsOneWidget);
+          expect(tester.widget<IconButton>(olderEdit).onPressed, isNotNull);
+          final olderBubble = find.ancestor(
+            of: olderEdit,
+            matching: find.byType(ProfileMessage),
+          );
+          expect(olderBubble, findsOneWidget);
+          final olderMessage = tester.widget<ProfileMessage>(olderBubble);
+          expect(olderMessage.onEdit, isNotNull);
+          expect(olderMessage.editDisabledReason, isNull);
+
+          if (editButton.evaluate().isEmpty) {
+            await tester.scrollUntilVisible(
+              editButton,
+              -160,
+              scrollable: transcriptScroll,
+            );
+          }
           await tester.ensureVisible(editButton);
           await tester.pump();
           await tester.tap(editButton);

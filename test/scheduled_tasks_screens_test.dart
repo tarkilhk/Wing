@@ -961,39 +961,7 @@ void main() {
         'model': 'claude-sonnet-4-5',
         'provider': 'anthropic',
       });
-      final retained = ScheduledTasksController.acquire(fixture.profile, prefs);
-      addTearDown(retained.release);
-      await retained.refresh();
-      await show(
-        tester,
-        Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => AdminTaskRoute(
-                    profile: fixture.profile,
-                    acquireController: () => ScheduledTasksController.acquire(
-                      fixture.profile,
-                      prefs,
-                    ),
-                    title: 'Edit task',
-                    taskId: 'morning',
-                    builder: (controller, selectedTask) =>
-                        AdminScheduledTaskEditorPage(
-                          controller: controller,
-                          original: selectedTask,
-                        ),
-                  ),
-                ),
-              ),
-              child: const Text('Open task editor'),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('Open task editor'));
-      await tester.pumpAndSettle();
+      final retained = await openTaskEditor(tester);
 
       fixture.jobs['morning']!.addAll({
         'prompt': 'New instructions from another client',
@@ -1034,39 +1002,7 @@ void main() {
   testWidgets(
     'task conflict review keeps the draft and explicitly recovers in the pushed editor',
     (tester) async {
-      final retained = ScheduledTasksController.acquire(fixture.profile, prefs);
-      addTearDown(retained.release);
-      await retained.refresh();
-      await show(
-        tester,
-        Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => AdminTaskRoute(
-                    profile: fixture.profile,
-                    acquireController: () => ScheduledTasksController.acquire(
-                      fixture.profile,
-                      prefs,
-                    ),
-                    title: 'Edit task',
-                    taskId: 'morning',
-                    builder: (controller, selectedTask) =>
-                        AdminScheduledTaskEditorPage(
-                          controller: controller,
-                          original: selectedTask,
-                        ),
-                  ),
-                ),
-              ),
-              child: const Text('Open task editor'),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('Open task editor'));
-      await tester.pumpAndSettle();
+      final retained = await openTaskEditor(tester);
       final name = find.widgetWithText(TextFormField, 'Name (optional)');
       await tester.enterText(name, 'My retained name');
       fixture.jobs['morning']!.addAll({
@@ -1078,7 +1014,6 @@ void main() {
       await tester.tap(find.byTooltip('Save changes'));
       await tester.pumpAndSettle();
 
-      // Real refusal/draft/route prerequisites precede the missing recovery.
       expect(fixture.mutations, 0);
       expect(fixture.jobs['morning']!['name'], 'Name from another client');
       expect(

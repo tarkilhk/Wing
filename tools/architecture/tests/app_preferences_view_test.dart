@@ -1,10 +1,5 @@
-import 'dart:convert';
-import 'dart:io';
-
-import '../dart_sdk.dart';
-import '../model.dart';
 import '../rules/app_preferences_view.dart' as rule;
-import '../proof_process.dart';
+import 'proof_test_harness.dart';
 
 const app = 'lib/core/screens/app_settings_content.dart';
 const importPrefs =
@@ -12,96 +7,45 @@ const importPrefs =
 String read(String expression, {String imports = importPrefs}) =>
     '$imports\nclass AppSettingsContent {\n  final SharedPreferences preferences;\n  AppSettingsContent(this.preferences);\n  Object? load() => $expression;\n}';
 
-class Case {
+class Case extends CompiledProofCase {
   const Case(
-    this.name,
-    this.source, {
-    this.extra = const {},
-    this.count = 0,
-    this.input = false,
-    this.line = 5,
-    this.file = app,
-    this.cli = false,
+    super.name,
+    super.source, {
+    super.extra = const {},
+    super.count = 0,
+    super.input = false,
+    super.line = 5,
+    super.file = app,
+    super.cli = false,
   });
-  final String name, source, file;
-  final Map<String, String> extra;
-  final int count, line;
-  final bool input, cli;
 }
 
-class Workspace {
-  void load(Case fixture) {
-    // Recreate fixture inputs while retaining analyzer-owned SDK summaries.
-    for (final name in ['lib', 'tools']) {
-      final input = Directory('${directory.path}/$name');
-      if (input.existsSync()) input.deleteSync(recursive: true);
-    }
-    final sources = {
-      for (final entry in rule.completedViews.entries)
-        entry.key: 'class ${entry.value} {}',
-      app: fixture.source,
-      ...fixture.extra,
-    };
-    final roles = <String, Object>{};
-    for (final entry in sources.entries) {
-      final file = File('${directory.path}/${entry.key}');
-      file.parent.createSync(recursive: true);
-      file.writeAsStringSync(entry.value);
-      roles[entry.key] = {
-        'role': 'view',
-        'feature': 'app-preferences',
-        'library': entry.key,
-      };
-    }
-    File(
-      rolesPath,
-    ).writeAsStringSync(jsonEncode({'schema': 1, 'files': roles}));
-    // Resolve the actual pinned package's declarations; no guessed SharedPrefs
-    // mock can establish canonical provenance or package re-export behavior.
-    final original = File('.dart_tool/package_config.json');
-    final configuration = jsonDecode(original.readAsStringSync()) as Map;
-    final packages = (configuration['packages'] as List).cast<Map>();
-    final absolute = [
-      for (final package in packages)
-        {
-          ...package,
-          'rootUri': package['name'] == 'wing'
-              ? directory.uri.toString()
-              : original.uri.resolve(package['rootUri'] as String).toString(),
+class Workspace extends RebasedProofWorkspace {
+  Workspace()
+    : super(
+        tempPrefix: 'wing-app-prefs-view-',
+        sourcePath: app,
+        baseSources: {
+          for (final entry in rule.completedViews.entries)
+            entry.key: 'class ${entry.value} {}',
         },
-    ];
-    final config = File('${directory.path}/.dart_tool/package_config.json');
-    config.parent.createSync(recursive: true);
-    config.writeAsStringSync(
-      jsonEncode({...configuration, 'packages': absolute}),
-    );
-  }
-
-  final directory = Directory.systemTemp.createTempSync('wing-app-prefs-view-');
-  String get rolesPath => '${directory.path}/roles.json';
-  Snapshot get snapshot => Snapshot.load(directory.path, rolesPath);
-  void dispose() => directory.deleteSync(recursive: true);
+        role: 'view',
+        feature: 'app-preferences',
+        cleanDirectories: const ['lib', 'tools'],
+      );
 }
 
-void require(bool condition, String message) {
-  if (!condition) throw StateError(message);
-}
+void require(bool condition, String message) => requireProof(condition, message);
 
-Future<void> main(List<String> args) =>
-    withProofProcesses(() => _proofMain(args));
-
-Future<void> _proofMain(List<String> args) async {
-  String? compiled;
-  if (args.isNotEmpty) {
-    if (args.length != 2 ||
-        args.first != '--compiled' ||
-        !File(args.last).existsSync()) {
-      throw const FormatException('Use [--compiled EXISTING_BINARY]');
-    }
-    compiled = File(args.last).absolute.path;
-  }
-  final sdk = dartSdkPath(Directory.current.path);
-  final cases = [
+Future<void> main(List<String> args) => runCompiledApiCliProof(
+  args: args,
+  ruleId: rule.id,
+  check: rule.check,
+  ruleScript: 'tools/architecture/rules/app_preferences_view.dart',
+  createWorkspace: Workspace.new,
+  runAllCompiled: true,
+  requireTaggedInvalidSdkError: true,
+  cases: [
     Case('direct read', read("preferences.getString('key')"), count: 1),
     Case('write', read("preferences.setBool('key', true)"), count: 1),
     Case(
@@ -282,125 +226,5 @@ Future<void> _proofMain(List<String> args) async {
       input: true,
       cli: true,
     ),
-  ];
-  final cliExits = <String, Set<int>>{
-    'source': {},
-    if (compiled != null) 'aot': {},
-  };
-  var passed = 0;
-  final workspace = Workspace();
-  try {
-    for (final fixture in cases) {
-      workspace.load(fixture);
-      List<Finding>? findings;
-      var actual = 0;
-      try {
-        findings = await rule.check(
-          workspace.snapshot,
-          workspace.directory.path,
-          sdkPath: sdk,
-        );
-        actual = findings.isEmpty ? 0 : 1;
-      } on FormatException {
-        actual = 2;
-      }
-      final expected = fixture.input
-          ? 2
-          : fixture.count == 0
-          ? 0
-          : 1;
-      require(
-        actual == expected,
-        '${fixture.name}: expected $expected, got $actual: $findings',
-      );
-      if (!fixture.input) {
-        require(
-          findings!.length == fixture.count,
-          '${fixture.name}: wrong diagnostic count $findings',
-        );
-        for (final finding in findings) {
-          require(
-            finding.id == rule.id &&
-                finding.file == fixture.file &&
-                finding.line == fixture.line,
-            '${fixture.name}: wrong provenance/location $finding',
-          );
-        }
-      }
-      if (fixture.cli || compiled != null) {
-        for (final (executable, prefix) in [
-          if (fixture.cli)
-            (
-              proofDartExecutable,
-              ['run', 'tools/architecture/rules/app_preferences_view.dart'],
-            ),
-          if (compiled != null) (compiled, <String>[]),
-        ]) {
-          final arguments = [
-            ...prefix,
-            '--root',
-            workspace.directory.path,
-            '--roles',
-            workspace.rolesPath,
-            '--sdk',
-            sdk,
-            '--json',
-          ];
-          final result = await runProofProcess(executable, arguments);
-          require(
-            result.exitCode == expected,
-            '${fixture.name}: actual CLI verdict ${result.exitCode}: ${result.stdout}${result.stderr}',
-          );
-          cliExits[prefix.isEmpty ? 'aot' : 'source']!.add(result.exitCode);
-          if (expected != 2) {
-            final output = jsonDecode(result.stdout as String) as Map;
-            final diagnostics = (output['findings'] as List).cast<Map>();
-            require(
-              diagnostics.length == fixture.count,
-              '${fixture.name}: actual CLI wrong count',
-            );
-            for (final finding in diagnostics) {
-              require(
-                finding['id'] == rule.id &&
-                    finding['file'] == fixture.file &&
-                    finding['line'] == fixture.line,
-                '${fixture.name}: actual CLI wrong location',
-              );
-            }
-          } else {
-            require(
-              '${result.stderr}'.contains('[${rule.id} INPUT]'),
-              '${fixture.name}: actual input diagnostic missing',
-            );
-          }
-          if (expected == 0) {
-            final invalidSdk = await runProofProcess(executable, [
-              ...prefix,
-              '--root',
-              workspace.directory.path,
-              '--roles',
-              workspace.rolesPath,
-              '--sdk',
-              '${workspace.directory.path}/missing-sdk',
-            ]);
-            require(
-              invalidSdk.exitCode == 2 &&
-                  '${invalidSdk.stderr}'.contains('[${rule.id} INPUT]'),
-              'Explicit invalid SDK must reject no-candidate input',
-            );
-          }
-        }
-      }
-      passed++;
-    }
-  } finally {
-    workspace.dispose();
-  }
-  require(
-    cliExits.values.every((exits) => exits.containsAll({0, 1, 2})),
-    'Every enabled CLI mode must prove rejection, acceptance and input failure',
-  );
-  stdout.writeln(
-    '${rule.id}: $passed API fixtures; actual source${compiled == null ? '' : '+AOT'} CLI invalid1/valid0/input2 and invalid SDK2 passed.',
-  );
-}
+  ],
+);

@@ -18,7 +18,6 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
   Map<String, HostedConnectorStatus> _connectorStatuses = const {};
   HostedConnectorPolicy? _policy;
   HostedConnectionOperation? _operation;
-  String? _togglingConnector;
   bool _disposed = false,
       _loading = false,
       _busy = false,
@@ -31,11 +30,8 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
 
   List<HostedConnector> get catalog => _catalog;
   List<HostedConnectorAccount> get accounts => _accounts;
-  Map<String, HostedConnectorStatus> get connectorStatuses =>
-      _connectorStatuses;
   HostedConnectorPolicy? get policy => _policy;
   HostedConnectionOperation? get operation => _operation;
-  String? get togglingConnector => _togglingConnector;
   bool? isEnabledForAgent(String slug) => _connectorStatuses[slug]?.enabled;
   bool get loading => _loading;
   bool get busy => _busy;
@@ -120,7 +116,6 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
     if (_disposed || _loading || _busy) return false;
     final generation = ++_generation;
     _busy = true;
-    _togglingConnector = connector;
     _error = null;
     _poll?.cancel();
     _emit();
@@ -149,7 +144,6 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
     } finally {
       if (_owns(generation)) {
         _busy = false;
-        _togglingConnector = null;
         _emit();
         _schedulePoll();
       }

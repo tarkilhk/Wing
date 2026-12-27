@@ -1301,7 +1301,7 @@ void main() {
       expect(chat.composer.queuedReplyTo(queuedId), quote);
       expect((await saved())!.queuedPrompts.single.replyTo, quote);
 
-      // 3. Editing preserves replyTo by default; updateQueued can replace it.
+      // 3. Editing preserves replyTo by default; editQueued can replace it.
       await chat.composer.beginEdit(queuedId);
       chat.composer.editQueuedText('Edited queued reply');
       await chat.composer.saveEdit();
@@ -1309,7 +1309,7 @@ void main() {
       expect((await saved())!.queuedPrompts.single.text, 'Edited queued reply');
       expect((await saved())!.queuedPrompts.single.replyTo, quote);
 
-      await chat.composer.updateQueued(
+      await chat.composer.editQueued(
         queuedId,
         'Updated with new quote',
         replyTo: updatedQuote,

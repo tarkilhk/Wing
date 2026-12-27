@@ -24,7 +24,6 @@ class _UpdateHost {
   final source = BackendUpdateChannelFixture();
   Map<String, dynamic> checkResponse = _available;
   bool? channelSelectable;
-  bool omitChannelMetadata = false;
   Map<String, dynamic> statusResponse = {
     'name': 'hermes-update',
     'running': true,
@@ -67,19 +66,17 @@ class _UpdateHost {
             (source.channel != 'main' ||
                 source.branch == null ||
                 source.branch == 'main'));
-    if (!omitChannelMetadata) {
-      payload.putIfAbsent('channel', () => source.channel);
-      if (source.branch != null) {
-        payload.putIfAbsent('branch', () => source.branch);
-      }
-      if (source.targetVersion != null) {
-        payload.putIfAbsent('source_version', () => source.targetVersion);
-      }
-      payload.putIfAbsent('ahead_of_release', () => source.aheadOfRelease);
-      payload.putIfAbsent('channel_selectable', () => selectable);
-      if (source.rollback) {
-        payload.putIfAbsent('rollback_to', () => source.targetVersion ?? '0.21.6');
-      }
+    payload.putIfAbsent('channel', () => source.channel);
+    if (source.branch != null) {
+      payload.putIfAbsent('branch', () => source.branch);
+    }
+    if (source.targetVersion != null) {
+      payload.putIfAbsent('source_version', () => source.targetVersion);
+    }
+    payload.putIfAbsent('ahead_of_release', () => source.aheadOfRelease);
+    payload.putIfAbsent('channel_selectable', () => selectable);
+    if (source.rollback) {
+      payload.putIfAbsent('rollback_to', () => source.targetVersion ?? '0.21.6');
     }
     return payload;
   }
@@ -479,8 +476,7 @@ void main() {
         };
       host.source
         ..channel = 'stable'
-        ..branch = null
-        ..targetSha = null;
+        ..branch = null;
       final controller = BackendUpdateController(
         host.gateway,
         store: host.source.updates,

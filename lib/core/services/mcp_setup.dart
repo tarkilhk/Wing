@@ -1,7 +1,6 @@
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import '../models/profile_connectors.dart';
-import 'connection_manager.dart' show DashboardHttpException;
 import 'administration_repository.dart';
 import 'mcp_error.dart';
 import 'ws_client.dart';
@@ -274,7 +273,7 @@ class McpSetupSession extends ChangeNotifier {
     }
     final revision = ++_revision;
     bool active() => !_disposed && revision == _revision;
-    var affected = false, createDispatched = false;
+    var secretsDispatched = false, createDispatched = false;
     _busy = true;
     _error = null;
     _profile.server.retain();
@@ -348,7 +347,7 @@ class McpSetupSession extends ChangeNotifier {
           {'profile': profileName},
           {'key': entry.key, 'value': entry.value, 'profile': profileName},
           active,
-          () => affected = true,
+          () => secretsDispatched = true,
         );
         if (ack['ok'] != true || ack['key'] != entry.key) {
           throw const FormatException('Credential save was not acknowledged');
@@ -367,10 +366,7 @@ class McpSetupSession extends ChangeNotifier {
             'bearer_token': setup.token,
         },
         canDispatch: active,
-        onDispatched: () {
-          affected = true;
-          createDispatched = true;
-        },
+        onDispatched: () => createDispatched = true,
       );
       if (result['ok'] != true ||
           result['name'] != setup.name ||
@@ -386,7 +382,8 @@ class McpSetupSession extends ChangeNotifier {
     } catch (failure) {
       if (active()) {
         // Credential writes and create are not an atomic server transaction.
-        _review = affected && (!createDispatched || !_knownRejection(failure));
+        _review =
+            secretsDispatched || (createDispatched && !_knownRejection(failure));
         _error = mcpOperationError(
           failure,
           _review
@@ -414,6 +411,15 @@ class McpSetupSession extends ChangeNotifier {
   }
 }
 
-bool _knownRejection(Object failure) =>
-    failure is DashboardHttpException &&
-    const {400, 401, 403, 404, 405, 409, 422}.contains(failure.statusCode);
+bool _knownRejection(Object failure) {
+  if (failure is! JsonRpcError) return false;
+  if (const {'connection_closed', 'request_timeout'}.contains(failure.reason)) {
+    return false;
+  }
+  final code = failure.code;
+  return code != null &&
+      (code == -32600 ||
+          code == -32601 ||
+          code == -32602 ||
+          (code >= 4000 && code < 5000));
+}

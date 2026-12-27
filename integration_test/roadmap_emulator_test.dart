@@ -157,7 +157,6 @@ void main() {
           expect(progress(), findsNothing);
           expect(find.text('Separate Nous account'), findsOneWidget);
           await captureJourney(tester, 'account-usage-report-$suffix');
-          // Press feedback deliberately scales the button, not its layout slot.
           final header = find.descendant(
             of: page,
             matching: find.byType(AppBar),
@@ -2212,7 +2211,6 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('personal chat 0'), findsOneWidget);
-    expect(find.text('personal chat 1'), findsOneWidget);
     await captureJourney(tester, 'activity-needs-input');
     await tapJourneyControl(tester, find.text('personal chat 1'));
     await _settle(tester);

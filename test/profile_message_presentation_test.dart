@@ -310,10 +310,6 @@ void main() {
         same(firstToken),
       );
       expect(first['content'], 'Tool commentary');
-      expect(
-        chat.reading.messagePresentationId(chat.reading.messages.single),
-        same(firstToken),
-      );
       expect(chat.reading.streamingMessage, isNull);
       expect(chat.reading.messages.single['id'], isNull);
       emit('message.delta', {'text': 'Final answer'});

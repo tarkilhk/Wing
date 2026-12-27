@@ -76,7 +76,7 @@ class _AdminProfilesPageState extends State<AdminProfilesPage> {
 
   Future<void> _edit(ProfilesManagementIntent? intent) async {
     if (intent == null) return;
-    var draft = _session.state.draft;
+    final draft = _session.state.draft;
     if (draft == null) return;
     if (draft.needsName) {
       final continued = await showDialog<bool>(
@@ -87,8 +87,6 @@ class _AdminProfilesPageState extends State<AdminProfilesPage> {
       if (continued != true) _session.cancel(intent);
       return;
     }
-    draft = _session.state.draft;
-    if (draft == null) return;
     if (draft.needsConfirmation) {
       final confirmed = await adminConfirm(
         context,
@@ -96,8 +94,8 @@ class _AdminProfilesPageState extends State<AdminProfilesPage> {
         draft.confirmationDetail,
         action: draft.confirmationAction,
 
-        actionIcon: draft.needsName ? Icons.check : Icons.delete_outline,
-        destructive: !draft.needsName,
+        actionIcon: Icons.delete_outline,
+        destructive: true,
       );
       if (!mounted) return;
       if (!confirmed) {

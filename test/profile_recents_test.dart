@@ -3645,6 +3645,99 @@ void main() {
     },
   );
 
+  ProfileGateway Function(WorkspaceScope) makeDeletedProfileGateway(
+    _RecentsFixture fixture, {
+    required double now,
+    required List<HermesProfile> Function() activeProfiles,
+    List<String>? deletedQueries,
+    void Function()? onDiscover,
+    bool Function()? failPersonalSessions,
+    List<Map<String, dynamic>> Function(String profile)? otherProfileSessions,
+  }) => (WorkspaceScope scope) {
+    final delegate = fixture.gateway(scope);
+    return ProfileGateway(
+      loadClientIdentity: loadTestWingClientIdentity,
+      scope: scope,
+      connect: delegate.connect,
+      discover: () async {
+        onDiscover?.call();
+        return ProfileDiscovery(
+          profiles: activeProfiles(),
+          currentName: 'personal',
+          activeName: 'personal',
+        );
+      },
+      get: (path, query) async {
+        final exists = activeProfiles().any((p) => p.name == scope.profileName);
+        if (!exists) {
+          deletedQueries?.add('get:${scope.profileName}:$path');
+          throw DashboardHttpException(404, path);
+        }
+        if (path == 'sessions') {
+          if ((failPersonalSessions?.call() ?? false) &&
+              scope.profileName == 'personal') {
+            throw StateError('Temporary server failure');
+          }
+          final rows = scope.profileName == 'personal'
+              ? [
+                  {
+                    'id': 'personal-chat',
+                    'title': 'Personal thread',
+                    'source': 'web',
+                    'profile': 'personal',
+                    'last_active': now - 60,
+                    'message_count': 2,
+                  },
+                ]
+              : otherProfileSessions?.call(scope.profileName) ??
+                    <Map<String, dynamic>>[];
+          return {
+            'sessions': rows,
+            'total': rows.length,
+            'limit': int.parse(query['limit'] ?? '100'),
+            'offset': int.parse(query['offset'] ?? '0'),
+          };
+        }
+        if (path == 'sessions/personal-chat/messages') {
+          return {
+            'session_id': 'personal-chat',
+            'profile': 'personal',
+            'messages': [
+              {
+                'id': 2,
+                'role': 'assistant',
+                'content': 'Latest personal reply',
+                'timestamp': now - 60,
+              },
+            ],
+            'pagination': {
+              'offset': 0,
+              'limit': int.parse(query['limit'] ?? '1'),
+              'returned': 1,
+              'order': 'latest',
+              'has_more': false,
+              'next_cursor': null,
+            },
+          };
+        }
+        return delegate.read(path, query);
+      },
+      rpc: (method, params) async {
+        final target = (params['profile'] as String?) ?? scope.profileName;
+        final exists = activeProfiles().any((p) => p.name == target);
+        if (!exists) {
+          deletedQueries?.add('rpc:$target:$method');
+          throw JsonRpcError(
+            method,
+            'Profile $target not found',
+            code: 4001,
+          );
+        }
+        return delegate.call(method, params);
+      },
+    );
+  };
+
   test(
     'forced Recents refresh adopts updated discovery so deleted profiles do not return on preferFreshProjects refresh',
     () async {
@@ -3656,98 +3749,26 @@ void main() {
       ];
       final deletedQueries = <String>[];
 
-      fixture.messageRows[('personal', 'personal-chat')] = [
-        {'role': 'assistant', 'content': 'Latest personal reply', 'timestamp': now - 60},
-      ];
       fixture.messageRows[('temp-qa', 'qa-chat')] = [
         {'role': 'assistant', 'content': 'QA reply', 'timestamp': now - 30},
       ];
 
-      ProfileGateway deletingGateway(WorkspaceScope scope) {
-        final delegate = fixture.gateway(scope);
-        return ProfileGateway(
-          loadClientIdentity: loadTestWingClientIdentity,
-          scope: scope,
-          connect: delegate.connect,
-          discover: () async => ProfileDiscovery(
-            profiles: activeProfiles,
-            currentName: 'personal',
-            activeName: 'personal',
-          ),
-          get: (path, query) async {
-            final exists = activeProfiles.any((p) => p.name == scope.profileName);
-            if (!exists) {
-              deletedQueries.add('get:${scope.profileName}:$path');
-              throw DashboardHttpException(404, path);
-            }
-            if (path == 'sessions') {
-              final rows = scope.profileName == 'personal'
-                  ? [
-                      {
-                        'id': 'personal-chat',
-                        'title': 'Personal thread',
-                        'source': 'web',
-                        'profile': 'personal',
-                        'last_active': now - 60,
-                        'message_count': 2,
-                      },
-                    ]
-                  : [
-                      {
-                        'id': 'qa-chat',
-                        'title': 'Temporary QA thread',
-                        'source': 'web',
-                        'profile': 'temp-qa',
-                        'last_active': now - 30,
-                        'message_count': 2,
-                      },
-                    ];
-              return {
-                'sessions': rows,
-                'total': rows.length,
-                'limit': int.parse(query['limit'] ?? '100'),
-                'offset': int.parse(query['offset'] ?? '0'),
-              };
-            }
-            if (path == 'sessions/personal-chat/messages') {
-              return {
-                'session_id': 'personal-chat',
-                'profile': 'personal',
-                'messages': [
-                  {
-                    'id': 2,
-                    'role': 'assistant',
-                    'content': 'Latest personal reply',
-                    'timestamp': now - 60,
-                  },
-                ],
-                'pagination': {
-                  'offset': 0,
-                  'limit': int.parse(query['limit'] ?? '1'),
-                  'returned': 1,
-                  'order': 'latest',
-                  'has_more': false,
-                  'next_cursor': null,
-                },
-              };
-            }
-            return delegate.read(path, query);
+      final deletingGateway = makeDeletedProfileGateway(
+        fixture,
+        now: now,
+        activeProfiles: () => activeProfiles,
+        deletedQueries: deletedQueries,
+        otherProfileSessions: (_) => [
+          {
+            'id': 'qa-chat',
+            'title': 'Temporary QA thread',
+            'source': 'web',
+            'profile': 'temp-qa',
+            'last_active': now - 30,
+            'message_count': 2,
           },
-          rpc: (method, params) async {
-            final target = (params['profile'] as String?) ?? scope.profileName;
-            final exists = activeProfiles.any((p) => p.name == target);
-            if (!exists) {
-              deletedQueries.add('rpc:$target:$method');
-              throw JsonRpcError(
-                method,
-                'Profile $target not found',
-                code: 4001,
-              );
-            }
-            return delegate.call(method, params);
-          },
-        );
-      }
+        ],
+      );
 
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
@@ -3801,87 +3822,12 @@ void main() {
       ];
       var failPersonalSessions = false;
 
-      fixture.messageRows[('personal', 'personal-chat')] = [
-        {'role': 'assistant', 'content': 'Latest personal reply', 'timestamp': now - 60},
-      ];
-
-      ProfileGateway deletingGateway(WorkspaceScope scope) {
-        final delegate = fixture.gateway(scope);
-        return ProfileGateway(
-          loadClientIdentity: loadTestWingClientIdentity,
-          scope: scope,
-          connect: delegate.connect,
-          discover: () async => ProfileDiscovery(
-            profiles: activeProfiles,
-            currentName: 'personal',
-            activeName: 'personal',
-          ),
-          get: (path, query) async {
-            final exists = activeProfiles.any((p) => p.name == scope.profileName);
-            if (!exists) {
-              throw DashboardHttpException(404, path);
-            }
-            if (path == 'sessions') {
-              if (failPersonalSessions && scope.profileName == 'personal') {
-                throw StateError('Temporary server failure');
-              }
-              final rows = scope.profileName == 'personal'
-                  ? [
-                      {
-                        'id': 'personal-chat',
-                        'title': 'Personal thread',
-                        'source': 'web',
-                        'profile': 'personal',
-                        'last_active': now - 60,
-                        'message_count': 2,
-                      },
-                    ]
-                  : <Map<String, dynamic>>[];
-              return {
-                'sessions': rows,
-                'total': rows.length,
-                'limit': int.parse(query['limit'] ?? '100'),
-                'offset': int.parse(query['offset'] ?? '0'),
-              };
-            }
-            if (path == 'sessions/personal-chat/messages') {
-              return {
-                'session_id': 'personal-chat',
-                'profile': 'personal',
-                'messages': [
-                  {
-                    'id': 2,
-                    'role': 'assistant',
-                    'content': 'Latest personal reply',
-                    'timestamp': now - 60,
-                  },
-                ],
-                'pagination': {
-                  'offset': 0,
-                  'limit': int.parse(query['limit'] ?? '1'),
-                  'returned': 1,
-                  'order': 'latest',
-                  'has_more': false,
-                  'next_cursor': null,
-                },
-              };
-            }
-            return delegate.read(path, query);
-          },
-          rpc: (method, params) async {
-            final target = (params['profile'] as String?) ?? scope.profileName;
-            final exists = activeProfiles.any((p) => p.name == target);
-            if (!exists) {
-              throw JsonRpcError(
-                method,
-                'Profile $target not found',
-                code: 4001,
-              );
-            }
-            return delegate.call(method, params);
-          },
-        );
-      }
+      final deletingGateway = makeDeletedProfileGateway(
+        fixture,
+        now: now,
+        activeProfiles: () => activeProfiles,
+        failPersonalSessions: () => failPersonalSessions,
+      );
 
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
@@ -3934,89 +3880,13 @@ void main() {
       ];
       final deletedQueries = <String>[];
 
-      fixture.messageRows[('personal', 'personal-chat')] = [
-        {'role': 'assistant', 'content': 'Latest personal reply', 'timestamp': now - 60},
-      ];
-
-      ProfileGateway timedGateway(WorkspaceScope scope) {
-        final delegate = fixture.gateway(scope);
-        return ProfileGateway(
-          loadClientIdentity: loadTestWingClientIdentity,
-          scope: scope,
-          connect: delegate.connect,
-          discover: () async {
-            discoverCalls++;
-            return ProfileDiscovery(
-              profiles: activeProfiles,
-              currentName: 'personal',
-              activeName: 'personal',
-            );
-          },
-          get: (path, query) async {
-            final exists = activeProfiles.any((p) => p.name == scope.profileName);
-            if (!exists) {
-              deletedQueries.add('get:${scope.profileName}:$path');
-              throw DashboardHttpException(404, path);
-            }
-            if (path == 'sessions') {
-              final rows = scope.profileName == 'personal'
-                  ? [
-                      {
-                        'id': 'personal-chat',
-                        'title': 'Personal thread',
-                        'source': 'web',
-                        'profile': 'personal',
-                        'last_active': now - 60,
-                        'message_count': 2,
-                      },
-                    ]
-                  : <Map<String, dynamic>>[];
-              return {
-                'sessions': rows,
-                'total': rows.length,
-                'limit': int.parse(query['limit'] ?? '100'),
-                'offset': int.parse(query['offset'] ?? '0'),
-              };
-            }
-            if (path == 'sessions/personal-chat/messages') {
-              return {
-                'session_id': 'personal-chat',
-                'profile': 'personal',
-                'messages': [
-                  {
-                    'id': 2,
-                    'role': 'assistant',
-                    'content': 'Latest personal reply',
-                    'timestamp': now - 60,
-                  },
-                ],
-                'pagination': {
-                  'offset': 0,
-                  'limit': int.parse(query['limit'] ?? '1'),
-                  'returned': 1,
-                  'order': 'latest',
-                  'has_more': false,
-                  'next_cursor': null,
-                },
-              };
-            }
-            return delegate.read(path, query);
-          },
-          rpc: (method, params) async {
-            final target = (params['profile'] as String?) ?? scope.profileName;
-            final exists = activeProfiles.any((p) => p.name == target);
-            if (!exists) {
-              deletedQueries.add('rpc:$target:$method');
-              throw JsonRpcError(
-                method,
-                'Profile $target not found',
-                code: 4001,
-              );
-            }
-            return delegate.call(method, params);
-          },
-        );
-      }
+      final timedGateway = makeDeletedProfileGateway(
+        fixture,
+        now: now,
+        activeProfiles: () => activeProfiles,
+        deletedQueries: deletedQueries,
+        onDiscover: () => discoverCalls++,
+      );
 
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();

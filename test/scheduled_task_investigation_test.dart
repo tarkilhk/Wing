@@ -30,8 +30,6 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
 import 'support/profile_browser_fixture.dart';
-import 'package:wing/core/models/hermes_profile.dart';
-import 'package:wing/core/services/profiles_repository.dart';
 import 'support/administration_fixture.dart';
 import 'support/scheduled_tasks_fixture.dart';
 
@@ -50,7 +48,6 @@ class _Fixture {
   final screenKey = GlobalKey<ProfileWorkspaceScreenState>();
   Completer<void>? createGate, sendGate, historyGate;
   bool failCreate = false, failHistory = false;
-  bool includeDefault = false;
 
   Future<void> initialize() async {
     SharedPreferences.setMockInitialValues({});
@@ -86,19 +83,7 @@ class _Fixture {
         return ProfileGateway(
           loadClientIdentity: loadTestWingClientIdentity,
           scope: scope,
-          discover: () async {
-            final discovery = await source.discover();
-            return includeDefault
-                ? ProfileDiscovery(
-                    profiles: [
-                      const HermesProfile(name: 'default'),
-                      ...discovery.profiles,
-                    ],
-                    currentName: discovery.currentName,
-                    activeName: discovery.activeName,
-                  )
-                : discovery;
-          },
+          discover: source.discover,
           get: (path, query) async {
             if (path == 'model/options') {
               return {'providers': <Object>[], 'models': <Object>[]};

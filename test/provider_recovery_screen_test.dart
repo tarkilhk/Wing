@@ -1053,4 +1053,108 @@ void main() {
       );
     }
   }
+
+  testWidgets(
+    'CLI login provider sign-in from recovery renders without userCode and completes via poll and code submit',
+    (tester) async {
+      observation = {
+        'id': 'claude-code',
+        'name': 'Claude Code',
+        'flow': 'external',
+        'cli_login': {'accounts': true},
+        'disconnectable': true,
+        'status': {'logged_in': false},
+      };
+      final browser = _ProviderBrowser();
+      final originalBrowser = UrlLauncherPlatform.instance;
+      UrlLauncherPlatform.instance = browser;
+      addTearDown(() => UrlLauncherPlatform.instance = originalBrowser);
+
+      var submitted = false;
+      Map<String, dynamic>? submitBody;
+      final read = fixture.override!;
+      fixture.override = (method, path, query, body) async {
+        if (path == 'providers/oauth/claude-code/start' && method == 'POST') {
+          return {
+            'session_id': 'cli-rec-1',
+            'flow': 'cli_login',
+            'account': 'primary',
+            'expires_in': 900,
+            'poll_interval': 60,
+          };
+        }
+        if (path == 'providers/oauth/claude-code/poll/cli-rec-1' &&
+            method == 'GET') {
+          if (submitted) {
+            return {
+              'session_id': 'cli-rec-1',
+              'status': 'approved',
+              'account': 'primary',
+              'account_email': 'dev@example.com',
+            };
+          }
+          return {
+            'session_id': 'cli-rec-1',
+            'status': 'pending',
+            'account': 'primary',
+            'auth_url': 'https://claude.ai/oauth/authorize?code=1',
+            'cli_message': 'Paste code from browser',
+          };
+        }
+        if (path == 'providers/oauth/claude-code/submit' && method == 'POST') {
+          submitted = true;
+          submitBody = body;
+          return {'ok': true, 'status': 'pending'};
+        }
+        if (path == 'providers/oauth/sessions/cli-rec-1' &&
+            method == 'DELETE') {
+          return {'ok': true, 'session_id': 'cli-rec-1'};
+        }
+        return read(method, path, query, body);
+      };
+
+      await show(tester, detail());
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Sign in to Claude Code'), findsOneWidget);
+      expect(
+        find.text('Waiting for sign-in link from the provider CLI…'),
+        findsOneWidget,
+      );
+      expect(find.text('Open sign-in page'), findsNothing);
+      expect(browser.opened, isEmpty);
+
+      await tester.tap(find.text('Check status'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(browser.opened, ['https://claude.ai/oauth/authorize?code=1']);
+      expect(find.text('Paste code from browser'), findsOneWidget);
+      expect(find.text('Open sign-in page'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'cli-code-42');
+      await reveal(tester, 'Complete sign-in');
+      await tester.tap(find.text('Complete sign-in'));
+      await tester.pumpAndSettle();
+      expect(submitBody, {'session_id': 'cli-rec-1', 'code': 'cli-code-42'});
+
+      await tester.scrollUntilVisible(
+        find.text('Check status'),
+        -200,
+        scrollable: scroll,
+      );
+      await tester.ensureVisible(find.text('Check status'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Check status'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Sign-in saved for dev@example.com. Return to check credential status.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

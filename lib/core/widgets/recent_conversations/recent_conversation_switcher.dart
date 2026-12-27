@@ -202,15 +202,20 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
   void _sessionChanged() {
     if (!mounted) return;
     if (!identical(_membership, widget.session.entries)) {
-      final focused = _membership[_focusedIndex % _membership.length].key;
+      final focused = _membership.isEmpty
+          ? widget.chatKey
+          : _membership[_focusedIndex % _membership.length].key;
       _membership = widget.session.entries;
       // Adding entries changes modulo arithmetic after a circular lap. Rebase
       // the settled stack on its identity before exposing the expanded ring.
       _base = math.max(0, _indexOf(focused));
       _motion.jump(position: 0, lift: _motion.lift, zoom: _motion.zoom);
-      if (_stack) _beginBatch();
+      if (_stack && _membership.isNotEmpty) {
+        _pauseCaptures();
+        _beginBatch();
+      }
     }
-    if (!widget.session.active) {
+    if (!widget.session.active || (_active && widget.session.entries.isEmpty)) {
       _clearCue();
       _active = _stack = _selecting = false;
       _gesture = null;
@@ -236,7 +241,7 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
         (!_active || _stack);
     widget.session.setInteractive(
       enabled,
-      origin: _active && _stack
+      origin: _active && _stack && widget.session.entries.isNotEmpty
           ? widget.session.entryAt(_focusedIndex).key
           : widget.chatKey,
     );
@@ -382,10 +387,16 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
         await Future.any<void>([_liveCapture!, cancel.future]);
       }
       if (!current()) return;
+      final membership = widget.session.entries;
+      if (membership.isEmpty) return;
+      bool currentMembership() =>
+          current() && identical(membership, widget.session.entries);
       final neighborhood = widget.session.keysAround(_focusedIndex, limit: 3);
       final order = <RecentConversationKey>{
         ...neighborhood,
-        ..._initialBatch.where((key) => !_completed.contains(key)),
+        ..._initialBatch.where(
+          (key) => !_completed.contains(key) && _indexOf(key) >= 0,
+        ),
       };
       // Visible demand may replace distant speculative work, never enlarge
       // the physical/passive preparation window beyond ten conversations.
@@ -416,10 +427,11 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
         }
       }
       widget.session.prepare(needed);
-      if (!current()) return;
+      if (!currentMembership()) return;
       for (final key in needed) {
-        if (!current()) return;
+        if (!currentMembership()) return;
         final index = _indexOf(key);
+        if (index < 0) continue;
         final card = widget.session.cardAt(index);
         // In-flight history is admitted in parallel by the session, but never
         // blocks a ready neighboring card's single rendering lane.
@@ -448,7 +460,7 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
               SchedulerBinding.instance.endOfFrame,
               cancel.future,
             ]);
-            if (!current()) return;
+            if (!currentMembership()) return;
           } while (_markdownPending(_previewBoundary.currentContext) ||
               _imagesPending(_previewBoundary.currentContext));
           final boundary = _previewBoundary.currentContext?.findRenderObject();
@@ -468,7 +480,9 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
           } finally {
             snapshots.release(bytes);
           }
-          if (!current() || revision != _snapshotRevision(key)) {
+          if (!currentMembership() ||
+              _indexOf(key) < 0 ||
+              revision != _snapshotRevision(key)) {
             image?.dispose();
             return;
           }
@@ -808,6 +822,10 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
     _gesture = null;
     final selected = math.max(0, widget.session.selectedIndex);
     final count = widget.session.entries.length;
+    if (count == 0) {
+      _finishPresentation();
+      return;
+    }
     final target =
         cardIndex ??
         selected +

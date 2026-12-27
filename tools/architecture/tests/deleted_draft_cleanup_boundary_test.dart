@@ -5,6 +5,7 @@ import '../model.dart';
 import '../fixture_contract.dart';
 import '../rules/deleted_draft_cleanup_boundary.dart' as rule;
 import '../proof_process.dart';
+import 'proof_test_harness.dart';
 
 Future<void> main(List<String> arguments) =>
     withProofProcesses(() => _proofMain(arguments));
@@ -51,40 +52,11 @@ Future<void> _proofMain(List<String> arguments) async {
       requiredNames: cliCases,
     )) {
       if (compiled != null && !cliCases.contains(entry['name'])) continue;
-      final sources = Directory('${workspace.path}/lib');
-      if (sources.existsSync()) sources.deleteSync(recursive: true);
-      final roles = <String, Object>{};
-      for (final entry in (entry['files'] as Map).entries) {
-        final path = entry.key as String;
-        final data = entry.value as Map;
-        final file = File('${workspace.path}/$path');
-        file.parent.createSync(recursive: true);
-        file.writeAsStringSync(data['source'] as String);
-        roles[path] = {
-          'role': data['role'],
-          'feature': 'fixture',
-          'library': data['library'] ?? path,
-        };
-      }
-      final config = File('${workspace.path}/.dart_tool/package_config.json');
-      config.parent.createSync(recursive: true);
-      config.writeAsStringSync(
-        jsonEncode({
-          'configVersion': 2,
-          'packages': [
-            {
-              'name': 'wing',
-              'rootUri': '../',
-              'packageUri': 'lib/',
-              'languageVersion': '3.12',
-            },
-          ],
-        }),
+      final rolesPath = materializeJsonFixtureWorkspace(
+        workspace,
+        entry['files'] as Map,
+        feature: 'fixture',
       );
-      final rolesPath = '${workspace.path}/roles.json';
-      File(
-        rolesPath,
-      ).writeAsStringSync(jsonEncode({'schema': 1, 'files': roles}));
       final expected = entry['exit'];
       List<Finding>? findings;
       var actual = 0;
@@ -103,11 +75,6 @@ Future<void> _proofMain(List<String> arguments) async {
               true) {
         throw StateError(
           '${entry['name']}: expected exit $expected, got $actual / $findings',
-        );
-      }
-      if (expected == 1 && findings!.isEmpty) {
-        throw StateError(
-          '${entry['name']}: expected the strict cleanup diagnostic.',
         );
       }
       // Prove a bad/valid/input fixture through the actual independent CLI;

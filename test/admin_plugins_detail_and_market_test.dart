@@ -2189,7 +2189,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
   );
 
   testWidgets(
-    'Going back while a plugin install runs keeps a live banner on Agent plugins until completion',
+    'Held forced Git URL plugin install pulses until completion and updates Custom count on close',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;

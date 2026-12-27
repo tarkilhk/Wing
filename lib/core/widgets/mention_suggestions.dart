@@ -152,6 +152,7 @@ class _MentionSuggestionsState extends State<MentionSuggestions> {
     _debounce?.cancel();
     setState(() {
       _dismissed = true;
+      _error = null;
     });
   }
 
@@ -166,17 +167,18 @@ class _MentionSuggestionsState extends State<MentionSuggestions> {
       return;
     }
     final next = query.insert(reference);
-    _generation++;
     _debounce?.cancel();
     widget.composer.value = TextEditingValue(
       text: next.text,
       selection: TextSelection.collapsed(offset: next.cursor),
     );
+    final generation = ++_generation;
     try {
       await widget.select(next.text, reference);
     } catch (_) {
-      if (mounted) {
+      if (mounted && generation == _generation) {
         setState(() {
+          _dismissed = false;
           _error = 'The reference could not be saved. Your text is kept.';
         });
       }
@@ -186,7 +188,7 @@ class _MentionSuggestionsState extends State<MentionSuggestions> {
   bool _key(KeyEvent event) {
     if (event is! KeyDownEvent ||
         !widget.composerFocus.hasFocus ||
-        _query == null ||
+        (_query == null && _error == null) ||
         _dismissed) {
       return false;
     }
@@ -275,7 +277,7 @@ class _MentionSuggestionsState extends State<MentionSuggestions> {
             icon: const Icon(Icons.create_new_folder_outlined),
           ),
         ),
-      if (_error != null)
+      if (_error != null && _query != null)
         StudioButtonPress(
           child: IconButton(
             tooltip: 'Retry references',
@@ -386,7 +388,9 @@ class _MentionSuggestionsState extends State<MentionSuggestions> {
 
   @override
   Widget build(BuildContext context) {
-    if (_query == null || _dismissed) return const SizedBox.shrink();
+    if ((_query == null && _error == null) || _dismissed) {
+      return const SizedBox.shrink();
+    }
     final completion = _completion;
     final tokens = WingTokens.of(context);
     final items = completion?.items ?? const <MentionCandidate>[];

@@ -4770,7 +4770,17 @@
       "provenance": "tracked"
     },
     {
+      "path": "integration_test/support/admin_prod_journey.dart",
+      "area": "integration_test",
+      "provenance": "tracked"
+    },
+    {
       "path": "integration_test/support/journey_capture.dart",
+      "area": "integration_test",
+      "provenance": "tracked"
+    },
+    {
+      "path": "integration_test/support/live_qa_workspace.dart",
       "area": "integration_test",
       "provenance": "tracked"
     },
@@ -6146,6 +6156,11 @@
     },
     {
       "path": "lib/core/screens/connection_setup_screen.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/screens/desktop_pane_header.dart",
       "area": "lib",
       "provenance": "tracked"
     },
@@ -11390,6 +11405,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "test/support/profile_test_helpers.dart",
+      "area": "test",
+      "provenance": "tracked"
+    },
+    {
       "path": "test/support/profile_voice_fixture.dart",
       "area": "test",
       "provenance": "tracked"
@@ -11428,6 +11448,11 @@
       "path": "test/support/stock_task_blueprints.dart",
       "area": "test",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/support/test_harness_helpers.dart",
+      "area": "test",
+      "provenance": "tracked"
     },
     {
       "path": "test/support/upstream_capabilities_scenarios.dart",
@@ -12065,6 +12090,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "tools/architecture/rule_helpers.dart",
+      "area": "tools",
+      "provenance": "tracked"
+    },
+    {
       "path": "tools/architecture/rules/_task_blueprint_contract.py",
       "area": "tools",
       "provenance": "intentional-untracked"
@@ -12628,6 +12658,11 @@
       "path": "tools/architecture/tests/project_actions_view_dependencies_test.dart",
       "area": "tools",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "tools/architecture/tests/proof_test_harness.dart",
+      "area": "tools",
+      "provenance": "tracked"
     },
     {
       "path": "tools/architecture/tests/provider_recovery_view_dependencies_test.dart",

@@ -631,11 +631,10 @@ class ScheduledTaskEditSession extends ChangeNotifier {
     return TaskReviewOutcome.applied;
   }
 
-  Future<TaskEditOutcome> save({bool? paused}) async {
+  Future<TaskEditOutcome> save() async {
     if (_disposed) return TaskEditOutcome.disposed;
     if (!state.canSubmit) return TaskEditOutcome.blocked;
-    final createPaused =
-        _baseline == null && _template == null && (paused ?? _savePaused);
+    final createPaused = _baseline == null && _template == null && _savePaused;
     String? problem;
     if (_template == null) {
       problem =

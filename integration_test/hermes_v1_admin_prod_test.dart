@@ -3,8 +3,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/plugin_multi_profile_deploy.dart';
 import 'package:wing/core/models/profile_connectors.dart';
 import 'package:wing/core/screens/administration/admin_app_connections_page.dart';
@@ -12,21 +10,15 @@ import 'package:wing/core/screens/administration/admin_connectors_page.dart';
 import 'package:wing/core/screens/administration/admin_mcp_tool_access_page.dart';
 import 'package:wing/core/screens/administration/admin_plugin_deploy_page.dart';
 import 'package:wing/core/screens/administration/admin_plugins_page.dart';
-import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/administration_repository.dart';
-import 'package:wing/core/services/app_preferences.dart';
-import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/mcp_tool_access_session.dart';
 import 'package:wing/core/services/plugin_multi_profile_deploy_session.dart';
 import 'package:wing/core/services/profile_connectors_session.dart';
 import 'package:wing/core/services/profile_plugins_session.dart';
-import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/ws_client.dart';
-import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/compact_switch.dart';
-import '../test/support/existing_backend_login.dart';
-import '../test/helpers/journey_controls.dart';
+import 'support/admin_prod_journey.dart';
 import 'support/journey_capture.dart';
 
 // Stock catalog installation is QA setup only. All writes target the runner's
@@ -36,7 +28,11 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   WidgetController.hitTestWarningShouldBeFatal = true;
   testWidgets('HERMES_V1_PLUGIN_MCP', (tester) async {
-    await _journey(tester, 'plugin-mcp', (controller, profile) async {
+    await runAdminProdJourney(
+      tester,
+      'plugin-mcp',
+      connectionIdPrefix: 'hermes-v1-admin-prod',
+      (profile) async {
       final lease = _PluginLease(profile, 'snyk', 'v1-plugin-mcp');
       await lease.begin();
       try {
@@ -138,20 +134,20 @@ void main() {
         final connector = pluginServers.single;
         expect(connector.canConfigure, isFalse);
         expect(connector.enabled, isTrue);
-        await _tap(tester, find.text('Connections'));
-        await _until(
+        await adminProdTap(tester, find.text('Connections'));
+        await adminProdUntil(
           tester,
           () => find.byType(AdminAppConnectionsPage).evaluate().isNotEmpty,
           'Connections page opens',
         );
-        await _tap(tester, find.text('MCP connectors'));
-        await _until(
+        await adminProdTap(tester, find.text('MCP connectors'));
+        await adminProdUntil(
           tester,
           () => find.byType(AdminConnectorsPage).evaluate().isNotEmpty,
           'Connector inventory opens',
         );
-        final owner = _owner<ProfileConnectorsSession>(tester);
-        await _until(
+        final owner = adminProdOwner<ProfileConnectorsSession>(tester);
+        await adminProdUntil(
           tester,
           () => !owner.state.busy,
           'Plugin connector inventory settles',
@@ -159,11 +155,11 @@ void main() {
         expect(owner.state.error, isNull);
         Finder row() => find.widgetWithText(ListTile, connector.name);
         for (final enabled in [false, true]) {
-          await _tap(
+          await adminProdTap(
             tester,
             find.descendant(of: row(), matching: find.byType(CompactSwitch)),
           );
-          await _until(
+          await adminProdUntil(
             tester,
             () => !owner.state.busy,
             'Plugin enablement is reconciled',
@@ -182,15 +178,15 @@ void main() {
           expect(saved.enabled, enabled);
           await captureJourney(tester, 'prod-v1-plugin-mcp-enabled-$enabled');
         }
-        await _tap(tester, find.text(connector.name));
-        await _tap(tester, find.widgetWithText(ListTile, 'Tool access'));
-        await _until(
+        await adminProdTap(tester, find.text(connector.name));
+        await adminProdTap(tester, find.widgetWithText(ListTile, 'Tool access'));
+        await adminProdUntil(
           tester,
           () => find.byType(AdminMcpToolAccessPage).evaluate().isNotEmpty,
           'Plugin checklist opens',
         );
-        final editor = _owner<McpToolAccessSession>(tester);
-        await _until(
+        final editor = adminProdOwner<McpToolAccessSession>(tester);
+        await adminProdUntil(
           tester,
           () => editor.phase == McpToolAccessPhase.idle,
           'Real plugin tool discovery settles',
@@ -203,10 +199,10 @@ void main() {
           greaterThan(1),
           reason: 'Must discover actual plugin tools',
         );
-        await _tap(tester, find.text('Selected tools'));
-        await _tap(tester, find.text(tools.first.name));
-        await _tap(tester, find.byTooltip('Save tool access'));
-        await _until(
+        await adminProdTap(tester, find.text('Selected tools'));
+        await adminProdTap(tester, find.text(tools.first.name));
+        await adminProdTap(tester, find.byTooltip('Save tool access'));
+        await adminProdUntil(
           tester,
           () => find.byType(AdminMcpToolAccessPage).evaluate().isEmpty,
           'Plugin filter is saved and read back',
@@ -241,98 +237,114 @@ void main() {
   });
 
   testWidgets('HERMES_V1_PLUGIN_ACTIVATION', (tester) async {
-    await _journey(tester, 'plugin-activation', (controller, profile) async {
-      final lease = _PluginLease(profile, 'wing', 'v1-plugin-activation');
-      await lease.begin();
-      try {
-        await _tap(tester, find.text('Agent plugins'));
-        await _until(
-          tester,
-          () => find.byType(AdminPluginsPage).evaluate().isNotEmpty,
-          'Agent plugins opens',
-        );
-        final plugins = _owner<ProfilePluginsSession>(tester);
-        await _until(
-          tester,
-          () => !plugins.state.busy && plugins.state.hasObservation,
-          'Profile plugin inventory settles',
-        );
-        expect(plugins.state.error, isNull);
-        expect(plugins.state.rows.where((row) => row.isWingCompanion), isEmpty);
-        await _tap(tester, find.byKey(const ValueKey('plugins-tab-market')));
-        await _until(
-          tester,
-          () => plugins.state.catalogLoaded && !plugins.state.catalogLoading,
-          'Plugin market catalog loads',
-        );
-        expect(plugins.state.catalogError, isNull);
-        final search = find.byKey(const ValueKey('plugin-market-search'));
-        await _tap(tester, search);
-        await tester.enterText(search, 'Wing companion');
-        await tester.pump();
-        await _tap(tester, find.text('Wing Companion'));
-        await _until(
-          tester,
-          () => find.text('Install Wing Companion?').evaluate().isNotEmpty,
-          'Wing Companion channel dialog opens',
-        );
-        await _tap(
-          tester,
-          find.byKey(const ValueKey('wing-install-channel-catalog')),
-        );
-        await _tap(tester, find.byTooltip('Install Wing Companion'));
-        await _until(
-          tester,
-          () => find.byType(AdminPluginDeployPage).evaluate().isNotEmpty,
-          'Wing Companion deploy page opens',
-        );
-        final deploy = _owner<PluginMultiProfileDeploySession>(tester);
-        await _until(
-          tester,
-          () => !deploy.state.loadingInventory && deploy.state.hasProfiles,
-          'Multi-profile deploy inventory settles',
-        );
-        expect(deploy.state.inventoryError, isNull);
-        final target = deploy.state.profiles.singleWhere(
-          (row) => row.profile.name == profile.name,
-        );
-        expect(target.installed, isNull);
-        expect(
-          find.byTooltip('Deploy to 1 profile'),
-          findsOneWidget,
-          reason: 'Only the isolated QA profile must be selected',
-        );
-        await _tap(tester, find.byKey(const ValueKey('plugin-deploy-confirm')));
-        await _until(
-          tester,
-          () => !deploy.state.deploying && deploy.state.hasFinishedRun,
-          'Actual immutable Wing catalog installation settles',
-        );
-        final row = deploy.state.profiles.singleWhere(
-          (row) => row.profile.name == profile.name,
-        );
-        expect(row.phase, ProfileDeployPhase.succeeded);
-        expect(row.installed?.enabled, isTrue);
-        expect(row.installed?.version, isNotEmpty);
-        expect(row.outcomeSummary, isNotNull);
-        expect(row.outcomeSummary, isNot(contains('verification failed')));
-        final installedRow = (await lease._installed()).single;
-        expect(installedRow['status'], 'enabled');
-        await captureJourney(tester, 'prod-v1-plugin-activation-confirmed');
-        await lease.record('verified', {
-          'version': row.installed?.version,
-          'installed_sha':
-              row.installed?.pinnedSha ?? installedRow['pinned_sha'],
-          'gateway_restart_required': row.needsRestart,
-          'guidance': row.outcomeSummary,
-        });
-        debugPrint(
-          'HERMES_V1_PLUGIN_ACTIVATION: immutable Wing Companion installation via Administration -> Agent plugins confirmed',
-        );
-      } finally {
-        await lease.close();
-      }
-    });
+    await runAdminProdJourney(
+      tester,
+      'plugin-activation',
+      connectionIdPrefix: 'hermes-v1-admin-prod',
+      (profile) async {
+        final lease = _PluginLease(profile, 'wing', 'v1-plugin-activation');
+        await lease.begin();
+        try {
+          await adminProdTap(tester, find.text('Agent plugins'));
+          await adminProdUntil(
+            tester,
+            () => find.byType(AdminPluginsPage).evaluate().isNotEmpty,
+            'Agent plugins opens',
+          );
+          final plugins = adminProdOwner<ProfilePluginsSession>(tester);
+          await adminProdUntil(
+            tester,
+            () => !plugins.state.busy && plugins.state.hasObservation,
+            'Profile plugin inventory settles',
+          );
+          expect(plugins.state.error, isNull);
+          expect(
+            plugins.state.rows.where((row) => row.isWingCompanion),
+            isEmpty,
+          );
+          await adminProdTap(
+            tester,
+            find.byKey(const ValueKey('plugins-tab-market')),
+          );
+          await adminProdUntil(
+            tester,
+            () => plugins.state.catalogLoaded && !plugins.state.catalogLoading,
+            'Plugin market catalog loads',
+          );
+          expect(plugins.state.catalogError, isNull);
+          final search = find.byKey(const ValueKey('plugin-market-search'));
+          await adminProdTap(tester, search);
+          await tester.enterText(search, 'Wing companion');
+          await tester.pump();
+          await adminProdTap(tester, find.text('Wing Companion'));
+          await adminProdUntil(
+            tester,
+            () => find.text('Install Wing Companion?').evaluate().isNotEmpty,
+            'Wing Companion channel dialog opens',
+          );
+          await adminProdTap(
+            tester,
+            find.byKey(const ValueKey('wing-install-channel-catalog')),
+          );
+          await adminProdTap(tester, find.byTooltip('Install Wing Companion'));
+          await adminProdUntil(
+            tester,
+            () => find.byType(AdminPluginDeployPage).evaluate().isNotEmpty,
+            'Wing Companion deploy page opens',
+          );
+          final deploy = adminProdOwner<PluginMultiProfileDeploySession>(
+            tester,
+          );
+          await adminProdUntil(
+            tester,
+            () => !deploy.state.loadingInventory && deploy.state.hasProfiles,
+            'Multi-profile deploy inventory settles',
+          );
+          expect(deploy.state.inventoryError, isNull);
+          final target = deploy.state.profiles.singleWhere(
+            (row) => row.profile.name == profile.name,
+          );
+          expect(target.installed, isNull);
+          expect(
+            find.byTooltip('Deploy to 1 profile'),
+            findsOneWidget,
+            reason: 'Only the isolated QA profile must be selected',
+          );
+          await adminProdTap(
+            tester,
+            find.byKey(const ValueKey('plugin-deploy-confirm')),
+          );
+          await adminProdUntil(
+            tester,
+            () => !deploy.state.deploying && deploy.state.hasFinishedRun,
+            'Actual immutable Wing catalog installation settles',
+          );
+          final row = deploy.state.profiles.singleWhere(
+            (row) => row.profile.name == profile.name,
+          );
+          expect(row.phase, ProfileDeployPhase.succeeded);
+          expect(row.installed?.enabled, isTrue);
+          expect(row.installed?.version, isNotEmpty);
+          expect(row.outcomeSummary, isNotNull);
+          expect(row.outcomeSummary, isNot(contains('verification failed')));
+          final installedRow = (await lease._installed()).single;
+          expect(installedRow['status'], 'enabled');
+          await captureJourney(tester, 'prod-v1-plugin-activation-confirmed');
+          await lease.record('verified', {
+            'version': row.installed?.version,
+            'installed_sha':
+                row.installed?.pinnedSha ?? installedRow['pinned_sha'],
+            'gateway_restart_required': row.needsRestart,
+            'guidance': row.outcomeSummary,
+          });
+          debugPrint(
+            'HERMES_V1_PLUGIN_ACTIVATION: immutable Wing Companion installation via Administration -> Agent plugins confirmed',
+          );
+        } finally {
+          await lease.close();
+        }
+      },
+    );
   });
 }
 
@@ -462,141 +474,4 @@ class _PluginLease {
     await record('confirmed_absent');
     debugPrint('Plugin QA cleanup confirmed absent: ${profile.name}/$name');
   }
-}
-
-Future<void> _journey(
-  WidgetTester tester,
-  String name,
-  Future<void> Function(ProfileWorkspaceController, ProfileAdministration) body,
-) async {
-  const url = String.fromEnvironment('WING_HERMES_URL');
-  const loginFile = String.fromEnvironment('WING_HERMES_LOGIN_FILE');
-  const profileName = String.fromEnvironment('WING_QA_PROFILE');
-  expect(url.isNotEmpty && loginFile.isNotEmpty, isTrue);
-  expect(
-    profileName.startsWith('wing-qa-') &&
-        HermesProfile.isCanonicalName(profileName),
-    isTrue,
-    reason: 'Runner must supply its uniquely owned blank QA profile',
-  );
-  final connection = await readExistingBackendConnection(
-    url: url,
-    loginFile: loginFile,
-    id: 'hermes-v1-admin-prod-$name',
-  );
-  SharedPreferences.setMockInitialValues({});
-  final preferences = await SharedPreferences.getInstance();
-  final appPreferences = AppPreferences(preferences);
-  expect(
-    (await appPreferences
-            .admitProfileSelection(connection.id, profileName)
-            .settled)
-        .confirmed,
-    isTrue,
-  );
-  final controller = ProfileWorkspaceController(
-    appPreferences: appPreferences,
-    access: ConnectionAccess(connection: connection, dashboardOAuth: null),
-    connectionIdentity: connection.id,
-    preferences: preferences,
-  );
-  try {
-    await controller.initialize();
-    expect(controller.current?.scope.profileName, profileName);
-    expect(controller.current?.chat, isNull);
-    await tester.pumpWidget(
-      journeyCaptureBoundary(
-        MaterialApp(
-          debugShowCheckedModeBanner: false,
-          theme: wingTheme(
-            journeyTheme == 'dark' ? Brightness.dark : Brightness.light,
-          ),
-          home: ProfileWorkspaceScreen(
-            controller: controller,
-            onConnections: () {},
-          ),
-        ),
-      ),
-    );
-    await _tap(tester, find.byTooltip('Open navigation menu'));
-    await _tap(tester, find.text('Hermes administration'));
-    await _until(
-      tester,
-      () => find.text('Models and reasoning').evaluate().isNotEmpty,
-      'Normal administration destination opens',
-    );
-    await body(controller, controller.administration().profile(profileName));
-    expect(controller.current?.scope.profileName, profileName);
-    expect(controller.current?.chat, isNull);
-    expect(tester.takeException(), isNull);
-  } catch (error, stack) {
-    if (find.byKey(const ValueKey('journey-capture')).evaluate().isNotEmpty) {
-      try {
-        await captureJourney(tester, 'prod-$name-failure', failure: true);
-      } catch (_) {
-        // Preserve the original verdict when capture itself is unavailable.
-      }
-    }
-    Error.throwWithStackTrace(error, stack);
-  } finally {
-    await tester.pumpWidget(const SizedBox.shrink());
-    controller.dispose();
-    appPreferences.dispose();
-  }
-}
-
-T _owner<T>(WidgetTester tester) {
-  final owners = Set<T>.identity()
-    ..addAll(
-      tester
-          .widgetList<ListenableBuilder>(find.byType(ListenableBuilder))
-          .map((builder) => builder.listenable)
-          .whereType<T>(),
-    );
-  return owners.single;
-}
-
-Future<void> _until(
-  WidgetTester tester,
-  bool Function() condition,
-  String reason,
-) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 70));
-  while (!condition() && DateTime.now().isBefore(deadline)) {
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(tester.takeException(), isNull);
-  }
-  expect(condition(), isTrue, reason: reason);
-}
-
-Future<void> _visible(WidgetTester tester, Finder target) async {
-  if (target.evaluate().isEmpty) {
-    Finder scrollable() => find
-        .byWidgetPredicate(
-          (widget) =>
-              widget is Scrollable &&
-              widget.axisDirection == AxisDirection.down,
-        )
-        .hitTestable();
-    await _until(
-      tester,
-      () => target.evaluate().isNotEmpty || scrollable().evaluate().isNotEmpty,
-      'Destination renders its controls',
-    );
-    if (target.evaluate().isEmpty) {
-      await tester.scrollUntilVisible(
-        target,
-        420,
-        scrollable: scrollable().last,
-        maxScrolls: 70,
-      );
-    }
-  }
-  await revealJourneyControl(tester, target.last);
-}
-
-Future<void> _tap(WidgetTester tester, Finder target) async {
-  await _visible(tester, target);
-  await tapJourneyControl(tester, target.last);
-  await tester.pump();
 }

@@ -1002,7 +1002,6 @@ void main() {
               expect(find.bySemanticsLabel('Creating project'), findsOneWidget);
               expect(host.folderCreates.single.$1, 'files/mkdir?profile=work');
               expect(host.projectChanges, isEmpty);
-              expect(find.bySemanticsLabel('Creating project'), findsOneWidget);
               final row = find.byKey(const ValueKey('chat-work-newest'));
               final before = tester.getRect(row);
               final search = find.byKey(const ValueKey('workspace-search'));

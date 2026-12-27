@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../models/server_reference.dart';
 import '../services/pdf_preview_service.dart';
-import '../services/server_connection_status.dart';
 import '../services/server_files_workspace_session.dart';
 import '../theme/wing_theme.dart';
 import '../widgets/remote_file_preview_launcher.dart';
@@ -14,6 +13,7 @@ import '../widgets/studio_form_actions.dart';
 import '../widgets/studio_loading.dart';
 import '../widgets/studio_operation_banner.dart';
 import '../widgets/wing_app_bar.dart';
+import 'chat_outputs_screen.dart' show formatByteSize;
 
 /// Stock Hermes project and chat files workspace screen.
 /// Supports browsing directories, creating folders, uploading from device,
@@ -24,16 +24,12 @@ class ServerFilesScreen extends StatefulWidget {
     required this.createSession,
     this.initialPath,
     this.title = 'Files',
-    this.connectionLabel,
-    this.connectionStatus,
     this.onOpenMenu,
   });
 
   final ServerFilesWorkspaceSession Function() createSession;
   final String? initialPath;
   final String title;
-  final String? connectionLabel;
-  final ServerConnectionStatus? connectionStatus;
   final VoidCallback? onOpenMenu;
 
   @override
@@ -192,14 +188,6 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
     return Icons.insert_drive_file_outlined;
   }
 
-  String _formatSize(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    }
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-
   Widget _entryRow(BuildContext context, ServerReferenceEntry entry) {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
@@ -243,7 +231,7 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
                 children: [
                   if (entry.size case final size?)
                     Text(
-                      _formatSize(size),
+                      formatByteSize(size),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: tokens.muted,
                       ),

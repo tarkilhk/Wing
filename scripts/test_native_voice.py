@@ -32,11 +32,8 @@ PERMISSION = 'android.permission.RECORD_AUDIO'
 RECOGNIZER_RESOURCE = 'android:string/config_defaultOnDeviceSpeechRecognitionService'
 UNAVAILABLE_TAG = 'recognition-unavailable'
 RESTORED_TAG = 'recognition-restored'
-PERMISSION_STEPS = {
-    'VOICE_DENY_READY', 'VOICE_GRANT_READY', 'VOICE_BACKGROUND_READY',
-    'VOICE_BACKGROUND_CANCELLED',
-}
-
+PERMISSION_ORDER = ('VOICE_DENY_READY', 'VOICE_GRANT_READY',
+                    'VOICE_BACKGROUND_READY', 'VOICE_BACKGROUND_CANCELLED')
 DUPLEX_ORDER = ['VOICE_DUPLEX_READY', 'VOICE_DUPLEX_BACKGROUND', 'VOICE_DUPLEX_RESUMED', 'VOICE_DUPLEX_MUTED', 'VOICE_DUPLEX_ENDED']
 
 
@@ -402,10 +399,6 @@ class Driver:
                 self.evidence['suites'][name]['flutter_exit'] = self.process.returncode
 
 
-PERMISSION_ORDER = ('VOICE_DENY_READY', 'VOICE_GRANT_READY',
-                    'VOICE_BACKGROUND_READY', 'VOICE_BACKGROUND_CANCELLED')
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--device', required=True)
@@ -444,7 +437,7 @@ def main():
             if driver.granted():
                 raise RuntimeError('Microphone permission reset did not take effect')
             driver.evidence['microphone_reset'] = True
-            driver.run_suite('permission', 'integration_test/voice_permission_native_test.dart', PERMISSION_STEPS)
+            driver.run_suite('permission', 'integration_test/voice_permission_native_test.dart', set(PERMISSION_ORDER))
             driver.shell('pm', 'grant', PACKAGE, 'android.permission.POST_NOTIFICATIONS')
             driver.shell('pm', 'grant', PACKAGE, 'android.permission.BLUETOOTH_CONNECT')
             driver.run_suite('duplex', 'integration_test/live_voice_native_test.dart', set(DUPLEX_ORDER))

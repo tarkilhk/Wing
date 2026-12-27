@@ -72,7 +72,6 @@ class AppPreferencesState {
     required this.values,
     required Iterable<AppPreferenceIssue> issues,
     required Iterable<AppPreferenceField> pending,
-    required Map<AppPreferenceField, AppPreferenceStorageFailure> failures,
     required Iterable<AppPreferenceField> unverified,
     required this.reloadFailed,
     required this.visibilityStorageVerified,
@@ -101,7 +100,6 @@ class AppPreferencesState {
     required this.reloadControl,
   }) : issues = List.unmodifiable(issues),
        pending = Set.unmodifiable(pending),
-       failures = Map.unmodifiable(failures),
        unverified = Set.unmodifiable(unverified);
 
   /// Last confirmed per-field facts. Invalid initial fields remain null;
@@ -109,7 +107,6 @@ class AppPreferencesState {
   final AppPreferencesValues values;
   final List<AppPreferenceIssue> issues;
   final Set<AppPreferenceField> pending;
-  final Map<AppPreferenceField, AppPreferenceStorageFailure> failures;
   final Set<AppPreferenceField> unverified;
   final bool reloadFailed;
   final bool visibilityStorageVerified;
@@ -336,7 +333,6 @@ class AppPreferences {
     values: _values,
     issues: _issues,
     pending: _pending.keys,
-    failures: _failures,
     unverified: _unverified,
     reloadFailed: _reloadFailed,
     visibilityStorageVerified:
@@ -747,30 +743,9 @@ class AppPreferences {
     final result =
         _ordered(() async {
           if (_closed) throw StateError('App settings are closed');
-          try {
-            await _preferences.reload();
-          } catch (_) {
-            _reloadFailed = true;
-            _publish();
-            throw StateError('App settings could not be reloaded');
-          }
-          _reloadFailed = false;
-          _unverified.clear();
-          _visibilityUnverified.clear();
-          _profileColors?.freshlyReloaded();
-          _profileSelections?.freshlyReloaded();
-          _browserPreferences?.freshlyReloaded();
-          _modelSelectionPreferences?.freshlyReloaded();
-          _workspaceEntry?.freshlyReloaded();
-          _visibilityFailures.removeWhere(
-            (_, failure) =>
-                failure == AppPreferenceStorageFailure.restorationUnconfirmed,
+          await _reloadStorage(
+            errorMessage: 'App settings could not be reloaded',
           );
-          _failures.removeWhere(
-            (_, failure) =>
-                failure == AppPreferenceStorageFailure.restorationUnconfirmed,
-          );
-          _observe();
         }).whenComplete(() {
           _reloadRequests--;
           _publish();
@@ -899,13 +874,16 @@ class AppPreferences {
     return result;
   }
 
-  Future<void> _freshBackupObservation(Iterable<String> ids) async {
+  Future<void> _reloadStorage({
+    required String errorMessage,
+    Iterable<String> visibilityIds = const [],
+  }) async {
     try {
       await _preferences.reload();
     } catch (_) {
       _reloadFailed = true;
       _publish();
-      throw StateError('App settings could not be verified');
+      throw StateError(errorMessage);
     }
     _reloadFailed = false;
     _unverified.clear();
@@ -915,19 +893,24 @@ class AppPreferences {
     _browserPreferences?.freshlyReloaded();
     _modelSelectionPreferences?.freshlyReloaded();
     _workspaceEntry?.freshlyReloaded();
-    _failures.removeWhere(
-      (_, failure) =>
-          failure == AppPreferenceStorageFailure.restorationUnconfirmed,
-    );
     _visibilityFailures.removeWhere(
       (_, failure) =>
           failure == AppPreferenceStorageFailure.restorationUnconfirmed,
     );
-    for (final id in ids) {
+    _failures.removeWhere(
+      (_, failure) =>
+          failure == AppPreferenceStorageFailure.restorationUnconfirmed,
+    );
+    for (final id in visibilityIds) {
       _observeVisibility(id);
     }
     _observe();
   }
+
+  Future<void> _freshBackupObservation(Iterable<String> ids) => _reloadStorage(
+    errorMessage: 'App settings could not be verified',
+    visibilityIds: ids,
+  );
 
   /// Export is a fresh sparse observation queued with all preference commands.
   Future<AppPreferencesBackupSnapshot> exportBackupSnapshot({
@@ -1095,5 +1078,29 @@ class AppPreferences {
     _browserPreferences?.dispose();
     _modelSelectionPreferences?.dispose();
     _workspaceEntry?.dispose();
+  }
+}
+
+class _PreferenceChannel<T> extends ValueNotifier<T> {
+  _PreferenceChannel(super.value);
+  bool _closed = false;
+  int _depth = 0;
+
+  void publish(T next) {
+    if (_closed || value == next) return;
+    _depth++;
+    try {
+      value = next;
+    } finally {
+      _depth--;
+      if (_closed && _depth == 0) super.dispose();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_closed) return;
+    _closed = true;
+    if (_depth == 0) super.dispose();
   }
 }

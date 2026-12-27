@@ -450,8 +450,7 @@ void main() {
   }
 
   setUpAll(() async {
-    if (!const bool.fromEnvironment('STUDIO_LOADING_REVIEW') &&
-        !const bool.fromEnvironment('CAPTURE_LOADING_CORRECTIONS')) {
+    if (!const bool.fromEnvironment('STUDIO_LOADING_REVIEW')) {
       return;
     }
     for (final entry in {

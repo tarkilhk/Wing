@@ -30,30 +30,6 @@ void main() {
         expect(preferences.getString('workspace_accent_v1'), 'iris');
       },
     );
-
-    test(
-      'reentrant pending observation preserves accepted choice order',
-      () async {
-        Future<AppPreferenceSaveResult>? later;
-        var observing = false;
-        void observe() {
-          if (!observing && owner.current.accent.busy) {
-            observing = true;
-            later = owner.setAccent(AppAccentPreference.gold);
-          }
-        }
-
-        owner.state.addListener(observe);
-        final first = owner.setAccent(AppAccentPreference.iris);
-        expect(later, isNotNull);
-        await first;
-        await later;
-        owner.state.removeListener(observe);
-        expect(owner.current.accent.busy, isFalse);
-        expect(preferences.getString('workspace_accent_v1'), 'gold');
-        expect(owner.current.values.accent, AppAccentPreference.gold);
-      },
-    );
   });
 
   test(

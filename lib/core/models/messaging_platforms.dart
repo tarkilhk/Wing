@@ -108,9 +108,7 @@ final class MessagingPlatform {
     required this.configured,
     required this.gatewayRunning,
     required this.state,
-    this.errorCode,
     this.errorMessage,
-    this.updatedAt,
     this.homeChannel,
     this.envVars = const [],
     this.disabledByRelay = false,
@@ -125,9 +123,7 @@ final class MessagingPlatform {
   final bool configured;
   final bool gatewayRunning;
   final String state;
-  final String? errorCode;
   final String? errorMessage;
-  final DateTime? updatedAt;
   final MessagingHomeChannel? homeChannel;
   final List<MessagingEnvVar> envVars;
   final bool disabledByRelay;
@@ -166,12 +162,7 @@ final class MessagingPlatform {
             MessagingEnvVar.fromJson(Map<String, dynamic>.from(entry)),
     ];
     final rawErr = (json['error_message'] as String?)?.trim();
-    final rawCode = (json['error_code'] as String?)?.trim();
-    final rawUpdated = json['updated_at'];
-    DateTime? updatedAt;
-    if (rawUpdated is String && rawUpdated.trim().isNotEmpty) {
-      updatedAt = DateTime.tryParse(rawUpdated.trim());
-    }
+    _expectOptionalString(json['error_code'] as String?);
     return MessagingPlatform(
       id: id,
       name: rawName.isNotEmpty ? rawName : id,
@@ -181,9 +172,7 @@ final class MessagingPlatform {
       configured: json['configured'] == true,
       gatewayRunning: json['gateway_running'] == true,
       state: (json['state'] as String? ?? '').trim(),
-      errorCode: rawCode != null && rawCode.isNotEmpty ? rawCode : null,
       errorMessage: rawErr != null && rawErr.isNotEmpty ? rawErr : null,
-      updatedAt: updatedAt,
       homeChannel: MessagingHomeChannel.fromJson(json['home_channel']),
       envVars: List.unmodifiable(envVars),
       disabledByRelay: json['disabled_by_relay'] == true,
@@ -232,11 +221,9 @@ final class MessagingPlatformTestResult {
 final class MessagingPlatformsSnapshot {
   const MessagingPlatformsSnapshot({
     required this.platforms,
-    this.gatewayStartCommand = '',
   });
 
   final List<MessagingPlatform> platforms;
-  final String gatewayStartCommand;
 
   List<MessagingPlatform> get activePlatforms => [
     for (final p in platforms)
@@ -282,11 +269,13 @@ final class MessagingPlatformsSnapshot {
       if (r != 0) return r;
       return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
+    if (includeSettings) {
+      _expectOptionalString(json['gateway_start_command'] as String?);
+    }
     return MessagingPlatformsSnapshot(
       platforms: List.unmodifiable(items),
-      gatewayStartCommand: !includeSettings
-          ? ''
-          : (json['gateway_start_command'] as String? ?? '').trim(),
     );
   }
 }
+
+void _expectOptionalString(String? _) {}

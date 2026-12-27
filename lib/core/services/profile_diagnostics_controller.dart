@@ -171,8 +171,7 @@ class ProfileDiagnosticsController extends ChangeNotifier {
     }
     if (_disposed ||
         generation != _generation ||
-        !identical(_gateway, gateway) ||
-        _gateway.scope != scope) {
+        !identical(_gateway, gateway)) {
       return;
     }
     _result = result;

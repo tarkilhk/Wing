@@ -295,34 +295,7 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
       if (!_owns(generation) || !identical(owned, _session)) {
         return false;
       }
-      _status = outcome.status;
-      if (outcome.accountEmail != null) {
-        _accountEmail = outcome.accountEmail;
-      }
-      if (owned.isCliLogin) {
-        if (outcome.authUrl != null) {
-          _cliAuthUrl = outcome.authUrl;
-        }
-        if (outcome.callbackUrl != null) {
-          _cliCallbackUrl = outcome.callbackUrl;
-        }
-        if (outcome.cliMessage != null) {
-          _cliMessage = outcome.cliMessage;
-        }
-        if (outcome.account != null) {
-          _account = outcome.account;
-        }
-        if (outcome.authUrl != null ||
-            outcome.callbackUrl != null ||
-            outcome.account != null) {
-          _session = owned.withCliUrls(
-            authUrl: outcome.authUrl,
-            callbackUrl: outcome.callbackUrl,
-            account: outcome.account,
-          );
-        }
-      }
-      _pollBlocked = false;
+      _applyOutcome(owned, outcome);
       if (outcome.status == ProviderDeviceStatus.approved) {
         _generation++;
         _callbackAccepted = true;
@@ -361,6 +334,40 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
         }
       }
     }
+  }
+
+  void _applyOutcome(
+    ProviderDeviceSession owned,
+    ProviderSignInOutcome outcome,
+  ) {
+    _status = outcome.status;
+    if (outcome.accountEmail != null) {
+      _accountEmail = outcome.accountEmail;
+    }
+    if (owned.isCliLogin) {
+      if (outcome.authUrl != null) {
+        _cliAuthUrl = outcome.authUrl;
+      }
+      if (outcome.callbackUrl != null) {
+        _cliCallbackUrl = outcome.callbackUrl;
+      }
+      if (outcome.cliMessage != null) {
+        _cliMessage = outcome.cliMessage;
+      }
+      if (outcome.account != null) {
+        _account = outcome.account;
+      }
+      if (outcome.authUrl != null ||
+          outcome.callbackUrl != null ||
+          outcome.account != null) {
+        _session = owned.withCliUrls(
+          authUrl: outcome.authUrl,
+          callbackUrl: outcome.callbackUrl,
+          account: outcome.account,
+        );
+      }
+    }
+    _pollBlocked = false;
   }
 
   void _expire() {
@@ -412,40 +419,14 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
       if (_submitting && outcome.status == ProviderDeviceStatus.pending) {
         return;
       }
-      _status = outcome.status;
-      if (outcome.accountEmail != null) {
-        _accountEmail = outcome.accountEmail;
-      }
-      if (owned.isCliLogin) {
-        if (outcome.authUrl != null) {
-          _cliAuthUrl = outcome.authUrl;
-        }
-        if (outcome.callbackUrl != null) {
-          _cliCallbackUrl = outcome.callbackUrl;
-        }
-        if (outcome.cliMessage != null) {
-          _cliMessage = outcome.cliMessage;
-        }
-        if (outcome.account != null) {
-          _account = outcome.account;
-        }
-        if (outcome.authUrl != null ||
-            outcome.callbackUrl != null ||
-            outcome.account != null) {
-          _session = owned.withCliUrls(
-            authUrl: outcome.authUrl,
-            callbackUrl: outcome.callbackUrl,
-            account: outcome.account,
-          );
-        }
-      }
-      _pollBlocked = false;
+      _applyOutcome(owned, outcome);
       _error = outcome.status == ProviderDeviceStatus.error
           ? outcome.message
           : null;
       if (pending) {
         _schedule();
       } else {
+        _generation++;
         _deadlineTimer?.cancel();
         unawaited(_closeListener());
         if (outcome.status == ProviderDeviceStatus.approved) {

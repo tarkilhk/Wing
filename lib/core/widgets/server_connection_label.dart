@@ -66,7 +66,6 @@ class ServerConnectionLabel extends StatelessWidget {
   final bool includeProfiles;
   final WorkspacePickerMode? pickerMode;
   final TextStyle? style;
-  final AlignmentGeometry alignment;
   const ServerConnectionLabel({
     super.key,
     required this.label,
@@ -76,7 +75,6 @@ class ServerConnectionLabel extends StatelessWidget {
     this.includeProfiles = false,
     this.pickerMode,
     this.style,
-    this.alignment = Alignment.centerLeft,
   });
   @override
   Widget build(BuildContext context) {
@@ -165,7 +163,7 @@ class ServerConnectionLabel extends StatelessWidget {
                         minWidth: 48,
                       ),
                       child: Align(
-                        alignment: alignment,
+                        alignment: Alignment.centerLeft,
                         widthFactor: 1,
                         heightFactor: 1,
                         child: Text(
@@ -375,11 +373,7 @@ class _ConnectionLedState extends State<_ConnectionLed>
 
   @override
   Widget build(BuildContext context) {
-    final tokens =
-        Theme.of(context).extension<WingTokens>() ??
-        (Theme.of(context).brightness == Brightness.dark
-            ? WingTokens.dark()
-            : WingTokens.light());
+    final tokens = WingTokens.of(context);
     final color = switch (widget.phase) {
       ServerConnectionPhase.connected => tokens.success,
       ServerConnectionPhase.reconnecting ||

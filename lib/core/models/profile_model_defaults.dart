@@ -291,34 +291,4 @@ class ModelRoutingSummary {
       serviceTier: _nonEmptyString(agentMap['service_tier']),
     );
   }
-
-  @override
-  bool operator ==(Object other) =>
-      other is ModelRoutingSummary &&
-      _sameFallbacks(fallbacks, other.fallbacks) &&
-      delegationProvider == other.delegationProvider &&
-      delegationModel == other.delegationModel &&
-      delegationBaseUrl == other.delegationBaseUrl &&
-      reasoningEffort == other.reasoningEffort &&
-      serviceTier == other.serviceTier;
-
-  @override
-  int get hashCode => Object.hash(
-    Object.hashAll(fallbacks.map((row) => Object.hash(row.provider, row.model))),
-    delegationProvider,
-    delegationModel,
-    delegationBaseUrl,
-    reasoningEffort,
-    serviceTier,
-  );
-
-  static bool _sameFallbacks(List<FallbackModel> a, List<FallbackModel> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i].provider != b[i].provider || a[i].model != b[i].model) {
-        return false;
-      }
-    }
-    return true;
-  }
 }

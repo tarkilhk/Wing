@@ -29,11 +29,6 @@ class BackendUpdateChannelFixture {
   bool aheadOfRelease = false;
   bool metadataUnavailable = false;
   bool saveFails = false;
-  bool wrongReadback = false;
-  bool refreshCache = true;
-  bool ambiguous = false;
-  final identityOverrides = <String, dynamic>{};
-  final statusOverrides = <String, dynamic>{};
   int fetchedAt = 1;
   Completer<void>? pendingWrite;
   Map<String, dynamic>? savedRecord;
@@ -72,12 +67,6 @@ class BackendUpdateChannelFixture {
                 'isDirectory': false,
                 'path': '$home/source-checks/$installId.json',
               },
-              if (ambiguous)
-                {
-                  'name':
-                      '${sha256.convert(utf8.encode('/opt/other')).toString().substring(0, 16)}.json',
-                  'isDirectory': false,
-                },
             ],
     },
     'fs/read-text' => {
@@ -92,7 +81,6 @@ class BackendUpdateChannelFixture {
           'head': currentSha,
           'channel': channel,
           'channelProtocol': 4,
-          ...identityOverrides,
         },
         'status': {
           'fetchedAt': fetchedAt,
@@ -105,7 +93,6 @@ class BackendUpdateChannelFixture {
           'error': error,
           'rollback': rollback,
           'aheadOfRelease': aheadOfRelease,
-          ...statusOverrides,
         },
       }),
     },
@@ -113,8 +100,7 @@ class BackendUpdateChannelFixture {
       'update': {
         'installs': {
           'another-install': {'path': '/another/hermes', 'channel': 'canary'},
-          if (savedRecord != null)
-            installId: {...savedRecord!, if (wrongReadback) 'channel': 'other'},
+          if (savedRecord != null) installId: {...savedRecord!},
         },
       },
     },

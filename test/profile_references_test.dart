@@ -1,4 +1,4 @@
-import 'support/wing_client_identity_fixture.dart';
+import 'support/profile_test_helpers.dart';
 import 'support/git_review_fixture.dart';
 import 'package:wing/core/screens/git_review_screen.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
@@ -41,16 +41,10 @@ class _ReferenceWorkspaceHost extends Host {
   @override
   ProfileGateway gateway(WorkspaceScope scope) {
     final base = super.gateway(scope);
-    late final ProfileGateway gateway;
-    gateway = ProfileGateway(
-      loadClientIdentity: loadTestWingClientIdentity,
+    return wrapDelegatingProfileGateway(
       scope: scope,
-      discover: base.discover,
-      connect: () async {
-        if (gateway.onEvent != null) gateways[scope.profileName] = gateway;
-        await base.connect();
-      },
-      close: base.close,
+      base: base,
+      gateways: gateways,
       get: (path, query) => path == 'profiles' || path.startsWith('files')
           ? references.read(path, query)
           : base.read(path, query),
@@ -99,7 +93,6 @@ class _ReferenceWorkspaceHost extends Host {
         return result;
       },
     );
-    return gateway;
   }
 }
 

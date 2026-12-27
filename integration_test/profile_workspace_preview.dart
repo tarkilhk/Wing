@@ -2,22 +2,17 @@
 /// imported by lib/main.dart. Restore the normal APK after visual inspection.
 library;
 
-import 'package:wing/core/models/chat_runtime.dart';
-import '../test/support/composer_fixture.dart';
-import 'package:wing/core/models/profile_session_key.dart';
-
-import 'package:wing/core/services/app_preferences.dart';
-import 'package:wing/core/services/bots_session.dart';
-import 'support/profile_fixture_root.dart';
-
-import 'package:wing/core/services/connection_access.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:wing/core/screens/profile_workspace_screen.dart';
+import 'package:wing/core/models/chat_runtime.dart';
+import 'package:wing/core/models/profile_session_key.dart';
+import 'package:wing/core/services/app_preferences.dart';
+import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
-import 'package:wing/core/theme/wing_theme.dart';
+import '../test/support/composer_fixture.dart';
 import '../test/support/profile_actions_fixture.dart';
+import 'support/profile_fixture_root.dart';
 
 class DesignPreviewFixture extends ProfileActionsFixture {
   @override
@@ -107,18 +102,5 @@ void main() async {
       runtime.completeTurn(failed: false, cancelled: false, error: null);
     }
   }
-  runApp(
-    ProfileFixtureRoot(
-      controller: controller,
-      child: MaterialApp(
-        debugShowCheckedModeBanner: false,
-        theme: wingTheme(Brightness.light),
-        darkTheme: wingTheme(Brightness.dark),
-        home: ProfileWorkspaceScreen(
-          controller: controller,
-          createBotsSession: () => BotsSession((_) async => const []),
-        ),
-      ),
-    ),
-  );
+  runProfileFixturePreview(controller);
 }

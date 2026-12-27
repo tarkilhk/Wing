@@ -392,17 +392,6 @@ class CredentialPoolSnapshot {
     final names = <String>{for (final entry in entries) entry.provider};
     return List<String>.unmodifiable(names.toList()..sort());
   }
-
-  Map<String, List<CredentialPoolEntry>> get byProvider {
-    final grouped = <String, List<CredentialPoolEntry>>{};
-    for (final entry in entries) {
-      grouped.putIfAbsent(entry.provider, () => <CredentialPoolEntry>[]).add(entry);
-    }
-    return Map<String, List<CredentialPoolEntry>>.unmodifiable({
-      for (final item in grouped.entries)
-        item.key: List<CredentialPoolEntry>.unmodifiable(item.value),
-    });
-  }
 }
 
 /// Downloaded profile archive (.zip) bytes with immutable backing storage.

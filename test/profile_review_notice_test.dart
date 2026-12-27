@@ -1,4 +1,4 @@
-import 'support/wing_client_identity_fixture.dart';
+import 'support/profile_test_helpers.dart';
 import 'support/canonical_gateway_fixture.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/models/transcript_timeline.dart';
@@ -37,17 +37,10 @@ class _ReviewFixture extends ProfileHistoryFixture {
   @override
   ProfileGateway gateway(WorkspaceScope scope) {
     final base = super.gateway(scope);
-    late final ProfileGateway gateway;
-    gateway = ProfileGateway(
-      loadClientIdentity: loadTestWingClientIdentity,
+    return wrapDelegatingProfileGateway(
       scope: scope,
-      discover: base.discover,
-      connect: () async {
-        if (gateway.onEvent != null) gateways[scope.profileName] = gateway;
-        await base.connect();
-      },
-      close: base.close,
-      get: base.read,
+      base: base,
+      gateways: gateways,
       rpc: (method, params) async {
         if (method == 'session.resume') {
           final sessionId = params['session_id'] as String;
@@ -64,7 +57,6 @@ class _ReviewFixture extends ProfileHistoryFixture {
         return base.call(method, params);
       },
     );
-    return gateway;
   }
 
   void event(

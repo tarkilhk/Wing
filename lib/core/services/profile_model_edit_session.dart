@@ -323,6 +323,7 @@ class ProfileModelEditSession extends ChangeNotifier {
       );
       if (!_owns(generation)) return ProfileModelSaveOutcome.retired;
       if (result['confirm_required'] == true) {
+        dispatched = false;
         final raw = result['confirm_message'];
         final message = raw is String ? raw.trim() : '';
         final accepted = await confirm(
@@ -344,6 +345,9 @@ class ProfileModelEditSession extends ChangeNotifier {
         );
       }
       if (!_owns(generation)) return ProfileModelSaveOutcome.retired;
+      if (result['confirm_required'] == true) {
+        dispatched = false;
+      }
       if (result['confirm_required'] == true || result['ok'] != true) {
         throw StateError('Model was not changed');
       }

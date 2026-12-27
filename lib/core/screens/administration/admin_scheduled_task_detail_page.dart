@@ -56,13 +56,11 @@ class _RunTraceEntry {
 class _RunTraceState {
   const _RunTraceState({
     this.loading = false,
-    this.unavailable = false,
     this.entries = const [],
     this.summary = '',
   });
 
   final bool loading;
-  final bool unavailable;
   final List<_RunTraceEntry> entries;
   final String summary;
 
@@ -177,21 +175,21 @@ class _AdminScheduledTaskDetailPageState
     } catch (_) {
       if (!mounted || generation != _traceGeneration) return;
       setState(() {
-        _runTraces[run.id] = const _RunTraceState(unavailable: true);
+        _runTraces[run.id] = const _RunTraceState();
       });
     }
   }
 
   static _RunTraceState _parseRunTrace(Object? rawMessages) {
     if (rawMessages is! List) {
-      return const _RunTraceState(unavailable: true);
+      return const _RunTraceState();
     }
     final rows = <Map<String, dynamic>>[
       for (final item in rawMessages)
         if (item is Map) Map<String, dynamic>.from(item),
     ];
     if (rows.isEmpty) {
-      return const _RunTraceState(unavailable: true);
+      return const _RunTraceState();
     }
     if (rows.every((row) => row['id'] is num)) {
       rows.sort(
@@ -219,16 +217,12 @@ class _AdminScheduledTaskDetailPageState
 
     final entries = <_RunTraceEntry>[];
     String latestAssistantText = '';
-    final seenToolResults = <String>{};
 
     for (final row in rows) {
       final role = row['role']?.toString().toLowerCase() ?? '';
       final text = _extractMessageText(row['content']).trim();
       if (role == 'tool') {
         final callId = row['tool_call_id']?.toString();
-        if (callId != null && callId.isNotEmpty) {
-          seenToolResults.add(callId);
-        }
         final toolName =
             (row['tool_name'] ??
                     row['name'] ??
@@ -283,7 +277,7 @@ class _AdminScheduledTaskDetailPageState
     }
 
     if (entries.isEmpty && latestAssistantText.isEmpty) {
-      return const _RunTraceState(unavailable: true);
+      return const _RunTraceState();
     }
 
     // Keep trace compact for the docked inspector pane.

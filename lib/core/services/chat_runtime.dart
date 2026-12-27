@@ -439,12 +439,6 @@ class ChatRuntime {
     if (_expiredApprovalRules.length != before) _events++;
   }
 
-  void clearExpiredApprovalRules() {
-    if (_closed || _expiredApprovalRules.isEmpty) return;
-    _expiredApprovalRules.clear();
-    _events++;
-  }
-
   bool _owns(ChatRuntimeRead capture) =>
       !_closed &&
       identical(capture._owner, this) &&
@@ -939,15 +933,6 @@ class ChatRuntime {
     if (!_closed) {
       _liveSessionConfirmed = false;
       _recovery = ChatRecovery.offline;
-    }
-  }
-
-  /// A saved result is ready to read without attaching its execution runtime.
-  void installSavedReading() {
-    if (!_closed) {
-      _liveSessionConfirmed = false;
-      _recovery = ChatRecovery.ready;
-      _openingError = null;
     }
   }
 
@@ -1710,8 +1695,8 @@ class ChatRuntime {
     _retireToolProgress();
     final runtime = result['session_id'] as String;
     final changed = runtime != _runtimeId;
-    final wasActive = observation.executionActive;
     if (changed) replaceRuntime(runtime);
+    final wasRunning = _execution == ChatExecution.running;
     if (result['running'] == false) {
       _compacting = false;
       _diagnosticStatus = null;
@@ -1734,7 +1719,7 @@ class ChatRuntime {
         ? ChatExecution.running
         : newerExecution
         ? ChatExecution.idle
-        : wasActive
+        : wasRunning
         ? ChatExecution.completed
         : _execution == ChatExecution.submitting
         ? ChatExecution.idle

@@ -364,11 +364,7 @@ class HomeScreenState {
       ),
       (
         rule.sheetView,
-        "import 'core/services/unrelated_session.dart'; class _ExportPassphraseSheetState { void clear() {} void f() { clear(); } } class _ImportOptionsSheetState {}"
-            .replaceFirst(
-              "import 'core/services/unrelated_session.dart'; ",
-              '',
-            ),
+        'class _ExportPassphraseSheetState { void clear() {} void f() { clear(); } } class _ImportOptionsSheetState {}',
       ),
       (
         rule.sheetView,

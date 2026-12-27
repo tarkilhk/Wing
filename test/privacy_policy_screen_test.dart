@@ -148,7 +148,6 @@ void main() {
                   hermesProfileLabel: null,
                   openHermesSettings: null,
                 ),
-                onChanged: () {},
               ),
             ),
           ),

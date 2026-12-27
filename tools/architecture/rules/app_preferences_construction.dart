@@ -1,14 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 
 import '../dart_sdk.dart';
 import '../model.dart';
-import '../semantic_context.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_APP_PREFERENCES_CONSTRUCTION';
 const definition = 'lib/core/services/app_preferences.dart';
@@ -55,20 +54,7 @@ Future<List<Finding>> check(
       'Actual application bootstrap missing or ambiguous',
     );
   }
-  final names = <String>{'AppPreferences'};
-  var changed = true;
-  while (changed) {
-    changed = false;
-    for (final source in snapshot.sources.values) {
-      for (final alias
-          in source.ast.declarations.whereType<GenericTypeAlias>()) {
-        if (alias.type case NamedType type
-            when names.contains(type.name.lexeme)) {
-          changed = names.add(alias.name.lexeme) || changed;
-        }
-      }
-    }
-  }
+  final names = collectTypedefAliases(snapshot, const ['AppPreferences']);
   final candidates = <Source>[];
   for (final source in snapshot.sources.values) {
     final visitor = _Candidates(
@@ -80,14 +66,7 @@ Future<List<Finding>> check(
     final library = snapshot.libraries[source.path];
     if (library == null) throw const FormatException('Unknown library scope');
     _validateLibrary(snapshot, library);
-    final closure = {library, ...snapshot.reachable(library)};
-    if (snapshot.sources.values.any(
-      (unit) =>
-          closure.contains(snapshot.libraries[unit.path]) &&
-          unit.ast.directives.whereType<NamespaceDirective>().any(
-            (directive) => directive.configurations.isNotEmpty,
-          ),
-    )) {
+    if (hasConditionalDependencies(snapshot, library)) {
       throw const FormatException(
         'Conditional construction requires branch proof',
       );
@@ -95,44 +74,24 @@ Future<List<Finding>> check(
     if (visitor.requiresResolution) candidates.add(source);
   }
   if (candidates.isEmpty) return [];
-  final contexts = semanticContextCollection(
+  return resolveCandidateLibraries(
+    snapshot: snapshot,
     root: root,
-    sdk: sdk,
-    includedPaths: [root],
+    sdkPath: sdk,
     cacheNamespace: 'app-preferences-construction',
-  );
-  final findings = <Finding>[];
-  final libraries = <String, ResolvedLibraryResult>{};
-  try {
-    for (final source in candidates) {
-      final library = snapshot.libraries[source.path]!;
-      var resolved = libraries[library];
-      if (resolved == null) {
-        final result = await contexts
-            .contextFor('$root/$library')
-            .currentSession
-            .getResolvedLibrary('$root/$library');
-        if (result is! ResolvedLibraryResult) {
-          throw const FormatException('Cannot resolve construction library');
-        }
-        resolved = result;
-        libraries[library] = resolved;
-      }
-      final units = resolved.units
-          .where((unit) => unit.path == '$root/${source.path}')
-          .toList();
-      if (units.length != 1 ||
-          units.single.diagnostics.any(
-            (diagnostic) => diagnostic.diagnosticCode.severity.name == 'ERROR',
-          )) {
+    candidates: candidates,
+    cannotResolveLibraryMessage: 'Cannot resolve construction library',
+    cannotResolveUnitMessage: 'Unresolved construction input',
+    enableSdkExperiments: true,
+    inspect: (source, _, unit, findings) {
+      if (unit.diagnostics.any(
+        (diagnostic) => diagnostic.diagnosticCode.severity.name == 'ERROR',
+      )) {
         throw const FormatException('Unresolved construction input');
       }
-      units.single.unit.accept(_Resolved(source, snapshot, root, findings));
-    }
-  } finally {
-    await contexts.dispose();
-  }
-  return findings..sort();
+      unit.unit.accept(_Resolved(source, snapshot, root, findings));
+    },
+  );
 }
 
 // The shared parsed snapshot contains lib only. Never silently drop authored
@@ -216,31 +175,13 @@ void _validateLibrary(Snapshot snapshot, String library) {
       source.ast.directives.whereType<PartOfDirective>().isNotEmpty) {
     throw const FormatException('Canonical containing library missing');
   }
-  for (final target in source.partTargets) {
-    final part = snapshot.sources[target];
-    if (part == null ||
-        snapshot.partOwners[target]?.length != 1 ||
-        snapshot.partOwners[target]?.single != library ||
-        (part.partOf != library && !part.namedPartOf)) {
-      throw const FormatException('Malformed construction part ownership');
-    }
-    if (part.namedPartOf) {
-      final owners = source.ast.directives
-          .whereType<LibraryDirective>()
-          .map((node) => node.name?.toSource())
-          .toList();
-      final names = part.ast.directives
-          .whereType<PartOfDirective>()
-          .map((node) => node.libraryName?.toSource())
-          .toList();
-      if (owners.length != 1 ||
-          names.length != 1 ||
-          owners.single == null ||
-          owners.single != names.single) {
-        throw const FormatException('Mismatched named construction part');
-      }
-    }
-  }
+  validateLibraryParts(
+    snapshot,
+    library,
+    source,
+    ownershipMessage: 'Malformed construction part ownership',
+    namedPartMessage: 'Mismatched named construction part',
+  );
   if (snapshot.partOwners[library]?.isNotEmpty == true) {
     throw const FormatException('Containing library is itself a part');
   }
@@ -404,60 +345,13 @@ class _Resolved extends RecursiveAstVisitor<void> {
   }
 }
 
-Future<void> main(List<String> args) async {
-  try {
-    var root = Directory.current.path;
-    String? roles, sdk;
-    var json = false;
-    final seen = <String>{};
-    for (var index = 0; index < args.length; index++) {
-      final option = args[index];
-      if (!seen.add(option)) throw const FormatException('Duplicate option');
-      if (option == '--json') {
-        json = true;
-        continue;
-      }
-      if (!{'--root', '--roles', '--sdk'}.contains(option) ||
-          index + 1 == args.length) {
-        throw const FormatException('Invalid option');
-      }
-      final value = args[++index];
-      switch (option) {
-        case '--root':
-          root = value;
-        case '--roles':
-          roles = value;
-        case '--sdk':
-          sdk = value;
-      }
-    }
-    root = Directory(root).resolveSymbolicLinksSync();
-    final snapshot = Snapshot.load(
-      root,
-      roles ?? '$root/tools/architecture/roles.json',
-    );
-    final findings = await check(snapshot, root, sdkPath: sdk);
-    if (json) {
-      stdout.writeln(
-        jsonEncode({
-          'id': id,
-          'files': snapshot.sources.length,
-          'findings': findings.map((item) => item.toJson()).toList(),
-        }),
-      );
-    } else {
-      for (final finding in findings) {
-        stdout.writeln(finding);
-      }
-      stdout.writeln('$id: ${findings.length} findings');
-    }
-    exitCode = findings.isEmpty ? 0 : 1;
-  } catch (error) {
-    stderr.writeln(
+Future<void> main(List<String> args) => runStrictSnapshotRuleCli(
+  args,
+  id: id,
+  check: check,
+  printSummary: true,
+  formatInputError: (error) =>
       error is FormatException && error.message == _unsupportedScope
-          ? '[$id INPUT] $_unsupportedScope'
-          : '[$id INPUT] Invalid construction scope, SDK, source or unresolved owner provenance.',
-    );
-    exitCode = 2;
-  }
-}
+      ? '[$id INPUT] $_unsupportedScope'
+      : '[$id INPUT] Invalid construction scope, SDK, source or unresolved owner provenance.',
+);

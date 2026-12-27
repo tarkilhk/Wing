@@ -260,7 +260,6 @@ final class ComposerActions {
     Map<ComposerAction, ComposerUnavailableReason?> reasons, {
     required this.canEditQueue,
     required this.canSaveQueueEdit,
-    required this.canSteerQueueEdit,
     required this.prefersRunningAction,
     required this.prefersStopAction,
     required this.canResumeQueue,
@@ -271,7 +270,6 @@ final class ComposerActions {
   final Map<ComposerAction, ComposerUnavailableReason?> unavailable;
   final bool canEditQueue;
   final bool canSaveQueueEdit;
-  final bool canSteerQueueEdit;
   final bool prefersRunningAction;
   final bool prefersStopAction;
   final bool canResumeQueue;

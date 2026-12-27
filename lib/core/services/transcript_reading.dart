@@ -1548,6 +1548,7 @@ final class TranscriptReading implements TranscriptReader {
         ? _observedTools[source['tool_call_id']]
         : null;
     if (receipt != null) source = _withToolReceipt(source, receipt);
+    final token = _messagePresentations[source];
     if (source['role'] == 'tool' && source['duration_s'] == null) {
       final id = source['id'];
       final callId = source['tool_call_id'];
@@ -1559,7 +1560,6 @@ final class TranscriptReading implements TranscriptReader {
     if (source['role'] == 'tool') _retainToolDuration(source);
     final row = SavedHistoryWindow.freezeRow(source);
     _ownedRows[row] = true;
-    final token = _messagePresentations[source];
     if (token != null) _messagePresentations[row] = token;
     return row;
   }

@@ -6,7 +6,6 @@ import '../model.dart';
 import '../flutter_widget_identity.dart';
 
 const id = 'ARCH_FORM_CONFIRMATION_ACTIONS';
-const owner = 'lib/core/widgets/studio_form_actions.dart';
 const _retiredLabels = {
   'Cancel',
   'Save',

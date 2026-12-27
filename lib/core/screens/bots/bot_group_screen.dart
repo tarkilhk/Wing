@@ -234,11 +234,7 @@ class _BotGroupScreenState extends State<BotGroupScreen>
 
   void _acknowledgeReading([int? visibleSequence]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          !_visible ||
-          ModalRoute.of(context)?.isCurrent != true ||
-          _capturing ||
-          _inspectingDetails) {
+      if (!mounted || !_visible || ModalRoute.of(context)?.isCurrent != true) {
         return;
       }
       final sequence =
@@ -1425,8 +1421,6 @@ class _GroupMemberActivityRow extends StatelessWidget {
     );
   }
 }
-
-// The body scrolls independently; the decision pair never leaves its panel.
 
 class _GroupMenuEntry<T> extends PopupMenuEntry<T> {
   const _GroupMenuEntry({super.key, required this.child});

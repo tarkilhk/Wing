@@ -675,8 +675,6 @@ class BotsRepository {
   Set<String> _groupMethods = const {};
   Set<String> _seatableProfiles = const {};
   Set<String> get seatableProfiles => _seatableProfiles;
-  BotGroupCapabilities? _groupCapabilities;
-  BotGroupCapabilities? get observedGroupCapabilities => _groupCapabilities;
   Future<BotGroupCapabilities> groupCapabilities(String profile) async {
     final value = BotGroupCapabilities.fromJson(
       await _read(profile, 'groups.capabilities', {}),
@@ -684,7 +682,6 @@ class BotsRepository {
     );
     if (!isCurrent) throw StateError('Group source retired');
     if (profile == 'default') {
-      _groupCapabilities = value;
       _seatableProfiles = value.seatableProfiles;
       _groupMethods = value.methods;
     }
@@ -1098,9 +1095,6 @@ class BotsRepository {
       if (canPublish()) observation.publish();
     }
   }
-
-  BotGroup _group(Map<String, dynamic> row) =>
-      decodeGroup(scope, instance, row);
 
   static BotGroup decodeGroup(
     WorkspaceScope scope,
@@ -1787,7 +1781,7 @@ class BotsRepository {
     final result = await _read('default', 'groups.state', {
       'room_id': group.id,
     });
-    final current = _group(_map(result['room']));
+    final current = decodeGroup(scope, instance, _map(result['room']));
     if (!group.sameRoster(current)) {
       throw const BotGroupPeerFailure('room_ended');
     }
@@ -1857,7 +1851,7 @@ class BotsRepository {
     final result = await _read('default', 'groups.state', {
       'room_id': group.id,
     });
-    final current = _group(_map(result['room']));
+    final current = decodeGroup(scope, instance, _map(result['room']));
     if (current.id != group.id ||
         (current.name != group.name && current.name != name) ||
         current.members.length != group.members.length ||

@@ -336,10 +336,9 @@ class _ChatRenameDialogState extends State<_ChatRenameDialog> {
 
 Future<void> _submit(
   BrowserActionSession session,
-  BrowserAction action, {
-  String name = '',
-}) async {
-  if (!await session.perform(action, name: name)) {
+  BrowserAction action,
+) async {
+  if (!await session.perform(action)) {
     if (session.state.error case final error?) throw StateError(error);
   }
 }
@@ -451,8 +450,9 @@ class _ChatProjectSheetState extends State<_ChatProjectSheet> {
           child: ConstrainedBox(
             constraints: BoxConstraints(
               maxHeight:
-                  MediaQuery.sizeOf(context).height * .85 -
-                  MediaQuery.viewInsetsOf(context).bottom,
+                  (MediaQuery.sizeOf(context).height * .85 -
+                          MediaQuery.viewInsetsOf(context).bottom)
+                      .clamp(0.0, double.infinity),
             ),
             child: Padding(
               key: const ValueKey('chat-project-sheet'),

@@ -1762,6 +1762,57 @@ void main() {
           fixture.dispose();
         },
       );
+      Future<void> pumpAlertShell(
+        WidgetTester tester,
+        HealthAlertsFixture fixture,
+        String title, {
+        Widget? body,
+        Widget? contextRow,
+        VoidCallback? onOpenAlert,
+        bool showRefresh = false,
+      }) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(brightness),
+            builder: (context, child) => HealthAlertsScope(
+              alerts: fixture.coordinator,
+              openAlert: (_) async => onOpenAlert?.call(),
+              child: MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: RepaintBoundary(
+                  key: const ValueKey('capture-alerts'),
+                  child: child!,
+                ),
+              ),
+            ),
+            home: Builder(
+              builder: (context) => Scaffold(
+                appBar: WingAppBar(
+                  context: context,
+                  title: Text(title),
+                  leading: const BackButton(),
+                  contextRow: contextRow,
+                  actions: [
+                    if (title == 'Hermes health')
+                      const HealthAlertSettingsButton()
+                    else if (showRefresh)
+                      IconButton(
+                        tooltip: 'Refresh',
+                        onPressed: () {},
+                        icon: const Icon(Icons.refresh),
+                      ),
+                  ],
+                ),
+                body: body,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
       testWidgets(
         'acknowledged issues stay reachable through Health ${brightness.name}/$scale',
         (tester) async {
@@ -1778,50 +1829,15 @@ void main() {
             String title, {
             Widget? body,
             Widget? contextRow,
-          }) async {
-            await tester.pumpWidget(
-              MaterialApp(
-                theme: wingTheme(brightness),
-                builder: (context, child) => HealthAlertsScope(
-                  alerts: fixture.coordinator,
-                  openAlert: (_) async {
-                    opened++;
-                  },
-                  child: MediaQuery(
-                    data: MediaQuery.of(
-                      context,
-                    ).copyWith(textScaler: TextScaler.linear(scale)),
-                    child: RepaintBoundary(
-                      key: const ValueKey('capture-alerts'),
-                      child: child!,
-                    ),
-                  ),
-                ),
-                home: Builder(
-                  builder: (context) => Scaffold(
-                    appBar: WingAppBar(
-                      context: context,
-                      title: Text(title),
-                      leading: const BackButton(),
-                      contextRow: contextRow,
-                      actions: [
-                        if (title == 'Hermes health')
-                          const HealthAlertSettingsButton()
-                        else
-                          IconButton(
-                            tooltip: 'Refresh',
-                            onPressed: () {},
-                            icon: const Icon(Icons.refresh),
-                          ),
-                      ],
-                    ),
-                    body: body,
-                  ),
-                ),
-              ),
-            );
-            await tester.pumpAndSettle();
-          }
+          }) => pumpAlertShell(
+            tester,
+            fixture,
+            title,
+            body: body,
+            contextRow: contextRow,
+            onOpenAlert: () => opened++,
+            showRefresh: true,
+          );
 
           await pump('Administration');
           expect(find.byKey(const ValueKey('health-alert-bell')), findsNothing);
@@ -1950,54 +1966,9 @@ void main() {
           final fixture = HealthAlertsFixture(
             await SharedPreferences.getInstance(),
           );
-          Future<void> pump(
-            String title, {
-            Widget? body,
-            Widget? contextRow,
-          }) async {
-            await tester.pumpWidget(
-              MaterialApp(
-                theme: wingTheme(brightness),
-                builder: (context, child) => HealthAlertsScope(
-                  alerts: fixture.coordinator,
-                  openAlert: (_) async {},
-                  child: MediaQuery(
-                    data: MediaQuery.of(
-                      context,
-                    ).copyWith(textScaler: TextScaler.linear(scale)),
-                    child: RepaintBoundary(
-                      key: const ValueKey('capture-alerts'),
-                      child: child!,
-                    ),
-                  ),
-                ),
-                home: Builder(
-                  builder: (context) => Scaffold(
-                    appBar: WingAppBar(
-                      context: context,
-                      title: Text(title),
-                      leading: const BackButton(),
-                      contextRow: contextRow,
-                      actions: [
-                        if (title == 'Hermes health')
-                          const HealthAlertSettingsButton()
-                        else
-                          IconButton(
-                            tooltip: 'Refresh',
-                            onPressed: () {},
-                            icon: const Icon(Icons.refresh),
-                          ),
-                      ],
-                    ),
-                    body: body,
-                  ),
-                ),
-              ),
-            );
-            await tester.pumpAndSettle();
-          }
-
-          await pump(
+          await pumpAlertShell(
+            tester,
+            fixture,
             'Hermes health',
             body: healthContent(fixture),
             contextRow: const ServerConnectionLabel(

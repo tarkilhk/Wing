@@ -33,6 +33,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/profile_browser_fixture.dart';
 import 'support/profile_paging_fixture.dart';
+import 'support/profile_test_helpers.dart';
 
 Future<ProfileWorkspaceController> _controller(
   ProfileBrowserFixture fixture, {
@@ -128,21 +129,6 @@ class _HeldGroupDraftStore extends InMemorySharedPreferencesStore {
   }
 }
 
-class _ReviewCredentials implements CredentialStore {
-  final _values = <String, String>{};
-  @override
-  Future<String?> read(String key) async => _values[key];
-  @override
-  Future<void> write(String key, String value) async {
-    _values[key] = value;
-  }
-
-  @override
-  Future<void> delete(String key) async {
-    _values.remove(key);
-  }
-}
-
 Future<Future<bool>> _openReview(
   WidgetTester tester,
   ProfileWorkspaceController controller,
@@ -157,7 +143,7 @@ Future<Future<bool>> _openReview(
 }) async {
   final manager = await ConnectionManager.create(
     controller.preferences,
-    credentialStore: _ReviewCredentials(),
+    credentialStore: InMemoryCredentialStore(),
   );
   await manager.importConnections(
     [controller.connection],
@@ -166,7 +152,7 @@ Future<Future<bool>> _openReview(
   );
   final registry = ProfileWorkspaceRegistry(
     identities: ProfileConnectionIdentity(
-      credentialStore: _ReviewCredentials(),
+      credentialStore: InMemoryCredentialStore(),
     ),
     create: (_, _) => controller,
   );

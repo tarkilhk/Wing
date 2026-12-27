@@ -28,7 +28,6 @@ final class QuotaPaceAssessment {
     required this.paceRatio,
     required this.isAheadOfPace,
     this.band,
-    this.projectedTimeToLimit,
     this.projectedEarlyBy,
   });
 
@@ -45,9 +44,6 @@ final class QuotaPaceAssessment {
   /// Plain-English pace classification (`Under pace`, `On pace`, `Ahead of pace`),
   /// or `null` when the window is untouched or still too early to judge.
   final QuotaPaceBand? band;
-
-  /// Estimated remaining time until reaching 100% at the current burn rate.
-  final Duration? projectedTimeToLimit;
 
   /// How far ahead of the scheduled reset the window would exhaust.
   final Duration? projectedEarlyBy;
@@ -141,13 +137,11 @@ final class QuotaPaceAssessment {
       band = QuotaPaceBand.onPace;
     }
 
-    Duration? timeToLimit;
     Duration? earlyBy;
     if (used > 0 && used < 1.0 && elapsedMs > 0) {
       final totalProjectedMs = (elapsedMs / used).round();
       final remainingToLimitMs = totalProjectedMs - elapsedMs;
       if (remainingToLimitMs > 0) {
-        timeToLimit = Duration(milliseconds: remainingToLimitMs);
         final earlyMs = remainingMs - remainingToLimitMs;
         if (earlyMs > 0) {
           earlyBy = Duration(milliseconds: earlyMs);
@@ -160,7 +154,6 @@ final class QuotaPaceAssessment {
       paceRatio: ratio,
       isAheadOfPace: ahead,
       band: band,
-      projectedTimeToLimit: timeToLimit,
       projectedEarlyBy: earlyBy,
     );
   }
@@ -256,7 +249,6 @@ final class QuotaMeterObservation {
     this.scope = 'account',
     this.resetsAt,
     this.windowDuration,
-    this.showRemaining = false,
     this.detail,
     this.precision = 0,
     this.warnUsedPercent,
@@ -266,18 +258,14 @@ final class QuotaMeterObservation {
   final String id;
   final String label;
 
-  /// Consumed fraction in `0.0..1.0`. Even when [showRemaining] is true
-  /// (e.g., Nous plan allowances), [usedFraction] stays `1.0 - leftFraction`
-  /// so meter fill and linear-time pace share one monotonic scale.
+  /// Consumed fraction in `0.0..1.0` so meter fill and linear-time pace share
+  /// one monotonic scale.
   final double usedFraction;
 
   /// `account`, `model`, `all`, `top_tier`, etc.
   final String scope;
   final DateTime? resetsAt;
   final Duration? windowDuration;
-
-  /// When true, the primary label reads `<X>% left` instead of `<X>% used`.
-  final bool showRemaining;
   final String? detail;
 
   /// Decimal precision (`0` or `1`) declared by the provider's usage policy.
@@ -288,7 +276,6 @@ final class QuotaMeterObservation {
   final double? dangerUsedPercent;
 
   double get usedPercent => (usedFraction.clamp(0.0, 1.0)) * 100.0;
-  double get leftFraction => (1.0 - usedFraction).clamp(0.0, 1.0);
   bool get isExhausted => usedFraction >= 1.0;
 
   bool isActiveAt(DateTime now) => resetsAt == null || resetsAt!.isAfter(now);
@@ -318,10 +305,6 @@ final class QuotaMeterObservation {
   }
 
   String get valueLabel {
-    if (showRemaining) {
-      if (leftFraction > 0 && leftFraction < 0.01) return '<1% left';
-      return '${(leftFraction * 100).floor()}% left';
-    }
     if (precision == 1) {
       if (usedFraction > 0 && usedPercent < 0.1) return '<0.1% used';
       return '${usedPercent.clamp(0.0, 100.0).toStringAsFixed(1)}% used';
@@ -377,14 +360,12 @@ final class QuotaMeterObservation {
 /// No cross-account percentage is ever fabricated across pooled accounts.
 final class PooledQuotaAccount {
   PooledQuotaAccount({
-    required this.id,
     required this.label,
     required this.state,
     required Iterable<QuotaMeterObservation> meters,
     this.resetsAt,
   }) : meters = List.unmodifiable(meters);
 
-  final String id;
   final String label;
   final AccountUsageState state;
   final List<QuotaMeterObservation> meters;
@@ -615,6 +596,31 @@ final class ProviderQuotaSnapshot {
     return false;
   }
 
+  static const Set<String> _knownColdSubscriptionProviders = {
+    'openai-codex',
+    'anthropic',
+    'openrouter',
+    'nous',
+    'antigravity-oauth',
+  };
+
+  static Iterable<String> _coldBackgroundProviderSlugs(
+    Map<String, dynamic> response,
+  ) sync* {
+    final providers = response['providers'];
+    if (providers is! List) return;
+    for (final row in providers) {
+      if (row is! Map) continue;
+      if (row['authenticated'] != true) continue;
+      if (row['is_user_defined'] == true) continue;
+      if (row['usage'] is Map || row['plan_usage'] is Map) continue;
+      final rawSlug = row['slug'];
+      if (rawSlug is String && rawSlug.trim().isNotEmpty) {
+        yield rawSlug.trim().toLowerCase();
+      }
+    }
+  }
+
   /// Returns true when a stock `/api/model/options` response contains at least
   /// one authenticated non-custom provider without `usage` or `plan_usage` yet.
   ///
@@ -622,48 +628,16 @@ final class ProviderQuotaSnapshot {
   /// background when a cached entry is missing or older than 15 minutes
   /// (`SNAPSHOT_STALE_AFTER_S`), so the first read after idle returns empty
   /// `usage` while `refresh_account_usage_async` warms the cache in ~1–2s.
-  static bool hasColdBackgroundQuotaCandidates(Map<String, dynamic> response) {
-    final providers = response['providers'];
-    if (providers is! List) return false;
-    for (final row in providers) {
-      if (row is! Map) continue;
-      if (row['authenticated'] != true) continue;
-      if (row['is_user_defined'] == true) continue;
-      final usage = row['usage'];
-      if (usage is Map || row['plan_usage'] is Map) continue;
-      final rawSlug = row['slug'];
-      if (rawSlug is String && rawSlug.trim().isNotEmpty) {
-        return true;
-      }
-    }
-    return false;
-  }
+  static bool hasColdBackgroundQuotaCandidates(Map<String, dynamic> response) =>
+      _coldBackgroundProviderSlugs(response).isNotEmpty;
 
   /// Returns true when an authenticated built-in subscription or credit
   /// provider that uses Hermes's background `account_usage_cache` has no
   /// `usage` or `plan_usage` attached yet.
-  static bool hasColdKnownSubscriptionProvider(Map<String, dynamic> response) {
-    final providers = response['providers'];
-    if (providers is! List) return false;
-    for (final row in providers) {
-      if (row is! Map) continue;
-      if (row['authenticated'] != true) continue;
-      if (row['is_user_defined'] == true) continue;
-      final usage = row['usage'];
-      if (usage is Map || row['plan_usage'] is Map) continue;
-      final rawSlug = row['slug'];
-      if (rawSlug is! String || rawSlug.trim().isEmpty) continue;
-      final norm = _canonicalAlias(rawSlug.trim().toLowerCase());
-      if (norm == 'openai-codex' ||
-          norm == 'anthropic' ||
-          norm == 'openrouter' ||
-          norm == 'nous' ||
-          norm == 'antigravity-oauth') {
-        return true;
-      }
-    }
-    return false;
-  }
+  static bool hasColdKnownSubscriptionProvider(Map<String, dynamic> response) =>
+      _coldBackgroundProviderSlugs(response).any(
+        (slug) => _knownColdSubscriptionProviders.contains(_canonicalAlias(slug)),
+      );
 
   /// Returns true when a `/api/model/options` response warrants a short
   /// follow-up read to pick up asynchronous Hermes `account_usage_cache`
@@ -753,7 +727,6 @@ final class ProviderQuotaSnapshot {
     return norm == 'openai-codex' ||
         norm == 'openrouter' ||
         norm == 'nous' ||
-        norm == 'antigravity' ||
         norm == 'antigravity-oauth' ||
         norm == 'google-ai-ultra' ||
         norm == 'google-ultra' ||
@@ -773,7 +746,7 @@ final class ProviderQuotaSnapshot {
     int rank(ProviderQuotaSnapshot s) {
       final norm = _canonicalAlias(s.providerSlug.trim().toLowerCase());
       return switch (norm) {
-        'antigravity-oauth' || 'antigravity' => 0,
+        'antigravity-oauth' => 0,
         'google-ai-ultra' || 'google-ultra' => 1,
         _ => 2,
       };
@@ -903,7 +876,6 @@ final class ProviderQuotaSnapshot {
         if (rawAccounts is List) {
           for (final entry in rawAccounts) {
             if (entry is! Map) continue;
-            final id = entry['id'] is String ? entry['id'] as String : '';
             final label = entry['label'] is String
                 ? entry['label'] as String
                 : '';
@@ -938,7 +910,6 @@ final class ProviderQuotaSnapshot {
             }
             accounts.add(
               PooledQuotaAccount(
-                id: id,
                 label: label,
                 state: acctState,
                 meters: acctMeters,
@@ -1083,7 +1054,6 @@ final class ProviderQuotaSnapshot {
       for (final acct in usage.accounts) {
         accounts.add(
           PooledQuotaAccount(
-            id: acct.id,
             label: acct.label,
             state: acct.state,
             resetsAt: acct.resetsAt,
@@ -1310,14 +1280,12 @@ final class QuotaHistoryPoint {
     this.usedFraction,
     this.resetsAt,
     this.creditsRemainingUsd,
-    this.creditsTodayUsd,
   });
 
   final DateTime timestamp;
   final double? usedFraction;
   final DateTime? resetsAt;
   final double? creditsRemainingUsd;
-  final double? creditsTodayUsd;
 }
 
 /// One provider/window historical curve captured by `wing-hermes-plugin`.
@@ -1329,19 +1297,13 @@ final class QuotaHistorySeries {
     required this.windowLabel,
     required Iterable<QuotaHistoryPoint> points,
     this.profileName,
-    this.accountId = '',
-    this.accountLabel = '',
     this.scope = 'account',
-    this.plan = '',
   }) : points = List.unmodifiable(points);
 
   final String providerSlug;
   final String? profileName;
-  final String accountId;
-  final String accountLabel;
   final String windowLabel;
   final String scope;
-  final String plan;
   final List<QuotaHistoryPoint> points;
 
   bool get isCreditsSeries => windowLabel == creditsWindowLabel;
@@ -1496,7 +1458,6 @@ final class QuotaHistorySeries {
         final used = rawPoint['used_fraction'];
         final resets = rawPoint['resets_at_ms'];
         final credits = rawPoint['credits_remaining_usd'];
-        final today = rawPoint['credits_today_usd'];
         points.add(
           QuotaHistoryPoint(
             timestamp: DateTime.fromMillisecondsSinceEpoch(
@@ -1515,9 +1476,6 @@ final class QuotaHistorySeries {
             creditsRemainingUsd: credits is num && credits.isFinite && credits >= 0
                 ? credits.toDouble()
                 : null,
-            creditsTodayUsd: today is num && today.isFinite && today >= 0
-                ? today.toDouble()
-                : null,
           ),
         );
       }
@@ -1527,17 +1485,10 @@ final class QuotaHistorySeries {
         QuotaHistorySeries(
           providerSlug: provider,
           profileName: profileName,
-          accountId: item['account_id'] is String
-              ? (item['account_id'] as String).trim()
-              : '',
-          accountLabel: item['account_label'] is String
-              ? (item['account_label'] as String).trim()
-              : '',
           windowLabel: windowLabel,
           scope: item['scope'] is String
               ? (item['scope'] as String).trim()
               : 'account',
-          plan: item['plan'] is String ? (item['plan'] as String).trim() : '',
           points: points,
         ),
       );

@@ -192,7 +192,7 @@ void _skillView(_ToolProjection p) {
     ]);
     p.addResponse('Recovery', data['hint']);
   }
-  _statePlainReceipt(p);
+  _executionPlainReceipt(p);
 }
 
 void _skillManage(_ToolProjection p) {
@@ -324,7 +324,7 @@ void _skillManage(_ToolProjection p) {
   if (_text(p.data['error']) != null) {
     _stateRecovery(p, p.data, ['available_files']);
   }
-  _statePlainReceipt(p);
+  _executionPlainReceipt(p);
 }
 
 void _stateLint(_ToolProjection p, Map data, {List<String> facts = const []}) {
@@ -384,7 +384,7 @@ void _todoList(_ToolProjection p) {
       ],
     );
   }
-  _statePlainReceipt(p);
+  _executionPlainReceipt(p);
 }
 
 void _delegateTask(_ToolProjection p) {
@@ -500,7 +500,7 @@ void _delegateTask(_ToolProjection p) {
   if (p.data['results'] is List && p.data['status'] != 'dispatched') {
     p.addResponse('Execution context', p.data['note']);
   }
-  _statePlainReceipt(p);
+  _executionPlainReceipt(p);
 }
 
 void _stateDelegateResult(_ToolProjection p, Map result) {
@@ -646,7 +646,7 @@ void _cronjobManage(_ToolProjection p) {
       facts: [?_text(match['id']), ?_text(match['schedule'])],
     );
   }
-  _statePlainReceipt(p);
+  _executionPlainReceipt(p);
 }
 
 void _stateCronJob(_ToolProjection p, Map job) {
@@ -810,7 +810,7 @@ void _sessionSearch(_ToolProjection p) {
     p.warning(rebuild['note'], label: 'Incomplete search index');
   }
   p.warning(p.data['warning']);
-  _statePlainReceipt(p);
+  _executionPlainReceipt(p);
 }
 
 List<String> _stateSessionFacts(Map session) => [
@@ -877,12 +877,6 @@ void _stateRecovery(_ToolProjection p, Map data, List<String> keys) {
         p.addResponse('Available files', choices.join('\n'));
       }
     }
-  }
-}
-
-void _statePlainReceipt(_ToolProjection p) {
-  if (p.output is String && p.response.isEmpty) {
-    p.addResponse('Result', p.output);
   }
 }
 

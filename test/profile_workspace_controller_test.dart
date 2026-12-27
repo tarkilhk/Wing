@@ -853,13 +853,6 @@ class Host {
           }
           final response = <String, dynamic>{
             ...canonicalSnapshotFields,
-            'pending': canonicalAdmissions.values
-                .where(
-                  (row) =>
-                      (row['ref'] as Map)['profile_id'] == '/fixture/$name' &&
-                      row['status'] != 'terminal',
-                )
-                .toList(),
             'session_id':
                 method == 'session.resume' && runtimeForResume.containsKey(name)
                 ? runtimeForResume[name]
@@ -5932,7 +5925,7 @@ void main() {
         hasLength(attempts),
       );
       host.resumeError = null;
-      await controller.retry();
+      await controller.resumeConnection();
       expect(controller.error, isNull);
       expect(
         preferences.getStringList('profile_pending_v2_original-settings'),
@@ -6090,7 +6083,7 @@ void main() {
         ..resumeError = null
         ..resumeStarted = Completer<void>()
         ..resumeDelay = resumeDelay;
-      final retrying = controller.retry();
+      final retrying = controller.resumeConnection();
       await host.resumeStarted!.future;
       expect(
         controller.connectionStatus.phase,
@@ -6177,7 +6170,7 @@ void main() {
       await controller.initialize();
       expect(preferences.getStringList(journalKey), saved);
       if (recovery == 'retry') {
-        await controller.retry();
+        await controller.resumeConnection();
       } else if (recovery == 'foreground') {
         await controller.resumeConnection();
       } else {

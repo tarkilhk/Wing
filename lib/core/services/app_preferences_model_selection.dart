@@ -12,7 +12,7 @@ class _ModelSelectionPreferences {
   bool _unverified = false;
   bool _failed = false;
   final _pending = <ModelSelectionPreferenceIntent>[];
-  _ModelSelectionPreferencesChannel? _channel;
+  _PreferenceChannel<ModelSelectionPreferencesFact>? _channel;
 
   void _read() {
     const key = ModelSelectionPreferencesCodec.storageKey;
@@ -61,15 +61,14 @@ class _ModelSelectionPreferences {
 
   ValueListenable<ModelSelectionPreferencesFact> get channel {
     observe();
-    return _channel ??= _ModelSelectionPreferencesChannel(_fact());
+    return _channel ??= _PreferenceChannel<ModelSelectionPreferencesFact>(
+      _fact(),
+    );
   }
 
   Future<ModelSelectionPreferencesSaveOutcome> choose(
     ModelSelectionPreferenceIntent intent,
   ) {
-    if (owner._closed) {
-      return Future.value(ModelSelectionPreferencesSaveOutcome.retired);
-    }
     observe();
     _pending.add(intent);
     _failed = false;
@@ -155,30 +154,5 @@ class _ModelSelectionPreferences {
 
   void dispose() {
     _channel?.dispose();
-  }
-}
-
-class _ModelSelectionPreferencesChannel
-    extends ValueNotifier<ModelSelectionPreferencesFact> {
-  _ModelSelectionPreferencesChannel(super.value);
-  bool _closed = false;
-  int _depth = 0;
-
-  void publish(ModelSelectionPreferencesFact fact) {
-    if (_closed || value == fact) return;
-    _depth++;
-    try {
-      value = fact;
-    } finally {
-      _depth--;
-      if (_closed && _depth == 0) super.dispose();
-    }
-  }
-
-  @override
-  void dispose() {
-    if (_closed) return;
-    _closed = true;
-    if (_depth == 0) super.dispose();
   }
 }

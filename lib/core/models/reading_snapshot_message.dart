@@ -24,7 +24,6 @@ final class MessageReplyQuote {
   final int? rowId;
 
   bool get isUser => author == 'user';
-  bool get isAssistant => author == 'assistant';
 
   static MessageReplyQuote? fromJson(Object? value) {
     if (value is! Map) return null;

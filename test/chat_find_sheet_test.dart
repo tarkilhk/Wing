@@ -1,9 +1,5 @@
 import 'package:wing/core/models/chat_reading.dart';
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +10,8 @@ import 'package:wing/core/services/chat_reading_source.dart';
 import 'package:wing/core/widgets/chat_find_sheet.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
+import 'support/test_harness_helpers.dart';
+
 ProfileHistoryPage page(
   List<Map<String, dynamic>> rows, {
   int offset = 0,
@@ -22,39 +20,15 @@ ProfileHistoryPage page(
 
 void main() {
   const capture = bool.fromEnvironment('CAPTURE_FIND_FEEDBACK');
-  setUpAll(() async {
-    if (!capture) return;
-    const fonts = String.fromEnvironment('CAPTURE_FONT_DIR');
-    for (final font in {
-      'Roboto': 'Roboto-Regular.ttf',
-      'MaterialIcons': 'MaterialIcons-Regular.otf',
-    }.entries) {
-      await (FontLoader(font.key)..addFont(
-            File(
-              '$fonts/${font.value}',
-            ).readAsBytes().then(ByteData.sublistView),
-          ))
-          .load();
-    }
-  });
+  setUpAll(() => loadCaptureFonts(enabled: capture));
 
-  Future<void> captureFrame(WidgetTester tester, String name) async {
-    if (!capture) return;
-    final boundary = tester.renderObject<RenderRepaintBoundary>(
-      find.byKey(const Key('find-capture')),
-    );
-    await tester.runAsync(() async {
-      final bitmap = await boundary.toImage();
-      try {
-        final bytes = await bitmap.toByteData(format: ui.ImageByteFormat.png);
-        final file = File('build/design-previews/find-feedback/$name.png');
-        await file.parent.create(recursive: true);
-        await file.writeAsBytes(bytes!.buffer.asUint8List());
-      } finally {
-        bitmap.dispose();
-      }
-    });
-  }
+  Future<void> captureFrame(WidgetTester tester, String name) =>
+      captureBoundaryPng(
+        tester,
+        enabled: capture,
+        key: const Key('find-capture'),
+        outputPath: 'build/design-previews/find-feedback/$name.png',
+      );
 
   for (final brightness in Brightness.values) {
     for (final enlarged in [false, true]) {

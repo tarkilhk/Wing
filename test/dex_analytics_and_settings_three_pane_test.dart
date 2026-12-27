@@ -323,7 +323,6 @@ void main() {
                 hermesProfileLabel: null,
                 openHermesSettings: null,
               ),
-              onChanged: () {},
               enableNotifications: () async {},
               backgroundMonitoringState: monitoring,
               retryBackgroundMonitoring: () async {},

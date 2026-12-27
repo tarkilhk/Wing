@@ -47,7 +47,7 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
     super.initState();
     _recovery.addListener(_changed);
     _quotaSession?.addListener(_changed);
-    _check();
+    unawaited(_recovery.refresh());
     unawaited(_quotaSession?.load());
   }
 
@@ -66,13 +66,11 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
     super.dispose();
   }
 
-  Future<void> _check() => _recovery.refresh();
-  Future<bool> _checkManually() async {
+  Future<void> _checkManually() async {
     await Future.wait([
       _recovery.refresh(),
       if (_quotaSession != null) _quotaSession.refresh(),
     ]);
-    return _recovery.state.error == null;
   }
 
   Future<void> _renew() => _recovery.renewAccess(
@@ -155,9 +153,7 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
           available: false,
           enabled: !_isBusy,
           label: 'Checking provider',
-          onRefresh: () async {
-            await _checkManually();
-          },
+          onRefresh: _checkManually,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.all(WingSpacing.lg),
@@ -182,11 +178,14 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
                     : tokens.muted,
                 title: access.statusLabel,
                 titleColor: expired ? tokens.warning : null,
-                subtitle: access.expiresAt != null
-                    ? _providerExpiryLabel(context, access)
-                    : connected && access.sourceLabel != 'Not reported'
-                    ? access.sourceLabel
-                    : null,
+                subtitle: switch (access.expiresAt) {
+                  final expiresAt? =>
+                    '${access.expiryPrefix} ${_formatExpiryTimestamp(context, expiresAt)}',
+                  null =>
+                    connected && access.sourceLabel != 'Not reported'
+                        ? access.sourceLabel
+                        : null,
+                },
                 detail: connected ? null : access.detail,
                 actions: [
                   if (canRenew)
@@ -251,13 +250,10 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
                 title: 'Credential details',
                 children: [
                   AdminFactRow(label: 'Source', value: access.sourceLabel),
-                  if (access.expiresAt != null)
+                  if (access.expiresAt case final expiresAt?)
                     AdminFactRow(
                       label: access.expiryPrefix,
-                      value: _providerExpiryLabel(
-                        context,
-                        access,
-                      ).replaceFirst('${access.expiryPrefix} ', ''),
+                      value: _formatExpiryTimestamp(context, expiresAt),
                       tabular: true,
                     ),
                   if (access.canRefresh)
@@ -456,7 +452,6 @@ class _AdminProviderFileRemovalState extends State<AdminProviderFileRemoval> {
     super.dispose();
   }
 
-  Future<void> _inspect() => _recovery.checkFile();
   Future<void> _delete() => _recovery.deleteReviewedFile(
     confirm: (description) => adminConfirm(
       context,
@@ -544,7 +539,7 @@ class _AdminProviderFileRemovalState extends State<AdminProviderFileRemoval> {
                           busy: _state.inspectingFile,
                           enabled: _state.canInspectFile,
                           onCheck: () async {
-                            await _inspect();
+                            await _recovery.checkFile();
                             return _recovery.state.error == null &&
                                 _recovery.state.file != null;
                           },
@@ -611,15 +606,9 @@ class _AdminProviderFileRemovalState extends State<AdminProviderFileRemoval> {
   }
 }
 
-String _providerExpiryLabel(
-  BuildContext context,
-  ProviderRecoveryObservation access,
-) {
-  final expiry = access.expiresAt?.toLocal();
-  if (expiry == null) {
-    return 'Expiry not reported';
-  }
+String _formatExpiryTimestamp(BuildContext context, DateTime expiresAt) {
+  final expiry = expiresAt.toLocal();
   final date = MaterialLocalizations.of(context).formatMediumDate(expiry);
   final time = TimeOfDay.fromDateTime(expiry).format(context);
-  return '${access.expiryPrefix} $date · $time';
+  return '$date · $time';
 }

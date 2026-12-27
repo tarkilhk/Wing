@@ -136,7 +136,6 @@ final class ProfileVoiceState {
   bool get enabled => fresh && !busy;
   bool get canSelectVoice =>
       fresh &&
-      !loading &&
       (phase == ProfileVoicePhase.idle || saving) &&
       settings?.key != null;
   bool get canPickVoice => canSelectVoice && ready && displayChoices.isNotEmpty;

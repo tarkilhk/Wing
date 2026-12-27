@@ -494,24 +494,19 @@ extension ProfileNotificationState on ProfileWorkspaceController {
         final wasRetiredWorking = retiredWorking.contains(key);
         final serverCutoff = baseline?.cutoff ?? _notificationServerClockCutoff;
         var requireTimestampProof = false;
-        var provenNewActivity = false;
         if (messageCount is int) {
           if (previousCount != null) {
             if (messageCount <= previousCount) continue;
-            provenNewActivity = true;
           } else if (!wasKnownAtBaseline && (baseline?.complete ?? false)) {
             if (messageCount <= 0) continue;
-            provenNewActivity = true;
           } else if (wasRetiredWorking) {
             if (messageCount <= 0) continue;
-            provenNewActivity = true;
           } else if (!wasKnownAtBaseline && serverCutoff != null) {
             final startedAt = metadata['started_at'];
             if (startedAt is num &&
                 startedAt.isFinite &&
                 startedAt.toDouble() > serverCutoff) {
               if (messageCount <= 0) continue;
-              provenNewActivity = true;
             } else {
               requireTimestampProof = true;
             }
@@ -519,9 +514,7 @@ extension ProfileNotificationState on ProfileWorkspaceController {
             _notificationSessionMessageCounts[key] = messageCount;
             continue;
           }
-        } else if (wasRetiredWorking) {
-          provenNewActivity = true;
-        } else {
+        } else if (!wasRetiredWorking) {
           continue;
         }
 
@@ -571,9 +564,7 @@ extension ProfileNotificationState on ProfileWorkspaceController {
             _recordNotifiedAnswerId(key, answerId);
             continue;
           }
-          provenNewActivity = true;
         }
-        if (!provenNewActivity) continue;
         if (_isBotExchangeMessages(rows)) {
           _recordNotifiedAnswerId(key, answerId);
           continue;

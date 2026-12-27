@@ -1239,12 +1239,10 @@ class BotGroupSession extends ChangeNotifier {
         }
       }
       if (_pending case final pending?) {
-        if (_events.values.any(
-          (event) =>
-              event.eventId == BotsRepository.groupUserEventId(pending.$1),
-        )) {
+        if (_confirmedUserEvent(pending.$1) != null) {
           final ids = _pendingAttachments.map((item) => item.id).toSet();
           _attachments.removeWhere((item) => ids.contains(item.id));
+          _removeAttachmentPreviews(ids);
           _pending = null;
           _pendingWireText = null;
           _pendingAttachments = const [];
@@ -1306,6 +1304,22 @@ class BotGroupSession extends ChangeNotifier {
     }
   }
 
+  BotGroupEvent? _confirmedUserEvent(String eventId) {
+    final targetId = BotsRepository.groupUserEventId(eventId);
+    return _events.values
+        .where((event) => event.eventId == targetId)
+        .firstOrNull;
+  }
+
+  void _removeAttachmentPreviews(Iterable<String> ids) {
+    for (final id in ids) {
+      final preview = _attachmentPreviews.remove(id);
+      if (preview != null) {
+        unawaited(_attachmentService.removeCachedFile(preview));
+      }
+    }
+  }
+
   Future<bool> send(String text) async {
     if (_closed ||
         _sending ||
@@ -1336,8 +1350,19 @@ class BotGroupSession extends ChangeNotifier {
     notifyListeners();
     var dispatched = false;
     int? sequence;
+    bool alreadyConfirmed() {
+      if (_pending?.$1 == attempt.$1) return false;
+      final confirmed = _confirmedUserEvent(attempt.$1);
+      if (confirmed == null) return false;
+      sequence = confirmed.sequence;
+      return true;
+    }
+
     try {
       await beforeSend?.call(group, attempt.$1);
+      if (_closed) return false;
+      if (alreadyConfirmed()) return true;
+      if (_pending?.$1 != attempt.$1) return false;
       if (isNew) {
         final references = retainComposerReferences(attempt.$2, _references);
         if (references.isNotEmpty) {
@@ -1367,22 +1392,28 @@ class BotGroupSession extends ChangeNotifier {
         _pendingWireText = _canonicalText(attempt.$2, references);
         _pendingAttachments = List.unmodifiable(_attachments);
       }
-      if (!await _saveDraft() || _closed) return false;
+      final draftSaved = await _saveDraft();
+      if (_closed) return false;
+      if (alreadyConfirmed()) return true;
+      if (!draftSaved || _pending?.$1 != attempt.$1) return false;
       _renewPeers();
       if (_peerInFlight.isNotEmpty) {
         await Future.wait(
           _peerInFlight.values.toList(),
         ).timeout(const Duration(seconds: 45), onTimeout: () => <void>[]);
       }
-      if (_closed ||
-          stopGeneration != _sendStopGeneration ||
-          awaitingStopFence) {
+      if (_closed) return false;
+      if (alreadyConfirmed()) return true;
+      final wireText = _pendingWireText;
+      if (_pending?.$1 != attempt.$1 || wireText == null) return false;
+      if (stopGeneration != _sendStopGeneration || awaitingStopFence) {
         throw StateError('Send held by Stop');
       }
+      final pendingAttachments = _pendingAttachments;
       sequence = await repository.sendGroup(
         group,
         attempt.$1,
-        _pendingWireText!,
+        wireText,
         () =>
             !_closed &&
             repository.isCurrent &&
@@ -1391,18 +1422,13 @@ class BotGroupSession extends ChangeNotifier {
         () {
           dispatched = true;
         },
-        attachments: _pendingAttachments,
+        attachments: pendingAttachments,
         threadId: _reply?.threadId,
       );
-      final sentIds = _pendingAttachments.map((item) => item.id).toSet();
+      final sentIds = pendingAttachments.map((item) => item.id).toSet();
       _attachments.removeWhere((item) => sentIds.contains(item.id));
       _pendingAttachments = const [];
-      for (final id in sentIds) {
-        final preview = _attachmentPreviews.remove(id);
-        if (preview != null) {
-          unawaited(_attachmentService.removeCachedFile(preview));
-        }
-      }
+      _removeAttachmentPreviews(sentIds);
       _pending = null;
       _pendingWireText = null;
       if (_draftRevision == draftRevision &&
@@ -1423,6 +1449,7 @@ class BotGroupSession extends ChangeNotifier {
       return !_closed;
     } catch (error) {
       if (!_closed) {
+        if (alreadyConfirmed()) return true;
         final refused = error is BotGroupSendRefused;
         if ((!dispatched && isNew) || refused) {
           if (refused) dispatched = false;

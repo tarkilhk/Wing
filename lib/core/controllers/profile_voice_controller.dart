@@ -150,11 +150,6 @@ class ProfileVoiceController extends ChangeNotifier {
     }
   }
 
-  Future<void> selectCustom(String text) {
-    if (text.trim().isEmpty || text.trim() == _selected) return Future.value();
-    return select(text);
-  }
-
   Future<void> select(String voice) {
     voice = voice.trim();
     if (_disposed || !state.canSelectVoice) return Future.value();

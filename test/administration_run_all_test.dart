@@ -2,11 +2,8 @@ import 'package:wing/core/services/host_resources_session.dart';
 import 'support/host_resources_fixture.dart';
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/administration_operation.dart';
 import 'package:wing/core/screens/administration/admin_health_page.dart';
@@ -18,38 +15,24 @@ import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/wing_app_bar.dart';
 
 import 'support/administration_fixture.dart';
+import 'support/test_harness_helpers.dart';
 
 void main() {
   const capture = bool.fromEnvironment('CAPTURE_RUN_ALL');
-  setUpAll(() async {
-    if (!capture) return;
-    for (final entry in {
-      'Roboto': 'roboto-regular.ttf',
-      'MaterialIcons': 'materialicons-regular.otf',
-    }.entries) {
-      await (FontLoader(entry.key)..addFont(
-            File(
-              '/tmp/wing-header-fonts/${entry.value}',
-            ).readAsBytes().then((bytes) => bytes.buffer.asByteData()),
-          ))
-          .load();
-    }
-  });
+  setUpAll(
+    () => loadCaptureFonts(
+      enabled: capture,
+      directory: '/tmp/wing-header-fonts',
+      lowercaseNames: true,
+    ),
+  );
 
-  Future<void> snapshot(WidgetTester tester, String name) async {
-    if (!capture) return;
-    final boundary = tester.renderObject<RenderRepaintBoundary>(
-      find.byKey(const ValueKey('capture')),
-    );
-    await tester.runAsync(() async {
-      final image = await boundary.toImage();
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      final file = File('build/run-all-preview/$name.png');
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(bytes!.buffer.asUint8List());
-      image.dispose();
-    });
-  }
+  Future<void> snapshot(WidgetTester tester, String name) => captureBoundaryPng(
+    tester,
+    enabled: capture,
+    key: const ValueKey('capture'),
+    outputPath: 'build/run-all-preview/$name.png',
+  );
 
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {

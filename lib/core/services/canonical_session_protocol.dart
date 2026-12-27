@@ -82,12 +82,8 @@ final class CanonicalSessionProtocol {
     }
     final observation = CanonicalSessionObservation(
       sessionId: id,
-      revision: previous?.replayEpoch == replay
-          ? _forward(previous!.revision, revision)
-          : revision,
-      generation: previous?.replayEpoch == replay
-          ? _forward(previous!.generation, generation)
-          : generation,
+      revision: revision,
+      generation: generation,
       authorityEpoch: epoch,
       replayEpoch: replay,
       sequence: sequence,

@@ -7,7 +7,6 @@ import '../model.dart';
 import '../rules/profile_identity_view.dart' as rule;
 
 const admin = 'lib/core/services/administration_repository.dart';
-const gateway = 'lib/core/services/profile_gateway.dart';
 const rawImport =
     "import 'package:wing/core/services/administration_repository.dart';";
 const sessionImport =

@@ -17,7 +17,6 @@ import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_operation_banner.dart';
 import 'admin_plugin_deploy_page.dart';
 import 'admin_plugin_detail_page.dart';
-import 'admin_plugin_skills_page.dart';
 import 'admin_widgets.dart';
 
 enum _PluginsTab {
@@ -346,10 +345,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
               onInstallWing: (ctx, session) => runWingInstallWorkflow(
                 context: ctx,
                 session: session,
-                replaceCurrentRoute: true,
                 openCardsChat: openCardsChat,
-                onRunPluginCommand: onRunPluginCommand,
-                onRunTerminalAction: onRunTerminalAction,
               ),
             )
           : AdminPluginDetailPage.forProfile(
@@ -361,10 +357,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
               onInstallWing: (ctx, session) => runWingInstallWorkflow(
                 context: ctx,
                 session: session,
-                replaceCurrentRoute: true,
                 openCardsChat: openCardsChat,
-                onRunPluginCommand: onRunPluginCommand,
-                onRunTerminalAction: onRunTerminalAction,
               ),
             ),
     );
@@ -381,10 +374,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         context: context,
         session: _session,
         catalogEntry: entry,
-        operation: _operation,
         openCardsChat: widget.openCardsChat,
-        onRunPluginCommand: widget.onRunPluginCommand,
-        onRunTerminalAction: widget.onRunTerminalAction,
       );
       return;
     }
@@ -528,7 +518,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     ),
   );
 
-  Widget _buildTabSelector(ProfilePluginsState state) => Wrap(
+  Widget _buildTabSelector() => Wrap(
     spacing: WingSpacing.sm,
     runSpacing: WingSpacing.xs,
     children: [
@@ -545,14 +535,14 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     ],
   );
 
-  Widget _buildTopBar(ProfilePluginsState state, List<Widget> actions) => Wrap(
+  Widget _buildTopBar(List<Widget> actions) => Wrap(
     key: const ValueKey('plugins-top-bar'),
     alignment: WrapAlignment.spaceBetween,
     crossAxisAlignment: WrapCrossAlignment.center,
     spacing: WingSpacing.sm,
     runSpacing: WingSpacing.xs,
     children: [
-      _buildTabSelector(state),
+      _buildTabSelector(),
       Row(mainAxisSize: MainAxisSize.min, children: actions),
     ],
   );
@@ -760,7 +750,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
-          _buildTopBar(state, [
+          _buildTopBar([
             StudioButtonPress(
               child: IconButton(
                 tooltip: 'Install plugin from Git URL',
@@ -1083,7 +1073,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildTopBar(state, [
+              _buildTopBar([
                 StudioButtonPress(
                   child: IconButton(
                     tooltip: 'Install plugin from Git URL',
@@ -1311,7 +1301,7 @@ class _MaintenanceResults extends StatelessWidget {
       PluginUpdateStatus.failed => theme.colorScheme.error,
     };
 
-    VoidCallback? tapHandlerFor(ProfilePlugin? matched, {bool skipped = false}) {
+    VoidCallback? tapHandlerFor(ProfilePlugin? matched) {
       if (matched == null) return null;
       return () => onOpenPlugin(matched);
     }
@@ -1441,7 +1431,7 @@ class _MaintenanceResults extends StatelessWidget {
                 Builder(
                   builder: (context) {
                     final matched = state.pluginByKeyOrName(row.name);
-                    final onTap = tapHandlerFor(matched, skipped: true);
+                    final onTap = tapHandlerFor(matched);
                     final adoptAction = onRunTerminalAction == null
                         ? null
                         : PluginTerminalAction.tryAdoptSkipped(
@@ -1761,461 +1751,6 @@ class _ActiveInstallBanner extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// Immediate destination opened the moment the user confirms installing a
-/// plugin from Market or a Git URL. Keeps unmistakable live feedback visible
-/// for the entire Hermes install (including caution scan review + force retry),
-/// then transitions seamlessly into skill selection when the plugin bundles
-/// multiple skills.
-class AdminPluginInstallPage extends StatefulWidget {
-  const AdminPluginInstallPage({
-    super.key,
-    required this.session,
-    required this.displayName,
-    required this.sourceLabel,
-    this.catalogName,
-    this.repo,
-    this.inspectedSha,
-    this.capabilityConsent,
-    this.openCardsChat,
-    this.onRunPluginCommand,
-    this.onRunTerminalAction,
-  });
-
-  final ProfilePluginsSession session;
-  final String displayName;
-  final String sourceLabel;
-  final String? catalogName;
-  final String? repo;
-  final String? inspectedSha;
-  final Map<String, String>? capabilityConsent;
-  final ValueChanged<WingCardsChatRequest>? openCardsChat;
-  final void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand;
-  final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
-
-  @override
-  State<AdminPluginInstallPage> createState() => _AdminPluginInstallPageState();
-}
-
-enum _InstallScreenPhase { installing, awaitingCaution, error, pickSkills }
-
-class _AdminPluginInstallPageState extends State<AdminPluginInstallPage> {
-  _InstallScreenPhase _phase = _InstallScreenPhase.installing;
-  bool _cautionAccepted = false;
-  String? _error;
-  late DateTime _startedAt = DateTime.now();
-  Timer? _clockTimer;
-  int _elapsedSeconds = 0;
-
-  ProfilePlugin? _installedPlugin;
-  PluginInstallOutcome? _installOutcome;
-  List<PluginBundledSkill>? _bundledSkills;
-  bool _loadingSkills = false;
-  String? _skillsLoadError;
-
-  String get _shortSha {
-    final sha = widget.inspectedSha ?? '';
-    return sha.length > 7 ? sha.substring(0, 7) : sha;
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _startClock();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        unawaited(_runInstall(force: false));
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _clockTimer?.cancel();
-    super.dispose();
-  }
-
-  void _startClock() {
-    _startedAt = DateTime.now();
-    _elapsedSeconds = 0;
-    _clockTimer?.cancel();
-    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted || _phase != _InstallScreenPhase.installing) return;
-      final next = DateTime.now().difference(_startedAt).inSeconds;
-      if (next != _elapsedSeconds) {
-        setState(() => _elapsedSeconds = next);
-      }
-    });
-  }
-
-  String _formatElapsed(int seconds) {
-    final mins = seconds ~/ 60;
-    final secs = (seconds % 60).toString().padLeft(2, '0');
-    return '$mins:$secs';
-  }
-
-  Future<void> _runInstall({required bool force}) async {
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-    setState(() {
-      _phase = _InstallScreenPhase.installing;
-      _cautionAccepted = force;
-      _error = null;
-    });
-    _startClock();
-
-    final outcome = await widget.session.installPlugin(
-      catalogName: widget.catalogName,
-      repo: widget.repo,
-      displayName: widget.displayName,
-      inspectedSha: widget.inspectedSha,
-      capabilityConsent: widget.capabilityConsent,
-      enable: true,
-      force: force,
-    );
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-
-    if (outcome == null) {
-      _clockTimer?.cancel();
-      setState(() {
-        _phase = _InstallScreenPhase.error;
-        _error =
-            widget.session.state.error ??
-            'Could not install ${widget.displayName}.';
-      });
-      return;
-    }
-
-    if (outcome.isScanBlocked) {
-      _clockTimer?.cancel();
-      if (force) {
-        setState(() {
-          _phase = _InstallScreenPhase.error;
-          _error =
-              outcome.error ??
-              'Hermes blocked installation of ${outcome.pluginName}.';
-        });
-        return;
-      }
-      setState(() => _phase = _InstallScreenPhase.awaitingCaution);
-      final approved = await showPluginScanBlockedDialog(
-        context,
-        pluginName: outcome.pluginName,
-        scanVerdict: outcome.scanVerdict,
-        scanFindings: outcome.scanFindings,
-        canForceScan: outcome.canForceScan,
-        isInstall: true,
-        fallbackDetail: outcome.error,
-      );
-      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-      if (!approved) {
-        Navigator.pop(context);
-        return;
-      }
-      await _runInstall(force: true);
-      return;
-    }
-
-    _clockTimer?.cancel();
-    final installed = widget.session.state.rows
-        .where(
-          (row) =>
-              row.name == outcome.pluginName ||
-              row.key == outcome.pluginName ||
-              (widget.catalogName != null &&
-                  row.catalogName == widget.catalogName),
-        )
-        .firstOrNull;
-    final liveSkills = outcome.activation?.liveSkills ?? const [];
-    final shouldPickSkills =
-        installed != null && (liveSkills.length > 1 || installed.portable);
-
-    if (shouldPickSkills) {
-      setState(() {
-        _installedPlugin = installed;
-        _installOutcome = outcome;
-        _phase = _InstallScreenPhase.pickSkills;
-        _loadingSkills = true;
-        _skillsLoadError = null;
-      });
-      await _loadSkillsForPicker(installed, outcome.activation);
-      return;
-    }
-
-    _finishToDetail(outcome, installed);
-  }
-
-  Future<void> _loadSkillsForPicker(
-    ProfilePlugin plugin,
-    PluginActivationReceipt? activation,
-  ) async {
-    try {
-      final skills = await widget.session.loadBundledSkills(
-        plugin,
-        activation: activation,
-      );
-      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-      if (skills.isEmpty) {
-        _finishToDetail(_installOutcome!, plugin);
-        return;
-      }
-      setState(() {
-        _bundledSkills = skills;
-        _loadingSkills = false;
-        _skillsLoadError = null;
-      });
-    } catch (error) {
-      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-      setState(() {
-        _loadingSkills = false;
-        _skillsLoadError = 'Could not load bundled skills: $error';
-      });
-    }
-  }
-
-  void _finishToDetail(
-    PluginInstallOutcome outcome,
-    ProfilePlugin? installed, {
-    String? customNotice,
-  }) {
-    final notes = <String>[
-      customNotice ?? 'Installed ${outcome.pluginName}.',
-      if (outcome.missingEnv.isNotEmpty)
-        'Missing .env keys: ${outcome.missingEnv.join(', ')}.',
-      if (outcome.activation?.needsRestart == true)
-        'Restart Hermes to finish activation.',
-    ];
-    adminMessage(context, notes.join(' '));
-    if (installed != null) {
-      final baseProfile = widget.session.profileName;
-      final baseSession = widget.session;
-      final openCardsChat = widget.openCardsChat;
-      final onRunPluginCommand = widget.onRunPluginCommand;
-      final onRunTerminalAction = widget.onRunTerminalAction;
-      adminPushReplacementFollowingProfile<void, void>(
-        context,
-        baseProfile,
-        (_, selectedProfile) => selectedProfile == baseProfile
-            ? AdminPluginDetailPage(
-                session: baseSession,
-                pluginKey: installed.key,
-                openCardsChat: openCardsChat,
-                onRunPluginCommand: onRunPluginCommand,
-                onRunTerminalAction: onRunTerminalAction,
-                onInstallWing: (ctx, session) => runWingInstallWorkflow(
-                  context: ctx,
-                  session: session,
-                  replaceCurrentRoute: true,
-                  openCardsChat: openCardsChat,
-                  onRunPluginCommand: onRunPluginCommand,
-                  onRunTerminalAction: onRunTerminalAction,
-                ),
-              )
-            : AdminPluginDetailPage.forProfile(
-                createSession: () =>
-                    baseSession.forProfileName(selectedProfile),
-                pluginKey: installed.key,
-                openCardsChat: openCardsChat,
-                onRunPluginCommand: onRunPluginCommand,
-                onRunTerminalAction: onRunTerminalAction,
-                onInstallWing: (ctx, session) => runWingInstallWorkflow(
-                  context: ctx,
-                  session: session,
-                  replaceCurrentRoute: true,
-                  openCardsChat: openCardsChat,
-                  onRunPluginCommand: onRunPluginCommand,
-                  onRunTerminalAction: onRunTerminalAction,
-                ),
-              ),
-      );
-    } else {
-      Navigator.pop(context);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = WingTokens.of(context);
-    final theme = Theme.of(context);
-
-    if (_phase == _InstallScreenPhase.pickSkills && _installedPlugin != null) {
-      final plugin = _installedPlugin!;
-      final outcome = _installOutcome!;
-      return PluginSkillsScaffold(
-        session: widget.session,
-        plugin: plugin,
-        skills: _bundledSkills,
-        loading: _loadingSkills,
-        error: _skillsLoadError,
-        postInstall: true,
-        onRetryLoad: () => _loadSkillsForPicker(plugin, outcome.activation),
-        onSkipOrCancel: () => _finishToDetail(
-          outcome,
-          plugin,
-          customNotice: 'Installed ${outcome.pluginName} · all skills enabled.',
-        ),
-        onSaved: (enabledCount, totalCount) => _finishToDetail(
-          outcome,
-          plugin,
-          customNotice:
-              'Installed ${outcome.pluginName} · $enabledCount of $totalCount skills active.',
-        ),
-      );
-    }
-
-    final installing = _phase == _InstallScreenPhase.installing;
-    final awaitingCaution = _phase == _InstallScreenPhase.awaitingCaution;
-    return AdminPage(
-      title: installing || awaitingCaution
-          ? 'Installing plugin'
-          : widget.displayName,
-      scope: widget.session.scopeLabel,
-      child: ListView(
-          padding: const EdgeInsets.all(WingSpacing.lg),
-          children: [
-            if (installing || awaitingCaution) ...[
-              Card(
-                margin: EdgeInsets.zero,
-                child: Padding(
-                  padding: const EdgeInsets.all(WingSpacing.lg),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        awaitingCaution
-                            ? 'Review security scan'
-                            : 'Installing ${widget.displayName}',
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        awaitingCaution
-                            ? 'Waiting for your confirmation · nothing installed yet'
-                            : '${_cautionAccepted ? 'Accepted · ' : ''}Running on Hermes · ${_formatElapsed(_elapsedSeconds)}',
-                        key: const ValueKey('plugin-install-elapsed'),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: tokens.muted,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      const SizedBox(height: WingSpacing.md),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: WingSpacing.sm,
-                          vertical: WingSpacing.xs + 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: tokens.surface,
-                          borderRadius: WingRadius.control,
-                          border: Border.all(color: tokens.border),
-                        ),
-                        child: Text(
-                          _shortSha.isEmpty
-                              ? widget.sourceLabel
-                              : '${widget.sourceLabel} · $_shortSha',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: tokens.typography.mono.copyWith(
-                            fontSize: 12,
-                            color: tokens.muted,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: WingSpacing.md),
-                      _InstallStepRow(
-                        done: true,
-                        label: _shortSha.isEmpty
-                            ? 'Repository inspected'
-                            : 'Repository inspected at commit $_shortSha',
-                      ),
-                      if (awaitingCaution) ...[
-                        const SizedBox(height: WingSpacing.sm),
-                        const _InstallStepRow(
-                          done: true,
-                          label: 'Security scan returned caution findings',
-                        ),
-                      ] else ...[
-                        if (_cautionAccepted) ...[
-                          const SizedBox(height: WingSpacing.sm),
-                          const _InstallStepRow(
-                            done: true,
-                            label: 'Security scan caution override accepted',
-                          ),
-                        ],
-                        const SizedBox(height: WingSpacing.sm),
-                        const _InstallStepRow(
-                          done: false,
-                          label: 'Cloning, installing and activating on Hermes…',
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: WingSpacing.md),
-              Text(
-                awaitingCaution
-                    ? 'Review the security scan findings to decide whether to continue.'
-                    : 'Installation continues on Hermes even if you go back to Agent plugins.',
-                style: theme.textTheme.bodySmall?.copyWith(color: tokens.muted),
-              ),
-            ] else ...[
-              AdminNotice.error(
-                _error ?? 'Could not install ${widget.displayName}.',
-                retry: () => _runInstall(force: _cautionAccepted),
-              ),
-            ],
-          ],
-        ),
-    );
-  }
-}
-
-class _InstallStepRow extends StatelessWidget {
-  const _InstallStepRow({required this.done, required this.label});
-
-  final bool done;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = WingTokens.of(context);
-    final theme = Theme.of(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 1),
-          child: SizedBox.square(
-            dimension: 20,
-            child: done
-                ? Icon(
-                    Icons.check_circle_outline,
-                    size: 18,
-                    color: tokens.success,
-                  )
-                : Center(
-                    child: StudioWorkingIndicator(
-                      label: label,
-                      color: tokens.accent,
-                      size: 18,
-                    ),
-                  ),
-          ),
-        ),
-        const SizedBox(width: WingSpacing.sm),
-        Expanded(
-          child: Text(
-            label,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: done ? tokens.muted : tokens.onSurface,
-              fontWeight: done ? FontWeight.w400 : FontWeight.w500,
-            ),
-          ),
-        ),
-      ],
     );
   }
 }
@@ -2572,17 +2107,13 @@ Future<_InspectInstallChoice> _showPluginInspectDialog(
       _InspectInstallChoice.cancel;
 }
 
-/// Shared Wing Companion channel-choice, source inspection, and install
-/// workflow used from both Market and a profile-switched detail screen.
+/// Shared Wing Companion channel-choice and multi-profile deploy workflow
+/// used from both Market and a profile-switched detail screen.
 Future<void> runWingInstallWorkflow({
   required BuildContext context,
   required ProfilePluginsSession session,
   PluginCatalogEntry? catalogEntry,
-  StudioOperationController? operation,
-  bool replaceCurrentRoute = false,
   ValueChanged<WingCardsChatRequest>? openCardsChat,
-  void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand,
-  ValueChanged<PluginTerminalAction>? onRunTerminalAction,
 }) async {
   unawaited(session.loadWingGithubRelease());
   if (catalogEntry == null && !session.state.catalogLoaded) {

@@ -115,10 +115,6 @@ class ConversationGestureRecognizer extends OneSequenceGestureRecognizer {
       _anchor = event.position;
       _kind = null;
     } else {
-      if (_started) {
-        _cancel();
-        return;
-      }
       _anchor = _center;
       _span = _currentSpan;
       // Two contacts on admitted blank transcript reserve the expert gesture

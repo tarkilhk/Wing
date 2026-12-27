@@ -11,6 +11,7 @@ import 'package:analyzer/dart/element/type.dart';
 import '../dart_sdk.dart';
 import '../model.dart';
 import '../semantic_context.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_BACKUP_OWNER_BOUNDARY';
 const service = 'lib/core/services/config_backup_service.dart';
@@ -425,10 +426,7 @@ class _ParsedSources {
       definitions = type(path, fields.single.fields.type as NamedType);
     } else if (fields.isEmpty &&
         owner.extendsClause == null &&
-        owner.withClause == null &&
-        !(owner.body as BlockClassBody).members
-            .whereType<MethodDeclaration>()
-            .any((m) => m.name.lexeme == receiver.name)) {
+        owner.withClause == null) {
       // Static class members and explicit top-level typed constants only.
       // Never infer a local variable's initializer or a helper return type.
       definitions = binding(path, receiver.name);
@@ -711,12 +709,7 @@ class _Operations extends RecursiveAstVisitor<void> {
           for (final methods in owners.values) ...methods,
       };
       if (watched.contains(node.name) && node.element == null) {
-        final parent = node.parent;
-        if (!(node.name == 'call' &&
-            parent is MethodInvocation &&
-            parent.realTarget?.staticType is FunctionType)) {
-          throw const FormatException('Use a resolved backup owner command');
-        }
+        throw const FormatException('Use a resolved backup owner command');
       }
       _inspect(node, node.element);
     }
@@ -743,25 +736,9 @@ class _Operations extends RecursiveAstVisitor<void> {
   }
 }
 
-Future<void> main(List<String> args) async {
-  try {
-    var root = '.';
-    String? sdk;
-    final seen = <String>{};
-    for (var index = 0; index < args.length; index += 2) {
-      if (index + 1 == args.length ||
-          !{'--root', '--sdk'}.contains(args[index]) ||
-          !seen.add(args[index])) {
-        throw const FormatException('Use [--root PATH] [--sdk PATH]');
-      }
-      if (args[index] == '--root') root = args[index + 1];
-      if (args[index] == '--sdk') sdk = args[index + 1];
-    }
-    final findings = await check(Directory(root), sdkPath: sdk);
-    findings.forEach(stdout.writeln);
-    exitCode = findings.isEmpty ? 0 : 1;
-  } on Object catch (error) {
-    stderr.writeln('[$id INPUT] ${error.runtimeType}');
-    exitCode = 2;
-  }
-}
+Future<void> main(List<String> args) => runRootSdkRuleCli(
+  args,
+  id: id,
+  check: check,
+  reportErrorTypeOnly: true,
+);

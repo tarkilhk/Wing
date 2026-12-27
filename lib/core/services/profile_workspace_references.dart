@@ -1,6 +1,6 @@
 part of 'profile_workspace_controller.dart';
 
-extension _WorkspaceReferences on ProfileWorkspaceController {
+extension WorkspaceReferences on ProfileWorkspaceController {
   void _observeReferenceWorkspace(
     ProfileChat chat,
     Map info, {
@@ -43,7 +43,7 @@ extension _WorkspaceReferences on ProfileWorkspaceController {
     );
   }
 
-  Future<MentionCompletion> _completeMention(
+  Future<MentionCompletion> completeMention(
     ProfileChat chat,
     MentionQuery query, {
     required BotsSession bots,

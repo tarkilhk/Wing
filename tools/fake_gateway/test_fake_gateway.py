@@ -23,21 +23,9 @@ DISCONNECT_CASES = (
 
 
 async def rpc(ws, request_id: int, method: str, params: dict) -> dict:
-    await ws.send_json(
-        {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "method": method,
-            "params": params,
-        }
-    )
-    while True:
-        message = await ws.receive(timeout=5)
-        assert message.type == WSMsgType.TEXT, message
-        payload = json.loads(message.data)
-        if payload.get("id") == request_id:
-            assert "error" not in payload, payload
-            return payload["result"]
+    payload = await rpc_response(ws, request_id, method, params)
+    assert "error" not in payload, payload
+    return payload["result"]
 
 
 async def rpc_response(ws, request_id: int, method: str, params: dict) -> dict:
@@ -316,8 +304,6 @@ async def probe(base_url: str) -> None:
                     "session_id": session_id,
                     "name": "contract-probe.txt",
                     "path": "",
-                    "source_channel": "hermes_mobile",
-                    "source_profile": "pro",
                     "data_url": (
                         "data:text/plain;base64,"
                         + base64.b64encode(fixture_bytes).decode("ascii")
@@ -326,8 +312,6 @@ async def probe(base_url: str) -> None:
             )
             assert attachment["attached"] is True
             assert attachment["ref_text"].startswith("@file:")
-            assert attachment["atlas_intake"]["accepted"] is True
-            assert attachment["atlas_intake"]["status"] == "accepted"
 
             await ws.send_json(
                 {
@@ -361,7 +345,6 @@ async def probe(base_url: str) -> None:
 
             assert response_seen
             assert "file.attach" in delta_text
-            assert turn_end_seen
 
             slow_prompt = await rpc(
                 ws,

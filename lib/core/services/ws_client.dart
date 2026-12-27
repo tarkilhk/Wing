@@ -824,24 +824,6 @@ class WsClient {
     return reasoningEffortLadder.contains(normalized) ? normalized : 'medium';
   }
 
-  /// Builds the gateway `/model` value used for one live session.
-  ///
-  /// A bare `custom` provider represents the endpoint already stored in the
-  /// profile's `model.base_url`; it is not a resolvable named provider before
-  /// the deferred agent build finishes. Omitting the redundant provider flag
-  /// lets Hermes resolve that endpoint from the active profile immediately.
-  static String buildSessionModelValue({
-    required String provider,
-    required String model,
-  }) {
-    final normalizedProvider = provider.trim();
-    final modelValue = model.trim();
-    if (normalizedProvider.isEmpty || normalizedProvider == 'custom') {
-      return '$modelValue --session';
-    }
-    return '$modelValue --provider $normalizedProvider --session';
-  }
-
   /// Close the connection.
   void close() {
     if (!_connected && _channel == null) return;

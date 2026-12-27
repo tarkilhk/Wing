@@ -145,7 +145,6 @@ void main() {
                   hermesProfileLabel: null,
                   openHermesSettings: null,
                 ),
-                onChanged: () {},
                 enableNotifications: () async {},
                 backgroundMonitoringState: state,
                 retryBackgroundMonitoring: () async {
@@ -174,10 +173,6 @@ void main() {
         await tester.tap(retry);
         await tester.pump();
         expect(retries, 1);
-        expect(
-          find.bySemanticsLabel('Retrying background monitoring'),
-          findsOneWidget,
-        );
         expect(
           find.bySemanticsLabel('Retrying background monitoring'),
           findsOneWidget,

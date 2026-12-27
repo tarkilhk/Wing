@@ -17,12 +17,10 @@ class GitReviewScreen extends StatefulWidget {
     super.key,
     required this.session,
     required this.scope,
-    this.loadPullRequest = true,
     this.onOpenPullRequest,
   });
   final GitReviewSession session;
   final String scope;
-  final bool loadPullRequest;
   final Future<bool> Function(Uri uri)? onOpenPullRequest;
   @override
   State<GitReviewScreen> createState() => _GitReviewScreenState();
@@ -35,7 +33,7 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
   @override
   void initState() {
     super.initState();
-    _session.refresh(includePullRequest: widget.loadPullRequest);
+    _session.refresh(includePullRequest: true);
   }
 
   @override
@@ -87,7 +85,13 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
 
   void _retireCopy() {
     _copyGeneration++;
-    _copying = null;
+    if (_copying != null) {
+      if (mounted) {
+        setState(() => _copying = null);
+      } else {
+        _copying = null;
+      }
+    }
   }
 
   void _showFiles() {
@@ -97,7 +101,7 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
 
   Future<void> _refresh() {
     _retireCopy();
-    return _session.refresh(includePullRequest: widget.loadPullRequest);
+    return _session.refresh(includePullRequest: true);
   }
 
   String _branchLabel(GitReviewWorktree entry) =>
@@ -105,10 +109,7 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
 
   Future<void> _chooseBranch(GitReviewWorktree entry) {
     _retireCopy();
-    return _session.selectWorktree(
-      entry,
-      includePullRequest: widget.loadPullRequest,
-    );
+    return _session.selectWorktree(entry, includePullRequest: true);
   }
 
   Future<void> _openPullRequest(
@@ -294,9 +295,7 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
                             if (_session.workspace case final path?)
                               Text(
                                 path,
-                                style: WingTypography.ramp(
-                                  Theme.of(context).brightness,
-                                ).mono,
+                                style: WingTypography.ramp().mono,
                               ),
                             if (selected != null) ...[
                               const SizedBox(height: 12),
@@ -358,7 +357,7 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
                       ),
                     ),
                     const SliverToBoxAdapter(child: Divider(height: 1)),
-                    selected == null ? _files() : _diff(selected),
+                    selected == null ? _files() : _diff(),
                   ],
                   ),
                 ),
@@ -409,7 +408,7 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
     );
   }
 
-  Widget _diff(GitReviewFile file) {
+  Widget _diff() {
     final diff = _session.diff;
     if (diff == null) return const SliverToBoxAdapter(child: SizedBox.shrink());
     if (diff.lines.isEmpty) {

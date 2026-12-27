@@ -397,11 +397,6 @@ void _searchFiles(_ToolProjection p) {
   }
   p.warning(p.data['_omitted']);
   p.addResponse('Recovery', p.data['_hint'], secondary: true);
-  if (p.resourceTarget == null &&
-      p.intent != null &&
-      p.layout == ToolActivityLayout.file) {
-    p.fact('File', p.intent);
-  }
   _fileWarnings(p);
 }
 

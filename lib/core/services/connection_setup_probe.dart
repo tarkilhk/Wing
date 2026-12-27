@@ -92,7 +92,6 @@ class ConnectionSetupProbe extends ChangeNotifier {
   String? error;
   int? httpStatus;
   ConnectionCheck? failedStage;
-  bool chatEndpointUnsupported = false;
 
   bool get verified =>
       discovery != null &&
@@ -140,7 +139,6 @@ class ConnectionSetupProbe extends ChangeNotifier {
       if (generation != _generation) return;
       statuses[stage] = ConnectionCheckStatus.failed;
       failedStage = stage;
-      chatEndpointUnsupported = isUnsupportedChatEndpoint(failure);
       httpStatus = failure is DashboardHttpException
           ? failure.statusCode
           : null;
@@ -198,7 +196,6 @@ class ConnectionSetupProbe extends ChangeNotifier {
     error = null;
     httpStatus = null;
     failedStage = null;
-    chatEndpointUnsupported = false;
     for (final stage in ConnectionCheck.values) {
       statuses[stage] = ConnectionCheckStatus.waiting;
     }

@@ -22,6 +22,7 @@ import 'selection_viewport.dart';
 import 'studio_error.dart';
 import 'studio_form_actions.dart';
 import 'studio_loading.dart';
+import 'user_message_attachment.dart' show studioMediaAppearance;
 import 'web_output_preview.dart';
 import 'wing_app_bar.dart';
 
@@ -483,19 +484,11 @@ class _RemoteFileViewerScreenState extends State<RemoteFileViewerScreen>
             );
           }
         case _RemoteDeliveryAction.play:
-          final theme = Theme.of(context);
           final opened = await widget.session.playMedia(
             file,
             title: widget.title,
             mimeType: preview?.mimeType,
-            appearance: {
-              'dark': theme.brightness == Brightness.dark ? 1 : 0,
-              'surface': theme.colorScheme.surface.toARGB32(),
-              'text': theme.colorScheme.onSurface.toARGB32(),
-              'accent': theme.colorScheme.primary.toARGB32(),
-              'onAccent': theme.colorScheme.onPrimary.toARGB32(),
-              'error': theme.colorScheme.error.toARGB32(),
-            },
+            appearance: studioMediaAppearance(Theme.of(context)),
           );
           if (!opened && mounted) {
             setState(

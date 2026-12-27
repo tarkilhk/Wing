@@ -130,34 +130,14 @@ class _ConnectionScheduledTasksPageState
   }
 
   Future<void> _createRoutine() async {
-    final selected = _session.selectedProfile;
-    if (selected != null) {
-      final profile = _session.profileAdmin(selected);
-      final controller = _session.controllerFor(selected);
-      if (profile != null &&
-          controller != null &&
-          !controller.blocked('__create__')) {
-        _openEditor(profile, controller);
-      }
-      return;
-    }
-
-    if (_session.profiles.length == 1) {
-      final only = _session.profiles.single;
-      final profile = _session.profileAdmin(only.name);
-      final controller = _session.controllerFor(only.name);
-      if (profile != null &&
-          controller != null &&
-          !controller.blocked('__create__')) {
-        _openEditor(profile, controller);
-      }
-      return;
-    }
-
-    final chosenName = await _pickProfileForCreate();
-    if (!mounted || chosenName == null) return;
-    final profile = _session.profileAdmin(chosenName);
-    final controller = _session.controllerFor(chosenName);
+    final targetName =
+        _session.selectedProfile ??
+        (_session.profiles.length == 1
+            ? _session.profiles.single.name
+            : await _pickProfileForCreate());
+    if (!mounted || targetName == null) return;
+    final profile = _session.profileAdmin(targetName);
+    final controller = _session.controllerFor(targetName);
     if (profile != null &&
         controller != null &&
         !controller.blocked('__create__')) {
@@ -270,8 +250,7 @@ class _ConnectionScheduledTasksPageState
         widget.connectionLabel ?? _session.server.connectionLabel;
     final effectiveStatus =
         widget.connectionStatus ?? ServerConnectionScope.of(context);
-    final hasConnectionScope =
-        effectiveStatus != null || ServerConnectionScope.of(context) != null;
+    final hasConnectionScope = effectiveStatus != null;
 
     return ListenableBuilder(
       listenable: _session,

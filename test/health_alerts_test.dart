@@ -87,7 +87,6 @@ void main() {
       evaluator.host(
         metric: ram,
         rule: rule,
-        now: start.add(Duration(seconds: seconds)),
         sampledAt: value == null && !critical
             ? null
             : start.add(Duration(seconds: seconds)),
@@ -888,7 +887,6 @@ void main() {
           evaluator.host(
             metric: metric,
             rule: nativeOnly,
-            now: start.add(Duration(seconds: seconds)),
             sampledAt: start.add(Duration(seconds: seconds)),
             value: value,
             critical: critical,
@@ -907,7 +905,6 @@ void main() {
       void read(int seconds) => evaluator.host(
         metric: metric,
         rule: warningOnly,
-        now: start.add(Duration(seconds: seconds)),
         sampledAt: start.add(Duration(seconds: seconds)),
         value: 99,
         critical: true,
@@ -1047,7 +1044,6 @@ void main() {
       void reading(int seconds, double value) => evaluator.host(
         metric: metric,
         rule: policy,
-        now: start.add(Duration(seconds: seconds)),
         sampledAt: start.add(Duration(seconds: seconds)),
         value: value,
       );

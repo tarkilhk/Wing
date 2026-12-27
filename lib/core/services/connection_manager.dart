@@ -46,20 +46,14 @@ class FlutterSecureCredentialStore implements CredentialStore {
     : _storage = storage ?? FlutterSecureStorage(aOptions: _androidOptions);
 
   @override
-  Future<String?> read(String key) async {
-    final value = await _storage.read(key: key);
-    return value;
-  }
+  Future<String?> read(String key) async => _storage.read(key: key);
 
   @override
-  Future<void> write(String key, String value) async {
-    await _storage.write(key: key, value: value);
-  }
+  Future<void> write(String key, String value) =>
+      _storage.write(key: key, value: value);
 
   @override
-  Future<void> delete(String key) async {
-    await _storage.delete(key: key);
-  }
+  Future<void> delete(String key) => _storage.delete(key: key);
 }
 
 class CredentialStorageException implements Exception {
@@ -119,6 +113,16 @@ class DashboardHttpException implements Exception {
     ?serverMessage,
     if (serverCode case final code?) '($code)',
   ].join(' · ');
+}
+
+bool isDashboardClientRejection(
+  Object error, {
+  bool includeConflict = true,
+}) {
+  if (error is! DashboardHttpException) return false;
+  final code = error.statusCode;
+  return const {400, 401, 403, 404, 405, 422}.contains(code) ||
+      (includeConflict && code == 409);
 }
 
 String? _errorText(Object? value) => value is String && value.trim().isNotEmpty
@@ -442,23 +446,35 @@ class ConnectionManager {
       throw StateError('This connection access has been replaced.');
     }
     final authority = _authority(connection);
+    var authentication = _state.dashboardAuthentications[connection.id];
+    if (authentication == null) {
+      late final DashboardAuthentication created;
+      created = DashboardAuthentication(
+        initialCookies: _state.persistedCookies[connection.id],
+        onCookieStored: _cookieStore == null
+            ? null
+            : (baseUrl, cookie) => _persistCookie(
+                connection.id,
+                authority,
+                created,
+                baseUrl,
+                cookie,
+              ),
+        onCookieRejected: _cookieStore == null
+            ? null
+            : (baseUrl) => _clearPersistedCookie(
+                connection.id,
+                authority,
+                created,
+                baseUrl,
+              ),
+      );
+      authentication = _state.dashboardAuthentications[connection.id] = created;
+    }
     return ConnectionAccess(
       connection: connection,
       dashboardOAuth: _sessions[connection.id],
-      dashboardAuthentication: _state.dashboardAuthentications.putIfAbsent(
-        connection.id,
-        () => DashboardAuthentication(
-          initialCookies: _state.persistedCookies[connection.id],
-          onCookieStored: _cookieStore == null
-              ? null
-              : (baseUrl, cookie) =>
-                    _persistCookie(connection.id, authority, baseUrl, cookie),
-          onCookieRejected: _cookieStore == null
-              ? null
-              : (baseUrl) =>
-                    _clearPersistedCookie(connection.id, authority, baseUrl),
-        ),
-      ),
+      dashboardAuthentication: authentication,
     );
   }
 
@@ -495,12 +511,6 @@ class ConnectionManager {
   Future<SavedConnection?> loadConnectionWithSecrets(String connectionId) =>
       _withPersistenceLock(() async {
         try {
-          if (_state.blocked || _state.snapshot == null) {
-            await _loadSnapshot();
-            return getConnections()
-                .where((connection) => connection.id == connectionId)
-                .firstOrNull;
-          }
           final metadata = _connectionsFromMaps(
             _readConnectionMaps(),
           ).where((connection) => connection.id == connectionId).firstOrNull;
@@ -599,14 +609,36 @@ class ConnectionManager {
     }
   }
 
+  bool _ownsPersistedCookies(
+    String connectionId,
+    String authority,
+    DashboardAuthentication authentication,
+  ) {
+    if (_state.blocked) return false;
+    final snapshot = _state.snapshot;
+    if (snapshot == null) return false;
+    if (!identical(
+      _state.dashboardAuthentications[connectionId],
+      authentication,
+    )) {
+      return false;
+    }
+    final current = snapshot.where((c) => c.id == connectionId);
+    return current.length == 1 && _authority(current.single) == authority;
+  }
+
   void _persistCookie(
     String connectionId,
     String authority,
+    DashboardAuthentication authentication,
     String baseUrl,
     String cookie,
   ) {
     final store = _cookieStore;
-    if (store == null) return;
+    if (store == null ||
+        !_ownsPersistedCookies(connectionId, authority, authentication)) {
+      return;
+    }
     final map = _state.persistedCookies.putIfAbsent(
       connectionId,
       () => <String, String>{},
@@ -624,10 +656,14 @@ class ConnectionManager {
   void _clearPersistedCookie(
     String connectionId,
     String authority,
+    DashboardAuthentication authentication,
     String baseUrl,
   ) {
     final store = _cookieStore;
-    if (store == null) return;
+    if (store == null ||
+        !_ownsPersistedCookies(connectionId, authority, authentication)) {
+      return;
+    }
     final map = _state.persistedCookies[connectionId];
     if (map == null || !map.containsKey(baseUrl)) return;
     map.remove(baseUrl);
@@ -1877,12 +1913,42 @@ class DashboardClient {
     }
   }
 
-  Future<Map<String, dynamic>> apiPost(
+  void _logWriteFailed({
+    required String method,
+    required String endpoint,
+    required bool retried,
+    required String stage,
+    required bool sent,
+    required Object error,
+    required StackTrace stackTrace,
+  }) {
+    logConnectionDiagnostic(
+      'http.write_failed',
+      details: {
+        'method': method,
+        'endpoint': connectionDiagnosticEndpoint(endpoint),
+        'auth_retry': retried,
+        'stage': stage,
+        'sent': sent,
+        if (error is DashboardHttpException) 'http_status': error.statusCode,
+      },
+      error: error,
+      stackTrace: stackTrace,
+    );
+  }
+
+  Future<Map<String, dynamic>> _apiPostRequest(
     String endpoint, {
-    Map<String, dynamic>? body,
     Duration? timeout,
+    Duration? authCap,
     bool retried = false,
     DateTime? deadline,
+    required Future<http.Response> Function(
+      Map<String, String> headers,
+      Duration requestTimeout,
+      Duration effectiveTimeout,
+    )
+    send,
   }) async {
     final effectiveTimeout = timeout ?? readTimeout;
     final effectiveDeadline = deadline ?? DateTime.now().add(effectiveTimeout);
@@ -1895,20 +1961,15 @@ class DashboardClient {
           _authHeaders(),
           effectiveDeadline,
           effectiveTimeout,
-          cap: const Duration(seconds: 15),
+          cap: authCap,
         );
       } catch (error, stack) {
-        logConnectionDiagnostic(
-          'http.write_failed',
-          details: {
-            'method': 'POST',
-            'endpoint': connectionDiagnosticEndpoint(endpoint),
-            'auth_retry': retried,
-            'stage': stage,
-            'sent': false,
-            if (error is DashboardHttpException)
-              'http_status': error.statusCode,
-          },
+        _logWriteFailed(
+          method: 'POST',
+          endpoint: endpoint,
+          retried: retried,
+          stage: stage,
+          sent: false,
           error: error,
           stackTrace: stack,
         );
@@ -1927,14 +1988,7 @@ class DashboardClient {
       );
       stage = 'request';
       sent = true;
-      final res = await _sendAbortableWrite(
-        'POST',
-        Uri.parse('$_baseUrl/api/$endpoint'),
-        headers: headers,
-        body: body != null ? jsonEncode(body) : null,
-        inactivityTimeout: requestTimeout,
-        timeout: effectiveTimeout,
-      );
+      final res = await send(headers, requestTimeout, effectiveTimeout);
       stage = 'response';
       if (res.statusCode == 401 && !retried) {
         logConnectionDiagnostic(
@@ -1955,31 +2009,49 @@ class DashboardClient {
       }
     } catch (failure, stack) {
       if (stage != 'authentication') {
-        logConnectionDiagnostic(
-          'http.write_failed',
-          details: {
-            'method': 'POST',
-            'endpoint': connectionDiagnosticEndpoint(endpoint),
-            'auth_retry': retried,
-            'stage': stage,
-            'sent': sent,
-            if (failure is DashboardHttpException)
-              'http_status': failure.statusCode,
-          },
+        _logWriteFailed(
+          method: 'POST',
+          endpoint: endpoint,
+          retried: retried,
+          stage: stage,
+          sent: sent,
           error: failure,
           stackTrace: stack,
         );
       }
       rethrow;
     }
-    return apiPost(
+    return _apiPostRequest(
       endpoint,
-      body: body,
       timeout: timeout,
+      authCap: authCap,
       retried: true,
       deadline: effectiveDeadline,
+      send: send,
     );
   }
+
+  Future<Map<String, dynamic>> apiPost(
+    String endpoint, {
+    Map<String, dynamic>? body,
+    Duration? timeout,
+    bool retried = false,
+    DateTime? deadline,
+  }) => _apiPostRequest(
+    endpoint,
+    timeout: timeout,
+    authCap: const Duration(seconds: 15),
+    retried: retried,
+    deadline: deadline,
+    send: (headers, requestTimeout, effectiveTimeout) => _sendAbortableWrite(
+      'POST',
+      Uri.parse('$_baseUrl/api/$endpoint'),
+      headers: headers,
+      body: body != null ? jsonEncode(body) : null,
+      inactivityTimeout: requestTimeout,
+      timeout: effectiveTimeout,
+    ),
+  );
 
   Future<Map<String, dynamic>> apiPostMultipart(
     String endpoint, {
@@ -1991,104 +2063,24 @@ class DashboardClient {
     Duration? timeout,
     bool retried = false,
     DateTime? deadline,
-  }) async {
-    final effectiveTimeout = timeout ?? readTimeout;
-    final effectiveDeadline = deadline ?? DateTime.now().add(effectiveTimeout);
-    var stage = 'authentication';
-    var sent = false;
-    try {
-      final Map<String, String> headers;
-      try {
-        headers = await _withWriteDeadline(
-          _authHeaders(),
-          effectiveDeadline,
-          effectiveTimeout,
-        );
-      } catch (error, stack) {
-        logConnectionDiagnostic(
-          'http.write_failed',
-          details: {
-            'method': 'POST',
-            'endpoint': connectionDiagnosticEndpoint(endpoint),
-            'auth_retry': retried,
-            'stage': stage,
-            'sent': false,
-            if (error is DashboardHttpException)
-              'http_status': error.statusCode,
-          },
-          error: error,
-          stackTrace: stack,
-        );
-        if (error is SocketException ||
-            error is TimeoutException ||
-            error is http.ClientException ||
-            error is DashboardHttpException && error.statusCode >= 500) {
-          throw DashboardRequestNotSentException(error);
-        }
-        rethrow;
-      }
-      _requireCurrentAccess();
-      final requestTimeout = _remainingWriteBudget(
-        effectiveDeadline,
-        effectiveTimeout,
-      );
-      final uri = Uri.parse(
-        '$_baseUrl/api/$endpoint',
-      ).replace(queryParameters: queryParameters);
-      stage = 'request';
-      sent = true;
-      final res = await _sendAbortableMultipart(
-        uri,
-        headers: headers,
-        fieldName: fieldName,
-        bytes: bytes,
-        filename: filename,
-        fields: fields,
-        inactivityTimeout: requestTimeout,
-        timeout: effectiveTimeout,
-      );
-      stage = 'response';
-      if (res.statusCode == 401 && !retried) {
-        _resetAuth(headers);
-      } else {
-        if (res.statusCode < 200 || res.statusCode >= 300) {
-          throw DashboardHttpException.response(res, endpoint);
-        }
-        _adoptSessionCookies(res, headers);
-        stage = 'decode';
-        return _decodeMapResponse(res);
-      }
-    } catch (failure, stack) {
-      if (stage != 'authentication') {
-        logConnectionDiagnostic(
-          'http.write_failed',
-          details: {
-            'method': 'POST',
-            'endpoint': connectionDiagnosticEndpoint(endpoint),
-            'auth_retry': retried,
-            'stage': stage,
-            'sent': sent,
-            if (failure is DashboardHttpException)
-              'http_status': failure.statusCode,
-          },
-          error: failure,
-          stackTrace: stack,
-        );
-      }
-      rethrow;
-    }
-    return apiPostMultipart(
-      endpoint,
-      queryParameters: queryParameters,
+  }) => _apiPostRequest(
+    endpoint,
+    timeout: timeout,
+    retried: retried,
+    deadline: deadline,
+    send: (headers, requestTimeout, effectiveTimeout) => _sendAbortableMultipart(
+      Uri.parse('$_baseUrl/api/$endpoint').replace(
+        queryParameters: queryParameters,
+      ),
+      headers: headers,
       fieldName: fieldName,
       bytes: bytes,
       filename: filename,
       fields: fields,
-      timeout: timeout,
-      retried: true,
-      deadline: effectiveDeadline,
-    );
-  }
+      inactivityTimeout: requestTimeout,
+      timeout: effectiveTimeout,
+    ),
+  );
 
   Future<Map<String, dynamic>> apiDeleteResult(
     String endpoint, {
@@ -2228,17 +2220,12 @@ class DashboardClient {
       }
     } catch (failure, stack) {
       if (failure is DashboardRequestNotSentException) rethrow;
-      logConnectionDiagnostic(
-        'http.write_failed',
-        details: {
-          'method': method,
-          'endpoint': connectionDiagnosticEndpoint(endpoint),
-          'auth_retry': retried,
-          'stage': stage,
-          'sent': sent,
-          if (failure is DashboardHttpException)
-            'http_status': failure.statusCode,
-        },
+      _logWriteFailed(
+        method: method,
+        endpoint: endpoint,
+        retried: retried,
+        stage: stage,
+        sent: sent,
         error: failure,
         stackTrace: stack,
       );

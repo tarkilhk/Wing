@@ -314,7 +314,5 @@ HostPressureStatus _decodePressure(Map<String, dynamic> value) {
     memorySampledAt: memory['sampled_at'] is String
         ? DateTime.tryParse(memory['sampled_at'] as String)
         : null,
-    previousBootUnclean: memory['last_boot_unclean'] == true,
-    previousBootSuspectedOom: memory['last_boot_suspected_oom'] == true,
   );
 }

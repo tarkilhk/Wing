@@ -186,17 +186,6 @@ void main() {
             responseDetail: 'Key display.personality is managed by policy.',
           );
         }
-        return f.send('GET', path, query, body);
-      };
-      // Use direct fixture delegation without recursion:
-      f.override = (method, path, query, body) async {
-        if (method == 'PUT' && path == 'config') {
-          throw const DashboardHttpException(
-            403,
-            'config',
-            responseDetail: 'Key display.personality is managed by policy.',
-          );
-        }
         if (path == 'profiles') {
           return {
             'profiles': [

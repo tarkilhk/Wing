@@ -81,9 +81,7 @@ class ConversationPreview extends StatelessWidget {
       style: scopeStyle,
     );
     final project = Text(
-      preview?.scopeLabel ??
-          card.entry.key.chat?.workspace.profileName ??
-          'Bot group',
+      preview?.scopeLabel ?? card.entry.key.chat!.workspace.profileName,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: scopeStyle,

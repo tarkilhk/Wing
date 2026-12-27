@@ -39,6 +39,7 @@ import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'helpers/pump_markdown_widget.dart';
 import 'support/profile_history_fixture.dart';
+import 'support/profile_test_helpers.dart';
 
 void main({Future<void> Function(WidgetTester, String)? capture}) {
   const historyCapture = bool.fromEnvironment('CAPTURE_TRANSCRIPT_HISTORY');
@@ -150,35 +151,12 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
             appBar: AppBar(actions: const [StudioLoadingSlot()]),
             body: ListenableBuilder(
               listenable: controller,
-              builder: (_, _) => ProfileTranscript(
+              builder: (_, _) => buildTestProfileTranscript(
                 key: ValueKey(chat.key),
-                presentation: TranscriptPresentation.capture(
-                  identity: chat.key,
-                  reader: chat.reading,
-                  timeline: TranscriptTimeline.project(
-                    [...chat.reading.messages, ?chat.reading.streamingMessage],
-                    requestActivities: chat.reading.requestActivities,
-                    presentationId: chat.reading.messagePresentationId,
-                    liveMessageIndex: chat.reading.streamingMessage == null
-                        ? null
-                        : chat.reading.messages.length,
-                  ),
-                  needsInput: chat.runtime.needsInput,
-                  turnAdmissionBlocked: chat.runtime.blocksTurnAdmission,
-                ),
-                openingContent: chat.runtime.opening
-                    ? ProfileTranscriptOpening(
-                        status: controller.connectionStatus,
-                        error: chat.runtime.openingError,
-                        onRetry: controller.resumeConnection,
-                      )
-                    : null,
-                notificationReading: chat.reading,
-                onAnswerRead: (target) =>
-                    controller.notificationAnswerRead(chat, target),
-                onRefreshHistory: () => controller.refreshHistory(chat),
-                onLoadOlder:
-                    loadOlder ?? () => controller.loadOlderMessages(chat),
+                controller: controller,
+                chat: chat,
+                includeRequestActivities: true,
+                onLoadOlder: loadOlder,
                 loadFullToolOutput: (preview) =>
                     controller.readFullToolOutput(chat, preview),
                 messageBuilder: (m) => realisticMessages
@@ -718,40 +696,13 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
               listenable: controller,
               builder: (_, _) {
                 final generation = callbackGeneration;
-                return ProfileTranscript(
+                return buildTestProfileTranscript(
                   key: ValueKey(chat.key),
-                  presentation: TranscriptPresentation.capture(
-                    identity: chat.key,
-                    reader: chat.reading,
-                    timeline: TranscriptTimeline.project(
-                      [
-                        ...chat.reading.messages,
-                        ?chat.reading.streamingMessage,
-                      ],
-                      presentationId: chat.reading.messagePresentationId,
-                      liveMessageIndex: chat.reading.streamingMessage == null
-                          ? null
-                          : chat.reading.messages.length,
-                    ),
-                    needsInput: chat.runtime.needsInput,
-                    turnAdmissionBlocked: chat.runtime.blocksTurnAdmission,
-                  ),
-                  openingContent: chat.runtime.opening
-                      ? ProfileTranscriptOpening(
-                          status: controller.connectionStatus,
-                          error: chat.runtime.openingError,
-                          onRetry: controller.resumeConnection,
-                        )
-                      : null,
-                  notificationReading: chat.reading,
-                  onAnswerRead: (target) =>
-                      controller.notificationAnswerRead(chat, target),
-                  onRefreshHistory: () => controller.refreshHistory(chat),
-                  onLoadOlder:
-                      loadOlder ?? () => controller.loadOlderMessages(chat),
+                  controller: controller,
+                  chat: chat,
+                  onLoadOlder: loadOlder,
                   messageBuilder: (message) =>
                       ProfileMessage(message: message.message),
-
                   tail: [
                     ProfileActivityTabs(
                       key: const ValueKey('retained-activity-tabs'),
@@ -809,21 +760,7 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
               '\n\nUnseen final paragraph two.',
         },
       ]);
-      chat.reading.updateStreaming('');
-      tester
-          .element(
-            find
-                .ancestor(
-                  of: find.byType(ProfileTranscript),
-                  matching: find.byType(ListenableBuilder),
-                )
-                .first,
-          )
-          .markNeedsBuild();
-      await tester.pump();
-      expect(tester.getTopLeft(marker).dy, closeTo(before, 1));
-      await tester.settleMarkdown();
-      expect(tester.getTopLeft(marker).dy, closeTo(before, 1));
+      await verifyStreamingToSavedAnchor(tester, chat, marker, before);
       expect(
         find.text('Unseen final paragraph two.', findRichText: true),
         findsOneWidget,

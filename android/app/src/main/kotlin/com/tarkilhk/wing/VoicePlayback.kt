@@ -36,7 +36,6 @@ class VoicePlayback(private val activity: Activity, private val emit: (Map<Strin
     private val operations = VoiceOperations()
     private var result: MethodChannel.Result? = null
     private var timeout: Runnable? = null
-    private var focusListener: AudioManager.OnAudioFocusChangeListener? = null
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) { stop() }
     }
@@ -101,14 +100,10 @@ class VoicePlayback(private val activity: Activity, private val emit: (Map<Strin
         val listener = AudioManager.OnAudioFocusChangeListener { value -> handler.post {
             if (value < 0 && operations.owns(attempt)) stop()
         } }
-        focusListener = listener
         try {
-            @Suppress("DEPRECATION")
-            val granted = if (Build.VERSION.SDK_INT >= 26) {
-                focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                    .setAudioAttributes(attributes).setOnAudioFocusChangeListener(listener, handler).build()
-                audio.requestAudioFocus(focus!!)
-            } else audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(attributes).setOnAudioFocusChangeListener(listener, handler).build()
+            val granted = audio.requestAudioFocus(focus!!)
             check(granted == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { "Audio is in use by another app. Please retry." }
             result = response
             timeout = Runnable { finishPlayback(attempt, "Speech playback timed out.") }
@@ -182,10 +177,9 @@ class VoicePlayback(private val activity: Activity, private val emit: (Map<Strin
         player = null
         file?.cancel(); file = null
         try {
-            if (Build.VERSION.SDK_INT >= 26) focus?.let { audio.abandonAudioFocusRequest(it) }
-            else { @Suppress("DEPRECATION") focusListener?.let { audio.abandonAudioFocus(it) } }
+            focus?.let { audio.abandonAudioFocusRequest(it) }
         } catch (_: Exception) {}
-        focus = null; focusListener = null
+        focus = null
         val response = result; result = null
         response?.success(null)
     }

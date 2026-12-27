@@ -4,6 +4,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import '../cli.dart';
 import '../flutter_widget_identity.dart' show flutterNameIsLocallyBound;
 import '../model.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_LOADING_FAMILY';
 const owner = 'lib/core/widgets/studio_loading.dart';
@@ -46,7 +47,22 @@ const _symbols = {
 /// Native component indicators are allowed. Runtime admission, elected header
 /// priority and route visibility belong to behavioral tests, not this rule.
 List<Finding> check(Snapshot snapshot) {
-  final namespace = _Namespace(snapshot);
+  final namespace = AuthoredSymbolNamespace(
+    snapshot,
+    symbols: _symbols,
+    onClassDeclaration: (origin, name) =>
+        origin == owner ||
+            origin == 'lib/core/widgets/chat_working_border.dart' ||
+            origin == 'lib/core/widgets/activity_shimmer.dart'
+        ? name
+        : null,
+    onTargetDependency: (target, name) =>
+        _retired.contains(name) &&
+            (target == owner ||
+                target == 'lib/core/widgets/activity_shimmer.dart')
+        ? name
+        : null,
+  );
   final findings = <Finding>[];
   for (final source in snapshot.sources.values) {
     final visitor = _References(namespace, source.path);
@@ -66,106 +82,9 @@ List<Finding> check(Snapshot snapshot) {
   return findings;
 }
 
-class _Namespace {
-  _Namespace(this.snapshot) {
-    for (final source in snapshot.sources.values) {
-      for (final alias
-          in source.ast.declarations.whereType<GenericTypeAlias>()) {
-        names.add(alias.name.lexeme);
-      }
-    }
-  }
-  final names = {..._symbols};
-  final _units = <String, List<Source>>{};
-  final Snapshot snapshot;
-  String library(String path) => snapshot.libraries[path] ?? path;
-  Iterable<Source> units(String path) => _units.putIfAbsent(
-    library(path),
-    () => snapshot.sources.values
-        .where((s) => library(s.path) == library(path))
-        .toList(),
-  );
-
-  // Follow only authored namespaces. Matching is by declaration provenance,
-  // so an unrelated local/imported widget with the same spelling stays valid.
-  String? symbol(
-    String path,
-    String name, {
-    String? prefix,
-    bool exported = false,
-    Set<String>? seen,
-  }) {
-    final visited = {...?seen};
-    if (!visited.add('$path:$name:$prefix:$exported')) return null;
-    if (prefix == null) {
-      for (final unit in units(path)) {
-        for (final declaration in unit.ast.declarations) {
-          if (declaration is ClassDeclaration &&
-              declaration.namePart.typeName.lexeme == name) {
-            final origin = library(unit.path);
-            if (origin == owner ||
-                origin == 'lib/core/widgets/chat_working_border.dart' ||
-                origin == 'lib/core/widgets/activity_shimmer.dart') {
-              return name;
-            }
-            return null;
-          }
-          if (declaration is GenericTypeAlias &&
-              declaration.name.lexeme == name &&
-              declaration.type is NamedType) {
-            final type = declaration.type as NamedType;
-            return symbol(
-              unit.path,
-              type.name.lexeme,
-              prefix: type.importPrefix?.name.lexeme,
-              seen: visited,
-            );
-          }
-        }
-      }
-    }
-    for (final unit in units(path)) {
-      for (final directive
-          in unit.ast.directives.whereType<NamespaceDirective>()) {
-        if (exported && directive is! ExportDirective) continue;
-        if (directive is ImportDirective && directive.prefix?.name != prefix) {
-          continue;
-        }
-        if (directive is ExportDirective && prefix != null) continue;
-        if (directive.combinators.any(
-          (c) =>
-              c is ShowCombinator && !c.shownNames.any((n) => n.name == name) ||
-              c is HideCombinator && c.hiddenNames.any((n) => n.name == name),
-        )) {
-          continue;
-        }
-        for (final uri in [
-          directive.uri.stringValue,
-          ...directive.configurations.map((c) => c.uri.stringValue),
-        ]) {
-          final target = unit.dependencies
-              .where((d) => d.uri == uri)
-              .firstOrNull
-              ?.target;
-          if (target == null) continue;
-          // Retired declarations deliberately no longer exist in production.
-          if (_retired.contains(name) &&
-              (target == owner ||
-                  target == 'lib/core/widgets/activity_shimmer.dart')) {
-            return name;
-          }
-          final resolved = symbol(target, name, exported: true, seen: visited);
-          if (resolved != null) return resolved;
-        }
-      }
-    }
-    return null;
-  }
-}
-
 class _References extends RecursiveAstVisitor<void> {
   _References(this.namespace, this.path);
-  final _Namespace namespace;
+  final AuthoredSymbolNamespace namespace;
   final String path;
   final offsets = <int>{};
   bool forbidden(String? symbol) =>

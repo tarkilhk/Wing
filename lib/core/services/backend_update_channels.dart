@@ -7,13 +7,6 @@ import 'profile_gateway.dart';
 
 const backendUpdateSelectableChannels = {'stable', 'canary', 'main'};
 
-typedef BackendUpdateComparisonReader =
-    Future<BackendUpdateComparison?> Function(
-      String repository,
-      String baseSha,
-      String targetSha,
-    );
-
 const _officialHermesRepository = 'NousResearch/hermes-agent';
 final _githubOriginPattern = RegExp(
   r'^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'

@@ -26,7 +26,6 @@ String _source({
   String before = '',
   String between = '',
   String after = '',
-  String member = '',
   String owner = '',
   String chatType = 'ProfileChat',
   String journal = 'await _journal();',
@@ -38,7 +37,6 @@ class ProfileChat {}
 class ProfileWorkspaceController $owner {
   Future<void> _journal() async {}
   Object _commandOwner(ProfileChat chat) { return chat; }
-  $member
   Future<bool> _regenerate($chatType chat, Object target) async {
     $before
     try {

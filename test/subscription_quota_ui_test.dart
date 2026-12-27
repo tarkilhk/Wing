@@ -1,10 +1,6 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/app_preferences.dart';
@@ -27,6 +23,7 @@ import 'package:wing/core/widgets/quota_display_settings_card.dart';
 import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/subscription_quota_view.dart';
+import 'support/profile_test_helpers.dart';
 import 'support/pull_refresh_helper.dart';
 import 'package:wing/core/widgets/wing_app_bar.dart';
 
@@ -66,7 +63,6 @@ void main() {
               pattern: SubscriptionQuotaPattern.rollingWindow,
               accounts: [
                 PooledQuotaAccount(
-                  id: 'a1',
                   label: 'Personal Pro',
                   state: AccountUsageState.limited,
                   meters: [
@@ -865,21 +861,10 @@ void main() {
       );
 
       if (_captureQuotaShares) {
-        final candidates = [
+        await loadFirstExistingFont('Roboto', const [
           'build/studio-roboto.ttf',
           '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
-        ];
-        for (final path in candidates) {
-          final font = File(path);
-          if (font.existsSync()) {
-            final loader = FontLoader('Roboto')
-              ..addFont(
-                Future.value(ByteData.sublistView(font.readAsBytesSync())),
-              );
-            await loader.load();
-            break;
-          }
-        }
+        ]);
       }
 
       const captureKey = Key('quota-shares-capture');
@@ -952,21 +937,11 @@ void main() {
           expect(tester.takeException(), isNull);
 
           if (_captureQuotaShares) {
-            final boundary = tester.renderObject<RenderRepaintBoundary>(
-              find.byKey(captureKey),
+            await captureKeyPng(
+              tester,
+              captureKey,
+              'build/design-previews/quota-shares/${brightness.name}-$scale.png',
             );
-            await tester.runAsync(() async {
-              final image = await boundary.toImage();
-              final bytes = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final directory = Directory('build/design-previews/quota-shares')
-                ..createSync(recursive: true);
-              await File(
-                '${directory.path}/${brightness.name}-$scale.png',
-              ).writeAsBytes(bytes!.buffer.asUint8List());
-              image.dispose();
-            });
           }
         }
       }
@@ -981,21 +956,10 @@ void main() {
       final codexReset = now.add(const Duration(days: 4, hours: 11));
 
       if (_captureQuotaShares) {
-        final candidates = [
+        await loadFirstExistingFont('Roboto', const [
           'build/studio-roboto.ttf',
           '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
-        ];
-        for (final path in candidates) {
-          final font = File(path);
-          if (font.existsSync()) {
-            final loader = FontLoader('Roboto')
-              ..addFont(
-                Future.value(ByteData.sublistView(font.readAsBytesSync())),
-              );
-            await loader.load();
-            break;
-          }
-        }
+        ]);
       }
 
       const captureKey = Key('account-usage-clean-capture');
@@ -1188,22 +1152,11 @@ void main() {
           expect(tester.takeException(), isNull);
 
           if (_captureQuotaShares) {
-            final boundary = tester.renderObject<RenderRepaintBoundary>(
-              find.byKey(captureKey),
+            await captureKeyPng(
+              tester,
+              captureKey,
+              'build/design-previews/account-usage-clean/${brightness.name}-$scale.png',
             );
-            await tester.runAsync(() async {
-              final image = await boundary.toImage();
-              final bytes = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final directory = Directory(
-                'build/design-previews/account-usage-clean',
-              )..createSync(recursive: true);
-              await File(
-                '${directory.path}/${brightness.name}-$scale.png',
-              ).writeAsBytes(bytes!.buffer.asUint8List());
-              image.dispose();
-            });
           }
 
           await tester.pumpWidget(const SizedBox.shrink());

@@ -262,7 +262,6 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
         for (final msg in section.messages) {
           map[_anchorId(msg)] = currentRailIndex;
           map[msg.presentationId] = currentRailIndex;
-          if (msg.id != null) map[msg.id!] = currentRailIndex;
         }
       }
     }
@@ -399,8 +398,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     for (final section in sections) {
       for (final msg in section.messages) {
         if (entry.matchesAnchor(_anchorId(msg)) ||
-            entry.matchesAnchor(msg.presentationId) ||
-            (msg.id != null && entry.matchesAnchor(msg.id!))) {
+            entry.matchesAnchor(msg.presentationId)) {
           localAnchor = _anchorId(msg);
           break;
         }
@@ -1077,10 +1075,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     });
   }
 
-  void _preserveReaderAnchor(
-    TranscriptAnchorBox? growingRow, {
-    TranscriptAnchorBox? Function()? replacement,
-  }) {
+  void _preserveReaderAnchor(TranscriptAnchorBox? growingRow) {
     // The bookmarked row establishes its own origin during initial layout.
     if (_restoringMarkdown ||
         _scroll.hasExpansionAnchor ||
@@ -1089,23 +1084,21 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
       return;
     }
     final atBottom =
-        !_scroll.hasExpansionAnchor &&
-        (_jumping ||
-            (_latestDistance <= 0.5 &&
-                !_scroll.position.isScrollingNotifier.value));
+        _jumping ||
+        (_latestDistance <= 0.5 &&
+            !_scroll.position.isScrollingNotifier.value);
     TranscriptAnchorBox? anchor;
     double? top;
     final viewport = _viewport.currentContext?.findRenderObject();
     if (!atBottom && viewport is RenderBox) {
       final start = viewport.localToGlobal(Offset.zero).dy;
       final end = start + viewport.size.height;
-      growingRow = _scroll.expansionRow ?? growingRow;
       if (growingRow != null && growingRow.attached && growingRow.hasSize) {
         final y = growingRow.localToGlobal(Offset.zero).dy;
         if (y < end && y + growingRow.size.height > start) {
           // An older row can leave the sliver cache while this message grows.
           // Prefer the visible changing row so the captured anchor stays mounted.
-          _scroll.preserveReaderAnchor(growingRow, replacement: replacement);
+          _scroll.preserveReaderAnchor(growingRow);
           return;
         }
       }
@@ -1908,38 +1901,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
           if (!widget.focusArchiveWindow) return body;
           return Column(
             children: [
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  16 + extraHorizontal,
-                  8,
-                  16 + extraHorizontal,
-                  0,
-                ),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 16, right: 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            widget.focusLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                        ),
-                        StudioButtonPress(
-                          child: IconButton(
-                            tooltip: 'Back to latest',
-                            onPressed: widget.onBackToLatest,
-                            icon: const Icon(Icons.arrow_downward_rounded),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+              _focusBanner(context, extraHorizontal),
               Expanded(child: body),
             ],
           );
@@ -1948,6 +1910,39 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
       ),
     );
   }
+
+  Widget _focusBanner(BuildContext context, double extraHorizontal) => Padding(
+    padding: EdgeInsets.fromLTRB(
+      16 + extraHorizontal,
+      8,
+      16 + extraHorizontal,
+      0,
+    ),
+    child: Card(
+      child: Padding(
+        padding: const EdgeInsets.only(left: 16, right: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                widget.focusLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+            StudioButtonPress(
+              child: IconButton(
+                tooltip: 'Back to latest',
+                onPressed: widget.onBackToLatest,
+                icon: const Icon(Icons.arrow_downward_rounded),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Widget _nearbyMessages(BuildContext context) {
     final targetId = widget.focusedMessageId!;
@@ -1966,38 +1961,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
               constraints: BoxConstraints(maxHeight: constraints.maxHeight),
               child: SingleChildScrollView(
                 primary: false,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    16 + extraHorizontal,
-                    8,
-                    16 + extraHorizontal,
-                    0,
-                  ),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 16, right: 8),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              widget.focusLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
-                          ),
-                          StudioButtonPress(
-                            child: IconButton(
-                              tooltip: 'Back to latest',
-                              onPressed: widget.onBackToLatest,
-                              icon: const Icon(Icons.arrow_downward_rounded),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+                child: _focusBanner(context, extraHorizontal),
               ),
             ),
             Expanded(

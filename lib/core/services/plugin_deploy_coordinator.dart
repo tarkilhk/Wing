@@ -34,7 +34,6 @@ class PluginDeployCoordinator extends ChangeNotifier {
   bool get allowRemoveMode => _allowRemoveMode;
   ValueChanged<WingCardsChatRequest>? get openCardsChat => _openCardsChat;
   int get elapsedSeconds => _elapsedSeconds;
-  bool get hasAttachedViewer => _viewerCount > 0;
 
   /// Whether the app-wide hovering status card should currently be displayed.
   bool get showOverlayCard {
@@ -76,7 +75,7 @@ class PluginDeployCoordinator extends ChangeNotifier {
   }) {
     if (_disposed || session.isDisposed) return;
     if (!identical(_session, session)) {
-      _releaseCurrentSession(disposeOld: true);
+      _releaseCurrentSession();
       _session = session;
       session.addListener(_onSessionChanged);
       _viewerCount = 0;
@@ -137,7 +136,7 @@ class PluginDeployCoordinator extends ChangeNotifier {
     }
     // User stayed on Deploy page until settlement (or returned and reviewed it),
     // then left: retire cleanly so no stale card lingers.
-    _releaseCurrentSession(disposeOld: true);
+    _releaseCurrentSession();
     _notifyDeferred();
   }
 
@@ -146,7 +145,7 @@ class PluginDeployCoordinator extends ChangeNotifier {
     final session = _session;
     if (_disposed || session == null) return;
     if (session.state.deploying) return;
-    _releaseCurrentSession(disposeOld: true);
+    _releaseCurrentSession();
     notifyListeners();
   }
 
@@ -173,7 +172,7 @@ class PluginDeployCoordinator extends ChangeNotifier {
         _autoDismissTimer = Timer(cleanBackgroundDismissDuration, () {
           if (_disposed || _viewerCount > 0) return;
           if (_session?.state.deploying == true) return;
-          _releaseCurrentSession(disposeOld: true);
+          _releaseCurrentSession();
           notifyListeners();
         });
       }
@@ -215,7 +214,7 @@ class PluginDeployCoordinator extends ChangeNotifier {
     });
   }
 
-  void _releaseCurrentSession({required bool disposeOld}) {
+  void _releaseCurrentSession() {
     _elapsedTimer?.cancel();
     _elapsedTimer = null;
     _autoDismissTimer?.cancel();
@@ -231,7 +230,7 @@ class PluginDeployCoordinator extends ChangeNotifier {
     _openCardsChat = null;
     if (old != null) {
       old.removeListener(_onSessionChanged);
-      if (disposeOld && !old.isDisposed) {
+      if (!old.isDisposed) {
         old.dispose();
       }
     }
@@ -240,7 +239,7 @@ class PluginDeployCoordinator extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _releaseCurrentSession(disposeOld: true);
+    _releaseCurrentSession();
     super.dispose();
   }
 }

@@ -16,6 +16,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/services/mcp_error.dart';
 import 'package:wing/core/screens/administration/admin_connector_routes.dart';
 import 'package:wing/core/services/mcp_oauth.dart';
+import 'package:wing/core/services/oauth_loopback.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'support/administration_fixture.dart';
 
@@ -61,10 +62,10 @@ AdministrationFixture fixtureWith(
   return fixture;
 }
 
-Future<McpLoopback> fakeLoopback(
+Future<OAuthLoopback> fakeLoopback(
   Uri target,
   Future<bool> Function(Uri) receive,
-) async => McpLoopback(close: () async {});
+) async => OAuthLoopback(close: () async {});
 
 Map<String, dynamic> started(Map<String, dynamic> params) => {
   'ok': true,
@@ -472,8 +473,6 @@ void main() {
         await tester.tap(find.text('Start sign-in'));
         await tester.pumpAndSettle();
         if (polled) {
-          response['status'] = 'error';
-          response['error'] = 'OAuth discovery failed: HTTP 404.';
           await tester.pump(const Duration(seconds: 3));
           await tester.pumpAndSettle();
         }

@@ -1,4 +1,3 @@
-import 'dart:async';
 export 'admin_navigation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -97,55 +96,37 @@ class AdminScopeNote extends StatelessWidget {
   }
 }
 
-/// Subordinate Studio section header with consistent spacing rhythm and optional
-/// trailing action or count. Stacks cleanly at enlarged text sizes.
+/// Subordinate Studio section header with consistent spacing rhythm.
 class AdminSectionHeader extends StatelessWidget {
   const AdminSectionHeader(
     this.title, {
     super.key,
     this.subtitle,
-    this.trailing,
     this.topPadding = WingSpacing.lg,
   });
 
   final String title;
   final String? subtitle;
-  final Widget? trailing;
   final double topPadding;
 
   @override
   Widget build(BuildContext context) {
     final tokens = WingTokens.of(context);
-    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
-    final titleWidget = Semantics(
-      header: true,
-      child: Text(
-        title,
-        style: tokens.typography.section.copyWith(
-          fontSize: 14,
-          color: tokens.muted,
-        ),
-      ),
-    );
     return Padding(
       padding: EdgeInsets.only(top: topPadding, bottom: WingSpacing.sm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (trailing == null)
-            titleWidget
-          else if (largeText) ...[
-            titleWidget,
-            const SizedBox(height: WingSpacing.xs),
-            Align(alignment: AlignmentDirectional.centerStart, child: trailing),
-          ] else
-            Row(
-              children: [
-                Expanded(child: titleWidget),
-                const SizedBox(width: WingSpacing.sm),
-                trailing!,
-              ],
+          Semantics(
+            header: true,
+            child: Text(
+              title,
+              style: tokens.typography.section.copyWith(
+                fontSize: 14,
+                color: tokens.muted,
+              ),
             ),
+          ),
           if (subtitle != null) ...[
             const SizedBox(height: 2),
             Text(
@@ -179,7 +160,6 @@ class AdminStatusCard extends StatelessWidget {
     this.body,
     this.actions = const [],
     this.footerMeta,
-    this.trailingAction,
     this.busyIcon = false,
     this.busySemanticsLabel,
     this.liveRegion = false,
@@ -195,7 +175,6 @@ class AdminStatusCard extends StatelessWidget {
   final Widget? body;
   final List<Widget> actions;
   final Widget? footerMeta;
-  final Widget? trailingAction;
   final bool busyIcon;
   final String? busySemanticsLabel;
   final bool liveRegion;
@@ -330,9 +309,7 @@ class AdminStatusCard extends StatelessWidget {
               ],
             ),
           ),
-          if (actions.isNotEmpty ||
-              footerMeta != null ||
-              trailingAction != null) ...[
+          if (actions.isNotEmpty || footerMeta != null) ...[
             const Divider(height: 1),
             Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -354,37 +331,7 @@ class AdminStatusCard extends StatelessWidget {
                         children: actions,
                       ),
                     ),
-                  if (footerMeta != null && trailingAction != null)
-                    largeText
-                        ? Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  top: WingSpacing.xs,
-                                ),
-                                child: footerMeta!,
-                              ),
-                              Align(
-                                alignment: AlignmentDirectional.centerEnd,
-                                child: trailingAction!,
-                              ),
-                            ],
-                          )
-                        : Row(
-                            children: [
-                              Expanded(child: footerMeta!),
-                              const SizedBox(width: WingSpacing.sm),
-                              trailingAction!,
-                            ],
-                          )
-                  else if (footerMeta != null)
-                    footerMeta!
-                  else if (trailingAction != null)
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: trailingAction!,
-                    ),
+                  ?footerMeta,
                 ],
               ),
             ),
@@ -728,12 +675,9 @@ class AdminEditorActions extends StatelessWidget {
   }
 }
 
-class AdminRow extends StatefulWidget {
+class AdminRow extends StatelessWidget {
   final String title;
   final String subtitle;
-  final bool emphasizeChanges;
-  final String? attention;
-  final String? detail;
   final IconData icon;
   final Color? iconColor;
   final VoidCallback? onTap;
@@ -741,83 +685,22 @@ class AdminRow extends StatefulWidget {
     super.key,
     required this.title,
     required this.subtitle,
-    this.emphasizeChanges = false,
-    this.attention,
-    this.detail,
     required this.icon,
     this.iconColor,
     this.onTap,
   });
-  @override
-  State<AdminRow> createState() => _AdminRowState();
-}
-
-class _AdminRowState extends State<AdminRow> {
-  Timer? _timer;
-  bool _changed = false;
-  @override
-  void didUpdateWidget(AdminRow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.emphasizeChanges &&
-        oldWidget.subtitle != widget.subtitle &&
-        !oldWidget.subtitle.toLowerCase().contains('loading') &&
-        !oldWidget.subtitle.contains('Schedules unavailable') &&
-        !MediaQuery.disableAnimationsOf(context)) {
-      _timer?.cancel();
-      _changed = true;
-      _timer = Timer(const Duration(milliseconds: 1600), () {
-        if (mounted) setState(() => _changed = false);
-      });
-    }
-  }
 
   @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Material(
-    animationDuration: MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 180),
-    color: _changed
-        ? Theme.of(context).colorScheme.primaryContainer
-        : Colors.transparent,
-    child: StudioButtonPress(
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-        minTileHeight: 64,
-        minVerticalPadding: 8,
-        leading: Icon(widget.icon, size: 22, color: widget.iconColor),
-        title: Text(
-          widget.title,
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (widget.attention != null) ...[
-              const SizedBox(height: 4),
-              AdminAttention(widget.attention!),
-              const SizedBox(height: 4),
-            ],
-            if (widget.detail != null)
-              Text(
-                widget.detail!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            Text(widget.subtitle, style: Theme.of(context).textTheme.bodySmall),
-          ],
-        ),
-        trailing: widget.onTap == null
-            ? null
-            : const Icon(Icons.chevron_right, size: 20),
-        onTap: widget.onTap,
-      ),
+  Widget build(BuildContext context) => StudioButtonPress(
+    child: ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+      minTileHeight: 64,
+      minVerticalPadding: 8,
+      leading: Icon(icon, size: 22, color: iconColor),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+      trailing: onTap == null ? null : const Icon(Icons.chevron_right, size: 20),
+      onTap: onTap,
     ),
   );
 }

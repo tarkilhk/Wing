@@ -28,7 +28,6 @@ class ScrollCaptureChannel(private val activity: Activity, messenger: BinaryMess
     private val handler = Handler(Looper.getMainLooper())
     private var target: View? = null
     private var routeId: Number? = null
-    private var bounds = Rect()
     private var generation = 0
     private var activeId: Number? = null
     private var active = false
@@ -45,7 +44,6 @@ class ScrollCaptureChannel(private val activity: Activity, messenger: BinaryMess
                         if (id != null && rect != null) {
                             if (routeId != id) generation++
                             routeId = id
-                            bounds = rect
                             val view = findFlutterView(activity.window.decorView)
                             if (view != target) {
                                 target?.setScrollCaptureCallback(null)

@@ -1,5 +1,3 @@
-import 'package:wing/core/models/transcript_presentation.dart';
-import 'package:wing/core/models/transcript_timeline.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
@@ -8,12 +6,12 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:wing/core/screens/profile_transcript.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/profile_history_fixture.dart';
+import 'support/profile_test_helpers.dart';
 
 class _ToolHistoryFixture extends ProfileHistoryFixture {
   int toolCount = 36;
@@ -204,34 +202,10 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: ProfileTranscript(
-            presentation: TranscriptPresentation.capture(
-              identity: chat.key,
-              reader: chat.reading,
-              timeline: TranscriptTimeline.project(
-                [...chat.reading.messages, ?chat.reading.streamingMessage],
-                presentationId: chat.reading.messagePresentationId,
-                liveMessageIndex: chat.reading.streamingMessage == null
-                    ? null
-                    : chat.reading.messages.length,
-              ),
-              needsInput: chat.runtime.needsInput,
-              turnAdmissionBlocked: chat.runtime.blocksTurnAdmission,
-            ),
-            openingContent: chat.runtime.opening
-                ? ProfileTranscriptOpening(
-                    status: controller.connectionStatus,
-                    error: chat.runtime.openingError,
-                    onRetry: controller.resumeConnection,
-                  )
-                : null,
-            notificationReading: chat.reading,
-            onAnswerRead: (target) =>
-                controller.notificationAnswerRead(chat, target),
-            onRefreshHistory: () => controller.refreshHistory(chat),
-            onLoadOlder: () => controller.loadOlderMessages(chat),
+          body: buildTestProfileTranscript(
+            controller: controller,
+            chat: chat,
             messageBuilder: (message) => Text(message.message.text),
-            tail: const [],
           ),
         ),
       ),

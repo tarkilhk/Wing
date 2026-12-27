@@ -8,6 +8,8 @@ import 'package:wing/core/services/connection_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
+import 'support/test_harness_helpers.dart';
+
 class _RecordingPreferences extends InMemorySharedPreferencesStore {
   _RecordingPreferences()
     : super.withData({
@@ -30,33 +32,13 @@ class _RecordingPreferences extends InMemorySharedPreferencesStore {
   }
 }
 
-class _MemoryCredentialStore implements CredentialStore {
-  final Map<String, String> values = <String, String>{};
-
-  @override
-  Future<void> delete(String key) async {
-    values.remove(key);
-  }
-
-  @override
-  Future<String?> read(String key) async {
-    final value = values[key];
-    return value;
-  }
-
-  @override
-  Future<void> write(String key, String value) async {
-    values[key] = value;
-  }
-}
-
 Future<(ConfigBackupService, ConnectionManager, SharedPreferences)>
 buildService(Map<String, Object> initialPrefs) async {
   SharedPreferences.setMockInitialValues(initialPrefs);
   final prefs = await SharedPreferences.getInstance();
   final manager = await ConnectionManager.create(
     prefs,
-    credentialStore: _MemoryCredentialStore(),
+    credentialStore: MemoryCredentialStore(),
   );
   final owner = AppPreferences(prefs);
   addTearDown(owner.dispose);
@@ -80,7 +62,7 @@ void main() {
         final storage = await SharedPreferences.getInstance();
         final manager = await ConnectionManager.create(
           storage,
-          credentialStore: _MemoryCredentialStore(),
+          credentialStore: MemoryCredentialStore(),
         );
         final owner = AppPreferences(storage);
         addTearDown(() {

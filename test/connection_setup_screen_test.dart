@@ -3,13 +3,9 @@ import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_setup_session.dart';
 import 'package:wing/core/services/hermes_cloud.dart';
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/screens/connection_setup_screen.dart';
 import 'package:wing/core/services/connection_manager.dart';
@@ -22,6 +18,7 @@ import 'package:wing/core/widgets/connection_icon_picker.dart';
 import 'package:wing/core/widgets/wing_wordmark.dart';
 
 import 'support/connection_probe_fixture.dart';
+import 'support/test_harness_helpers.dart';
 
 const _captureEnabled = bool.fromEnvironment('CAPTURE_CONNECTION_SETUP');
 const _frame = Key('connection-render');
@@ -136,43 +133,22 @@ Future<void> _capture(
   } else {
     await tester.pumpAndSettle();
   }
-  final boundary = tester.renderObject<RenderRepaintBoundary>(
-    find.byKey(_frame),
+  await captureBoundaryPng(
+    tester,
+    enabled: _captureEnabled,
+    key: _frame,
+    outputPath: 'build/connection-review/$name.png',
   );
-  await tester.runAsync(() async {
-    final image = await boundary.toImage();
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    final directory = Directory('build/connection-review')
-      ..createSync(recursive: true);
-    await File(
-      '${directory.path}/$name.png',
-    ).writeAsBytes(data!.buffer.asUint8List());
-    image.dispose();
-  });
 }
 
 void main() {
-  setUpAll(() async {
-    if (!_captureEnabled) return;
-    const directory = String.fromEnvironment('CAPTURE_FONT_DIR');
-    if (directory.isEmpty) {
-      throw StateError('Capture requires CAPTURE_FONT_DIR.');
-    }
-    for (final entry in {
-      'Roboto': ['Roboto-Regular.ttf', 'Roboto-Medium.ttf', 'Roboto-Bold.ttf'],
-      'MaterialIcons': ['MaterialIcons-Regular.otf'],
-    }.entries) {
-      final loader = FontLoader(entry.key);
-      for (final name in entry.value) {
-        loader.addFont(
-          Future.value(
-            ByteData.sublistView(File('$directory/$name').readAsBytesSync()),
-          ),
-        );
-      }
-      await loader.load();
-    }
-  });
+  setUpAll(
+    () => loadCaptureFonts(
+      enabled: _captureEnabled,
+      requireDirectory: true,
+      multiWeightRoboto: true,
+    ),
+  );
 
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {

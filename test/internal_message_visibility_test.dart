@@ -163,7 +163,7 @@ class _InternalNotificationHistory extends ProfileHistoryFixture {
   ];
 }
 
-void main({Future<void> Function(WidgetTester, String)? captureNotification}) {
+void main() {
   test(
     'internal notification displays as assistant without rewriting history',
     () {
@@ -290,10 +290,6 @@ void main({Future<void> Function(WidgetTester, String)? captureNotification}) {
                 alignment: .25,
               );
               await tester.pumpAndSettle();
-              await captureNotification?.call(
-                tester,
-                'notification-${brightness.name}-$scale',
-              );
             }
             await controller.refreshHistory(chat);
             await tester.pumpAndSettle();

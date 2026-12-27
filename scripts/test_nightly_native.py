@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.test import fingerprint, stop_process_group  # noqa: E402
 from scripts.test_journeys import export_journey_frames, verdict  # noqa: E402
-from scripts.test_vanilla_hermes import cleanup_signals  # noqa: E402
+from scripts.test_vanilla_hermes import RunInterrupted, cleanup_signals  # noqa: E402
 from scripts.test_native_bots import input_view_visible  # noqa: E402
 from tools.qa import run_notification_gate as android  # noqa: E402
 from scripts.native_impact import FAMILIES, plan as impact_plan, resolve_base_ref  # noqa: E402
@@ -636,7 +636,7 @@ def run_family_attempt(args, output, *, detect_emulator_failure=False):
                     except (Exception, KeyboardInterrupt) as error:
                         report = runner.capture_failure()
                         if (not detect_emulator_failure or runner.input_timeout_at is None or
-                                isinstance(error, KeyboardInterrupt) or
+                                isinstance(error, (KeyboardInterrupt, RunInterrupted)) or
                                 not android.has_graphics_input_anr(report, runner.input_timeout_at)):
                             raise
                         stalled = error
@@ -649,7 +649,7 @@ def run_family_attempt(args, output, *, detect_emulator_failure=False):
         receipt['error'] = str(error) or type(error).__name__
         if (detect_emulator_failure and
                 (runner.adb_failure_at is not None or (boot_started and runner.device is None)) and
-                not isinstance(error, KeyboardInterrupt) and
+                not isinstance(error, (KeyboardInterrupt, RunInterrupted)) and
                 android.has_native_emulator_crash(output, attempt_started_at)):
             receipt['emulator_failure'] = 'native_sigsegv'
     finally:

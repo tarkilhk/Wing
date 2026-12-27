@@ -11,6 +11,8 @@ import 'package:wing/core/models/models_dev_prices.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/chat_intelligence_picker.dart';
 
+import 'support/test_harness_helpers.dart';
+
 void main() {
   const capture = bool.fromEnvironment('CAPTURE_INTELLIGENCE');
   const frame = Key('intelligence-preview');
@@ -420,39 +422,31 @@ void main() {
           addTearDown(prefsNotifier.dispose);
 
           await tester.pumpWidget(
-            RepaintBoundary(
-              key: frame,
-              child: MaterialApp(
-                debugShowCheckedModeBanner: false,
-                theme: wingTheme(brightness),
-                builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(
-                    context,
-                  ).copyWith(textScaler: TextScaler.linear(scale)),
-                  child: child!,
-                ),
-                home: Scaffold(
-                  body: Builder(
-                    builder: (context) => TextButton(
-                      onPressed: () {
-                        showChatIntelligencePicker(
-                          context: context,
-                          choices: catalog,
-                          initialChoice: active,
-                          initialReasoningEffort: 'high',
-                          initialFastMode: ChatFastMode.normal,
-                          defaultModel: 'gpt-6.1-sol',
-                          defaultProvider: 'openai-codex',
-                          profileName: 'butler',
-                          refreshModels: () async => catalog,
-                          reviewProviderAccess: () async {},
-                          onCommit: (_) async => true,
-                          modelPreferences: prefsNotifier,
-                          onToggleFavorite: (_) {},
-                        );
-                      },
-                      child: const Text('Open models'),
-                    ),
+            scaledWingTestApp(
+              brightness: brightness,
+              scale: scale,
+              boundaryKey: frame,
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () {
+                      showChatIntelligencePicker(
+                        context: context,
+                        choices: catalog,
+                        initialChoice: active,
+                        initialReasoningEffort: 'high',
+                        initialFastMode: ChatFastMode.normal,
+                        defaultModel: 'gpt-6.1-sol',
+                        defaultProvider: 'openai-codex',
+                        profileName: 'butler',
+                        refreshModels: () async => catalog,
+                        reviewProviderAccess: () async {},
+                        onCommit: (_) async => true,
+                        modelPreferences: prefsNotifier,
+                        onToggleFavorite: (_) {},
+                      );
+                    },
+                    child: const Text('Open models'),
                   ),
                 ),
               ),

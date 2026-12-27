@@ -43,7 +43,6 @@ void main() {
         expect(observation.checkedAt, checkedAt);
         expect(observation.error, isNull);
         expect(observation.loading, isFalse);
-        expect(() => session.summary, returnsNormally);
         expect(
           session.summary.rows[ProfileOverviewDestination.access]!.attention,
           'Refresh unavailable',
@@ -72,7 +71,6 @@ void main() {
       expect(observation.data, isNull);
       expect(observation.checkedAt, isNull);
       expect(observation.error, isNotNull);
-      expect(() => session.summary, returnsNormally);
       expect(
         session.summary.rows[ProfileOverviewDestination.access]!.attention,
         'Information unavailable',

@@ -26,6 +26,34 @@ for artifact in manifest['artifacts']:
     file = args.kit / artifact['file']
     if hashlib.sha256(file.read_bytes()).hexdigest() != artifact['sha256']:
         raise SystemExit('Prepared APK checksum mismatch')
+
+
+def resolve_artifact(artifacts, role):
+    explicit = [
+        artifact['file']
+        for artifact in artifacts
+        if artifact.get('role') == role
+        or artifact.get('kind') == role
+        or artifact.get('name') == role
+    ]
+    matches = explicit or [
+        artifact['file']
+        for artifact in artifacts
+        if Path(artifact['file']).name == f'{role}.apk'
+        or (
+            Path(artifact['file']).name.startswith(f'{role}-')
+            and Path(artifact['file']).name.endswith('.apk')
+        )
+    ]
+    if len(matches) != 1:
+        raise SystemExit(f'Manifest must specify exactly one {role} APK')
+    return matches[0]
+
+
+apks = {
+    role: resolve_artifact(manifest['artifacts'], role)
+    for role in ('baseline', 'candidate', 'normal')
+}
 adb = ['adb', '-s', args.serial]
 started = time.monotonic()
 # Reserve the final four minutes for restoration, result inspection and reporting.
@@ -61,8 +89,12 @@ def phase(name, command, maximum):
 def install(file):
     global modified_app
     call('shell', 'am', 'force-stop', 'com.tarkilhk.wing.dev')
+    try:
+        call('install', '-r', '--user', '0', str(args.kit / file), timeout=90)
+    except subprocess.TimeoutExpired:
+        modified_app = True
+        raise
     modified_app = True
-    call('install', '-r', '--user', '0', str(args.kit / file), timeout=90)
 
 
 def launch_ready(label):
@@ -112,14 +144,14 @@ try:
         call('shell', 'settings', 'put', 'system', name, '60.0')
     report['originalDisplaySettings'] = saved_settings.copy()
     save()
-    install('baseline-22670.apk')
+    install(apks['baseline'])
     launch_ready('baselineReady')
     (args.output / 'display-during.txt').write_text(call('shell', 'dumpsys', 'display'))
     phase('baseline', [sys.executable, 'tools/qa/measure_chat_scrolling.py', '--serial', args.serial,
                       '--label', manifest['baselineSource'], '--output', str(args.output / 'baseline.json')], 180)
     call('shell', 'am', 'force-stop', 'com.tarkilhk.wing.dev')
     quiet_started = time.monotonic()
-    install('candidate-22671.apk')
+    install(apks['candidate'])
     # The old baseline can exhaust Hermes' 60-second password-login window.
     # Let its attempts expire before evaluating the fixed client's sign-in.
     while time.monotonic() - quiet_started < 62:
@@ -143,7 +175,7 @@ finally:
     # Restoration has its own reserved time and runs even if acceptance failed.
     if modified_app:
         try:
-            install('normal-22672.apk')
+            install(apks['normal'])
             call('shell', 'am', 'start', '-n', 'com.tarkilhk.wing.dev/com.tarkilhk.wing.MainActivity')
             report['normalBuildRestored'] = True
         except Exception:

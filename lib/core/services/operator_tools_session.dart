@@ -42,20 +42,15 @@ typedef ProfileArchivePicker = Future<PickedArchiveFile?> Function();
 /// - Gateway lifecycle (`GET /api/status`, `POST /api/gateway/start|stop|restart`)
 /// - Rollback checkpoint storage (`GET /api/ops/checkpoints`, `POST /api/ops/checkpoints/prune`)
 class HealthOperatorToolsSession extends ChangeNotifier {
-  HealthOperatorToolsSession(this._server, {String? profileName})
-    : _profileName = profileName?.trim().isEmpty == true
-          ? null
-          : profileName?.trim() {
+  HealthOperatorToolsSession(this._server) {
     _server.retain();
   }
 
   final AdministrationRepository _server;
-  final String? _profileName;
 
   GatewayLifecycleSnapshot? _gateway;
   String? _gatewayError;
   bool _loadingGateway = false;
-  bool _gatewayChecked = false;
   bool _gatewayMutating = false;
   GatewayAction? _activeGatewayAction;
   bool _stopNeedsInterruptConfirmation = false;
@@ -66,7 +61,6 @@ class HealthOperatorToolsSession extends ChangeNotifier {
   CheckpointsStorageSummary? _checkpoints;
   String? _checkpointsError;
   bool _loadingCheckpoints = false;
-  bool _checkpointsChecked = false;
   bool _pruningCheckpoints = false;
 
   String? _notice;
@@ -78,15 +72,11 @@ class HealthOperatorToolsSession extends ChangeNotifier {
 
   String get connectionId => _server.connectionId;
   String get connectionIdentity => _server.connectionIdentity;
-  String get scopeLabel => _profileName == null
-      ? _server.connectionLabel
-      : '${_server.connectionLabel} / $_profileName';
-  String? get profileName => _profileName;
+  String get scopeLabel => _server.connectionLabel;
 
   GatewayLifecycleSnapshot? get gateway => _gateway;
   String? get gatewayError => _gatewayError;
   bool get loadingGateway => _loadingGateway;
-  bool get hasGatewayObservation => _gatewayChecked;
   bool get gatewayMutating => _gatewayMutating;
   GatewayAction? get activeGatewayAction => _activeGatewayAction;
   bool get stopNeedsInterruptConfirmation => _stopNeedsInterruptConfirmation;
@@ -97,16 +87,11 @@ class HealthOperatorToolsSession extends ChangeNotifier {
   CheckpointsStorageSummary? get checkpoints => _checkpoints;
   String? get checkpointsError => _checkpointsError;
   bool get loadingCheckpoints => _loadingCheckpoints;
-  bool get hasCheckpointsObservation => _checkpointsChecked;
   bool get pruningCheckpoints => _pruningCheckpoints;
 
   String? get notice => _notice;
   bool get loading => _loadingGateway || _loadingCheckpoints;
   bool get busy => loading || _gatewayMutating || _pruningCheckpoints;
-
-  Map<String, String> get _baseQuery => {
-    if (_profileName != null) 'profile': _profileName,
-  };
 
   bool _gatewayLive(int generation) =>
       !_disposed && generation == _gatewayGeneration;
@@ -141,11 +126,10 @@ class HealthOperatorToolsSession extends ChangeNotifier {
     _emit();
     try {
       if (!_gatewayLive(generation)) return;
-      final response = await _server.read('status', _baseQuery);
+      final response = await _server.read('status');
       if (!_gatewayLive(generation)) return;
       final snapshot = GatewayLifecycleSnapshot.fromJson(response);
       _gateway = snapshot;
-      _gatewayChecked = true;
       _gatewayError = null;
       if (snapshot.isDraining || _restartObservation?.isWaiting == true) {
         final observation = await observeGatewayRestart(
@@ -181,10 +165,9 @@ class HealthOperatorToolsSession extends ChangeNotifier {
     _emit();
     try {
       if (!_checkpointsLive(generation)) return;
-      final response = await _server.read('ops/checkpoints', _baseQuery);
+      final response = await _server.read('ops/checkpoints');
       if (!_checkpointsLive(generation)) return;
       _checkpoints = CheckpointsStorageSummary.fromJson(response);
-      _checkpointsChecked = true;
       _checkpointsError = null;
     } catch (error) {
       if (_checkpointsLive(generation)) {
@@ -202,14 +185,14 @@ class HealthOperatorToolsSession extends ChangeNotifier {
   Future<bool> startGateway() => _runGatewayAction(
     action: GatewayAction.start,
     endpoint: 'gateway/start',
-    query: _baseQuery,
+    query: const {},
     successNotice: 'Gateway start requested.',
   );
 
   Future<bool> restartGateway() => _runGatewayAction(
     action: GatewayAction.restart,
     endpoint: 'gateway/restart',
-    query: _baseQuery,
+    query: const {},
     successNotice: 'Gateway restart requested.',
   );
 
@@ -219,7 +202,7 @@ class HealthOperatorToolsSession extends ChangeNotifier {
   Future<bool> stopGateway({bool interrupt = false}) => _runGatewayAction(
     action: GatewayAction.stop,
     endpoint: 'gateway/stop',
-    query: {..._baseQuery, if (interrupt) 'interrupt': 'true'},
+    query: {if (interrupt) 'interrupt': 'true'},
     successNotice: interrupt
         ? 'Gateway force-stop requested.'
         : 'Gateway stop requested.',
@@ -249,11 +232,10 @@ class HealthOperatorToolsSession extends ChangeNotifier {
       GatewayLifecycleSnapshot? snapshot;
       Object? statusError;
       try {
-        final status = await _server.read('status', _baseQuery);
+        final status = await _server.read('status');
         if (!active()) return;
         snapshot = GatewayLifecycleSnapshot.fromJson(status);
         _gateway = snapshot;
-        _gatewayChecked = true;
       } catch (error) {
         statusError = error;
       }
@@ -325,6 +307,7 @@ class HealthOperatorToolsSession extends ChangeNotifier {
     if (_disposed || _gatewayMutating) return false;
     final generation = ++_gatewayGeneration;
     _restartCheckGeneration++;
+    _checkingRestartStatus = false;
     bool active() => _gatewayLive(generation);
     _gatewayMutating = true;
     _activeGatewayAction = action;
@@ -366,10 +349,9 @@ class HealthOperatorToolsSession extends ChangeNotifier {
       _stopNeedsInterruptConfirmation = false;
       _stopBusyDetail = null;
       try {
-        final status = await _server.read('status', _baseQuery);
+        final status = await _server.read('status');
         if (active()) {
           _gateway = GatewayLifecycleSnapshot.fromJson(status);
-          _gatewayChecked = true;
         }
       } catch (_) {
         // The gateway command itself was acknowledged; keep its confirmation.
@@ -446,7 +428,7 @@ class HealthOperatorToolsSession extends ChangeNotifier {
       final response = await _server.ownedMutation(
         'POST',
         'ops/checkpoints/prune',
-        _baseQuery,
+        const {},
         const {},
         active,
         _noop,
@@ -459,10 +441,9 @@ class HealthOperatorToolsSession extends ChangeNotifier {
       }
       _notice = 'Checkpoint prune requested.';
       try {
-        final refreshed = await _server.read('ops/checkpoints', _baseQuery);
+        final refreshed = await _server.read('ops/checkpoints');
         if (active()) {
           _checkpoints = CheckpointsStorageSummary.fromJson(refreshed);
-          _checkpointsChecked = true;
         }
       } catch (_) {
         // Keep the acknowledged prune notice if follow-up read is transiently unavailable.
@@ -1126,8 +1107,6 @@ class ProfileArchiveSession extends ChangeNotifier {
 
   bool _exporting = false;
   bool _importing = false;
-  ProfileArchiveExportResult? _lastExport;
-  ProfileArchiveImportResult? _lastImport;
   String? _error;
   String? _notice;
   bool _disposed = false;
@@ -1139,11 +1118,6 @@ class ProfileArchiveSession extends ChangeNotifier {
   bool get exporting => _exporting;
   bool get importing => _importing;
   bool get busy => _exporting || _importing;
-  bool get canPickArchive => _pickArchive != null;
-  bool get supportsExport => _downloadArchive != null;
-  bool get supportsImport => _uploadArchive != null;
-  ProfileArchiveExportResult? get lastExport => _lastExport;
-  ProfileArchiveImportResult? get lastImport => _lastImport;
   String? get error => _error;
   String? get notice => _notice;
 
@@ -1220,7 +1194,6 @@ class ProfileArchiveSession extends ChangeNotifier {
         archivePath: archivePath,
         saved: saved,
       );
-      _lastExport = result;
       _notice = saved
           ? 'Exported ${result.filename}.'
           : 'Archive save cancelled.';
@@ -1320,7 +1293,6 @@ class ProfileArchiveSession extends ChangeNotifier {
         response,
         profileName: _profile.name,
       );
-      _lastImport = result;
       if (result.ok) {
         _notice = result.detail;
       } else {

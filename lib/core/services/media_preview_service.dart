@@ -30,9 +30,6 @@ class MediaPreviewService {
         resolved?.startsWith('video/') == true;
   }
 
-  bool supportsVideo(String filename, {String? mimeType}) =>
-      isSupportedVideoMedia(filename, mimeType: mimeType);
-
   Future<bool> open(
     RemoteFileDownload file, {
     required String title,

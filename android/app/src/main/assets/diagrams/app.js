@@ -120,8 +120,6 @@
       }
     });
 
-    svg.removeAttribute('width');
-    svg.removeAttribute('height');
     svg.setAttribute('width', '100%');
     svg.setAttribute('height', 'auto');
     svg.setAttribute('preserveAspectRatio', 'xMidYMin meet');
@@ -238,7 +236,7 @@
     }
   }
 
-  function renderHtml(dark, sequence) {
+  function renderHtml(dark) {
     document.title = 'HTML preview';
     diagram.setAttribute('aria-label', document.title);
     setTheme(dark);
@@ -246,7 +244,6 @@
     clearPreview();
 
     try {
-      if (sequence !== renderSequence) return false;
       const frame = document.createElement('iframe');
       frame.title = 'HTML preview';
       frame.referrerPolicy = 'no-referrer';
@@ -258,7 +255,6 @@
       diagram.hidden = false;
       return true;
     } catch (error) {
-      if (sequence !== renderSequence) return false;
       showStatus('This HTML file could not be previewed.');
       return false;
     }
@@ -276,7 +272,7 @@
 
   window.renderHtml = (dark = false) => {
     renderSequence += 1;
-    return renderHtml(Boolean(dark), renderSequence);
+    return renderHtml(Boolean(dark));
   };
 
   window.showDiagramError = (message) => {

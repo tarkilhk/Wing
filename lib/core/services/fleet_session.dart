@@ -7,7 +7,6 @@ import '../models/fleet_machine.dart';
 import 'connection_access.dart';
 import 'connection_manager.dart';
 import 'dashboard_oauth_session.dart';
-import 'dashboard_read_transport.dart';
 
 /// Injectable single-endpoint probe seam for testing or custom transports.
 ///
@@ -62,7 +61,6 @@ class FleetSession extends ChangeNotifier {
   int _generation = 0;
   int _activeAllGeneration = 0;
   bool _refreshingAll = false;
-  DateTime? _lastRefreshedAt;
   bool _disposed = false;
   int _notificationDepth = 0;
 
@@ -83,42 +81,15 @@ class FleetSession extends ChangeNotifier {
   /// Whether any fleet-wide or per-machine probe is currently running.
   bool get isRefreshing => _refreshingAll || _refreshingIds.isNotEmpty;
 
-  /// Whether a full-fleet [refreshAll] pass is currently running.
-  bool get isRefreshingAll => _refreshingAll;
-
   /// Whether one specific machine is currently being probed.
   bool isRefreshingMachine(String connectionId) =>
       _refreshingIds.contains(connectionId);
-
-  /// Timestamp of the last completed refresh pass or single-machine probe.
-  DateTime? get lastRefreshedAt => _lastRefreshedAt;
 
   /// Synchronizes tracked connection metadata and local counts without making
   /// any network calls.
   void syncConnections(List<SavedConnection> connections) {
     if (_disposed) return;
     final changed = _syncConnectionList(connections);
-    if (changed) _publish();
-  }
-
-  /// Re-reads local active-chat and alert callbacks without network I/O.
-  void updateLocalMetrics() {
-    if (_disposed) return;
-    var changed = false;
-    for (final id in _order) {
-      final existing = _snapshots[id];
-      if (existing == null) continue;
-      final chats = _safeActiveChats(id);
-      final alerts = _safeAlerts(id);
-      if (existing.localActiveChats != chats ||
-          existing.unresolvedAlerts != alerts) {
-        _snapshots[id] = existing.copyWith(
-          localActiveChats: chats,
-          unresolvedAlerts: alerts,
-        );
-        changed = true;
-      }
-    }
     if (changed) _publish();
   }
 
@@ -163,7 +134,6 @@ class FleetSession extends ChangeNotifier {
 
         _snapshots[connection.id] = result;
         _refreshingIds.remove(connection.id);
-        _lastRefreshedAt = _now();
         _publish();
       }
     }
@@ -220,7 +190,6 @@ class FleetSession extends ChangeNotifier {
 
     _snapshots[connection.id] = result;
     _refreshingIds.remove(connection.id);
-    _lastRefreshedAt = _now();
     _publish();
   }
 
@@ -291,24 +260,12 @@ class FleetSession extends ChangeNotifier {
         tempClient = _createTempClient(connection);
         _activeClients.add(tempClient);
       } catch (error) {
-        final localChats = _safeActiveChats(connection.id);
-        final alerts = _safeAlerts(connection.id);
-        final message = _fleetErrorMessage(error);
-        if (previous != null && previous.hasObservation) {
-          return previous.copyWith(
-            connection: connection,
-            health: FleetMachineHealth.offline,
-            localActiveChats: localChats,
-            unresolvedAlerts: alerts,
-            error: message,
-          );
-        }
-        return FleetMachineSnapshot(
-          connection: connection,
-          health: FleetMachineHealth.offline,
-          localActiveChats: localChats,
-          unresolvedAlerts: alerts,
-          error: message,
+        return _offlineSnapshot(
+          connection,
+          previous,
+          localActiveChats: _safeActiveChats(connection.id),
+          unresolvedAlerts: _safeAlerts(connection.id),
+          error: error,
         );
       }
     }
@@ -355,22 +312,12 @@ class FleetSession extends ChangeNotifier {
     final alerts = _safeAlerts(connection.id);
 
     if (statusData == null && statsData == null) {
-      final message = _fleetErrorMessage(statusError ?? statsError);
-      if (previous != null && previous.hasObservation) {
-        return previous.copyWith(
-          connection: connection,
-          health: FleetMachineHealth.offline,
-          localActiveChats: localChats,
-          unresolvedAlerts: alerts,
-          error: message,
-        );
-      }
-      return FleetMachineSnapshot(
-        connection: connection,
-        health: FleetMachineHealth.offline,
+      return _offlineSnapshot(
+        connection,
+        previous,
         localActiveChats: localChats,
         unresolvedAlerts: alerts,
-        error: message,
+        error: statusError ?? statsError,
       );
     }
 
@@ -387,6 +334,32 @@ class FleetSession extends ChangeNotifier {
       unresolvedAlerts: alerts,
       checkedAt: _now(),
       error: partialError,
+    );
+  }
+
+  FleetMachineSnapshot _offlineSnapshot(
+    SavedConnection connection,
+    FleetMachineSnapshot? previous, {
+    required int localActiveChats,
+    required int unresolvedAlerts,
+    required Object? error,
+  }) {
+    final message = _fleetErrorMessage(error);
+    if (previous != null && previous.hasObservation) {
+      return previous.copyWith(
+        connection: connection,
+        health: FleetMachineHealth.offline,
+        localActiveChats: localActiveChats,
+        unresolvedAlerts: unresolvedAlerts,
+        error: message,
+      );
+    }
+    return FleetMachineSnapshot(
+      connection: connection,
+      health: FleetMachineHealth.offline,
+      localActiveChats: localActiveChats,
+      unresolvedAlerts: unresolvedAlerts,
+      error: message,
     );
   }
 
@@ -450,7 +423,7 @@ class FleetSession extends ChangeNotifier {
 
 String _fleetErrorMessage(Object? error) {
   if (error == null) return 'Could not reach server';
-  if (error is DashboardReadTimeout || error is TimeoutException) {
+  if (error is TimeoutException) {
     return 'Timed out waiting for server';
   }
   if (error is DashboardHttpException) {

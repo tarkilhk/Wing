@@ -74,7 +74,6 @@ class _AdminPluginSkillsPageState extends State<AdminPluginSkillsPage> {
     skills: _skills,
     loading: _loading,
     error: _error,
-    postInstall: false,
     onRetryLoad: _load,
     onSkipOrCancel: () => Navigator.pop(context),
     onSaved: (enabledCount, totalCount) {
@@ -95,7 +94,6 @@ class PluginSkillsScaffold extends StatefulWidget {
     required this.skills,
     required this.loading,
     required this.error,
-    required this.postInstall,
     required this.onRetryLoad,
     required this.onSkipOrCancel,
     required this.onSaved,
@@ -106,7 +104,6 @@ class PluginSkillsScaffold extends StatefulWidget {
   final List<PluginBundledSkill>? skills;
   final bool loading;
   final String? error;
-  final bool postInstall;
   final VoidCallback onRetryLoad;
   final VoidCallback onSkipOrCancel;
   final void Function(int enabledCount, int totalCount) onSaved;
@@ -281,12 +278,8 @@ class _PluginSkillsScaffoldState extends State<PluginSkillsScaffold> {
                     const SizedBox(width: WingSpacing.sm),
                     StudioFormActions(
                       onCancel: _saving ? null : widget.onSkipOrCancel,
-                      onConfirm: _saving || (!widget.postInstall && changedCount == 0)
-                          ? null
-                          : _apply,
-                      cancelLabel: widget.postInstall
-                          ? 'Keep all enabled'
-                          : 'Cancel',
+                      onConfirm: _saving || changedCount == 0 ? null : _apply,
+                      cancelLabel: 'Cancel',
                       confirmLabel: 'Apply skill selection',
                       busy: _saving,
                       progressLabel: 'Saving skill selection',
@@ -299,7 +292,7 @@ class _PluginSkillsScaffoldState extends State<PluginSkillsScaffold> {
         : null;
 
     return AdminPage(
-      title: widget.postInstall ? 'Choose skills' : 'Included skills',
+      title: 'Included skills',
       scope: '${widget.session.scopeLabel} · ${widget.plugin.name}',
       child: Column(
         children: [
@@ -649,12 +642,20 @@ class _BundledSkillViewerPageState extends State<_BundledSkillViewerPage> {
   @override
   Widget build(BuildContext context) {
     final instructions = _instructions;
+    final document = instructions == null
+        ? null
+        : SkillDocument.fromReceived(
+            name: instructions.name,
+            content: instructions.content,
+            sourcePath: instructions.sourcePath,
+            description: widget.skill.description,
+          );
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _popWithSelection();
       },
-      child: instructions == null
+      child: document == null
           ? AdminPage(
               title: widget.skill.bareName,
               scope: widget.session.scopeLabel,
@@ -675,20 +676,9 @@ class _BundledSkillViewerPageState extends State<_BundledSkillViewerPage> {
               ),
             )
           : SkillDocumentViewer(
-              document: SkillDocument.fromReceived(
-                name: instructions.name,
-                content: instructions.content,
-                sourcePath: instructions.sourcePath,
-                description: widget.skill.description,
-              ),
-              createReader: () => widget.session.skillReader(
-                SkillDocument.fromReceived(
-                  name: instructions.name,
-                  content: instructions.content,
-                  sourcePath: instructions.sourcePath,
-                  description: widget.skill.description,
-                ).readerTarget,
-              ),
+              document: document,
+              createReader: () =>
+                  widget.session.skillReader(document.readerTarget),
               bodyBuilder: (context, child) {
                 final tokens = WingTokens.of(context);
                 final theme = Theme.of(context);

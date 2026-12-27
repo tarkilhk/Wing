@@ -170,10 +170,6 @@ ${imports}class ChatBrowserData $extendsType {
       imports: '${header}import "getter_unrelated.dart";\n',
     ),
     view(
-      'controller.browserChat(key);',
-      extra: 'void resourceWork() { controller.browserResource("other"); }',
-    ),
-    view(
       'lookup(key);',
       extra:
           'Object? Function(String) get lookup { return Local().browserResource; }',

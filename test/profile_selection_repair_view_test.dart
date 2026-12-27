@@ -1,13 +1,8 @@
 import 'package:wing/core/widgets/deleted_chat_recovery_notice.dart';
 import 'package:wing/core/services/chat_browser_data.dart';
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
@@ -22,6 +17,7 @@ import 'package:wing/core/widgets/chat_profile_bar.dart';
 import 'package:wing/core/widgets/profile_selector.dart';
 
 import 'support/browser_mutations_fixture.dart';
+import 'support/profile_test_helpers.dart';
 
 const _identity = 'profile-selection-repair-view';
 const _capture = bool.fromEnvironment('CAPTURE_PROFILE_SELECTION_REPAIR');
@@ -70,20 +66,11 @@ Finder _choice(String name) => find.byKey(ValueKey('profile-$name'));
 
 Future<void> _captureView(WidgetTester tester, String name) async {
   if (!_capture) return;
-  final boundary = tester.renderObject<RenderRepaintBoundary>(
-    find.byKey(_captureKey),
+  await captureKeyPng(
+    tester,
+    _captureKey,
+    'build/profile-selection-repair-review/$name.png',
   );
-  await tester.runAsync(() async {
-    final image = await boundary.toImage();
-    try {
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      final file = File('build/profile-selection-repair-review/$name.png');
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(bytes!.buffer.asUint8List());
-    } finally {
-      image.dispose();
-    }
-  });
 }
 
 void main() {
@@ -95,41 +82,7 @@ void main() {
   late BrowserMutationsFixture host;
   var controllerClosed = false;
 
-  setUpAll(() async {
-    const fonts = String.fromEnvironment('CAPTURE_FONT_DIR');
-    final packageConfig = File('.dart_tool/package_config.json').absolute;
-    final config = jsonDecode(await packageConfig.readAsString());
-    if (config is! Map<String, dynamic> || config['packages'] is! List) {
-      throw StateError('The generated package configuration is invalid.');
-    }
-    final flutter = (config['packages'] as List)
-        .where((row) => row is Map && row['name'] == 'flutter')
-        .single;
-    if (flutter['rootUri'] is! String) {
-      throw StateError('The Flutter package root is invalid.');
-    }
-    final packageRoot = packageConfig.uri.resolve(flutter['rootUri'] as String);
-    if (packageRoot.scheme != 'file') {
-      throw StateError(
-        'The Flutter package root must be a local SDK directory.',
-      );
-    }
-    final fontDirectory = fonts.isEmpty
-        ? Directory.fromUri(
-            packageRoot,
-          ).parent.parent.uri.resolve('bin/cache/artifacts/material_fonts/')
-        : Directory(fonts).absolute.uri;
-    for (final font in {
-      'Roboto': fontDirectory.resolve('Roboto-Regular.ttf'),
-      'MaterialIcons': fontDirectory.resolve('MaterialIcons-Regular.otf'),
-      'WingIcons': File('assets/fonts/wing-icons.ttf').absolute.uri,
-    }.entries) {
-      await (FontLoader(font.key)..addFont(
-            File.fromUri(font.value).readAsBytes().then(ByteData.sublistView),
-          ))
-          .load();
-    }
-  });
+  setUpAll(loadSdkMaterialAndWingFonts);
 
   Future<void> showRepair(
     WidgetTester tester, {

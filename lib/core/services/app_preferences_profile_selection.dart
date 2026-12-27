@@ -62,7 +62,9 @@ class _ProfileSelectionPreferences {
 
   ValueListenable<ProfileSelectionFact> channel(String identity) {
     final entry = _entry(identity);
-    return entry.channel ??= _ProfileSelectionChannel(_fact(entry));
+    return entry.channel ??= _PreferenceChannel<ProfileSelectionFact>(
+      _fact(entry),
+    );
   }
 
   String initial(String identity, Iterable<String> names, String preferred) {
@@ -232,28 +234,5 @@ class _ProfileSelectionEntry {
   bool failed = false;
   int pending = 0;
   Future<ProfileSelectionSettlement>? latest;
-  _ProfileSelectionChannel? channel;
-}
-
-class _ProfileSelectionChannel extends ValueNotifier<ProfileSelectionFact> {
-  _ProfileSelectionChannel(super.value);
-  bool _closed = false;
-  int _depth = 0;
-  void publish(ProfileSelectionFact fact) {
-    if (_closed || value == fact) return;
-    _depth++;
-    try {
-      value = fact;
-    } finally {
-      _depth--;
-      if (_closed && _depth == 0) super.dispose();
-    }
-  }
-
-  @override
-  void dispose() {
-    if (_closed) return;
-    _closed = true;
-    if (_depth == 0) super.dispose();
-  }
+  _PreferenceChannel<ProfileSelectionFact>? channel;
 }

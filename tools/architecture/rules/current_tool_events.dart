@@ -3,6 +3,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 
 import '../cli.dart' as cli;
 import '../model.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_CURRENT_TOOL_EVENTS';
 // Stock e5ea5fd includes tool.progress. Its live exact-call admission is covered
@@ -145,22 +146,11 @@ void _validateLibrary(Snapshot snapshot, Source source) {
       );
     }
     if (part.namedPartOf) {
-      final names = source.ast.directives
-          .whereType<LibraryDirective>()
-          .map((d) => d.name?.toSource())
-          .toList();
-      final partNames = part.ast.directives
-          .whereType<PartOfDirective>()
-          .map((d) => d.libraryName?.toSource())
-          .toList();
-      if (names.length != 1 ||
-          partNames.length != 1 ||
-          names.single == null ||
-          names.single != partNames.single) {
-        throw const FormatException(
-          'Mismatched named tool-event part ownership',
-        );
-      }
+      validateNamedPartOf(
+        source,
+        part,
+        message: 'Mismatched named tool-event part ownership',
+      );
     }
   }
 }

@@ -531,6 +531,7 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
   final _callback = TextEditingController();
   bool _leave = false;
   bool _openingBrowser = false;
+  Uri? _openedCliUrl;
 
   @override
   void initState() {
@@ -546,6 +547,13 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
     if (session.callbackAccepted || !session.pending) {
       _callback.clear();
     }
+    if (session.isCliLogin && session.pending) {
+      final url = session.openUrl;
+      if (url != null && url != _openedCliUrl) {
+        _openedCliUrl = url;
+        unawaited(_openBrowser());
+      }
+    }
   }
 
   @override
@@ -557,6 +565,7 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
   }
 
   Future<void> _start() async {
+    _openedCliUrl = null;
     await session.start();
     if (mounted &&
         session.isPkce &&
@@ -583,7 +592,7 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
   }
 
   Future<void> _openBrowser() async {
-    final url = session.session?.verificationUrl;
+    final url = session.openUrl;
     if (url == null || _openingBrowser) {
       return;
     }
@@ -804,26 +813,149 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                         ],
                       ),
                     ],
+                  ] else if (session.pending && attempt.isCliLogin) ...[
+                    AdminStatusCard(
+                      icon: session.openUrl != null
+                          ? Icons.open_in_browser_outlined
+                          : Icons.terminal_outlined,
+                      iconColor: tokens.accent,
+                      title: 'Status: ${session.statusLabel}',
+                      detail: session.openUrl != null
+                          ? 'Finish sign-in in your browser. If the CLI prompts for a code, paste it below.'
+                          : 'Waiting for sign-in link from the provider CLI…',
+                      body:
+                          session.cliMessage != null ||
+                              (session.error != null &&
+                                  session.openUrl != null)
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (session.cliMessage case final message?)
+                                  Text(
+                                    message,
+                                    style: tokens.typography.body.copyWith(
+                                      fontSize: 13,
+                                      height: 1.35,
+                                      color: tokens.muted,
+                                    ),
+                                  ),
+                                if (session.error != null &&
+                                    session.openUrl != null) ...[
+                                  if (session.cliMessage != null)
+                                    const SizedBox(height: WingSpacing.sm),
+                                  AdminCodeBlock(
+                                    text: session.openUrl.toString(),
+                                  ),
+                                ],
+                              ],
+                            )
+                          : null,
+                      actions: [
+                        if (session.openUrl != null)
+                          StudioButtonPress(
+                            child: FilledButton(
+                              onPressed:
+                                  session.submitting ||
+                                      session.cancelling ||
+                                      _openingBrowser
+                                  ? null
+                                  : _openBrowser,
+                              child: StudioActionLabel(
+                                'Open sign-in page',
+                                busy: _openingBrowser,
+                              ),
+                            ),
+                          ),
+                        checkStatusButton,
+                        _closeButton(),
+                      ],
+                    ),
+                    if (!session.callbackAccepted) ...[
+                      const SizedBox(height: WingSpacing.md),
+                      AdminGroup(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.all(WingSpacing.md),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(
+                                  'If the provider CLI asks for a verification code, paste it below to continue.',
+                                  style: tokens.typography.body.copyWith(
+                                    fontSize: 13,
+                                    height: 1.35,
+                                    color: tokens.muted,
+                                  ),
+                                ),
+                                const SizedBox(height: WingSpacing.md),
+                                viewportSelection(
+                                  TextField(
+                                    controller: _callback,
+                                    enabled: session.canSubmit,
+                                    obscureText: true,
+                                    autocorrect: false,
+                                    enableSuggestions: false,
+                                    textInputAction: TextInputAction.done,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Sign-in code (if requested)',
+                                    ),
+                                    onSubmitted: (_) => _submit(),
+                                    selectionWidthStyle: .tight,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: WingSpacing.md,
+                              vertical: WingSpacing.sm,
+                            ),
+                            child: Wrap(
+                              spacing: WingSpacing.sm,
+                              children: [
+                                StudioButtonPress(
+                                  child: OutlinedButton(
+                                    onPressed: session.canSubmit
+                                        ? _submit
+                                        : null,
+                                    child: StudioActionLabel(
+                                      'Complete sign-in',
+                                      busy: session.submitting,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ] else if (session.pending) ...[
                     AdminStatusCard(
                       icon: Icons.key_outlined,
                       iconColor: tokens.accent,
                       title: 'Status: ${session.statusLabel}',
-                      detail: 'Enter this code on the sign-in page.',
+                      detail: attempt.userCode != null
+                          ? 'Enter this code on the sign-in page.'
+                          : 'Continue sign-in on the verification page.',
                       body: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          AdminCodeBlock(
-                            text: attempt.userCode!,
-                            style: Theme.of(context).textTheme.headlineMedium
-                                ?.copyWith(
-                                  fontFamily: 'monospace',
-                                  letterSpacing: 1.5,
-                                ),
-                            copyTooltip: 'Copy code',
-                          ),
-                          if (session.error != null) ...[
-                            const SizedBox(height: WingSpacing.sm),
+                          if (attempt.userCode case final userCode?)
+                            AdminCodeBlock(
+                              text: userCode,
+                              style: Theme.of(context).textTheme.headlineMedium
+                                  ?.copyWith(
+                                    fontFamily: 'monospace',
+                                    letterSpacing: 1.5,
+                                  ),
+                              copyTooltip: 'Copy code',
+                            ),
+                          if (session.error != null &&
+                              attempt.verificationUrl != null) ...[
+                            if (attempt.userCode != null)
+                              const SizedBox(height: WingSpacing.sm),
                             AdminCodeBlock(
                               text: attempt.verificationUrl.toString(),
                             ),
@@ -831,15 +963,16 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                         ],
                       ),
                       actions: [
-                        StudioButtonPress(
-                          child: FilledButton(
-                            onPressed: _openingBrowser ? null : _openBrowser,
-                            child: StudioActionLabel(
-                              'Open sign-in page',
-                              busy: _openingBrowser,
+                        if (attempt.verificationUrl != null)
+                          StudioButtonPress(
+                            child: FilledButton(
+                              onPressed: _openingBrowser ? null : _openBrowser,
+                              child: StudioActionLabel(
+                                'Open sign-in page',
+                                busy: _openingBrowser,
+                              ),
                             ),
                           ),
-                        ),
                         checkStatusButton,
                         _closeButton(),
                       ],

@@ -530,41 +530,6 @@ class BotGroup {
       iconRevision: iconRevision,
     );
   }
-
-  /// Keep confirmed messages after a failed message read, using current runtime.
-  BotGroup withRetainedObservation(BotGroup previous) {
-    if (key != previous.key || observationComplete) {
-      throw ArgumentError(
-        'Expected the same room with an unavailable observation',
-      );
-    }
-    if (!sameAuthority(previous)) return this;
-    return BotGroup(
-      scope: scope,
-      instance: instance,
-      id: id,
-      authorityGatewayId: authorityGatewayId,
-      authorityEpoch: authorityEpoch,
-      revision: revision,
-      name: name,
-      members: members,
-      observationComplete: false,
-      runtimeAvailable: runtimeAvailable,
-      latestSequence: latestSequence,
-      messageCoverageSequence: previous.messageCoverageSequence,
-      preview: previous.preview,
-      working: working,
-      blocked: blocked,
-      activeMemberIds: activeMemberIds,
-      lastMessageAt: previous.lastMessageAt,
-      lastMessageSequence: previous.lastMessageSequence,
-      lastAnswerSequence: previous.lastAnswerSequence,
-      pinned: pinned,
-      picture: picture,
-      iconColor: iconColor,
-      iconRevision: iconRevision,
-    );
-  }
 }
 
 /// A known room read separates room validity from optional live driver facts.

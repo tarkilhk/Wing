@@ -1,36 +1,25 @@
 #!/usr/bin/env python3
 """Reject two exact retired Kotlin declarations using the cached Android PSI parser."""
 import argparse
-import hashlib
-import os
 from pathlib import Path
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'native_share'))
-from provider_boundary import tooling
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'native_voice'))
+from file_api_boundary import ROOT, command as compile_guard
 
-ROOT = Path(__file__).resolve().parents[3]
 ID = 'NATIVE_RETIRED_DECLARATION'
 SOURCE = Path(__file__).with_name('RetiredDeclarationGuard.kt')
 NATIVE = Path('android/app/src/main/kotlin/com/tarkilhk/wing')
 
 
 def command(output=None):
-    java, jars = tooling()
-    version = subprocess.check_output([str(java), '-version'], stderr=subprocess.STDOUT)
-    fingerprint = hashlib.sha256(SOURCE.read_bytes() + version + b''.join(
-        hashlib.sha256(jar.read_bytes()).digest() for jar in jars)).hexdigest()
-    destination = (output or ROOT / 'build/native-retired-declaration-guard') / fingerprint
-    classpath = os.pathsep.join(map(str, jars))
-    if not (destination / 'RetiredDeclarationGuardKt.class').is_file():
-        destination.mkdir(parents=True, exist_ok=True)
-        subprocess.run([str(java), '-cp', classpath,
-                        'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
-                        '-no-stdlib', '-no-reflect', '-classpath', classpath,
-                        '-jvm-target', '17', '-d', str(destination), str(SOURCE)], check=True)
-    return [str(java), '-cp', str(destination) + os.pathsep + classpath,
-            'RetiredDeclarationGuardKt']
+    return compile_guard(
+        source=SOURCE,
+        main_class='RetiredDeclarationGuardKt',
+        cache_name='native-retired-declaration-guard',
+        cache_dir=output,
+    )
 
 
 def main():

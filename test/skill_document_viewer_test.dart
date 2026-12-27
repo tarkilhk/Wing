@@ -13,6 +13,7 @@ import 'package:wing/core/presentation/skill_document.dart';
 import 'package:wing/core/services/skill_reader_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/activity/skill_document_viewer.dart';
+import 'support/profile_test_helpers.dart';
 
 const demo =
     '---\ndescription: Use when reviewing evidence.\nversion: 1.0\nauthor: Example\nlicense: MIT\n---\n# Review\n\n## First\nRead **original** evidence.\n\n## Second\nCheck the outcome.\n';
@@ -987,22 +988,7 @@ void main() {
   testWidgets(
     'name and document copy have distinct scopes and displayed mode',
     (tester) async {
-      String? copied;
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') {
-            copied = (call.arguments as Map)['text'] as String;
-          }
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
-        ),
-      );
+      final copied = installTestClipboardRecorder(tester);
       await tester.pumpWidget(
         MaterialApp(
           theme: wingTheme(Brightness.dark),
@@ -1014,18 +1000,18 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Copy skill name'));
       await tester.pump();
-      expect(copied, 'review');
+      expect(copied.text, 'review');
       await tester.ensureVisible(find.byTooltip('Copy content'));
       await tester.tap(find.byTooltip('Copy content'));
       await tester.pump();
-      expect(copied, contains('Read original evidence.'));
-      expect(copied, isNot(contains('license: MIT')));
+      expect(copied.text, contains('Read original evidence.'));
+      expect(copied.text, isNot(contains('license: MIT')));
       await tester.tap(find.byTooltip('Show raw content'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byTooltip('Copy content'));
       await tester.tap(find.byTooltip('Copy content'));
       await tester.pump();
-      expect(copied, demo);
+      expect(copied.text, demo);
       expect(find.bySemanticsLabel('Browse sections'), findsNothing);
     },
   );

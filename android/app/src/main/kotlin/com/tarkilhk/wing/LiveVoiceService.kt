@@ -140,10 +140,8 @@ class LiveVoiceService : Service() {
         }
         try {
             val manager = getSystemService(NotificationManager::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                manager.createNotificationChannel(NotificationChannel(channelId, "Voice conversations", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
-                check(manager.getNotificationChannel(channelId).importance != NotificationManager.IMPORTANCE_NONE)
-            }
+            manager.createNotificationChannel(NotificationChannel(channelId, "Voice conversations", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+            check(manager.getNotificationChannel(channelId).importance != NotificationManager.IMPORTANCE_NONE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 startForeground(notificationId, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             } else { startForeground(notificationId, notification()) }

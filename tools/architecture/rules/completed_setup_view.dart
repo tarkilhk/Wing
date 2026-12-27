@@ -7,11 +7,11 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
-import 'package:analyzer/dart/element/type.dart';
 
 import '../dart_sdk.dart';
 import '../model.dart';
 import '../semantic_context.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_COMPLETED_SETUP_VIEW';
 const completedView = 'lib/core/screens/connection_setup_screen.dart';
@@ -781,14 +781,9 @@ class _Resolved extends RecursiveAstVisitor<void> {
         !node.inDeclarationContext() &&
         node.parent is! Combinator) {
       if (_operationNames.contains(node.name) && node.element == null) {
-        final parent = node.parent;
-        if (!(node.name == 'call' &&
-            parent is MethodInvocation &&
-            parent.realTarget?.staticType is FunctionType)) {
-          throw FormatException(
-            'Unresolved setup operation ${node.name}; use a typed command',
-          );
-        }
+        throw FormatException(
+          'Unresolved setup operation ${node.name}; use a typed command',
+        );
       }
       _inspect(node, node.element);
     }
@@ -796,25 +791,5 @@ class _Resolved extends RecursiveAstVisitor<void> {
   }
 }
 
-Future<void> main(List<String> arguments) async {
-  try {
-    var root = '.';
-    String? sdk;
-    final seen = <String>{};
-    for (var index = 0; index < arguments.length; index += 2) {
-      if (index + 1 == arguments.length ||
-          !{'--root', '--sdk'}.contains(arguments[index]) ||
-          !seen.add(arguments[index])) {
-        throw const FormatException('Use [--root PATH] [--sdk PATH]');
-      }
-      if (arguments[index] == '--root') root = arguments[index + 1];
-      if (arguments[index] == '--sdk') sdk = arguments[index + 1];
-    }
-    final findings = await check(Directory(root), sdkPath: sdk);
-    findings.forEach(stdout.writeln);
-    exitCode = findings.isEmpty ? 0 : 1;
-  } on Object catch (error) {
-    stderr.writeln('[$id INPUT] $error');
-    exitCode = 2;
-  }
-}
+Future<void> main(List<String> arguments) =>
+    runRootSdkRuleCli(arguments, id: id, check: check);

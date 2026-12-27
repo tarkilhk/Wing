@@ -1,8 +1,6 @@
 import 'package:wing/core/services/bots_session.dart';
 import 'helpers/pump_markdown_widget.dart';
 import 'package:wing/core/models/transcript_position.dart';
-import 'package:wing/core/models/transcript_presentation.dart';
-import 'package:wing/core/models/transcript_timeline.dart';
 import 'dart:async';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
@@ -15,6 +13,7 @@ import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'profile_workspace_controller_test.dart' show Host;
+import 'support/test_harness_helpers.dart';
 
 void main() {
   late ProfileWorkspaceController controller;
@@ -68,32 +67,10 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: ProfileTranscript(
-            presentation: TranscriptPresentation.capture(
-              identity: chat.key,
-              reader: chat.reading,
-              timeline: TranscriptTimeline.project(
-                [...chat.reading.messages, ?chat.reading.streamingMessage],
-                presentationId: chat.reading.messagePresentationId,
-                liveMessageIndex: chat.reading.streamingMessage == null
-                    ? null
-                    : chat.reading.messages.length,
-              ),
-              needsInput: chat.runtime.needsInput,
-              turnAdmissionBlocked: chat.runtime.blocksTurnAdmission,
-            ),
-            openingContent: chat.runtime.opening
-                ? ProfileTranscriptOpening(
-                    status: controller.connectionStatus,
-                    error: chat.runtime.openingError,
-                    onRetry: controller.resumeConnection,
-                  )
-                : null,
-            notificationReading: chat.reading,
-            onAnswerRead: (target) =>
-                controller.notificationAnswerRead(chat, target),
-            onRefreshHistory: () => controller.refreshHistory(chat),
-            onLoadOlder: () => controller.loadOlderMessages(chat),
+          body: buildTestProfileTranscript(
+            controller: controller,
+            chat: chat,
+            includeStreaming: false,
             tail: tail,
             messageBuilder: (row) => SizedBox(
               height: row.message.text == 'Message 40' ? answerHeight : 120,

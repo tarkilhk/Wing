@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.res.AssetManager
 import android.net.Uri
 import android.net.http.SslError
-import android.os.Build
 import android.os.Message
 import android.view.View
 import android.webkit.HttpAuthHandler
@@ -115,9 +114,7 @@ private class MermaidDiagramView(
             loadWithOverviewMode = true
             mediaPlaybackRequiresUserGesture = true
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            webView.settings.safeBrowsingEnabled = true
+            safeBrowsingEnabled = true
         }
 
         webView.webViewClient = object : WebViewClient() {

@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/results.dart';
@@ -13,6 +12,7 @@ import '../dart_sdk.dart';
 import '../lexical_bindings.dart';
 import '../model.dart';
 import '../semantic_context.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_PROFILE_IDENTITY_VIEW';
 const view = 'lib/core/screens/administration/admin_identity_page.dart';
@@ -89,31 +89,13 @@ void _validate(Snapshot snapshot, String library) {
       );
     }
   }
-  for (final path in source.partTargets) {
-    final part = snapshot.sources[path];
-    if (part == null ||
-        snapshot.partOwners[path]?.length != 1 ||
-        snapshot.partOwners[path]?.single != library ||
-        (part.partOf != library && !part.namedPartOf)) {
-      throw const FormatException('Invalid identity part ownership');
-    }
-    if (part.namedPartOf) {
-      final owners = source.ast.directives
-          .whereType<LibraryDirective>()
-          .map((node) => node.name?.toSource())
-          .toList();
-      final names = part.ast.directives
-          .whereType<PartOfDirective>()
-          .map((node) => node.libraryName?.toSource())
-          .toList();
-      if (owners.length != 1 ||
-          names.length != 1 ||
-          owners.single == null ||
-          owners.single != names.single) {
-        throw const FormatException('Mismatched named identity part');
-      }
-    }
-  }
+  validateLibraryParts(
+    snapshot,
+    library,
+    source,
+    ownershipMessage: 'Invalid identity part ownership',
+    namedPartMessage: 'Mismatched named identity part',
+  );
 }
 
 Set<String> _names(Snapshot snapshot, Set<String> codecs) {
@@ -251,10 +233,9 @@ class _PassiveDeclaration {
 }
 
 class _PassiveProof {
-  _PassiveProof(this.snapshot, this.packages, this.source);
+  _PassiveProof(this.snapshot, this.packages);
   final Snapshot snapshot;
   final Map<String, Uri> packages;
-  final Source source;
   final _exports = <(String, String), List<_PassiveDeclaration>>{};
   final _visible = <(String, String), List<_PassiveDeclaration>>{};
   final _shadows = <String, List<AstNode>>{};
@@ -848,10 +829,8 @@ class _BindingDeclarations extends RecursiveAstVisitor<void> {
 }
 
 class _Candidates extends RecursiveAstVisitor<void> {
-  _Candidates(this.source, this.snapshot, this.names, this.proof);
+  _Candidates(this.names, this.proof);
   final _PassiveProof proof;
-  final Source source;
-  final Snapshot snapshot;
   final Set<String> names;
   bool found = false;
   bool candidate(SimpleIdentifier node) =>
@@ -892,22 +871,6 @@ class _Candidates extends RecursiveAstVisitor<void> {
     if (names.contains(node.type.name.lexeme)) found = true;
     super.visitConstructorName(node);
   }
-}
-
-Map<String, Uri> _packages(String root) {
-  final config = File('$root/.dart_tool/package_config.json');
-  final data = jsonDecode(config.readAsStringSync()) as Map;
-  final packages = <String, Uri>{};
-  for (final package in (data['packages'] as List).cast<Map>()) {
-    final location = config.uri.resolve(package['rootUri'] as String);
-    final directory = location.replace(
-      path: location.path.endsWith('/') ? location.path : '${location.path}/',
-    );
-    packages[package['name'] as String] = directory.resolve(
-      package['packageUri'] as String? ?? '',
-    );
-  }
-  return packages;
 }
 
 Set<String> _namespace(
@@ -1047,7 +1010,7 @@ Future<List<Finding>> check(
 }) async {
   root = Directory(root).resolveSymbolicLinksSync();
   final sdk = dartSdkPath(root, configured: sdkPath);
-  final packages = _packages(root);
+  final packages = readRequiredPackageRoots(root);
   final visited = <String>{};
   final pending = [view, session, model];
   while (pending.isNotEmpty) {
@@ -1092,10 +1055,8 @@ Future<List<Finding>> check(
   final names = _names(snapshot, _codecs(sdk, packages));
   final candidates = sources.where((s) {
     final visitor = _Candidates(
-      s,
-      snapshot,
       names,
-      _PassiveProof(snapshot, packages, s),
+      _PassiveProof(snapshot, packages),
     );
     s.ast.accept(visitor);
     return visitor.found;
@@ -1253,57 +1214,10 @@ class _Resolved extends RecursiveAstVisitor<void> {
   }
 }
 
-Future<void> main(List<String> args) async {
-  try {
-    var root = Directory.current.path;
-    String? roles, sdk;
-    var json = false;
-    final seen = <String>{};
-    for (var i = 0; i < args.length; ++i) {
-      final option = args[i];
-      if (!seen.add(option)) throw const FormatException('Duplicate option');
-      if (option == '--json') {
-        json = true;
-        continue;
-      }
-      if (!{'--root', '--roles', '--sdk'}.contains(option) ||
-          i + 1 == args.length) {
-        throw const FormatException('Invalid option');
-      }
-      final value = args[++i];
-      switch (option) {
-        case '--root':
-          root = value;
-        case '--roles':
-          roles = value;
-        case '--sdk':
-          sdk = value;
-      }
-    }
-    root = Directory(root).resolveSymbolicLinksSync();
-    final snapshot = Snapshot.load(
-      root,
-      roles ?? '$root/tools/architecture/roles.json',
-    );
-    final findings = await check(snapshot, root, sdkPath: sdk);
-    if (json) {
-      stdout.writeln(
-        jsonEncode({
-          'id': id,
-          'files': snapshot.sources.length,
-          'findings': findings.map((f) => f.toJson()).toList(),
-        }),
-      );
-    } else {
-      for (final f in findings) {
-        stdout.writeln(f);
-      }
-    }
-    exitCode = findings.isEmpty ? 0 : 1;
-  } catch (_) {
-    stderr.writeln(
+Future<void> main(List<String> args) => runStrictSnapshotRuleCli(
+  args,
+  id: id,
+  check: check,
+  formatInputError: (_) =>
       '[$id INPUT] Invalid identity scope, source, provenance, SDK or semantic candidate.',
-    );
-    exitCode = 2;
-  }
-}
+);

@@ -110,12 +110,11 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
   bool get _pending => _data.busy;
   String _query = '';
   List<ChatListEntry> _allEntries = [], _visibleEntries = [];
-  List<ChatListGroup> _currentGroups = [];
+  List<ChatListGroup> _groups = [];
 
   List<ChatListEntry> get _matches => [
     for (final entry in _visibleEntries) _data.row(entry.sessionKey).value,
   ];
-  List<ChatListGroup> get _groups => _currentGroups;
   Timer? _debounce;
   bool _showProjectFab = false;
   ArchivedChatUndo? _shownArchiveUndo;
@@ -1271,7 +1270,7 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
     _allEntries = _data.entries;
     final projection = _data.project(_query);
     _visibleEntries = projection.entries;
-    _currentGroups = projection.groups;
+    _groups = projection.groups;
     final tokens = WingTokens.of(context);
     final enabled =
         workspace.scope != null && !workspace.switching && !_pending;
@@ -1394,26 +1393,27 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
           ),
         ),
     ];
+    final desktopShell = WingWindowLayout.of(context).isTwoPane;
+    final drawer = desktopShell ? null : widget.drawer;
     return PopScope(
-      canPop: widget.drawer == null && !_archivedOnly && !_showProjectFab,
+      canPop: drawer == null && !_archivedOnly && !_showProjectFab,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (_showProjectFab) {
           _dismissProjectFab();
         } else if (_archivedOnly) {
           unawaited(_data.refresh(archivedOnly: false));
-        } else if (_scaffoldKey.currentState?.isDrawerOpen == true) {
-          unawaited(SystemNavigator.pop());
-        } else {
-          _scaffoldKey.currentState?.openDrawer();
+        } else if (drawer != null) {
+          if (_scaffoldKey.currentState?.isDrawerOpen == true) {
+            unawaited(SystemNavigator.pop());
+          } else {
+            _scaffoldKey.currentState?.openDrawer();
+          }
         }
       },
-      child: Builder(
-        builder: (context) {
-          final desktopShell = WingWindowLayout.of(context).isTwoPane;
-          return Scaffold(
-            key: _scaffoldKey,
-            drawer: desktopShell ? null : widget.drawer,
+      child: Scaffold(
+        key: _scaffoldKey,
+        drawer: drawer,
             backgroundColor: tokens.surface,
             appBar: WingAppBar(
               context: context,
@@ -1608,8 +1608,6 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
             ],
           ),
         ),
-        );
-        },
       ),
     );
   }

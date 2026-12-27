@@ -147,12 +147,6 @@ class AdministrationHealth extends ChangeNotifier {
   String? diagnosticScope(String path) => _diagnosticScopes[path];
   bool hasAttemptedDiagnostic(String path) =>
       _diagnosticAttempts.containsKey(path);
-  void _recordDiagnosticAttempt(String path) {
-    if (_disposed || !_starting.contains(path)) return;
-    _diagnosticAttempts[path] = _now();
-    _attemptedGenerations[path] = _diagnosticGenerations[path]!;
-    _changed();
-  }
 
   bool diagnosticNeedsRefresh(String path) {
     final observation = diagnostics[path];
@@ -514,26 +508,7 @@ class AdministrationHealth extends ChangeNotifier {
     if (state != null) {
       final readiness = state.readiness;
       if (readiness.checkedAt != null || readiness.error != null) {
-        final configured = readiness.data?['provider_configured'];
-        findings.add(
-          _finding(
-            'Provider configuration',
-            configured == true
-                ? AdministrationHealthStatus.healthy
-                : configured == false
-                ? AdministrationHealthStatus.warning
-                : AdministrationHealthStatus.unknown,
-            configured == true
-                ? 'Provider configuration detected'
-                : configured == false
-                ? 'No provider configuration detected'
-                : 'Provider configuration has not been established',
-            at: readiness.checkedAt,
-            loading: readiness.loading,
-            error: readiness.error,
-            destination: 'Access and connectors',
-          ),
-        );
+        findings.add(_providerConfigurationFinding(readiness));
       }
     }
     if (overview != null) {
@@ -544,18 +519,43 @@ class AdministrationHealth extends ChangeNotifier {
       }
     }
     if (state?.checks case final checks?) {
-      findings.add(
-        _finding(
-          checks.title,
-          checks.status,
-          checks.detail,
-          at: checks.checkedAt,
-          destination: checks.destination,
-        ),
-      );
+      findings.add(_checksFinding(checks));
     }
     return findings;
   }
+
+  AdministrationHealthFinding _providerConfigurationFinding(
+    AdministrationObservation readiness,
+  ) {
+    final configured = readiness.data?['provider_configured'];
+    return _finding(
+      'Provider configuration',
+      configured == true
+          ? AdministrationHealthStatus.healthy
+          : configured == false
+          ? AdministrationHealthStatus.warning
+          : AdministrationHealthStatus.unknown,
+      configured == true
+          ? 'Provider configuration detected'
+          : configured == false
+          ? 'No provider configuration detected'
+          : 'Provider configuration has not been established',
+      at: readiness.checkedAt,
+      loading: readiness.loading,
+      error: readiness.error,
+      destination: 'Access and connectors',
+    );
+  }
+
+  AdministrationHealthFinding _checksFinding(
+    AdministrationHealthFinding checks,
+  ) => _finding(
+    checks.title,
+    checks.status,
+    checks.detail,
+    at: checks.checkedAt,
+    destination: checks.destination,
+  );
 
   AdministrationHealthFinding _overviewFinding(
     AdministrationOverview overview,
@@ -635,26 +635,7 @@ class AdministrationHealth extends ChangeNotifier {
         ),
       );
     }
-    final configured = _readiness.data?['provider_configured'];
-    findings.add(
-      _finding(
-        'Provider configuration',
-        configured == true
-            ? AdministrationHealthStatus.healthy
-            : configured == false
-            ? AdministrationHealthStatus.warning
-            : AdministrationHealthStatus.unknown,
-        configured == true
-            ? 'Provider configuration detected'
-            : configured == false
-            ? 'No provider configuration detected'
-            : 'Provider configuration has not been established',
-        at: _readiness.checkedAt,
-        loading: _readiness.loading,
-        error: _readiness.error,
-        destination: 'Access and connectors',
-      ),
-    );
+    findings.add(_providerConfigurationFinding(_readiness));
     for (final key in [
       'model',
       'access',
@@ -669,15 +650,7 @@ class AdministrationHealth extends ChangeNotifier {
       if (_taskFinding(_profileState) case final task?) findings.add(task);
     }
     if (_profileChecks case final checks?) {
-      findings.add(
-        _finding(
-          checks.title,
-          checks.status,
-          checks.detail,
-          at: checks.checkedAt,
-          destination: checks.destination,
-        ),
-      );
+      findings.add(_checksFinding(checks));
     }
     return findings;
   }
@@ -838,7 +811,8 @@ class AdministrationHealth extends ChangeNotifier {
       (n) => n + 1,
       ifAbsent: () => 1,
     );
-    _recordDiagnosticAttempt(path);
+    _diagnosticAttempts[path] = _now();
+    _attemptedGenerations[path] = generation;
     _changed();
     try {
       final action = await server.startDiagnostic(

@@ -20,7 +20,6 @@ class ProfileActionsFixture extends ProfileBrowserFixture {
   bool active = false;
   String activeSessionKey = 'newest';
   String? activeStatus = 'idle';
-  String? resumeProfile;
   String resumeSessionId = 'newest';
   bool lazyResume = false;
   Map<String, dynamic> resumeOverrides = {};
@@ -224,7 +223,7 @@ class ProfileActionsFixture extends ProfileBrowserFixture {
               'stored_session_id': resumeSessionId,
               'messages': [],
               'info': {
-                'profile_name': resumeProfile ?? scope.profileName,
+                'profile_name': scope.profileName,
                 if (lazyResume) 'lazy': true,
               },
               ...resumeOverrides,

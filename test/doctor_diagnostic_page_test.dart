@@ -5,12 +5,8 @@ import 'support/administration_operation_fixture.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/screens/administration/admin_operations_page.dart';
@@ -21,6 +17,7 @@ import 'package:wing/core/theme/wing_icons.dart';
 
 import 'support/administration_fixture.dart';
 import 'support/profile_browser_fixture.dart';
+import 'support/test_harness_helpers.dart';
 
 void main() {
   const capture = bool.fromEnvironment('CAPTURE_DOCTOR');
@@ -32,42 +29,15 @@ void main() {
       "Tip: run 'hermes doctor --fix' to auto-fix what's possible.";
   final lines = ['  ✓ Profiles checked', '─' * 60, summary];
 
-  setUpAll(() async {
-    if (!capture) return;
-    const root = String.fromEnvironment('CAPTURE_FONT_DIR');
-    for (final font in {
-      'Roboto': 'Roboto-Regular.ttf',
-      'MaterialIcons': 'MaterialIcons-Regular.otf',
-    }.entries) {
-      await (FontLoader(font.key)..addFont(
-            File(
-              '$root/${font.value}',
-            ).readAsBytes().then((bytes) => bytes.buffer.asByteData()),
-          ))
-          .load();
-    }
-    await (FontLoader('WingIcons')..addFont(
-          File(
-            'assets/fonts/wing-icons.ttf',
-          ).readAsBytes().then((bytes) => bytes.buffer.asByteData()),
-        ))
-        .load();
-  });
+  setUpAll(() => loadCaptureFonts(enabled: capture, includeWingIcons: true));
 
-  Future<void> snapshot(WidgetTester tester, String name) async {
-    if (!capture) return;
-    final boundary = tester.renderObject<RenderRepaintBoundary>(
-      find.byKey(const ValueKey('capture')),
-    );
-    await tester.runAsync(() async {
-      final image = await boundary.toImage(pixelRatio: 1.5);
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      final file = File('build/doctor-preview/$name.png');
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(data!.buffer.asUint8List());
-      image.dispose();
-    });
-  }
+  Future<void> snapshot(WidgetTester tester, String name) => captureBoundaryPng(
+    tester,
+    enabled: capture,
+    key: const ValueKey('capture'),
+    outputPath: 'build/doctor-preview/$name.png',
+    pixelRatio: 1.5,
+  );
 
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {

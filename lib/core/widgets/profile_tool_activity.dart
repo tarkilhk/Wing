@@ -29,7 +29,6 @@ class ProfileActivitySection extends StatefulWidget {
     this.subtitle,
     this.trailing,
     this.initiallyExpanded = false,
-    this.anchorExpansion = true,
   });
 
   final WidgetBuilder detailsBuilder;
@@ -37,7 +36,6 @@ class ProfileActivitySection extends StatefulWidget {
   final Widget? trailing;
   final Widget? subtitle;
   final bool initiallyExpanded;
-  final bool anchorExpansion;
 
   @override
   State<ProfileActivitySection> createState() => _ProfileActivitySectionState();
@@ -55,7 +53,6 @@ class _ProfileActivitySectionState extends State<ProfileActivitySection> {
       trailing: widget.trailing,
       summary: widget.subtitle,
       initiallyExpanded: widget.initiallyExpanded,
-      anchorExpansion: widget.anchorExpansion,
       // Both live and saved bodies are lazy until first expansion. Later
       // collapse retains tabs and nested disclosure state.
       maintainState: _visited,

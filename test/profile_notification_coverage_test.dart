@@ -41,7 +41,6 @@ class NotificationCoverageHost {
   final profileNames = ['a', 'b'];
   List<Map<String, dynamic>> groups = [];
   final groupStates = <String, Map<String, dynamic>>{};
-  final groupLogs = <String, List<Map<String, dynamic>>>{};
   int activeReads = 0;
   final metadataReads = <({String profile, String session})>[];
   final resumeCalls = <Map<String, dynamic>>[];
@@ -193,12 +192,9 @@ class NotificationCoverageHost {
           };
         }
         if (method == 'groups.log') {
-          final events = groupLogs[params['room_id']] ?? [];
           final latest = groupStates[params['room_id']]!['room']['latest_seq'];
           return {
-            'events': events
-                .where((e) => e['seq'] > params['since_seq'])
-                .toList(),
+            'events': const <Map<String, dynamic>>[],
             'cursor': latest,
             'latest_seq': latest,
             'has_more': false,

@@ -116,7 +116,6 @@ class _AdminScheduledTaskEditorPageState
   String? get error => state.error;
   String get model => state.selection.choice?.model ?? '';
   String get provider => state.selection.choice?.provider ?? '';
-  Future<void> loadTargets() => session.load(TaskEditCatalog.delivery);
   Widget _catalogRetry(TaskEditCatalog catalog, String name) {
     final loading = session.loadingCatalog(catalog);
     return StudioButtonPress(
@@ -599,7 +598,8 @@ class _AdminScheduledTaskEditorPageState
                         error: true,
                         action: StudioButtonPress(
                           child: TextButton(
-                            onPressed: loadTargets,
+                            onPressed: () =>
+                                session.load(TaskEditCatalog.delivery),
                             child: const Text('Refresh destinations'),
                           ),
                         ),

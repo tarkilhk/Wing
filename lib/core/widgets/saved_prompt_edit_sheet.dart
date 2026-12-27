@@ -37,9 +37,6 @@ Future<void> showSavedPromptEditSheet(
   bool Function()? turnOngoing,
   String? Function()? errorMessage,
   Listenable? listenable,
-  String confirmLabel = 'Replace message and resend',
-  String progressLabel = 'Replacing message',
-  bool destructive = true,
 }) => showModalBottomSheet<void>(
   context: context,
   isScrollControlled: true,
@@ -53,9 +50,6 @@ Future<void> showSavedPromptEditSheet(
     turnOngoing: turnOngoing,
     errorMessage: errorMessage,
     listenable: listenable,
-    confirmLabel: confirmLabel,
-    progressLabel: progressLabel,
-    destructive: destructive,
   ),
 );
 
@@ -70,9 +64,6 @@ class SavedPromptEditSheet extends StatefulWidget {
     this.turnOngoing,
     this.errorMessage,
     this.listenable,
-    this.confirmLabel = 'Replace message and resend',
-    this.progressLabel = 'Replacing message',
-    this.destructive = true,
   });
 
   final String initialText;
@@ -82,9 +73,6 @@ class SavedPromptEditSheet extends StatefulWidget {
   final bool Function()? turnOngoing;
   final String? Function()? errorMessage;
   final Listenable? listenable;
-  final String confirmLabel;
-  final String progressLabel;
-  final bool destructive;
 
   @override
   State<SavedPromptEditSheet> createState() => _SavedPromptEditSheetState();
@@ -168,11 +156,11 @@ class _SavedPromptEditSheetState extends State<SavedPromptEditSheet> {
           onConfirm: canSubmit
               ? () => _submit(laterTurns, ongoing: ongoing)
               : null,
-          confirmLabel: widget.confirmLabel,
+          confirmLabel: 'Replace message and resend',
           confirmIcon: Icons.check,
-          destructive: widget.destructive,
+          destructive: true,
           busy: _submitting,
-          progressLabel: widget.progressLabel,
+          progressLabel: 'Replacing message',
         ),
         children: [
           Text(

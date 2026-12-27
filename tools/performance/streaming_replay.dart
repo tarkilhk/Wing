@@ -20,6 +20,61 @@ import 'package:wing/core/widgets/profile_message.dart';
 
 import 'streaming_replay_fixture.dart';
 
+Iterable<Element> _walkElements(Element element) sync* {
+  if (element.widget case Offstage(offstage: true)) {
+    return;
+  }
+  yield element;
+  final children = <Element>[];
+  element.visitChildren(children.add);
+  for (final child in children) {
+    yield* _walkElements(child);
+  }
+}
+
+@visibleForTesting
+Iterable<Widget> streamingReplaySegmentWidgets(Element element) sync* {
+  final widget = element.widget;
+  if (widget is Offstage && widget.offstage) return;
+  if (widget is BlockReusingMarkdownBody || widget is MarkdownCodeBlock) {
+    // A logical segment owns its rendering. Adaptive table cells inside a
+    // prose segment are descendants, not additional document segments.
+    yield widget;
+    return;
+  }
+  final children = <Element>[];
+  element.visitChildren(children.add);
+  for (final child in children) {
+    yield* streamingReplaySegmentWidgets(child);
+  }
+}
+
+@visibleForTesting
+bool streamingReplayRenderedExactly(Element? root, String source) {
+  if (root == null) return false;
+  final expected = splitMarkdownCodeBlocks(source, streaming: true)
+      .map(
+        (part) =>
+            part is MarkdownCodeBlock ? ('code', part.code) : ('prose', part),
+      )
+      .toList();
+  if (_walkElements(root)
+      .whereType<StatefulElement>()
+      .map((e) => e.state)
+      .whereType<BackgroundMarkdownContentState>()
+      .any((state) => state.pending)) {
+    return false;
+  }
+  final actual = streamingReplaySegmentWidgets(root)
+      .map(
+        (widget) => widget is MarkdownCodeBlock
+            ? ('code', widget.code)
+            : ('prose', (widget as BlockReusingMarkdownBody).data),
+      )
+      .toList();
+  return listEquals(expected, actual);
+}
+
 void main() {
   if (!PerformanceInstrumentation.enabled) {
     throw StateError(
@@ -155,47 +210,16 @@ class _ReplayState extends State<_Replay> with WidgetsBindingObserver {
   }
 
   Iterable<Element> _messageElements() sync* {
-    Iterable<Element> walk(Element element) sync* {
-      yield element;
-      final children = <Element>[];
-      element.visitChildren(children.add);
-      for (final child in children) {
-        yield* walk(child);
-      }
-    }
-
     final root = _message.currentContext;
-    if (root is Element) yield* walk(root);
+    if (root is Element) yield* _walkElements(root);
   }
 
   bool _renderedExactly(String source) {
-    final expected = splitMarkdownCodeBlocks(source, streaming: true)
-        .map(
-          (part) =>
-              part is MarkdownCodeBlock ? ('code', part.code) : ('prose', part),
-        )
-        .toList();
-    final elements = _messageElements().toList();
-    if (elements
-        .whereType<StatefulElement>()
-        .map((e) => e.state)
-        .whereType<BackgroundMarkdownContentState>()
-        .any((state) => state.pending)) {
-      return false;
-    }
-    final actual = elements
-        .map((e) => e.widget)
-        .where(
-          (widget) =>
-              widget is BlockReusingMarkdownBody || widget is MarkdownCodeBlock,
-        )
-        .map(
-          (widget) => widget is MarkdownCodeBlock
-              ? ('code', widget.code)
-              : ('prose', (widget as BlockReusingMarkdownBody).data),
-        )
-        .toList();
-    return listEquals(expected, actual);
+    final root = _message.currentContext;
+    return streamingReplayRenderedExactly(
+      root is Element ? root : null,
+      source,
+    );
   }
 
   Future<void> _awaitRendered(String source) async {

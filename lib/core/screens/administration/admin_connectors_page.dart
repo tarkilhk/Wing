@@ -7,6 +7,7 @@ import '../../models/profile_connectors.dart';
 import '../../services/profile_connectors_session.dart';
 import '../../services/mcp_oauth.dart';
 import '../../services/mcp_setup.dart';
+import '../../services/oauth_loopback.dart';
 import '../../widgets/read_recovery.dart';
 import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_error.dart';
@@ -273,16 +274,10 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
   @override
   void initState() {
     super.initState();
-    final route = _route;
-    final session = route.session;
     // The inventory may also be observed by the list beneath this route.
     // Begin its initial refresh after child mounting has finished.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          !identical(route, _route) ||
-          !identical(session, _session)) {
-        return;
-      }
+      if (!mounted) return;
       _load();
     });
   }
@@ -311,7 +306,7 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
       (_) => AdminMcpSignIn(
         createFlow: () => flow = _session.createSignIn(
           _route,
-          bindLoopback: McpLoopback.bind,
+          bindLoopback: OAuthLoopback.bind,
         ),
         autoStart: autoStart,
       ),
@@ -368,7 +363,8 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _session,
     builder: (context, _) {
-      if (_configuration == null) {
+      final configuration = _configuration;
+      if (configuration == null) {
         return AdminPage(
           title: _name,
           scope: _session.scopeLabel,
@@ -397,9 +393,9 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
       final state = _session.state;
       final tokens = WingTokens.of(context);
       final connected = _probe?.connected == true;
-      final cachedRuntime = state.runtime?.forConnector(_configuration);
+      final cachedRuntime = state.runtime?.forConnector(configuration);
       final prioritizeSignIn =
-          _configuration?.canSignIn == true && cachedRuntime?.needsAuth == true;
+          configuration.canSignIn && cachedRuntime?.needsAuth == true;
       return AdminPage(
         title: _name,
         scope: _session.scopeLabel,
@@ -416,111 +412,105 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
           child: ListView(
             padding: const EdgeInsets.all(WingSpacing.lg),
             children: [
-              if (_configuration case final configuration?) ...[
-                if (state.runtimeError case final error?)
-                  AdminNotice.error(error),
-                if (_testFailure case final failure?)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: WingSpacing.md),
-                    child: StudioErrorFrame(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: WingSpacing.md,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const Padding(
-                              padding: EdgeInsets.only(top: WingSpacing.md),
-                              child: StudioError(
-                                'Connection failed',
-                                framed: false,
-                              ),
+              if (state.runtimeError case final error?)
+                AdminNotice.error(error),
+              if (_testFailure case final failure?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: WingSpacing.md),
+                  child: StudioErrorFrame(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: WingSpacing.md,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.only(top: WingSpacing.md),
+                            child: StudioError(
+                              'Connection failed',
+                              framed: false,
                             ),
-                            Theme(
-                              data: Theme.of(
-                                context,
-                              ).copyWith(dividerColor: Colors.transparent),
-                              child: ExpansionTile(
-                                key: ValueKey(failure),
-                                tilePadding: EdgeInsets.zero,
-                                title: const Text('Failure details'),
-                                expandedCrossAxisAlignment:
-                                    CrossAxisAlignment.start,
-                                childrenPadding: const EdgeInsets.only(
-                                  bottom: WingSpacing.md,
-                                ),
-                                children: [Text(failure)],
+                          ),
+                          Theme(
+                            data: Theme.of(
+                              context,
+                            ).copyWith(dividerColor: Colors.transparent),
+                            child: ExpansionTile(
+                              key: ValueKey(failure),
+                              tilePadding: EdgeInsets.zero,
+                              title: const Text('Failure details'),
+                              expandedCrossAxisAlignment:
+                                  CrossAxisAlignment.start,
+                              childrenPadding: const EdgeInsets.only(
+                                bottom: WingSpacing.md,
                               ),
+                              children: [Text(failure)],
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                AdminStatusCard(
-                  icon: connected
-                      ? Icons.check_circle_outline
-                      : Icons.hub_outlined,
-                  iconColor: connected
-                      ? tokens.success
-                      : _testFailure != null
-                      ? tokens.danger
-                      : tokens.muted,
-                  busyIcon: _testing,
-                  busySemanticsLabel: 'Testing connection',
-                  liveRegion: true,
-                  title: _testing
-                      ? null
-                      : connected
-                      ? 'Connected'
-                      : 'Not tested',
-                  subtitle: switch (state.runtime?.forConnector(
-                    configuration,
-                  )) {
-                    final runtime? =>
-                      'Cached runtime: ${runtime.label}${runtime.tools > 0 ? ' · ${runtime.tools} tools' : ''}',
-                    null => null,
-                  },
-                  detail: state.runtime?.forConnector(configuration) != null
-                      ? 'This is separate from Test connection.'
-                      : null,
-                  actions: [
-                    if (prioritizeSignIn) ...[
+                ),
+              AdminStatusCard(
+                icon: connected
+                    ? Icons.check_circle_outline
+                    : Icons.hub_outlined,
+                iconColor: connected
+                    ? tokens.success
+                    : _testFailure != null
+                    ? tokens.danger
+                    : tokens.muted,
+                busyIcon: _testing,
+                busySemanticsLabel: 'Testing connection',
+                liveRegion: true,
+                title: _testing
+                    ? null
+                    : connected
+                    ? 'Connected'
+                    : 'Not tested',
+                subtitle: switch (cachedRuntime) {
+                  final runtime? =>
+                    'Cached runtime: ${runtime.label}${runtime.tools > 0 ? ' · ${runtime.tools} tools' : ''}',
+                  null => null,
+                },
+                detail: cachedRuntime != null
+                    ? 'This is separate from Test connection.'
+                    : null,
+                actions: [
+                  if (prioritizeSignIn) ...[
+                    StudioButtonPress(
+                      child: FilledButton(
+                        onPressed: _session.canSignIn(_route) ? _signIn : null,
+                        child: const Text('Sign in'),
+                      ),
+                    ),
+                    StudioButtonPress(
+                      child: OutlinedButton(
+                        onPressed: _session.state.canMutate ? _test : null,
+                        child: const Text('Test connection'),
+                      ),
+                    ),
+                  ] else ...[
+                    StudioButtonPress(
+                      child: FilledButton(
+                        onPressed: _session.state.canMutate ? _test : null,
+                        child: const Text('Test connection'),
+                      ),
+                    ),
+                    if (configuration.canSignIn)
                       StudioButtonPress(
-                        child: FilledButton(
+                        child: OutlinedButton(
                           onPressed: _session.canSignIn(_route)
                               ? _signIn
                               : null,
                           child: const Text('Sign in'),
                         ),
                       ),
-                      StudioButtonPress(
-                        child: OutlinedButton(
-                          onPressed: _session.state.canMutate ? _test : null,
-                          child: const Text('Test connection'),
-                        ),
-                      ),
-                    ] else ...[
-                      StudioButtonPress(
-                        child: FilledButton(
-                          onPressed: _session.state.canMutate ? _test : null,
-                          child: const Text('Test connection'),
-                        ),
-                      ),
-                      if (configuration.canSignIn)
-                        StudioButtonPress(
-                          child: OutlinedButton(
-                            onPressed: _session.canSignIn(_route)
-                                ? _signIn
-                                : null,
-                            child: const Text('Sign in'),
-                          ),
-                        ),
-                    ],
                   ],
-                ),
-              ],
+                ],
+              ),
               const SizedBox(height: WingSpacing.md),
               AdminGroup(
                 children: [

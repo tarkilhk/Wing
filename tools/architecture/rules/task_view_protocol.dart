@@ -1,15 +1,13 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 
-import '../model.dart';
-import '../semantic_context.dart';
-import '../lexical_bindings.dart';
 import '../dart_sdk.dart';
+import '../lexical_bindings.dart';
+import '../model.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_TASK_VIEW_PROTOCOL';
 const _methods = {
@@ -60,45 +58,23 @@ Future<List<Finding>> check(
   }
   if (candidates.isEmpty) return [];
 
-  // A single resolver environment cannot prove alternate conditional branches.
-  // Fail closed for candidate libraries with local conditional dependencies;
-  // do not pretend the selected branch establishes all-platform provenance.
-  for (final source in candidates) {
-    final library = snapshot.libraries[source.path]!;
-    final closure = {library, ...snapshot.reachable(library)};
-    if (snapshot.sources.values.any(
-      (unit) =>
-          closure.contains(snapshot.libraries[unit.path]) &&
-          unit.ast.directives.whereType<NamespaceDirective>().any(
-            (directive) => directive.configurations.isNotEmpty,
-          ),
-    )) {
-      throw FormatException(
+  ensureNoConditionalDependencies(
+    snapshot,
+    candidates,
+    message: (source) =>
         '${source.path}: conditional task-protocol provenance requires branch-specific verification.',
-      );
-    }
-  }
-
-  final contexts = semanticContextCollection(
-    root: root,
-    includedPaths: [root],
-    sdk: dartSdkPath(root, configured: sdkPath),
-    cacheNamespace: 'task-view-protocol',
-    enableSdkExperiments: false,
   );
-  final findings = <Finding>[];
-  try {
-    for (final source in candidates) {
-      final absolute = '$root/${source.path}';
-      final result = await contexts
-          .contextFor(absolute)
-          .currentSession
-          .getResolvedUnit(absolute);
-      if (result is! ResolvedUnitResult) {
-        throw FormatException(
-          '${source.path}: cannot resolve task protocol access.',
-        );
-      }
+
+  return resolveCandidateUnits(
+    root: root,
+    sdkPath: sdkPath,
+    cacheNamespace: 'task-view-protocol',
+    candidates: candidates,
+    cannotResolveMessage: (source) =>
+        '${source.path}: cannot resolve task protocol access.',
+    unresolvedMessage: (source) =>
+        '${source.path}: unresolved task protocol access; use a typed owner command.',
+    inspect: (source, result, findings) {
       final accesses = _ResolvedProtocolAccess(
         source,
         root,
@@ -106,16 +82,9 @@ Future<List<Finding>> check(
         findings,
       );
       result.unit.accept(accesses);
-      if (accesses.unresolved) {
-        throw FormatException(
-          '${source.path}: unresolved task protocol access; use a typed owner command.',
-        );
-      }
-    }
-  } finally {
-    await contexts.dispose();
-  }
-  return findings..sort();
+      return accesses.unresolved;
+    },
+  );
 }
 
 bool _isAccess(SimpleIdentifier node, String library) => switch (node.parent) {
@@ -164,7 +133,7 @@ class _ResolvedProtocolAccess extends RecursiveAstVisitor<void> {
       } else if (declaration is MethodElement &&
           _owners.containsKey(declaration.enclosingElement?.name) &&
           _owners[declaration.enclosingElement?.name] ==
-              _declaringLibrary(declaration)) {
+              declaringFragmentLibraryOf(declaration, root, snapshot)) {
         findings.add(
           Finding(
             id,
@@ -178,65 +147,12 @@ class _ResolvedProtocolAccess extends RecursiveAstVisitor<void> {
     }
     super.visitSimpleIdentifier(node);
   }
-
-  String? _declaringLibrary(MethodElement declaration) {
-    final path = declaration.firstFragment.libraryFragment.source.fullName;
-    if (!path.startsWith('$root/')) return null;
-    return snapshot.libraries[path.substring(root.length + 1)];
-  }
 }
 
 /// Strict independent CLI: no baseline or suppression is needed for this rule.
-Future<void> main(List<String> arguments) async {
-  try {
-    var root = Directory.current.path;
-    String? roles;
-    String? sdkPath;
-    var json = false;
-    for (var i = 0; i < arguments.length; i++) {
-      switch (arguments[i]) {
-        case '--root':
-          root = arguments[++i];
-        case '--roles':
-          roles = arguments[++i];
-        case '--sdk':
-          sdkPath = arguments[++i];
-        case '--json':
-          json = true;
-        default:
-          throw const FormatException('Unknown view task-protocol option.');
-      }
-    }
-    root = Directory(root).resolveSymbolicLinksSync();
-    final clock = Stopwatch()..start();
-    final snapshot = Snapshot.load(
-      root,
-      roles ?? '$root/tools/architecture/roles.json',
-    );
-    final parseMicros = clock.elapsedMicroseconds;
-    final findings = await check(snapshot, root, sdkPath: sdkPath);
-    clock.stop();
-    if (json) {
-      stdout.writeln(
-        jsonEncode({
-          'id': id,
-          'files': snapshot.sources.length,
-          'findings': findings.map((finding) => finding.toJson()).toList(),
-          'parseMicros': parseMicros,
-          'totalMicros': clock.elapsedMicroseconds,
-        }),
-      );
-    } else {
-      for (final finding in findings) {
-        stdout.writeln(finding);
-      }
-      stdout.writeln(
-        '$id: ${findings.length} findings; ${clock.elapsedMilliseconds} ms in process',
-      );
-    }
-    exitCode = findings.isEmpty ? 0 : 1;
-  } catch (error) {
-    stderr.writeln('[$id INPUT] $error');
-    exitCode = 2;
-  }
-}
+Future<void> main(List<String> arguments) => runTimedSnapshotRuleCli(
+  arguments,
+  id: id,
+  unknownOptionMessage: 'Unknown view task-protocol option.',
+  check: check,
+);

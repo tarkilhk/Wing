@@ -32,7 +32,6 @@ final class FleetMachineSnapshot {
     this.loadAverage,
     this.behindCommits,
     this.updateAvailable = false,
-    this.canUpdateHermes = false,
     this.localActiveChats = 0,
     this.unresolvedAlerts = 0,
     this.error,
@@ -59,7 +58,6 @@ final class FleetMachineSnapshot {
   final HostLoadAverage? loadAverage;
   final int? behindCommits;
   final bool updateAvailable;
-  final bool canUpdateHermes;
   final int localActiveChats;
   final int unresolvedAlerts;
   final String? error;
@@ -144,7 +142,6 @@ final class FleetMachineSnapshot {
     final gatewayState = _nonEmptyText(status?['gateway_state']);
     final activeAgents = _nonNegativeCount(status?['active_agents']);
     final activeSessions = _nonNegativeCount(status?['active_sessions']);
-    final canUpdateHermes = _boolOrNull(status?['can_update_hermes']) ?? false;
 
     final profileNames = _extractProfileNames(status?['profiles']);
     final rawProfileCount = _optionalNonNegativeInt(status?['profile_count']);
@@ -182,7 +179,6 @@ final class FleetMachineSnapshot {
 
     final health = _resolveHealth(
       status: status,
-      systemStats: systemStats,
       overall: overall,
       gatewayRunning: gatewayRunning,
       gatewayState: gatewayState,
@@ -208,7 +204,6 @@ final class FleetMachineSnapshot {
       loadAverage: loadAverage,
       behindCommits: behindCommits,
       updateAvailable: updateAvailable,
-      canUpdateHermes: canUpdateHermes,
       localActiveChats: safeLocalChats,
       unresolvedAlerts: safeAlerts,
       error: error,
@@ -238,7 +233,6 @@ final class FleetMachineSnapshot {
     HostLoadAverage? loadAverage,
     int? behindCommits,
     bool? updateAvailable,
-    bool? canUpdateHermes,
     int? localActiveChats,
     int? unresolvedAlerts,
     String? error,
@@ -264,7 +258,6 @@ final class FleetMachineSnapshot {
     loadAverage: loadAverage ?? this.loadAverage,
     behindCommits: behindCommits ?? this.behindCommits,
     updateAvailable: updateAvailable ?? this.updateAvailable,
-    canUpdateHermes: canUpdateHermes ?? this.canUpdateHermes,
     localActiveChats: localActiveChats ?? this.localActiveChats,
     unresolvedAlerts: unresolvedAlerts ?? this.unresolvedAlerts,
     error: clearError ? null : (error ?? this.error),
@@ -284,16 +277,6 @@ final class FleetSummary {
     this.checking = 0,
   });
 
-  static const empty = FleetSummary(
-    total: 0,
-    online: 0,
-    degraded: 0,
-    offline: 0,
-    activeAgents: 0,
-    unresolvedAlerts: 0,
-    checking: 0,
-  );
-
   final int total;
   final int online;
   final int degraded;
@@ -301,8 +284,6 @@ final class FleetSummary {
   final int checking;
   final int activeAgents;
   final int unresolvedAlerts;
-
-  int get reachable => online + degraded;
 
   factory FleetSummary.fromSnapshots(Iterable<FleetMachineSnapshot> snapshots) {
     var total = 0;
@@ -445,15 +426,12 @@ bool _hasUnhealthyComponent(Object? components) {
 
 FleetMachineHealth _resolveHealth({
   required Map<String, dynamic>? status,
-  required Map<String, dynamic>? systemStats,
   required String? overall,
   required bool? gatewayRunning,
   required String? gatewayState,
 }) {
   if (status == null) {
-    return systemStats != null
-        ? FleetMachineHealth.degraded
-        : FleetMachineHealth.offline;
+    return FleetMachineHealth.degraded;
   }
   if (overall != null &&
       const {'degraded', 'warning', 'error', 'unhealthy', 'down'}.contains(overall)) {

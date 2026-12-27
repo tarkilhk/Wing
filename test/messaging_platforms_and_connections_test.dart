@@ -4,18 +4,23 @@ import 'package:wing/core/models/messaging_platforms.dart';
 import 'package:wing/core/screens/administration/admin_app_connections_page.dart';
 import 'package:wing/core/screens/administration/admin_messaging_platform_page.dart';
 import 'package:wing/core/services/app_connections_session.dart';
+import 'package:wing/core/services/messaging_platforms_session.dart';
 import 'package:wing/core/services/operator_tools_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/compact_switch.dart';
 import 'package:wing/core/widgets/selection_viewport.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 
 class _MessagingConnectionsFixture {
   final http = AdministrationFixture('Claw');
   Map<String, dynamic>? lastPutBody;
   String? lastTestedPlatform;
   bool telegramEnabled = true;
+  String allowedUsers = '12345';
+  String? extraThreadMode;
 
   _MessagingConnectionsFixture() {
     http.override = (method, path, query, body) async {
@@ -65,10 +70,19 @@ class _MessagingConnectionsFixture {
                   'key': 'TELEGRAM_ALLOWED_USERS',
                   'required': false,
                   'is_set': true,
-                  'value': '12345',
+                  'value': allowedUsers,
                   'description': 'Comma-separated user IDs',
                   'prompt': 'Allowed users',
                 },
+                if (extraThreadMode != null)
+                  {
+                    'key': 'TELEGRAM_THREAD_MODE',
+                    'required': false,
+                    'is_set': true,
+                    'value': extraThreadMode,
+                    'description': 'Thread routing mode',
+                    'prompt': 'Thread mode',
+                  },
               ],
             },
             {
@@ -212,6 +226,133 @@ void main() {
         await tester.pumpAndSettle();
         expect(fixture.lastPutBody?['env']?['TELEGRAM_ALLOWED_USERS'], '12345,67890');
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'pull-to-refresh reconciles clean fields and new env vars while preserving dirty edits',
+      (tester) async {
+        final fixture = _MessagingConnectionsFixture();
+        final session = MessagingPlatformsSession(
+          fixture.http.server.profile('default'),
+        );
+        addTearDown(session.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: StudioLoadingFrame(
+              child: AdminMessagingPlatformPage(
+                session: session,
+                platformId: 'telegram',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          tester
+              .widget<TextField>(
+                find.byKey(const ValueKey('messaging-env-TELEGRAM_ALLOWED_USERS')),
+              )
+              .controller!
+              .text,
+          '12345',
+        );
+        expect(
+          tester.widget<CompactSwitch>(find.byType(CompactSwitch)).value,
+          isTrue,
+        );
+        Finder saveButton() => find.ancestor(
+          of: find.byTooltip('Save changes'),
+          matching: find.byType(IconButton),
+        );
+
+        expect(
+          tester.widget<IconButton>(saveButton()).onPressed,
+          isNull,
+        );
+
+        // Server changes enabled, existing env value, and adds a brand-new env var.
+        fixture.telegramEnabled = false;
+        fixture.allowedUsers = '99999';
+        fixture.extraThreadMode = 'topic';
+        await pullToRefresh(tester, settle: true);
+
+        expect(tester.takeException(), isNull);
+        expect(
+          tester.widget<CompactSwitch>(find.byType(CompactSwitch)).value,
+          isFalse,
+        );
+        expect(
+          tester
+              .widget<TextField>(
+                find.byKey(const ValueKey('messaging-env-TELEGRAM_ALLOWED_USERS')),
+              )
+              .controller!
+              .text,
+          '99999',
+        );
+        expect(
+          tester
+              .widget<TextField>(
+                find.byKey(const ValueKey('messaging-env-TELEGRAM_THREAD_MODE')),
+              )
+              .controller!
+              .text,
+          'topic',
+        );
+        // Clean form remains clean after refresh (Save stays disabled).
+        expect(
+          tester.widget<IconButton>(saveButton()).onPressed,
+          isNull,
+        );
+
+        // User edits Allowed users, then refreshes while server changes other fields.
+        await tester.enterText(
+          find.byKey(const ValueKey('messaging-env-TELEGRAM_ALLOWED_USERS')),
+          '55555',
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<IconButton>(saveButton()).onPressed,
+          isNotNull,
+        );
+
+        fixture.telegramEnabled = true;
+        fixture.allowedUsers = '77777';
+        fixture.extraThreadMode = 'flat';
+        await pullToRefresh(tester, settle: true);
+
+        expect(tester.takeException(), isNull);
+        // Dirty user edit is preserved; untouched fields update to server values.
+        expect(
+          tester
+              .widget<TextField>(
+                find.byKey(const ValueKey('messaging-env-TELEGRAM_ALLOWED_USERS')),
+              )
+              .controller!
+              .text,
+          '55555',
+        );
+        expect(
+          tester.widget<CompactSwitch>(find.byType(CompactSwitch)).value,
+          isTrue,
+        );
+        expect(
+          tester
+              .widget<TextField>(
+                find.byKey(const ValueKey('messaging-env-TELEGRAM_THREAD_MODE')),
+              )
+              .controller!
+              .text,
+          'flat',
+        );
+        expect(
+          tester.widget<IconButton>(saveButton()).onPressed,
+          isNotNull,
+        );
       },
     );
   });

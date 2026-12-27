@@ -4,20 +4,50 @@ import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/transcript_message.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/markdown_message_content.dart';
 import 'package:wing/core/widgets/markdown_code_block.dart';
 import 'package:wing/core/widgets/profile_live_work_dock.dart';
+import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/profile_subagent_panel.dart';
 import 'package:wing/core/widgets/profile_live_execution.dart';
 import 'package:wing/core/widgets/profile_execution_activity.dart';
 import 'package:wing/core/widgets/block_reusing_markdown_body.dart';
 
+import '../tools/performance/streaming_replay.dart'
+    show streamingReplayRenderedExactly, streamingReplaySegmentWidgets;
 import '../tools/performance/streaming_replay_fixture.dart';
 import '../tools/performance/workspace_streaming_replay.dart';
 import 'helpers/pump_markdown_widget.dart';
+
+Future<Map<String, Object?>> _awaitPreparation(
+  WidgetTester tester,
+  Future<Map<String, Object?>> preparation,
+) async {
+  Map<String, Object?>? result;
+  Object? failure;
+  final pending = preparation.then<void>(
+    (value) => result = value,
+    onError: (Object error) {
+      failure = error;
+    },
+  );
+  for (
+    var attempt = 0;
+    attempt < 200 && result == null && failure == null;
+    attempt++
+  ) {
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.settleMarkdown();
+  }
+  expect(failure, isNull);
+  expect(result, isNotNull);
+  await pending;
+  return result!;
+}
 
 Future<WorkspaceStreamingReplayState> _preparedWorkspace(
   WidgetTester tester, {
@@ -47,28 +77,10 @@ Future<WorkspaceStreamingReplayState> _preparedWorkspace(
       ),
     ),
   );
-  Map<String, Object?>? result;
-  Object? failure;
   final preparation = historyCount == null
       ? key.currentState!.prepare(requireKeyboard: false, work: work)
       : key.currentState!.prepareIdle(historyCount, requireKeyboard: false);
-  final pending = preparation.then<void>(
-    (value) => result = value,
-    onError: (Object error) {
-      failure = error;
-    },
-  );
-  for (
-    var attempt = 0;
-    attempt < 200 && result == null && failure == null;
-    attempt++
-  ) {
-    await tester.pump(const Duration(milliseconds: 20));
-    await tester.settleMarkdown();
-  }
-  expect(failure, isNull);
-  expect(result, isNotNull);
-  await pending;
+  await _awaitPreparation(tester, preparation);
   return key.currentState!;
 }
 
@@ -302,6 +314,50 @@ void main() {
     );
   });
 
+  for (final fences in [true, false]) {
+    testWidgets(
+      'streaming replay readiness ignores nested table-cell markdown bodies (fences: $fences)',
+      (tester) async {
+        final source = streamingReplayInitial(fences: fences);
+        final messageKey = GlobalKey();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.light),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: ProfileMessage(
+                  key: messageKey,
+                  message: TranscriptMessage.fromRow({
+                    'role': 'assistant',
+                    'content': source,
+                  }, streaming: true),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.settleMarkdown();
+        final root = messageKey.currentContext! as Element;
+        // Confirm the fixture mounts nested table-cell bodies so this test
+        // exercises the top-level segment root boundary.
+        final allBodies = find.descendant(
+          of: find.byKey(messageKey),
+          matching: find.byType(BlockReusingMarkdownBody),
+        );
+        final topLevelBodies = streamingReplaySegmentWidgets(root)
+            .whereType<BlockReusingMarkdownBody>()
+            .length;
+        expect(allBodies.evaluate().length, greaterThan(topLevelBodies));
+        expect(streamingReplayRenderedExactly(root, source), isTrue);
+        expect(
+          streamingReplayRenderedExactly(root, '$source\nUnrendered tail.'),
+          isFalse,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets('changed prepared source is rejected before measurement', (
     tester,
   ) async {
@@ -404,29 +460,12 @@ void main() {
         home: WorkspaceStreamingReplay(key: key),
       ),
     );
-    Map<String, Object?>? result;
-    Object? failure;
-    final preparing = key.currentState!
-        .prepare(requireKeyboard: false)
-        .then((value) {
-          result = value;
-        })
-        .catchError((Object error) {
-          failure = error;
-        });
-    for (
-      var attempt = 0;
-      attempt < 200 && result == null && failure == null;
-      attempt++
-    ) {
-      await tester.pump(const Duration(milliseconds: 20));
-      await tester.settleMarkdown();
-    }
-    expect(failure, isNull);
-    expect(result, isNotNull);
-    await preparing;
-    expect(result!['prepared'], isTrue);
-    expect(result!['nativeDraftStorage'], isFalse);
+    final result = await _awaitPreparation(
+      tester,
+      key.currentState!.prepare(requireKeyboard: false),
+    );
+    expect(result['prepared'], isTrue);
+    expect(result['nativeDraftStorage'], isFalse);
     expect(find.byType(ProfileWorkspaceScreen), findsOneWidget);
     final chat = key.currentState!.controller!.current!.chat!;
     expect(chat.runtime.blocksTurnAdmission, isTrue);

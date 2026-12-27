@@ -8,6 +8,7 @@ import 'package:wing/core/services/performance_instrumentation.dart';
 import 'package:flutter/material.dart';
 import 'package:wing/core/screens/profile_workspace_browser.dart';
 import 'package:wing/core/widgets/studio_error.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/main.dart' as app;
 
 Iterable<Element> _walk(Element element) sync* {
@@ -42,7 +43,10 @@ Map<String, Object?> _snapshot() {
     'profiles': workspace.profiles.length,
     'connection': browser.connectionStatus.description,
     'controllerError': workspace.error != null,
-    'loading': elements.any((e) => e.widget is LinearProgressIndicator),
+    'loading': elements
+        .map((e) => e.widget)
+        .whereType<StudioLoadingRegion>()
+        .any((region) => region.busy),
     'visibleErrors': errors.length,
     'profileLoadingErrors': errors
         .where((e) => e.message.startsWith('Could not finish loading '))

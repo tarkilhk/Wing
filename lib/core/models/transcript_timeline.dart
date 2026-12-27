@@ -617,7 +617,6 @@ final class TranscriptTimelineSection {
       groups.expand((group) => group.messages);
   Iterable<Object> get presentationIds =>
       groups.expand((group) => group.presentationIds);
-  bool get isTool => groups.last.isTool;
   bool get isActivity => groups.last.isActivity;
   int get toolCount => groups
       .where((group) => group.isTool)

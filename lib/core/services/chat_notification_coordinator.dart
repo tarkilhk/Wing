@@ -647,11 +647,7 @@ class ChatNotificationCoordinator {
     final first = state.inputs.firstOrNull;
     final result = state.result;
     if (first == null && result == null) {
-      if (state.posted != null) {
-        await sink.cancel(TurnNotificationService.notificationIdFor(chat));
-      }
-      state.posted = null;
-      state.rendered = null;
+      await _withdraw(chat, state);
       return true;
     }
     final content = first?.content ?? result!.content;

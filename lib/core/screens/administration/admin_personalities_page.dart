@@ -278,17 +278,9 @@ class _CustomStyleEditorSheetState extends State<_CustomStyleEditorSheet> {
   late bool _applyImmediately = widget.editing == null;
   String? _nameError;
   String? _promptError;
-  bool _overridesBuiltin = false;
+  late bool _overridesBuiltin = widget.editing?.overridesBuiltin ?? false;
 
   bool get _isEditing => widget.editing != null;
-
-  @override
-  void initState() {
-    super.initState();
-    _overridesBuiltin =
-        widget.editing?.overridesBuiltin ??
-        validateCustomStyleName(_nameController.text).overridesBuiltin;
-  }
 
   @override
   void dispose() {

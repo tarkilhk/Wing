@@ -130,7 +130,6 @@ class FleetOverviewView extends StatefulWidget {
     this.session,
     this.twoPane,
     this.autoRefreshOnOpen = true,
-    this.showRefreshAction = true,
     this.accessFor,
     this.createOperatorTools,
     this.hostResourcesFor,
@@ -158,10 +157,6 @@ class FleetOverviewView extends StatefulWidget {
   /// When true, triggers one initial [FleetSession.refreshAll] on mount if
   /// [connections] is non-empty. Never starts background polling.
   final bool autoRefreshOnOpen;
-
-  /// Shows the icon-only Refresh fleet button in the summary strip header on
-  /// wide two-pane layouts (compact mobile uses pull-to-refresh).
-  final bool showRefreshAction;
 
   /// Resolves application-owned connection access for on-demand gateway
   /// restart mutations when [createOperatorTools] is not supplied.
@@ -585,7 +580,7 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
           child: _FleetSummaryStrip(
             summary: summary,
             refreshing: refreshing,
-            showRefreshAction: widget.showRefreshAction,
+            showRefreshAction: true,
             onRefreshAll: _refreshAll,
           ),
         ),
@@ -729,7 +724,7 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
     if (!supportsInspector) return content;
     return AdaptiveInspectorShortcutScope(
       onToggle: _toggleRightInspector,
-      child: Focus(autofocus: true, child: content),
+      child: content,
     );
   }
 }
@@ -1661,21 +1656,40 @@ class _CompactResourceMeters extends StatelessWidget {
   }
 }
 
-class _MiniMeter extends StatelessWidget {
-  const _MiniMeter({required this.label, required this.percent});
+class _ResourceMeter extends StatelessWidget {
+  const _ResourceMeter({
+    required this.label,
+    required this.percent,
+    required this.nullValueText,
+    required this.nullSemanticsText,
+    required this.labelStyle,
+    required this.singleLineLabel,
+    required this.muteNullValue,
+    required this.gap,
+    required this.barHeight,
+    required this.barRadius,
+  });
 
   final String label;
   final double? percent;
+  final String nullValueText;
+  final String nullSemanticsText;
+  final TextStyle? labelStyle;
+  final bool singleLineLabel;
+  final bool muteNullValue;
+  final double gap;
+  final double barHeight;
+  final double barRadius;
 
   @override
   Widget build(BuildContext context) {
     final tokens = WingTokens.of(context);
     final theme = Theme.of(context);
-    final valueText = percent == null ? '—' : '${percent!.round()}%';
+    final valueText = percent == null ? nullValueText : '${percent!.round()}%';
     final fillColor = _meterColor(tokens, percent);
 
     return Semantics(
-      label: '$label: ${percent == null ? 'unavailable' : valueText}',
+      label: '$label: ${percent == null ? nullSemanticsText : valueText}',
       child: ExcludeSemantics(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1685,25 +1699,27 @@ class _MiniMeter extends StatelessWidget {
                 Expanded(
                   child: Text(
                     label,
-                    style: theme.textTheme.bodySmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    style: labelStyle,
+                    maxLines: singleLineLabel ? 1 : null,
+                    overflow: singleLineLabel ? TextOverflow.ellipsis : null,
                   ),
                 ),
                 Text(
                   valueText,
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: tokens.onSurface,
+                    color: muteNullValue && percent == null
+                        ? tokens.muted
+                        : tokens.onSurface,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 3),
+            SizedBox(height: gap),
             SizedBox(
-              height: 4,
+              height: barHeight,
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(2),
+                borderRadius: BorderRadius.circular(barRadius),
                 child: ColoredBox(
                   color: tokens.border,
                   child: Align(
@@ -1726,6 +1742,27 @@ class _MiniMeter extends StatelessWidget {
       ),
     );
   }
+}
+
+class _MiniMeter extends StatelessWidget {
+  const _MiniMeter({required this.label, required this.percent});
+
+  final String label;
+  final double? percent;
+
+  @override
+  Widget build(BuildContext context) => _ResourceMeter(
+    label: label,
+    percent: percent,
+    nullValueText: '—',
+    nullSemanticsText: 'unavailable',
+    labelStyle: Theme.of(context).textTheme.bodySmall,
+    singleLineLabel: true,
+    muteNullValue: false,
+    gap: 3,
+    barHeight: 4,
+    barRadius: 2,
+  );
 }
 
 class _InspectorSection extends StatelessWidget {
@@ -1763,62 +1800,18 @@ class _InspectorMeterRow extends StatelessWidget {
   final double? percent;
 
   @override
-  Widget build(BuildContext context) {
-    final tokens = WingTokens.of(context);
-    final theme = Theme.of(context);
-    final valueText = percent == null ? 'Unavailable' : '${percent!.round()}%';
-    final fillColor = _meterColor(tokens, percent);
-
-    return Semantics(
-      label: '$label: $valueText',
-      child: ExcludeSemantics(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    label,
-                    style: theme.textTheme.bodyMedium?.copyWith(fontSize: 14),
-                  ),
-                ),
-                Text(
-                  valueText,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: percent == null ? tokens.muted : tokens.onSurface,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            SizedBox(
-              height: 6,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(3),
-                child: ColoredBox(
-                  color: tokens.border,
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: FractionallySizedBox(
-                      widthFactor: percent == null
-                          ? 0
-                          : (percent! / 100).clamp(0.0, 1.0),
-                      child: ColoredBox(
-                        color: fillColor,
-                        child: const SizedBox.expand(),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => _ResourceMeter(
+    label: label,
+    percent: percent,
+    nullValueText: 'Unavailable',
+    nullSemanticsText: 'Unavailable',
+    labelStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 14),
+    singleLineLabel: false,
+    muteNullValue: true,
+    gap: 4,
+    barHeight: 6,
+    barRadius: 3,
+  );
 }
 
 class _InspectorFactRow extends StatelessWidget {
@@ -2479,8 +2472,8 @@ Color _gatewayColor(WingTokens tokens, FleetMachineSnapshot snapshot) {
 
 Color _meterColor(WingTokens tokens, double? percent) {
   if (percent == null) return tokens.muted;
-  if (percent >= 90) return tokens.danger;
-  if (percent >= 75) return tokens.warning;
+  if (percent >= 80) return tokens.danger;
+  if (percent >= 60) return tokens.warning;
   return tokens.accent;
 }
 

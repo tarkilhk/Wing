@@ -171,7 +171,6 @@ class _ProfileSubagentPanelState extends State<ProfileSubagentPanel> {
         icon: Icons.account_tree_outlined,
         label: 'Subagents',
         summary: Text(chat.subagentSummary),
-        childrenPadding: EdgeInsets.zero,
         children: children,
       );
     },
@@ -260,16 +259,7 @@ class _SubagentDetailSheetState extends State<_SubagentDetailSheet>
                             copyable: current.goal.trim().isNotEmpty,
                           ),
                           facts: [
-                            if (current.taskIndex case final i?
-                                when i >= 0 &&
-                                    current.taskCount != null &&
-                                    current.taskCount! > 1)
-                              'Task ${i + 1} of ${current.taskCount}',
-                            if (current.depth case final d? when d > 1)
-                              'Depth $d',
-                            ?current.model,
-                            if (current.toolCount case final count?)
-                              '$count ${count == 1 ? 'tool call' : 'tool calls'}',
+                            ..._subagentMetadataFacts(current),
                             if (worktree case final matched?) ...[
                               if (matched.branch?.trim().isNotEmpty == true)
                                 'Branch: ${matched.branch!.trim()}',
@@ -396,7 +386,7 @@ class _SubagentDetailSheetState extends State<_SubagentDetailSheet>
     );
   }
 
-  Widget _steeringControls({double? feedbackHeight}) {
+  Widget _steeringControls({required double feedbackHeight}) {
     final state = widget.session.state;
     final message = state.controlMessage;
     final feedback = message == null
@@ -442,13 +432,10 @@ class _SubagentDetailSheetState extends State<_SubagentDetailSheet>
             ],
           ),
         if (feedback != null)
-          if (feedbackHeight != null)
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: feedbackHeight),
-              child: SingleChildScrollView(child: feedback),
-            )
-          else
-            feedback,
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: feedbackHeight),
+            child: SingleChildScrollView(child: feedback),
+          ),
       ],
     );
   }
@@ -519,6 +506,16 @@ String? _activityText(GatewaySubagentActivity activity) {
   return activity.detail;
 }
 
+List<String> _subagentMetadataFacts(GatewaySubagentActivity activity) => [
+  if (activity.taskIndex case final i?
+      when i >= 0 && activity.taskCount != null && activity.taskCount! > 1)
+    'Task ${i + 1} of ${activity.taskCount}',
+  if (activity.depth case final d? when d > 1) 'Depth $d',
+  ?activity.model,
+  if (activity.toolCount case final count?)
+    '$count ${count == 1 ? 'tool call' : 'tool calls'}',
+];
+
 class _SubagentRow extends StatelessWidget {
   const _SubagentRow({
     super.key,
@@ -536,13 +533,7 @@ class _SubagentRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = WingTokens.of(context);
     final metadata = [
-      if (activity.taskIndex case final i?
-          when i >= 0 && activity.taskCount != null && activity.taskCount! > 1)
-        'Task ${i + 1} of ${activity.taskCount}',
-      if (activity.depth case final d? when d > 1) 'Depth $d',
-      ?activity.model,
-      if (activity.toolCount case final count?)
-        '$count ${count == 1 ? 'tool call' : 'tool calls'}',
+      ..._subagentMetadataFacts(activity),
       if (worktree case final matched?) _worktreeLabel(matched),
     ].join(' · ');
     return StudioButtonPress(

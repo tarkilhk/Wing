@@ -673,7 +673,6 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
                             if (controls?.fast == true)
                               ChatFastControl(
                                 mode: _fastMode,
-                                showLabel: true,
                                 onChanged: _applying
                                     ? null
                                     : (value) =>
@@ -727,9 +726,7 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
                           ],
                         ),
                         StudioFormActions(
-                          onCancel: _applying
-                              ? null
-                              : () => Navigator.pop(context),
+                          onCancel: _applying ? null : widget.onCancel,
                           onConfirm: _applying ? null : _apply,
                           confirmLabel: 'Apply model settings',
                           busy: _applying,

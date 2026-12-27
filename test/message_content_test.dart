@@ -56,23 +56,5 @@ void main() {
 
       expect(isToolResultMessage(toolMessage), isTrue);
     });
-
-    test('removes a tool-only wrapper from answer text', () {
-      expect(
-        stripToolResultText(
-          '<untrusted_tool_result source="web_extract">raw</untrusted_tool_result>',
-        ),
-        '',
-      );
-    });
-
-    test('retains surrounding answer text when removing a tool wrapper', () {
-      expect(
-        stripToolResultText(
-          'Here is the answer.\n<untrusted_tool_result>raw</untrusted_tool_result>\nDone.',
-        ),
-        'Here is the answer.\n\nDone.',
-      );
-    });
   });
 }

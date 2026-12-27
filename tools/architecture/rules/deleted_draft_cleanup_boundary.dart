@@ -1,15 +1,13 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 
-import '../model.dart';
-import '../semantic_context.dart';
 import '../dart_sdk.dart';
+import '../model.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_DELETED_DRAFT_CLEANUP_BOUNDARY';
 const _controller = 'lib/core/services/profile_workspace_controller.dart';
@@ -43,20 +41,7 @@ Future<List<Finding>> check(
 }) async {
   root = Directory(root).resolveSymbolicLinksSync();
   if (sdkPath != null) dartSdkPath(root, configured: sdkPath);
-  final aliases = <String>{..._ioNames};
-  bool grew;
-  do {
-    grew = false;
-    for (final source in snapshot.sources.values) {
-      for (final alias
-          in source.ast.declarations.whereType<GenericTypeAlias>()) {
-        final type = alias.type;
-        if (type is NamedType && aliases.contains(type.name.lexeme)) {
-          grew = aliases.add(alias.name.lexeme) || grew;
-        }
-      }
-    }
-  } while (grew);
+  final aliases = collectTypedefAliases(snapshot, _ioNames);
   final names = {...aliases, ..._operations};
   final candidates = <Source>[];
   for (final source in snapshot.sources.values) {
@@ -67,51 +52,27 @@ Future<List<Finding>> check(
     if (visitor.found) candidates.add(source);
   }
   if (candidates.isEmpty) return [];
-  for (final source in candidates) {
-    final owner = snapshot.libraries[source.path]!;
-    final closure = {owner, ...snapshot.reachable(owner)};
-    if (snapshot.sources.values.any(
-      (unit) =>
-          closure.contains(snapshot.libraries[unit.path]) &&
-          unit.ast.directives.whereType<NamespaceDirective>().any(
-            (d) => d.configurations.isNotEmpty,
-          ),
-    )) {
-      throw FormatException(
+  ensureNoConditionalDependencies(
+    snapshot,
+    candidates,
+    message: (source) =>
         '${source.path}: conditional cleanup provenance requires branch verification.',
-      );
-    }
-  }
-  final contexts = semanticContextCollection(
-    root: root,
-    includedPaths: [root],
-    sdk: dartSdkPath(root, configured: sdkPath),
-    cacheNamespace: 'deleted-draft-cleanup-boundary',
-    enableSdkExperiments: false,
   );
-  final findings = <Finding>[];
-  try {
-    for (final source in candidates) {
-      final path = '$root/${source.path}';
-      final result = await contexts
-          .contextFor(path)
-          .currentSession
-          .getResolvedUnit(path);
-      if (result is! ResolvedUnitResult) {
-        throw FormatException('${source.path}: unresolved cleanup unit.');
-      }
+  return resolveCandidateUnits(
+    root: root,
+    sdkPath: sdkPath,
+    cacheNamespace: 'deleted-draft-cleanup-boundary',
+    candidates: candidates,
+    cannotResolveMessage: (source) =>
+        '${source.path}: unresolved cleanup unit.',
+    unresolvedMessage: (source) =>
+        '${source.path}: cleanup API identity is unresolved.',
+    inspect: (source, result, findings) {
       final visitor = _Resolved(source, snapshot, root, names, findings);
       result.unit.accept(visitor);
-      if (visitor.unresolved) {
-        throw FormatException(
-          '${source.path}: cleanup API identity is unresolved.',
-        );
-      }
-    }
-  } finally {
-    await contexts.dispose();
-  }
-  return findings..sort();
+      return visitor.unresolved;
+    },
+  );
 }
 
 class _Candidates extends RecursiveAstVisitor<void> {
@@ -164,12 +125,8 @@ class _Resolved extends RecursiveAstVisitor<void> {
       unresolved = true;
       return;
     }
-    final fragment = declaration.firstFragment.libraryFragment;
     final uri = declaration.library?.uri.toString();
-    final path = fragment?.source.fullName;
-    final library = path != null && path.startsWith('$root/')
-        ? snapshot.libraries[path.substring(root.length + 1)]
-        : null;
+    final library = declaringFragmentLibraryOf(declaration, root, snapshot);
     final forbiddenIo = uri == 'dart:io';
     final forbiddenRemoval =
         library == _attachments &&
@@ -202,56 +159,9 @@ class _Resolved extends RecursiveAstVisitor<void> {
 }
 
 /// Strict independent CLI: no baseline or suppression is needed for this rule.
-Future<void> main(List<String> arguments) async {
-  try {
-    var root = Directory.current.path;
-    String? roles;
-    String? sdkPath;
-    var json = false;
-    for (var i = 0; i < arguments.length; i++) {
-      switch (arguments[i]) {
-        case '--root':
-          root = arguments[++i];
-        case '--roles':
-          roles = arguments[++i];
-        case '--sdk':
-          sdkPath = arguments[++i];
-        case '--json':
-          json = true;
-        default:
-          throw const FormatException('Unknown deleted-draft cleanup option.');
-      }
-    }
-    root = Directory(root).resolveSymbolicLinksSync();
-    final clock = Stopwatch()..start();
-    final snapshot = Snapshot.load(
-      root,
-      roles ?? '$root/tools/architecture/roles.json',
-    );
-    final parseMicros = clock.elapsedMicroseconds;
-    final findings = await check(snapshot, root, sdkPath: sdkPath);
-    clock.stop();
-    if (json) {
-      stdout.writeln(
-        jsonEncode({
-          'id': id,
-          'files': snapshot.sources.length,
-          'findings': findings.map((finding) => finding.toJson()).toList(),
-          'parseMicros': parseMicros,
-          'totalMicros': clock.elapsedMicroseconds,
-        }),
-      );
-    } else {
-      for (final finding in findings) {
-        stdout.writeln(finding);
-      }
-      stdout.writeln(
-        '$id: ${findings.length} findings; ${clock.elapsedMilliseconds} ms in process',
-      );
-    }
-    exitCode = findings.isEmpty ? 0 : 1;
-  } catch (error) {
-    stderr.writeln('[$id INPUT] $error');
-    exitCode = 2;
-  }
-}
+Future<void> main(List<String> arguments) => runTimedSnapshotRuleCli(
+  arguments,
+  id: id,
+  unknownOptionMessage: 'Unknown deleted-draft cleanup option.',
+  check: check,
+);

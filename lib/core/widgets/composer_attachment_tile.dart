@@ -328,23 +328,10 @@ class ComposerAttachmentTile extends StatelessWidget {
             ),
           ),
           if (onRemove != null)
-            Positioned(
-              top: 0,
-              right: 0,
-              child: StudioButtonPress(
-                child: IconButton(
-                  tooltip: 'Remove $name',
-                  onPressed: onRemove,
-                  icon: Container(
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(
-                      color: colors.surfaceContainerHigh,
-                      borderRadius: WingRadius.control,
-                    ),
-                    child: Icon(Icons.close, color: colors.onSurface, size: 16),
-                  ),
-                ),
-              ),
+            _composerAttachmentRemoveButton(
+              colors,
+              name: name,
+              onRemove: onRemove!,
             ),
         ],
       ),
@@ -435,7 +422,7 @@ class _ComposerVideoTileState extends State<_ComposerVideoTile> {
     }
   }
 
-  Widget _surface(VideoThumbnail? thumbnail, {bool loading = false}) {
+  Widget _surface(VideoThumbnail? thumbnail) {
     final duration = thumbnail?.formattedDuration;
     final label = duration == null
         ? 'Preview video ${widget.name}'
@@ -444,7 +431,6 @@ class _ComposerVideoTileState extends State<_ComposerVideoTile> {
       thumbnailBytes: thumbnail?.bytes,
       badgeLabel: duration ?? _extensionBadge(),
       compact: true,
-      loading: loading,
       opening: _opening,
       semanticLabel: label,
       tooltip: 'Preview ${widget.name}',
@@ -472,29 +458,39 @@ class _ComposerVideoTileState extends State<_ComposerVideoTile> {
         children: [
           content,
           if (widget.onRemove != null)
-            Positioned(
-              top: 0,
-              right: 0,
-              child: StudioButtonPress(
-                child: IconButton(
-                  tooltip: 'Remove ${widget.name}',
-                  onPressed: widget.onRemove,
-                  icon: Container(
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(
-                      color: colors.surfaceContainerHigh,
-                      borderRadius: WingRadius.control,
-                    ),
-                    child: Icon(Icons.close, color: colors.onSurface, size: 16),
-                  ),
-                ),
-              ),
+            _composerAttachmentRemoveButton(
+              colors,
+              name: widget.name,
+              onRemove: widget.onRemove!,
             ),
         ],
       ),
     );
   }
 }
+
+Widget _composerAttachmentRemoveButton(
+  ColorScheme colors, {
+  required String name,
+  required VoidCallback onRemove,
+}) => Positioned(
+  top: 0,
+  right: 0,
+  child: StudioButtonPress(
+    child: IconButton(
+      tooltip: 'Remove $name',
+      onPressed: onRemove,
+      icon: Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHigh,
+          borderRadius: WingRadius.control,
+        ),
+        child: Icon(Icons.close, color: colors.onSurface, size: 16),
+      ),
+    ),
+  ),
+);
 
 class _ComposerAttachmentPreview extends StatefulWidget {
   const _ComposerAttachmentPreview({

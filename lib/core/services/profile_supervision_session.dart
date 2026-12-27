@@ -183,11 +183,7 @@ final class ProfileSupervisionSession extends ChangeNotifier
   bool _ownsCriteria(GoalCriteriaReview review) {
     if (!active || !identical(review._owner, this)) return false;
     final current = _chat.sessionControl?.goal?.subgoals ?? const <String>[];
-    if (review.criteria.length != current.length) return false;
-    for (var i = 0; i < current.length; i++) {
-      if (current[i] != review.criteria[i]) return false;
-    }
-    return true;
+    return listEquals(current, review.criteria);
   }
 
   Future<bool> applyCriteriaReview(GoalCriteriaReview review) {

@@ -146,8 +146,8 @@ class BotProfileEditSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> pickImage() async => _imageAction(() => _avatarIo.pick());
-  Future<void> generate(String prompt) async => _imageAction(
+  Future<void> pickImage() => _imageAction(() => _avatarIo.pick());
+  Future<void> generate(String prompt) => _imageAction(
     () => repository.generateAvatar(_bot, prompt.trim(), () => !_closed, () {}),
   );
   Future<void> _imageAction(Future<Uint8List?> Function() action) async {
@@ -282,7 +282,7 @@ class BotProfileEditSession extends ChangeNotifier {
       }
       if (!_edited.contains('title')) _title = _bot.title;
       if (!_edited.contains('shape') &&
-          !(_imageMetadataPending && image == null)) {
+          !(_imageMetadataPending && _image == null)) {
         _shape = _bot.shape;
       }
       if (!_edited.contains('color')) _color = _bot.color;

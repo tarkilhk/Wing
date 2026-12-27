@@ -37,6 +37,98 @@ class _StartupTransportMetrics {
   int closedSockets = 0;
 }
 
+Future<({ProfileGatewayConnection connection, List<WebSocket> sockets})>
+_startLoopbackGateway({
+  required String id,
+  required String label,
+  required FutureOr<void> Function(WebSocket socket, Map<String, dynamic> rpc)
+  onRpc,
+  String cookie = 'fixture',
+  String Function()? nextWsTicket,
+  Duration? wsUpgradeDelay,
+  void Function(WebSocket socket)? onWsConnected,
+  bool defaultNotFound = true,
+}) async {
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  final sockets = <WebSocket>[];
+  final subscription = server.listen((request) async {
+    if (request.uri.path == '/api/ws') {
+      if (wsUpgradeDelay != null) await Future<void>.delayed(wsUpgradeDelay);
+      final socket = await WebSocketTransformer.upgrade(request);
+      sockets.add(socket);
+      onWsConnected?.call(socket);
+      gatewayApplicationRequests(socket).listen((raw) async {
+        final rpc = jsonDecode(raw as String) as Map<String, dynamic>;
+        await onRpc(socket, rpc);
+      });
+      socket.add(
+        jsonEncode({
+          'jsonrpc': '2.0',
+          'method': 'event',
+          'params': {
+            'type': 'gateway.ready',
+            'payload': {'session_authority': true},
+          },
+        }),
+      );
+      return;
+    }
+    if (request.uri.path == '/auth/password-login') {
+      await request.drain<void>();
+      request.response.headers.add(
+        'set-cookie',
+        'hermes_session_at=$cookie; Path=/',
+      );
+      request.response.headers.contentType = ContentType.json;
+      request.response.write('{}');
+      await request.response.close();
+      return;
+    }
+    if (request.uri.path == '/api/auth/ws-ticket') {
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({'ticket': nextWsTicket?.call() ?? 't-fixture'}),
+      );
+      await request.response.close();
+      return;
+    }
+    if (defaultNotFound) {
+      request.response.statusCode = 404;
+    } else {
+      request.response.headers.contentType = ContentType.json;
+      request.response.write('{}');
+    }
+    await request.response.close();
+  });
+
+  final access = ConnectionAccess(
+    connection: SavedConnection(
+      id: id,
+      label: label,
+      host: '127.0.0.1',
+      port: server.port,
+      dashboardPortOverride: server.port,
+      apiKey: '',
+      dashboardUsername: 'fixture',
+      dashboardPassword: 'fixture',
+    ),
+    dashboardOAuth: null,
+  );
+  final connection = ProfileGatewayConnection(
+    access,
+    loadClientIdentity: loadTestWingClientIdentity,
+  );
+  addTearDown(() async {
+    connection.close();
+    for (final socket in sockets) {
+      await socket.close();
+    }
+    await subscription.cancel();
+    await server.close(force: true);
+  });
+  return (connection: connection, sockets: sockets);
+}
+
 void main() {
   test('read acknowledgement supplies stock mutation identity', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -717,10 +809,6 @@ void main() {
           isEmpty,
         );
       }
-      expect(
-        browser.state.profiles.values.where((profile) => profile.error != null),
-        isEmpty,
-      );
       expect(requestedProfiles, containsAll(['personal', 'work']));
       expect(controller.current, same(owner));
       expect(await owner!.gateway.call('session.active_list'), {
@@ -1014,92 +1102,32 @@ void main() {
     'read-only gateway pool shares one socket when no live socket exists and closes when idle',
     () async {
       final metrics = _StartupTransportMetrics();
-      final sockets = <WebSocket>[];
       final requestedProfiles = <String>{};
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final subscription = server.listen((request) async {
-        if (request.uri.path == '/api/ws') {
+      final harness = await _startLoopbackGateway(
+        id: 'pool-test',
+        label: 'Pool',
+        nextWsTicket: () => 't-${++metrics.wsTickets}',
+        onWsConnected: (socket) {
           metrics.wsConnections++;
-          final socket = await WebSocketTransformer.upgrade(request);
-          sockets.add(socket);
           socket.done.whenComplete(() => metrics.closedSockets++);
-          gatewayApplicationRequests(socket).listen((raw) async {
-            final rpc = jsonDecode(raw as String) as Map;
-            final params = (rpc['params'] as Map?) ?? const {};
-            final profile = params['profile'] as String?;
-            if (profile != null) requestedProfiles.add(profile);
-            await Future<void>.delayed(const Duration(milliseconds: 15));
-            if (socket.readyState == WebSocket.open) {
-              socket.add(
-                jsonEncode({
-                  'jsonrpc': '2.0',
-                  'id': rpc['id'],
-                  'result': {'projects': []},
-                }),
-              );
-            }
-          });
-          socket.add(
-            jsonEncode({
-              'jsonrpc': '2.0',
-              'method': 'event',
-              'params': {
-                'type': 'gateway.ready',
-                'payload': {'session_authority': true},
-              },
-            }),
-          );
-          return;
-        }
-        if (request.uri.path == '/auth/password-login') {
-          await request.drain<void>();
-          request.response.headers.add(
-            'set-cookie',
-            'hermes_session_at=fixture; Path=/',
-          );
-          request.response.headers.contentType = ContentType.json;
-          request.response.write('{}');
-          await request.response.close();
-          return;
-        }
-        if (request.uri.path == '/api/auth/ws-ticket') {
-          metrics.wsTickets++;
-          request.response.headers.contentType = ContentType.json;
-          request.response.write(
-            jsonEncode({'ticket': 't-${metrics.wsTickets}'}),
-          );
-          await request.response.close();
-          return;
-        }
-        request.response.statusCode = 404;
-        await request.response.close();
-      });
-
-      final access = ConnectionAccess(
-        connection: SavedConnection(
-          id: 'pool-test',
-          label: 'Pool',
-          host: '127.0.0.1',
-          port: server.port,
-          dashboardPortOverride: server.port,
-          apiKey: '',
-          dashboardUsername: 'fixture',
-          dashboardPassword: 'fixture',
-        ),
-        dashboardOAuth: null,
+        },
+        onRpc: (socket, rpc) async {
+          final params = (rpc['params'] as Map?) ?? const {};
+          final profile = params['profile'] as String?;
+          if (profile != null) requestedProfiles.add(profile);
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+          if (socket.readyState == WebSocket.open) {
+            socket.add(
+              jsonEncode({
+                'jsonrpc': '2.0',
+                'id': rpc['id'],
+                'result': {'projects': []},
+              }),
+            );
+          }
+        },
       );
-      final connection = ProfileGatewayConnection(
-        access,
-        loadClientIdentity: loadTestWingClientIdentity,
-      );
-      addTearDown(() async {
-        connection.close();
-        for (final socket in sockets) {
-          await socket.close();
-        }
-        await subscription.cancel();
-        await server.close(force: true);
-      });
+      final connection = harness.connection;
 
       final readers = [
         for (final name in ['alpha', 'beta', 'gamma'])
@@ -1132,102 +1160,46 @@ void main() {
   test(
     'read-only failure on a borrowed live socket leaves the live socket healthy',
     () async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final sockets = <WebSocket>[];
-      final subscription = server.listen((request) async {
-        if (request.uri.path == '/api/ws') {
-          final socket = await WebSocketTransformer.upgrade(request);
-          sockets.add(socket);
-          gatewayApplicationRequests(socket).listen((raw) {
-            final rpc = jsonDecode(raw as String) as Map;
-            final method = rpc['method'] as String;
-            final params = (rpc['params'] as Map?) ?? const {};
-            if (method == 'projects.tree' && params['profile'] == 'broken') {
-              socket.add(
-                jsonEncode({
-                  'jsonrpc': '2.0',
-                  'id': rpc['id'],
-                  'error': {'code': -32000, 'message': 'profile unavailable'},
-                }),
-              );
-              return;
-            }
+      final harness = await _startLoopbackGateway(
+        id: 'live-isolation',
+        label: 'Isolation',
+        nextWsTicket: () => 't-live',
+        onRpc: (socket, rpc) {
+          final method = rpc['method'] as String;
+          final params = (rpc['params'] as Map?) ?? const {};
+          if (method == 'projects.tree' && params['profile'] == 'broken') {
             socket.add(
               jsonEncode({
                 'jsonrpc': '2.0',
                 'id': rpc['id'],
-                'result':
-                    method == 'session.list' || method == 'session.active_list'
-                    ? {'sessions': []}
-                    : {'projects': []},
+                'error': {'code': -32000, 'message': 'profile unavailable'},
               }),
             );
-          });
+            return;
+          }
           socket.add(
             jsonEncode({
               'jsonrpc': '2.0',
-              'method': 'event',
-              'params': {
-                'type': 'gateway.ready',
-                'payload': {'session_authority': true},
-              },
+              'id': rpc['id'],
+              'result':
+                  method == 'session.list' || method == 'session.active_list'
+                  ? {'sessions': []}
+                  : {'projects': []},
             }),
           );
-          return;
-        }
-        if (request.uri.path == '/auth/password-login') {
-          await request.drain<void>();
-          request.response.headers.add(
-            'set-cookie',
-            'hermes_session_at=fixture; Path=/',
-          );
-          request.response.headers.contentType = ContentType.json;
-          request.response.write('{}');
-          await request.response.close();
-          return;
-        }
-        if (request.uri.path == '/api/auth/ws-ticket') {
-          request.response.headers.contentType = ContentType.json;
-          request.response.write(jsonEncode({'ticket': 't-live'}));
-          await request.response.close();
-          return;
-        }
-        request.response.statusCode = 404;
-        await request.response.close();
-      });
-
-      final access = ConnectionAccess(
-        connection: SavedConnection(
-          id: 'live-isolation',
-          label: 'Isolation',
-          host: '127.0.0.1',
-          port: server.port,
-          dashboardPortOverride: server.port,
-          apiKey: '',
-          dashboardUsername: 'fixture',
-          dashboardPassword: 'fixture',
-        ),
-        dashboardOAuth: null,
+        },
       );
-      final connection = ProfileGatewayConnection(
-        access,
-        loadClientIdentity: loadTestWingClientIdentity,
-      );
+      final connection = harness.connection;
+      final sockets = harness.sockets;
       final live = connection.create(
         WorkspaceScope(connectionId: 'live-isolation', profileName: 'default'),
       );
       final readOnly = connection.createReadOnly(
         WorkspaceScope(connectionId: 'live-isolation', profileName: 'broken'),
       );
-      addTearDown(() async {
+      addTearDown(() {
         readOnly.close();
         live.close();
-        connection.close();
-        for (final socket in sockets) {
-          await socket.close();
-        }
-        await subscription.cancel();
-        await server.close(force: true);
       });
 
       await live.connect();
@@ -1597,79 +1569,33 @@ void main() {
   test(
     'createReadOnly waits for an in-flight live connect instead of opening a second WebSocket',
     () async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final sockets = <WebSocket>[];
       var wsTickets = 0;
       var wsConnections = 0;
-      final subscription = server.listen((request) async {
-        if (request.uri.path == '/api/ws') {
-          wsConnections++;
-          await Future<void>.delayed(const Duration(milliseconds: 30));
-          final socket = await WebSocketTransformer.upgrade(request);
-          sockets.add(socket);
-          gatewayApplicationRequests(socket).listen((raw) {
-            final rpc = jsonDecode(raw as String) as Map<String, dynamic>;
-            final method = rpc['method'] as String;
-            socket.add(
-              jsonEncode({
-                'jsonrpc': '2.0',
-                'id': rpc['id'],
-                'result': method == 'projects.tree'
-                    ? {'projects': <Object>[]}
-                    : {'sessions': <Object>[]},
-              }),
-            );
-          });
+      final harness = await _startLoopbackGateway(
+        id: 'ws-race',
+        label: 'WS Race',
+        cookie: 'race',
+        wsUpgradeDelay: const Duration(milliseconds: 30),
+        defaultNotFound: false,
+        nextWsTicket: () {
+          wsTickets++;
+          return 'single-race-ticket';
+        },
+        onWsConnected: (_) => wsConnections++,
+        onRpc: (socket, rpc) {
+          final method = rpc['method'] as String;
           socket.add(
             jsonEncode({
               'jsonrpc': '2.0',
-              'method': 'event',
-              'params': {
-                'type': 'gateway.ready',
-                'payload': {'session_authority': true},
-              },
+              'id': rpc['id'],
+              'result': method == 'projects.tree'
+                  ? {'projects': <Object>[]}
+                  : {'sessions': <Object>[]},
             }),
           );
-          return;
-        }
-        if (request.uri.path == '/auth/password-login') {
-          await request.drain<void>();
-          request.response.headers.add(
-            'set-cookie',
-            'hermes_session_at=race; Path=/',
-          );
-          request.response.headers.contentType = ContentType.json;
-          request.response.write('{}');
-          await request.response.close();
-          return;
-        }
-        if (request.uri.path == '/api/auth/ws-ticket') wsTickets++;
-        final Object payload = switch (request.uri.path) {
-          '/api/auth/ws-ticket' => {'ticket': 'single-race-ticket'},
-          _ => <String, Object?>{},
-        };
-        request.response.headers.contentType = ContentType.json;
-        request.response.write(jsonEncode(payload));
-        await request.response.close();
-      });
-
-      final access = ConnectionAccess(
-        connection: SavedConnection(
-          id: 'ws-race',
-          label: 'WS Race',
-          host: '127.0.0.1',
-          port: server.port,
-          dashboardPortOverride: server.port,
-          apiKey: '',
-          dashboardUsername: 'fixture',
-          dashboardPassword: 'fixture',
-        ),
-        dashboardOAuth: null,
+        },
       );
-      final gateways = ProfileGatewayConnection(
-        access,
-        loadClientIdentity: loadTestWingClientIdentity,
-      );
+      final gateways = harness.connection;
       final live = gateways.create(
         WorkspaceScope(
           connectionId: 'ws-race',
@@ -1684,15 +1610,9 @@ void main() {
           profileName: 'default',
         ),
       );
-      addTearDown(() async {
+      addTearDown(() {
         readOnly.close();
         live.close();
-        gateways.close();
-        for (final socket in sockets) {
-          await socket.close();
-        }
-        await subscription.cancel();
-        await server.close(force: true);
       });
 
       // Start live connect, then immediately start a read-only connect while

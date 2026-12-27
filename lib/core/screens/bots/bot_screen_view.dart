@@ -796,40 +796,42 @@ class _BotScreenViewState extends State<BotScreenView>
     );
   }
 
+  List<Widget> _dockActions() => [
+    _action(
+      _keyboard ? 'Hide keyboard' : 'Show keyboard',
+      Icons.keyboard_outlined,
+      _session.canInput ? _toggleKeyboard : null,
+      selected: _keyboard,
+    ),
+    _action(
+      'Paste phone clipboard',
+      Icons.content_paste,
+      _session.canInput && _working == null && !_session.pasting
+          ? _paste
+          : null,
+    ),
+    _action(
+      'More screen controls',
+      Icons.more_horiz,
+      () => setState(() => _more = !_more),
+      selected: _more,
+    ),
+    _session.controlling
+        ? _action(
+            'Hand control back',
+            Icons.screen_share_outlined,
+            _session.busy || _working != null ? null : _handBack,
+          )
+        : _action(
+            'Take control',
+            Icons.touch_app_outlined,
+            _session.canTakeOver && _working == null ? _takeOver : null,
+          ),
+  ];
+
   Widget _dock() => Row(
     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-    children: [
-      _action(
-        _keyboard ? 'Hide keyboard' : 'Show keyboard',
-        Icons.keyboard_outlined,
-        _session.canInput ? _toggleKeyboard : null,
-        selected: _keyboard,
-      ),
-      _action(
-        'Paste phone clipboard',
-        Icons.content_paste,
-        _session.canInput && _working == null && !_session.pasting
-            ? _paste
-            : null,
-      ),
-      _action(
-        'More screen controls',
-        Icons.more_horiz,
-        () => setState(() => _more = !_more),
-        selected: _more,
-      ),
-      _session.controlling
-          ? _action(
-              'Hand control back',
-              Icons.screen_share_outlined,
-              _session.busy || _working != null ? null : _handBack,
-            )
-          : _action(
-              'Take control',
-              Icons.touch_app_outlined,
-              _session.canTakeOver && _working == null ? _takeOver : null,
-            ),
-    ],
+    children: _dockActions(),
   );
 
   Widget _companion(String control, String? message, {required bool compact}) {
@@ -852,67 +854,68 @@ class _BotScreenViewState extends State<BotScreenView>
       color: Theme.of(context).colorScheme.surface,
       child: Column(
         children: [
-          if (_panel) ...[
-            if (compact)
-              const StudioLoadingSlot(height: 24)
-            else
-              Row(
+          if (compact)
+            const StudioLoadingSlot(height: 24)
+          else
+            Row(
+              children: [
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Tooltip(
+                    message: control,
+                    child: Text(
+                      control,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                  ),
+                ),
+                if (_fullscreen || _keyboard) const StudioLoadingSlot(),
+                _action(
+                  'Open conversation',
+                  Icons.chat_bubble_outline,
+                  _conversation,
+                ),
+              ],
+            ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Tooltip(
-                      message: control,
+                  Text(
+                    widget.readRequest() ??
+                        latest ??
+                        'The agent’s latest message appears here.',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  if (message != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: StudioError(message),
+                    ),
+                  if (_session.status?.installed == false &&
+                      _session.status?.installCommand != null)
+                    viewportSelection(
+                      SelectableText(
+                        _session.status!.installCommand!,
+                        selectionWidthStyle: .tight,
+                      ),
+                    ),
+                  if (_notice != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
                       child: Text(
-                        control,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        _notice!,
                         style: Theme.of(context).textTheme.labelMedium,
                       ),
                     ),
-                  ),
-                  if (_fullscreen || _keyboard) const StudioLoadingSlot(),
-                  _action(
-                    'Open conversation',
-                    Icons.chat_bubble_outline,
-                    _conversation,
-                  ),
                 ],
               ),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.readRequest() ??
-                          latest ??
-                          'The agent’s latest message appears here.',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    if (message != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: StudioError(message),
-                      ),
-                    if (_session.status?.installed == false &&
-                        _session.status?.installCommand != null)
-                      viewportSelection(
-                        SelectableText(_session.status!.installCommand!, selectionWidthStyle: .tight),
-                      ),
-                    if (_notice != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(
-                          _notice!,
-                          style: Theme.of(context).textTheme.labelMedium,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
             ),
-          ],
+          ),
           _dock(),
         ],
       ),
@@ -1107,38 +1110,7 @@ class _BotScreenViewState extends State<BotScreenView>
                                       Icons.chat_bubble_outline,
                                       () => setState(() => _panel = true),
                                     ),
-                                    _action(
-                                      _keyboard
-                                          ? 'Hide keyboard'
-                                          : 'Show keyboard',
-                                      Icons.keyboard_outlined,
-                                      _session.canInput
-                                          ? _toggleKeyboard
-                                          : null,
-                                    ),
-                                    _action(
-                                      'Paste phone clipboard',
-                                      Icons.content_paste,
-                                      _session.canInput && _working == null
-                                          ? _paste
-                                          : null,
-                                    ),
-                                    _action(
-                                      'More screen controls',
-                                      Icons.more_horiz,
-                                      () => setState(() => _more = !_more),
-                                    ),
-                                    _action(
-                                      _session.controlling
-                                          ? 'Hand control back'
-                                          : 'Take control',
-                                      Icons.screen_share_outlined,
-                                      _session.busy
-                                          ? null
-                                          : _session.controlling
-                                          ? _handBack
-                                          : _takeOver,
-                                    ),
+                                    ..._dockActions(),
                                   ],
                                 ),
                               ),

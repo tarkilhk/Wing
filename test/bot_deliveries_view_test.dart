@@ -16,7 +16,6 @@ import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
-import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/bot_deliveries_panel.dart';
 import 'package:wing/core/widgets/compact_activity_row.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
@@ -26,6 +25,7 @@ import 'package:wing/core/widgets/profile_live_work_dock.dart';
 import 'support/bots_fixture.dart';
 import 'support/form_family_capture.dart';
 import 'support/profile_browser_fixture.dart';
+import 'support/test_harness_helpers.dart';
 import 'helpers/pump_markdown_widget.dart';
 import 'bot_deliveries_test.dart' show deliveryRow;
 
@@ -180,21 +180,13 @@ void main() {
             return sources;
           }, now: () => rosterClock);
           await tester.pumpWidget(
-            RepaintBoundary(
-              key: formFamilyCapture,
-              child: MaterialApp(
-                debugShowCheckedModeBanner: false,
-                theme: wingTheme(brightness),
-                builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(
-                    context,
-                  ).copyWith(textScaler: TextScaler.linear(scale)),
-                  child: child!,
-                ),
-                home: ProfileWorkspaceScreen(
-                  controller: controller,
-                  createBotsSession: () => bots,
-                ),
+            scaledWingTestApp(
+              brightness: brightness,
+              scale: scale,
+              boundaryKey: formFamilyCapture,
+              home: ProfileWorkspaceScreen(
+                controller: controller,
+                createBotsSession: () => bots,
               ),
             ),
           );

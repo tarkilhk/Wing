@@ -28,7 +28,7 @@ import 'package:wing/core/theme/wing_icons.dart';
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'profile_workspace_controller_test.dart' show Host;
 
-void main({Future<void> Function(WidgetTester, String)? capture}) {
+void main() {
   const review = bool.fromEnvironment('STUDIO_WORK_REVIEW');
   setUpAll(() async {
     if (!review) return;
@@ -685,18 +685,15 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
         host.event('a', 'subagent.start', {'subagent_id': 'child'});
         host.event('a', 'status.update', {'kind': 'compacting'});
         await tester.pumpWidget(
-          RepaintBoundary(
-            key: const ValueKey('compression-review'),
-            child: MaterialApp(
-              theme: wingTheme(brightness),
-              builder: (_, child) => MediaQuery(
-                data: MediaQueryData(textScaler: TextScaler.linear(scale)),
-                child: child!,
-              ),
-              home: ProfileWorkspaceScreen(
-                controller: controller,
-                createBotsSession: () => BotsSession((_) async => const []),
-              ),
+          MaterialApp(
+            theme: wingTheme(brightness),
+            builder: (_, child) => MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: ProfileWorkspaceScreen(
+              controller: controller,
+              createBotsSession: () => BotsSession((_) async => const []),
             ),
           ),
         );
@@ -714,7 +711,6 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
           lessThanOrEqualTo(tester.getTopLeft(composer).dy),
         );
         expect(tester.takeException(), isNull);
-        if (capture != null) await capture(tester, '${brightness.name}-$scale');
         host.event('a', 'status.update', {'kind': 'compacted'});
         await tester.pump();
         expect(text, findsNothing);
@@ -965,7 +961,6 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
     expect(label(), isNull);
     runtime.recovered();
     runtime.reconcileOpenRequests(const []);
-    runtime.cancelRequest({'id': 'file-server', 'method': 'approval'});
     runtime.completeTurn(failed: false, cancelled: false, error: null);
     expect(label(), 'Waiting for 1 subagent…');
     host.event('a', 'subagent.complete', {
@@ -998,7 +993,6 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
     host.event('a', 'tool.start', {'name': 'web_search', 'tool_id': 'one'});
     runtime.recovered();
     runtime.reconcileOpenRequests(const []);
-    runtime.cancelRequest({'id': 'file-server', 'method': 'approval'});
     runtime.completeTurn(failed: false, cancelled: false, error: null);
     chat.composer.editText('Next question');
     await controller.send(chat);

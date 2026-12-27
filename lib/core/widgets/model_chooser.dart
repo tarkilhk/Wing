@@ -747,77 +747,19 @@ class _ModelChooserState extends State<ModelChooser> {
                       ),
                     if (widget.groupByProvider)
                       for (final entry in groups.entries) ...[
-                        if (_provider == null ||
-                            entry.value.any(
-                              (c) =>
-                                  c.prices?.input != null ||
-                                  c.prices?.output != null ||
-                                  c.prices?.free == true,
-                            ))
-                          Padding(
+                        if (_provider == null || _hasPricing(entry.value))
+                          _sectionHeader(
+                            _provider == null
+                                ? entry.value.first.routeLabel
+                                : _priceUnits(entry.value),
+                            entry.value,
                             key: Key(
                               '${widget.keyPrefix}-provider-${entry.key}',
                             ),
-                            padding: const EdgeInsets.only(
-                              left: 8,
-                              top: 8,
-                              bottom: 4,
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    _provider == null
-                                        ? entry.value.first.routeLabel
-                                        : _priceUnits(entry.value),
-                                    style: tokens.typography.label.copyWith(
-                                      color: tokens.muted,
-                                    ),
-                                  ),
-                                ),
-                                if (!enlarged &&
-                                    entry.value.any(
-                                      (c) =>
-                                          c.prices?.input != null ||
-                                          c.prices?.output != null ||
-                                          c.prices?.free == true,
-                                    )) ...[
-                                  for (final column in [
-                                    if (entry.value.any(
-                                      (c) =>
-                                          c.prices?.input != null ||
-                                          c.prices?.free == true,
-                                    ))
-                                      'In',
-                                    if (entry.value.any(
-                                      (c) =>
-                                          c.prices?.output != null ||
-                                          c.prices?.free == true,
-                                    ))
-                                      'Out',
-                                  ])
-                                    SizedBox(
-                                      width: 48,
-                                      child: Text(
-                                        column,
-                                        textAlign: TextAlign.right,
-                                        style: tokens.typography.label.copyWith(
-                                          color: tokens.muted,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                                SizedBox(width: trailingSpacerWidth),
-                              ],
-                            ),
+                            enlarged: enlarged,
+                            trailingSpacerWidth: trailingSpacerWidth,
                           ),
-                        if (_provider == null &&
-                            entry.value.any(
-                              (c) =>
-                                  c.prices?.input != null ||
-                                  c.prices?.output != null ||
-                                  c.prices?.free == true,
-                            ))
+                        if (_provider == null && _hasPricing(entry.value))
                           Padding(
                             padding: const EdgeInsets.only(left: 8, bottom: 4),
                             child: Text(
@@ -831,32 +773,16 @@ class _ModelChooserState extends State<ModelChooser> {
                         for (final choice in entry.value)
                           _choice(
                             choice,
-                            showInput: entry.value.any(
-                              (c) =>
-                                  c.prices?.input != null ||
-                                  c.prices?.free == true,
-                            ),
-                            showOutput: entry.value.any(
-                              (c) =>
-                                  c.prices?.output != null ||
-                                  c.prices?.free == true,
-                            ),
+                            showInput: _hasInput(entry.value),
+                            showOutput: _hasOutput(entry.value),
                           ),
                       ]
                     else
                       for (final choice in filtered)
                         _choice(
                           choice,
-                          showInput: filtered.any(
-                            (c) =>
-                                c.prices?.input != null ||
-                                c.prices?.free == true,
-                          ),
-                          showOutput: filtered.any(
-                            (c) =>
-                                c.prices?.output != null ||
-                                c.prices?.free == true,
-                          ),
+                          showInput: _hasInput(filtered),
+                          showOutput: _hasOutput(filtered),
                         ),
                     if (filtered.isEmpty &&
                         favoriteChoices.isEmpty &&

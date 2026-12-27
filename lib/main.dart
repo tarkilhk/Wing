@@ -658,7 +658,6 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
               hermesProfileLabel: null,
               openHermesSettings: null,
             ),
-            onChanged: refreshPreferences,
             enableNotifications: enableProfileNotifications,
             backgroundMonitoringState: _backgroundMonitoring.state,
             retryBackgroundMonitoring: _notificationApplication.syncMonitoring,
@@ -1233,9 +1232,6 @@ class HomeScreenState extends State<HomeScreen> {
     showStudioError(context, error);
   }
 
-  SavedConnection? _connectionForExternalAction() =>
-      _entrySession.externalConnection();
-
   void _shareChanged() {
     if (!mounted) return;
     setState(() {});
@@ -1359,7 +1355,7 @@ class HomeScreenState extends State<HomeScreen> {
         widget.launchIntents?.pendingAction.value == null) {
       return;
     }
-    final connection = _connectionForExternalAction();
+    final connection = _entrySession.externalConnection();
     if (connection == null) return;
     _entrySession.suppressStartupRestore();
     _navigateToWorkspace(connection);
@@ -1628,7 +1624,7 @@ class HomeScreenState extends State<HomeScreen> {
       setState(() => _destination = destination);
       return;
     }
-    final connection = _connectionForExternalAction();
+    final connection = _entrySession.externalConnection();
     if (connection != null) {
       _navigateToWorkspace(connection, destination: destination);
     }
@@ -1636,7 +1632,7 @@ class HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final connection = _connectionForExternalAction();
+    final connection = _entrySession.externalConnection();
     final windowLayout = WingWindowLayout.of(context);
     final alertsCount =
         HealthAlertsScope.maybeOf(context)?.alerts.alerts.length ?? 0;
@@ -1657,10 +1653,6 @@ class HomeScreenState extends State<HomeScreen> {
             retryBackgroundMonitoring: widget.retryBackgroundMonitoring,
             openMonitoringBatterySettings:
                 widget.openMonitoringBatterySettings,
-            onChanged: () {
-              setState(() {});
-              widget.onPreferencesChanged?.call();
-            },
           )
         : StudioLoadingRegion(
             available: !openingShare,
@@ -1716,7 +1708,6 @@ class HomeScreenState extends State<HomeScreen> {
                               !_startupAutoOpening &&
                               !_opening &&
                               !_entrySession.state.opening,
-                          showRefreshAction: true,
                           onOpenWorkspace:
                               _opening || _entrySession.state.opening
                               ? null

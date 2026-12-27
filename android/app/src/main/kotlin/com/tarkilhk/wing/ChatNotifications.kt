@@ -6,7 +6,6 @@ import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
@@ -138,10 +137,9 @@ object ChatNotifications {
                         }
                         "channels" -> result.success(channelStates(context))
                         "openChannelSettings" -> {
-                            val intent = if (Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                            val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                                 .putExtra(Settings.EXTRA_CHANNEL_ID, call.arguments as String)
-                            else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
                             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             result.success(null)
                         }
@@ -202,7 +200,6 @@ object ChatNotifications {
     fun hasLiveEngine() = ready && channel != null && MonitoringRuntime.engine != null
 
     private fun createChannels(context: Context) {
-        if (Build.VERSION.SDK_INT < 26) return
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(turnChannel, "Replies and updates", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(attentionChannel, "Input needed and failures", NotificationManager.IMPORTANCE_HIGH))
@@ -211,7 +208,7 @@ object ChatNotifications {
         createChannels(context)
         val manager = context.getSystemService(NotificationManager::class.java)
         return listOf(turnChannel, attentionChannel, "hermes_monitoring").map { id ->
-            val blocked = Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(id)?.importance == NotificationManager.IMPORTANCE_NONE
+            val blocked = manager.getNotificationChannel(id)?.importance == NotificationManager.IMPORTANCE_NONE
             mapOf("id" to id, "blocked" to blocked, "name" to when(id) {
                 turnChannel -> "Replies and updates"; attentionChannel -> "Input needed and failures"; else -> "Background monitoring"
             })
@@ -335,18 +332,14 @@ class NotificationActionActivity : Activity() {
     private var resumed = false
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(true)
+        setShowWhenLocked(true)
         val keyguard = getSystemService(KeyguardManager::class.java)
-        if (keyguard.isKeyguardLocked && Build.VERSION.SDK_INT >= 26) {
+        if (keyguard.isKeyguardLocked) {
             keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
                 override fun onDismissSucceeded() { deliver() }
                 override fun onDismissCancelled() { finish() }
                 override fun onDismissError() { finish() }
             })
-        } else if (keyguard.isKeyguardLocked) {
-            // On API 24/25 let the normal app activity wait behind the lock screen.
-            val value = ChatNotifications.consumeAction(this, intent)
-            if (value == null) finish() else openMain(value)
         }
     }
     override fun onResume() {

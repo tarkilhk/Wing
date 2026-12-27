@@ -2,7 +2,6 @@ import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/chat_notification_coordinator.dart';
 import 'package:wing/core/services/connection_access.dart';
-import 'package:wing/core/services/turn_notification_service.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -13,6 +12,7 @@ import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'profile_notification_coverage_test.dart'
     show NotificationCoverageHost, row, waitForReads;
+import 'support/recording_turn_notification_sink.dart';
 
 class _ReadingWriteProbe extends InMemorySharedPreferencesStore {
   _ReadingWriteProbe() : super.empty();
@@ -1099,7 +1099,7 @@ void main() {
       final preferences = await SharedPreferences.getInstance();
       final appPreferences = AppPreferences(preferences);
       addTearDown(appPreferences.dispose);
-      final sink = _RecordingNotificationSink();
+      final sink = RecordingTurnNotificationSink()..permissionResult = true;
       final coordinator = ChatNotificationCoordinator(
         preferences,
         sink,
@@ -1179,28 +1179,4 @@ void main() {
       expect(coordinator.hasNotice(chatTarget), isFalse);
     },
   );
-}
-
-class _RecordingNotificationSink implements TurnNotificationSink {
-  final posted = <TurnNotification>[];
-  final cancelled = <int>[];
-
-  @override
-  Future<void> initialize() async {}
-
-  @override
-  Future<bool?> requestPermission() async => true;
-
-  @override
-  Future<bool?> notificationsEnabled() async => true;
-
-  @override
-  Future<void> show(TurnNotification notification) async {
-    posted.add(notification);
-  }
-
-  @override
-  Future<void> cancel(int id) async {
-    cancelled.add(id);
-  }
 }

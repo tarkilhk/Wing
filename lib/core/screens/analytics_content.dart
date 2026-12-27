@@ -3,13 +3,13 @@ import 'package:flutter/material.dart';
 import '../models/app_preferences.dart';
 import '../services/administration_repository.dart';
 import '../services/app_preferences.dart';
-import '../services/profile_quota_session.dart';
 import '../services/usage_analytics.dart';
 import '../services/usage_analytics_session.dart';
 import '../services/profile_workspace_controller.dart';
 import '../widgets/workspace_picker.dart';
 import 'administration/admin_usage_dashboard.dart';
 import 'administration/admin_widgets.dart';
+import 'administration/provider_recovery_routes.dart';
 
 /// Analytics defaults to all discovered profiles; selection stays local to
 /// analytics without changing the conversation workspace or starting checks.
@@ -32,13 +32,18 @@ class HermesAnalyticsContent extends StatefulWidget {
 }
 
 class _HermesAnalyticsContentState extends State<HermesAnalyticsContent> {
-  late final _server = widget.repository ?? widget.controller.administration();
+  late AdministrationRepository _server =
+      widget.repository ?? widget.controller.administration();
   String? _localProfileName;
   bool _hasLocalProfileOverride = false;
 
   @override
   void didUpdateWidget(HermesAnalyticsContent oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.repository != widget.repository ||
+        oldWidget.controller != widget.controller) {
+      _server = widget.repository ?? widget.controller.administration();
+    }
     if (oldWidget.profileName != widget.profileName ||
         oldWidget.controller != widget.controller) {
       _localProfileName = widget.profileName;
@@ -91,7 +96,11 @@ class _HermesAnalyticsContentState extends State<HermesAnalyticsContent> {
       return ValueListenableBuilder<AppPreferencesState>(
         valueListenable: widget.controller.appPreferences.state,
         builder: (context, prefState, _) => UsageDashboard(
-          key: ValueKey((_server.connectionIdentity, names.join('\u0000'))),
+          key: ValueKey((
+            _server,
+            _server.connectionIdentity,
+            names.join('\u0000'),
+          )),
           initialTab: widget.initialTab,
           quotaOptions: prefState.quotaDisplayOptions,
           availableProfiles: [
@@ -109,24 +118,8 @@ class _HermesAnalyticsContentState extends State<HermesAnalyticsContent> {
           createSession: () => UsageAnalyticsSession(
             UsageAnalyticsReader(_server.usageAnalytics, names),
           ),
-          createQuotaSession: () => ProfileQuotaSession(
-            profiles: [quotaProfile],
-            cacheKey: '${_server.connectionIdentity}:$quotaProfile',
-            // Never pass refresh=1 to model/options for quotas: in stock Hermes
-            // refresh=1 triggers a slow blocking catalog & pricing re-probe and
-            // does not change account_usage_cache.
-            readModelOptions: (name, {required refresh}) =>
-                _server.profile(name).read('model/options'),
-            readPickerUsage: (name) => _server.profile(name).read(
-              'model/options',
-              const {'picker_usage': '1'},
-            ),
-            readQuotaHistory: (name, {required days}) => _server
-                .profile(name)
-                .optionalRead('plugins/wing/quota-history/v1', {
-                  'days': '$days',
-                }),
-          ),
+          createQuotaSession: () =>
+              createProfileQuotaSession(_server.profile(quotaProfile)),
         ),
       );
     },
@@ -158,19 +151,7 @@ class AnalyticsPage extends StatelessWidget {
       createSession: () => UsageAnalyticsSession(
         UsageAnalyticsReader(profile.server.usageAnalytics, [profile.name]),
       ),
-      createQuotaSession: () => ProfileQuotaSession(
-        profiles: [profile.name],
-        cacheKey: '${profile.server.connectionIdentity}:${profile.name}',
-        readModelOptions: (name, {required refresh}) =>
-            profile.server.profile(name).read('model/options'),
-        readPickerUsage: (name) => profile.server.profile(name).read(
-          'model/options',
-          const {'picker_usage': '1'},
-        ),
-        readQuotaHistory: (name, {required days}) => profile.server
-            .profile(name)
-            .optionalRead('plugins/wing/quota-history/v1', {'days': '$days'}),
-      ),
+      createQuotaSession: () => createProfileQuotaSession(profile),
     ),
   );
 }

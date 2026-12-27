@@ -1,22 +1,37 @@
 import 'package:wing/core/models/transcript_message.dart';
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:wing/core/widgets/chat_image_preview.dart';
 import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/markdown_message_content.dart';
 import 'helpers/pump_markdown_widget.dart';
-import 'support/form_family_capture.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 
+const _captureImageZoom = bool.fromEnvironment('CAPTURE_IMAGE_ZOOM');
+
 void main() {
-  setUpAll(loadFormFamilyFonts);
+  setUpAll(() async {
+    if (!_captureImageZoom) return;
+    const directory = String.fromEnvironment('CAPTURE_FONT_DIR');
+    for (final entry in {
+      'Roboto': 'Roboto-Regular.ttf',
+      'MaterialIcons': 'MaterialIcons-Regular.otf',
+    }.entries) {
+      await (FontLoader(entry.key)..addFont(
+            File(
+              '$directory/${entry.value}',
+            ).readAsBytes().then(ByteData.sublistView),
+          ))
+          .load();
+    }
+  });
   for (final brightness in Brightness.values) {
     for (final textScale in [1.0, 2.0]) {
       for (final portrait in [false, true]) {
@@ -74,7 +89,7 @@ void main() {
                 final offset =
                     (sample.dy.floor() * frame.width + sample.dx.floor()) * 4;
                 final pixel = data!.buffer.asUint8List(offset, 4).toList();
-                if (const bool.fromEnvironment('CAPTURE_IMAGE_ZOOM')) {
+                if (_captureImageZoom) {
                   final png = await frame.toByteData(
                     format: ui.ImageByteFormat.png,
                   );

@@ -301,11 +301,6 @@ class BotScreenSession extends ChangeNotifier {
     }
   }
 
-  void scroll(bool up) {
-    pointer(_pointerX, _pointerY, up ? 8 : 16);
-    pointer(_pointerX, _pointerY, 0);
-  }
-
   void key(int keysym, {Set<int> modifiers = const {}}) {
     if (!canInput) return;
     for (final modifier in modifiers) {

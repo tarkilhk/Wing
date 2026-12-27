@@ -1,12 +1,12 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/profile_saved_agents.dart';
 
 import 'helpers/pump_markdown_widget.dart';
+import 'support/profile_test_helpers.dart';
 import 'package:wing/core/models/gateway_todo.dart';
 import 'package:wing/core/models/tool_payload.dart';
 import 'package:wing/core/models/transcript_message.dart';
@@ -60,22 +60,7 @@ void main() {
             'Review the release candidate and compare every supplied record against the original source';
         const task =
             '$heading.\nKeep all instructions intact. Check every record and report uncertainty.';
-        String? copied;
-        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          (call) async {
-            if (call.method == 'Clipboard.setData') {
-              copied = (call.arguments as Map)['text'] as String;
-            }
-            return null;
-          },
-        );
-        addTearDown(
-          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            SystemChannels.platform,
-            null,
-          ),
-        );
+        final copied = installTestClipboardRecorder(tester);
         tester.view.physicalSize = const Size(320, 844);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
@@ -110,7 +95,7 @@ void main() {
         expect(find.text('Dispatched in background'), findsOneWidget);
         await tester.tap(find.byTooltip('Copy Task'));
         await tester.pump();
-        expect(copied, task);
+        expect(copied.text, task);
         expect(agents.single.goal, task);
         expect(tester.takeException(), isNull);
       });
@@ -387,22 +372,7 @@ void main() {
     tester,
   ) async {
     const summary = '  Useful **partial** report.\n';
-    String? copied;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied = (call.arguments as Map)['text'] as String;
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
+    final copied = installTestClipboardRecorder(tester);
     final agents = SavedActivity([
       call(
         'delegate_task',
@@ -448,7 +418,7 @@ void main() {
     await tester.ensureVisible(find.byTooltip('Copy Output'));
     await tester.tap(find.byTooltip('Copy Output'));
     await tester.pump();
-    expect(copied, summary);
+    expect(copied.text, summary);
     expect(find.byTooltip('Copy Schema finding'), findsNothing);
     expect(find.byTooltip('Copy Output qualification'), findsNothing);
   });

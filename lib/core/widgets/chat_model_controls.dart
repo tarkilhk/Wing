@@ -216,12 +216,10 @@ class ChatFastControl extends StatelessWidget {
   const ChatFastControl({
     required this.mode,
     required this.onChanged,
-    this.showLabel = false,
     super.key,
   });
   final ChatFastMode mode;
   final ValueChanged<ChatFastMode>? onChanged;
-  final bool showLabel;
   @override
   Widget build(BuildContext context) {
     final tokens = WingTokens.of(context);
@@ -255,11 +253,10 @@ class ChatFastControl extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 icon,
-                if (showLabel)
-                  Text(
-                    mode.enabled ? 'On' : 'Off',
-                    style: tokens.typography.label,
-                  ),
+                Text(
+                  mode.enabled ? 'On' : 'Off',
+                  style: tokens.typography.label,
+                ),
               ],
             ),
           ),

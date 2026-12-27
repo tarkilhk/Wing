@@ -418,13 +418,10 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     }
   }
 
-  void _clearUpdateBanner({bool clearTransientActivation = false}) {
+  void _clearUpdateBanner() {
     final shouldClearActivation =
-        clearTransientActivation &&
-        (_session.state
-                .activationFor(widget.pluginKey)
-                ?.isTransientLiveOnly ??
-            false);
+        _session.state.activationFor(widget.pluginKey)?.isTransientLiveOnly ??
+        false;
     _absorbsLiveOnlyReceipt = false;
     _operation.clear();
     if (shouldClearActivation) {
@@ -590,7 +587,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
   }
 
   Future<void> _togglePlugin(ProfilePlugin plugin, bool enabled) async {
-    _clearUpdateBanner(clearTransientActivation: true);
+    _clearUpdateBanner();
     await _session.toggle(plugin, enabled);
     if (!mounted) return;
     if (!enabled) {
@@ -615,7 +612,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
   }
 
   Future<void> _refreshPlugin() async {
-    _clearUpdateBanner(clearTransientActivation: true);
+    _clearUpdateBanner();
     await _session.refresh();
     if (!mounted) return;
     if (_plugin?.isWingCompanion == true) {
@@ -633,7 +630,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
         PluginMultiProfileInitialSelection.currentProfile,
     bool allowRemoveMode = false,
   }) async {
-    _clearUpdateBanner(clearTransientActivation: true);
+    _clearUpdateBanner();
     await adminPush<void>(
       context,
       (_) => AdminPluginDeployPage(
@@ -1132,14 +1129,23 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                             state.maintenanceResultFor(plugin)?.status ==
                                 PluginUpdateStatus.failed ||
                             (terminalHandler != null &&
-                                PluginTerminalAction.tryAdoptSkipped(
+                                (PluginTerminalAction.tryExtract(
+                                      pluginName: plugin.name,
+                                      message:
+                                          state.error ??
+                                          state
+                                              .maintenanceResultFor(plugin)
+                                              ?.detail,
+                                    ) !=
+                                    null ||
+                                    PluginTerminalAction.tryAdoptSkipped(
                                       pluginKey: plugin.key,
                                       pluginName: plugin.name,
                                       reason: state
                                           .maintenanceSkipFor(plugin)
                                           ?.reason,
                                     ) !=
-                                    null))) ...[
+                                    null)))) ...[
                       Builder(
                         builder: (context) {
                           final maintenance = state.maintenanceResultFor(
@@ -1256,7 +1262,6 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                         cards: state.wingCards,
                         loading: state.wingCardsLoading,
                         error: state.wingCardsError,
-                        busyToolset: state.busyWingToolset,
                         canMutate: !state.busy && state.busyWingToolset == null,
                         onRetry: () =>
                             _session.loadWingCards(forceRefresh: true),
@@ -1452,25 +1457,9 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                   field.label,
                   style: theme.textTheme.bodyLarge,
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: WingSpacing.sm,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.14),
-                    borderRadius: WingRadius.control,
-                    border: Border.all(
-                      color: statusColor.withValues(alpha: 0.35),
-                    ),
-                  ),
-                  child: Text(
-                    isSet ? 'Set in .env' : 'Not set',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: statusColor,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                AdminStatusPill(
+                  label: isSet ? 'Set in .env' : 'Not set',
+                  color: statusColor,
                 ),
               ],
             ),
@@ -2217,7 +2206,6 @@ class _WingChatCardsSection extends StatelessWidget {
     required this.cards,
     required this.loading,
     required this.error,
-    required this.busyToolset,
     required this.canMutate,
     required this.onRetry,
     required this.onAskCardsPermission,
@@ -2227,7 +2215,6 @@ class _WingChatCardsSection extends StatelessWidget {
   final WingPluginCardsState? cards;
   final bool loading;
   final String? error;
-  final String? busyToolset;
   final bool canMutate;
   final VoidCallback onRetry;
   final VoidCallback? onAskCardsPermission;

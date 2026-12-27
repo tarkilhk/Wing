@@ -148,9 +148,8 @@ def capture(serial, label, output, processor, input_mode, native_stacks=False, d
                         report['startUs'], report['endUs'])
                     (output/'dart-cpu.json').write_text(json.dumps(cpu, indent=2)+'\n')
                 return clean
-            system = capture_system(client, output, 30, scenario, processor,
-                                    native_stacks=native_stacks)
-            (output/'system-summary.json').write_text(json.dumps(system, indent=2)+'\n')
+            capture_system(client, output, 30, scenario, processor,
+                           native_stacks=native_stacks)
             print(json.dumps({'status':'captured', 'label':label,
                               'keys':KEY_COUNT, 'sourceExported':False}))
         finally:

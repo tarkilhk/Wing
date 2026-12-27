@@ -21,7 +21,9 @@ import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/models/profile_colors.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/theme/profile_workspace_theme.dart';
+import 'package:wing/core/screens/administration/admin_plugins_page.dart';
 import 'package:wing/core/screens/administration/administration_content.dart';
+import 'package:wing/core/screens/profile_capabilities_screen.dart';
 import 'package:wing/core/widgets/profile_selector.dart';
 import 'support/administration_fixture.dart';
 import 'support/pull_refresh_helper.dart';
@@ -93,7 +95,6 @@ class _UpdateAdministrationFixture extends AdministrationFixture {
 }
 
 void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
   const capture = bool.fromEnvironment('CAPTURE_ADMINISTRATION');
   if (capture) {
     setUpAll(() async {
@@ -160,6 +161,7 @@ void main() {
     double width = 390,
     WorkspaceAccent accent = WorkspaceAccent.teal,
     bool healthOnly = false,
+    void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand,
   }) async {
     tester.view.physicalSize = Size(width, 844);
     tester.view.devicePixelRatio = 1;
@@ -204,6 +206,7 @@ void main() {
                     controller: controller,
                     repository: admin.server,
                     onConnections: () {},
+                    onRunPluginCommand: onRunPluginCommand,
                   ),
           ),
         ),
@@ -1502,4 +1505,96 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Models and reasoning'), findsOneWidget);
   });
+
+  testWidgets(
+    'running an approved plugin command from Skills and tools pops back to Administration',
+    (tester) async {
+      admin.rpcOverride = (method, params) async {
+        if (method == 'plugins.manage') {
+          final action = params['action'];
+          if (action == 'list') {
+            return {
+              'plugins': [
+                {
+                  'key': 'meshy',
+                  'name': 'meshy',
+                  'source': 'user',
+                  'description': '3D asset generation plugin',
+                  'status': 'enabled',
+                  'version': '1.2.0',
+                  'portable': true,
+                },
+              ],
+            };
+          }
+          if (action == 'auto_update') {
+            return {'auto_apply': false};
+          }
+          if (action == 'update_all') {
+            return {
+              'results': [
+                {
+                  'name': 'meshy',
+                  'status': 'failed',
+                  'detail':
+                      'Run `hermes plugins update meshy` in a terminal to review new dependencies.',
+                },
+              ],
+              'skipped': <Map<String, dynamic>>[],
+              'current': 0,
+            };
+          }
+        }
+        if (method == 'mcp.servers.status') {
+          return {
+            'servers': <Map<String, dynamic>>[],
+            'checked_at': DateTime.now().millisecondsSinceEpoch,
+          };
+        }
+        throw StateError('Unexpected RPC $method $params');
+      };
+
+      final commands = <(WorkspaceScope, String)>[];
+      await show(
+        tester,
+        Brightness.dark,
+        onRunPluginCommand: (owner, prompt) => commands.add((owner, prompt)),
+      );
+
+      await tester.scrollUntilVisible(
+        find.text('Skills and tools'),
+        250,
+        scrollable: find
+            .byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Skills and tools'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileCapabilitiesScreen), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Manage capabilities'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Agent plugins'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminPluginsPage), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Update installed plugins'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('maintenance-terminal-meshy')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Approve and run with Hermes'));
+      await tester.pumpAndSettle();
+
+      expect(commands, hasLength(1));
+      expect(commands.single.$1.profileName, 'personal');
+      expect(commands.single.$2, contains('hermes plugins update meshy'));
+      expect(find.byType(AdminPluginsPage), findsNothing);
+      expect(find.byType(ProfileCapabilitiesScreen), findsNothing);
+      expect(find.byType(HermesAdministrationContent), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

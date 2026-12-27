@@ -11,6 +11,7 @@ import 'package:wing/core/widgets/studio_loading.dart';
 import 'support/git_review_fixture.dart';
 import 'support/form_family_capture.dart';
 import 'support/pull_refresh_helper.dart';
+import 'support/test_harness_helpers.dart';
 
 void main() {
   const root = GitReviewWorktree(
@@ -163,19 +164,11 @@ void main() {
           ],
         );
         await tester.pumpWidget(
-          RepaintBoundary(
-            key: formFamilyCapture,
-            child: MaterialApp(
-              debugShowCheckedModeBanner: false,
-              theme: wingTheme(brightness),
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(textScaler: TextScaler.linear(scale)),
-                child: child!,
-              ),
-              home: GitReviewScreen(session: session, scope: 'Phone review'),
-            ),
+          scaledWingTestApp(
+            brightness: brightness,
+            scale: scale,
+            boundaryKey: formFamilyCapture,
+            home: GitReviewScreen(session: session, scope: 'Phone review'),
           ),
         );
         await tester.pumpAndSettle();
@@ -216,19 +209,11 @@ void main() {
           readWorktrees: () async => const [],
         );
         await tester.pumpWidget(
-          RepaintBoundary(
-            key: formFamilyCapture,
-            child: MaterialApp(
-              debugShowCheckedModeBanner: false,
-              theme: wingTheme(brightness),
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(textScaler: TextScaler.linear(scale)),
-                child: child!,
-              ),
-              home: GitReviewScreen(session: session, scope: 'Phone review'),
-            ),
+          scaledWingTestApp(
+            brightness: brightness,
+            scale: scale,
+            boundaryKey: formFamilyCapture,
+            home: GitReviewScreen(session: session, scope: 'Phone review'),
           ),
         );
         await tester.pumpAndSettle();

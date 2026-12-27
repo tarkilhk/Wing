@@ -94,27 +94,22 @@ with WingPerfClient(args.serial) as client:
         report['menus'][name] = 'opened and closed without changing selection'
         save()
     client.action('top')
-    groups = []
-    for node in ui_nodes():
-        match = re.fullmatch(r'Show all (\d+) chats', label(node))
-        if match:
-            groups.append((int(match[1]), node))
-    if groups:
-        count, node = max(groups, key=lambda item: item[0])
-        tap(node)
+    expand_buttons = [node for node in ui_nodes() if label(node) == 'Show more']
+    if expand_buttons:
+        tap(expand_buttons[0])
         time.sleep(1)
         client.action('snapshot')  # Verify the tap kept the Chats screen open.
         expanded_path = args.output.with_name('expanded-group.json')
         outcome = subprocess.run([
             sys.executable, 'tools/qa/measure_chat_scrolling.py', '--serial', args.serial,
-            '--runs', '1', '--label', f'candidate-expanded-{count}-chats',
+            '--runs', '1', '--label', 'candidate-expanded-group',
             '--output', str(expanded_path),
         ], timeout=100, capture_output=True, text=True)
-        report['expandedGroup'] = {'chats': count, 'exitCode': outcome.returncode}
+        report['expandedGroup'] = {'button': 'Show more', 'exitCode': outcome.returncode}
         save()
         if outcome.returncode:
             raise SystemExit('Expanded group measurement failed; evidence saved')
-        print(f'Expanded group: measured {count} chats', flush=True)
+        print('Expanded group: measured after Show more', flush=True)
     else:
         report['expandedGroup'] = {'skipped': 'No expansion button visible at the top'}
         save()

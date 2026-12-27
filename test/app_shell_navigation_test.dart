@@ -20,7 +20,6 @@ import 'package:wing/core/services/connection_access.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -43,6 +42,7 @@ import 'support/administration_fixture.dart';
 import 'support/pull_refresh_helper.dart';
 import 'support/loopback_http_fixtures.dart';
 import 'support/gateway_application_requests.dart';
+import 'support/test_harness_helpers.dart';
 import 'home_config_restore_test.dart'
     show createHomeFixture, homeEntryFactory, profileController;
 
@@ -69,21 +69,7 @@ class _ShellFixture extends ProfileBrowserFixture {
 
 void main() {
   const capture = bool.fromEnvironment('CAPTURE_MENU');
-  setUpAll(() async {
-    if (!capture) return;
-    const root = String.fromEnvironment('CAPTURE_FONT_DIR');
-    for (final font in {
-      'Roboto': 'Roboto-Regular.ttf',
-      'MaterialIcons': 'MaterialIcons-Regular.otf',
-    }.entries) {
-      await (FontLoader(font.key)..addFont(
-            File(
-              '$root/${font.value}',
-            ).readAsBytes().then(ByteData.sublistView),
-          ))
-          .load();
-    }
-  });
+  setUpAll(() => loadCaptureFonts(enabled: capture));
 
   late _ShellFixture fixture;
   late AdministrationFixture administration;
@@ -200,18 +186,42 @@ void main() {
       );
     }
     await tester.pump();
-    final boundary = tester.renderObject<RenderRepaintBoundary>(
-      find.byKey(const ValueKey('menu-capture')),
+    await captureBoundaryPng(
+      tester,
+      enabled: capture,
+      key: const ValueKey('menu-capture'),
+      outputPath: 'build/menu-review/$name.png',
     );
-    await tester.runAsync(() async {
-      final image = await boundary.toImage();
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      final file = File('build/menu-review/$name.png');
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(bytes!.buffer.asUint8List());
-      image.dispose();
-    });
   }
+
+  HomeScreen buildHome(
+    WidgetTester tester,
+    ConnectionManager manager,
+    AppPreferences settings,
+  ) => HomeScreen(
+    createSharedDraftSession: (entry) => SharedDraftSession(
+      connectionManager: manager,
+      entrySession: entry,
+      shareIntents: null,
+    ),
+    createEntrySession: homeEntryFactory(
+      tester,
+      manager,
+      settings,
+      create: (connection) =>
+          profileController(connection, manager.prefs, settings),
+      launchIntents: null,
+    ),
+    connManager: manager,
+    appPreferences: settings,
+    createBackupSession: () => BackupSession(
+      configuration: ConfigBackupService(
+        connectionManager: manager,
+        appPreferences: settings,
+      ),
+      io: ConfigBackupIo(),
+    ),
+  );
 
   Future<void> navigate(
     WidgetTester tester,
@@ -521,30 +531,7 @@ void main() {
           tester,
           scale: scale,
           brightness: brightness,
-          home: HomeScreen(
-            createSharedDraftSession: (entry) => SharedDraftSession(
-              connectionManager: manager,
-              entrySession: entry,
-              shareIntents: null,
-            ),
-            createEntrySession: homeEntryFactory(
-              tester,
-              manager,
-              appPreferences,
-              create: (connection) =>
-                  profileController(connection, manager.prefs, appPreferences),
-              launchIntents: null,
-            ),
-            connManager: manager,
-            appPreferences: appPreferences,
-            createBackupSession: () => BackupSession(
-              configuration: ConfigBackupService(
-                connectionManager: manager,
-                appPreferences: appPreferences,
-              ),
-              io: ConfigBackupIo(),
-            ),
-          ),
+          home: buildHome(tester, manager, appPreferences),
         );
         expect(find.text('Fleet'), findsOneWidget);
         expect(find.text('Homelab'), findsOneWidget);
@@ -731,32 +718,7 @@ void main() {
     ) async {
       final manager = await ConnectionManager.create(controller.preferences);
       await tester.pumpWidget(
-        MaterialApp(
-          home: HomeScreen(
-            createSharedDraftSession: (entry) => SharedDraftSession(
-              connectionManager: manager,
-              entrySession: entry,
-              shareIntents: null,
-            ),
-            createEntrySession: homeEntryFactory(
-              tester,
-              manager,
-              appPreferences,
-              create: (connection) =>
-                  profileController(connection, manager.prefs, appPreferences),
-              launchIntents: null,
-            ),
-            connManager: manager,
-            appPreferences: appPreferences,
-            createBackupSession: () => BackupSession(
-              configuration: ConfigBackupService(
-                connectionManager: manager,
-                appPreferences: appPreferences,
-              ),
-              io: ConfigBackupIo(),
-            ),
-          ),
-        ),
+        MaterialApp(home: buildHome(tester, manager, appPreferences)),
       );
       await tester.pumpAndSettle();
       await navigate(tester, destination);
@@ -1207,17 +1169,7 @@ void main() {
             ? await controller.createChat(canDispatch: () => true)
             : null;
         chat?.composer.editText('Still here');
-        final platformCalls = <MethodCall>[];
-        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          (call) async => platformCalls.add(call),
-        );
-        addTearDown(() {
-          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            SystemChannels.platform,
-            null,
-          );
-        });
+        final platformCalls = recordPlatformCalls(tester);
         await tester.pumpWidget(
           const MaterialApp(
             home: Scaffold(body: Text('Connections underneath')),
@@ -1281,30 +1233,7 @@ void main() {
           scale: scale,
           brightness: brightness,
           viewport: const Size(320, 640),
-          home: HomeScreen(
-            createSharedDraftSession: (entry) => SharedDraftSession(
-              connectionManager: manager,
-              entrySession: entry,
-              shareIntents: null,
-            ),
-            createEntrySession: homeEntryFactory(
-              tester,
-              manager,
-              settings,
-              create: (connection) =>
-                  profileController(connection, manager.prefs, settings),
-              launchIntents: null,
-            ),
-            connManager: manager,
-            appPreferences: settings,
-            createBackupSession: () => BackupSession(
-              configuration: ConfigBackupService(
-                connectionManager: manager,
-                appPreferences: settings,
-              ),
-              io: ConfigBackupIo(),
-            ),
-          ),
+          home: buildHome(tester, manager, settings),
         );
         await navigate(tester, AppDestination.settings);
         await snapshot(tester, 'settings-title-${brightness.name}-$scale');
@@ -1365,32 +1294,7 @@ void main() {
   ) async {
     final manager = await ConnectionManager.create(controller.preferences);
     await tester.pumpWidget(
-      MaterialApp(
-        home: HomeScreen(
-          createSharedDraftSession: (entry) => SharedDraftSession(
-            connectionManager: manager,
-            entrySession: entry,
-            shareIntents: null,
-          ),
-          createEntrySession: homeEntryFactory(
-            tester,
-            manager,
-            appPreferences,
-            create: (connection) =>
-                profileController(connection, manager.prefs, appPreferences),
-            launchIntents: null,
-          ),
-          connManager: manager,
-          appPreferences: appPreferences,
-          createBackupSession: () => BackupSession(
-            configuration: ConfigBackupService(
-              connectionManager: manager,
-              appPreferences: appPreferences,
-            ),
-            io: ConfigBackupIo(),
-          ),
-        ),
-      ),
+      MaterialApp(home: buildHome(tester, manager, appPreferences)),
     );
     await tester.pumpAndSettle();
     expect(find.text('Your agent, with you'), findsOneWidget);

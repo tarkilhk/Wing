@@ -217,8 +217,7 @@ class ScheduledTasksFixture {
     final job = jobs[id];
     if (job == null) throw CronHttpException(404, path, null);
     if (path.endsWith('/cancel')) {
-      final id = path.split('/')[2];
-      final live = jobs[id]?['live_execution'];
+      final live = job['live_execution'];
       return {
         'success': true,
         'cancelled': live != null,

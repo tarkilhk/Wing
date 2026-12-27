@@ -8,21 +8,7 @@ import 'package:wing/core/models/config_backup_operation.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_manager.dart';
 
-class _Secrets implements CredentialStore {
-  final values = <String, String>{};
-  int writes = 0;
-
-  @override
-  Future<String?> read(String key) async => values[key];
-  @override
-  Future<void> write(String key, String value) async {
-    writes++;
-    values[key] = value;
-  }
-
-  @override
-  Future<void> delete(String key) async => values.remove(key);
-}
+import 'support/test_harness_helpers.dart';
 
 /// Reproduces SharedPreferences' optimistic cache when a platform write fails.
 class _FailedWritePreferences extends Fake implements SharedPreferences {
@@ -56,7 +42,7 @@ void main() {
       icon: ConnectionIcon.cloud,
     );
     final prefs = _FailedWritePreferences([jsonEncode(connection.toMap())]);
-    final manager = ConnectionManager(prefs, credentialStore: _Secrets());
+    final manager = ConnectionManager(prefs, credentialStore: MemoryCredentialStore());
     await expectLater(
       manager.updateConnectionIcon(connection.id, ConnectionIcon.rocket),
       throwsA(isA<CredentialStorageException>()),
@@ -79,7 +65,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final manager = await ConnectionManager.create(
       prefs,
-      credentialStore: _Secrets(),
+      credentialStore: MemoryCredentialStore(),
     );
     expect(manager.getConnections().single.icon, ConnectionIcon.server);
     await manager.updateConnectionIcon('existing', ConnectionIcon.home);
@@ -91,7 +77,7 @@ void main() {
     () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final secrets = _Secrets();
+      final secrets = MemoryCredentialStore();
       final manager = await ConnectionManager.create(
         prefs,
         credentialStore: secrets,
@@ -140,7 +126,7 @@ void main() {
         final prefs = await SharedPreferences.getInstance();
         final manager = await ConnectionManager.create(
           prefs,
-          credentialStore: _Secrets(),
+          credentialStore: MemoryCredentialStore(),
         );
         final saved = await manager.saveConnection(
           'Claw',
@@ -174,7 +160,7 @@ void main() {
           final prefs = await SharedPreferences.getInstance();
           final manager = await ConnectionManager.create(
             prefs,
-            credentialStore: _Secrets(),
+            credentialStore: MemoryCredentialStore(),
           );
           final owner = AppPreferences(prefs);
           addTearDown(owner.dispose);

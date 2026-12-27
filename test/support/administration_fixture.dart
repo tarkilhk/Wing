@@ -57,7 +57,6 @@ class AdministrationFixture {
   };
   bool reject = false;
   bool ignoreSave = false;
-  bool rootIsDefault = true;
   bool failReads = false;
   List<Map<String, dynamic>> hubUpdates = [];
   Completer<void>? hubUpdatesGate,
@@ -192,7 +191,7 @@ class AdministrationFixture {
           for (final name in configs.keys)
             {
               'name': name,
-              'is_default': name == 'default' && rootIsDefault,
+              'is_default': name == 'default',
               'display_name': name == 'default' ? 'Shared root' : name,
             },
         ],

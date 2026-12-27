@@ -1,10 +1,7 @@
 import 'package:wing/core/models/transcript_message.dart';
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -22,6 +19,7 @@ import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/web_output_preview.dart';
 
 import 'helpers/pump_markdown_widget.dart';
+import 'support/test_harness_helpers.dart';
 
 Finder inlineImage() => find.descendant(
   of: find.byType(ChatInlineImage),
@@ -59,20 +57,11 @@ void main() {
   );
   final bytes = Uint8List.fromList(img.encodePng(pixels));
 
-  setUpAll(() async {
-    if (!const bool.fromEnvironment('CAPTURE_INLINE_IMAGES')) return;
-    for (final entry in {
-      'Roboto': 'Roboto-Regular.ttf',
-      'MaterialIcons': 'MaterialIcons-Regular.otf',
-    }.entries) {
-      await (FontLoader(entry.key)..addFont(
-            File(
-              '/tmp/approval-fonts/${entry.value}',
-            ).readAsBytes().then(ByteData.sublistView),
-          ))
-          .load();
-    }
-  });
+  setUpAll(
+    () => loadCaptureFonts(
+      enabled: const bool.fromEnvironment('CAPTURE_INLINE_IMAGES'),
+    ),
+  );
 
   Widget message(
     String content, {
@@ -516,21 +505,12 @@ void main() {
           expect(button.hitTestable(), findsOneWidget);
         }
         expect(tester.takeException(), isNull);
-        if (const bool.fromEnvironment('CAPTURE_INLINE_IMAGES')) {
-          await tester.runAsync(() async {
-            final image =
-                await (boundary.currentContext!.findRenderObject()!
-                        as RenderRepaintBoundary)
-                    .toImage();
-            final data = await image.toByteData(format: ui.ImageByteFormat.png);
-            final file = File(
-              'build/inline-images/${brightness.name}-$scale.png',
-            );
-            await file.parent.create(recursive: true);
-            await file.writeAsBytes(data!.buffer.asUint8List());
-            image.dispose();
-          });
-        }
+        await captureBoundaryPng(
+          tester,
+          enabled: const bool.fromEnvironment('CAPTURE_INLINE_IMAGES'),
+          key: boundary,
+          outputPath: 'build/inline-images/${brightness.name}-$scale.png',
+        );
       });
     }
   }

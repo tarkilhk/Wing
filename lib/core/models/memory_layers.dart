@@ -93,42 +93,14 @@ enum MemoryProviderVerification {
 
 class MemoryProviderSetup {
   const MemoryProviderSetup({
-    this.pipDependencies = const [],
-    this.pythonDependenciesDeclared = false,
-    this.externalDependencies = const [],
-    this.requiredEnv = const [],
     this.dependenciesInstalled = true,
   });
 
-  final List<String> pipDependencies;
-  final bool pythonDependenciesDeclared;
-  final List<Map<String, String>> externalDependencies;
-  final List<String> requiredEnv;
   final bool dependenciesInstalled;
 
   factory MemoryProviderSetup.fromJson(Object? raw) {
     if (raw is! Map) return const MemoryProviderSetup();
-    final pip = _stringList(raw['pip_dependencies']);
-    final requiredEnv = _stringList(raw['required_env']);
-    final extRaw = raw['external_dependencies'];
-    final ext = <Map<String, String>>[];
-    if (extRaw is List) {
-      for (final item in extRaw) {
-        if (item is Map) {
-          ext.add(
-            Map<String, String>.unmodifiable({
-              for (final entry in item.entries)
-                entry.key.toString(): entry.value?.toString() ?? '',
-            }),
-          );
-        }
-      }
-    }
     return MemoryProviderSetup(
-      pipDependencies: List.unmodifiable(pip),
-      pythonDependenciesDeclared: raw['python_dependencies_declared'] == true,
-      externalDependencies: List.unmodifiable(ext),
-      requiredEnv: List.unmodifiable(requiredEnv),
       dependenciesInstalled: raw['dependencies_installed'] != false,
     );
   }
@@ -152,7 +124,6 @@ class MemoryProviderSummary {
   final MemoryProviderSetup setup;
 
   String get displayName => memoryProviderDisplayName(name);
-  bool get canActivate => status == MemoryProviderStatus.ready;
 
   factory MemoryProviderSummary.fromJson(Map<String, dynamic> json) {
     final name = json['name'];
@@ -394,10 +365,6 @@ class MemoryProviderField {
   final num? minimum;
   final num? maximum;
   final num? step;
-
-  bool get isNumeric =>
-      kind == MemoryProviderFieldKind.integer ||
-      kind == MemoryProviderFieldKind.number;
 
   /// Evaluates this field's conditional `when` map against [currentValues].
   bool matchesWhen(Map<String, Object?> currentValues) {
@@ -726,13 +693,4 @@ int? _asInt(Object? raw) {
   if (raw is num) return raw.toInt();
   if (raw is String) return int.tryParse(raw.trim());
   return null;
-}
-
-List<String> _stringList(Object? raw) {
-  if (raw is! List) return const [];
-  return [
-    for (final item in raw)
-      if (item != null && item.toString().trim().isNotEmpty)
-        item.toString().trim(),
-  ];
 }

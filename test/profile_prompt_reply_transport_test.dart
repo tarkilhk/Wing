@@ -336,8 +336,6 @@ void main() {
             'id': 'srq-fixture',
             'result': kind == 'approval'
                 ? {'choice': 'once'}
-                : isSecure
-                ? {'value': replyValue}
                 : {'answer': 'Bedroom'},
           },
         });
@@ -948,14 +946,6 @@ void main() {
                       'session.steer',
                       'Timeout',
                       reason: 'request_timeout',
-                    );
-                  }
-                  if (steerMode == 'refused') {
-                    throw JsonRpcError(
-                      'session.steer',
-                      'invalid params',
-                      code: 4001,
-                      reason: 'invalid_params',
                     );
                   }
                   return {'status': 'queued', 'submission_id': 'steer-ok'};

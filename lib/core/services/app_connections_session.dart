@@ -59,7 +59,6 @@ class AppConnectionsSession extends ChangeNotifier {
   int _lastTestsHash = 0;
 
   bool get loading => _sources.any((source) => source.loading);
-  bool get toggling => _togglingConnectors.isNotEmpty;
   bool isTogglingConnector(String slug) => _togglingConnectors.contains(slug);
   String? get toggleError => _toggleError;
   bool get verified => _verified;
@@ -380,12 +379,6 @@ class AppConnectionsSession extends ChangeNotifier {
       _togglingConnectors.remove(slug);
       if (!_disposed) _emit();
     }
-  }
-
-  void dismissToggleError() {
-    if (_disposed || _toggleError == null) return;
-    _toggleError = null;
-    _emit();
   }
 
   /// Creates an owned CLI-backed provider sign-in session for [target].

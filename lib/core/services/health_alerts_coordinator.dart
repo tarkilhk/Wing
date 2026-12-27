@@ -273,11 +273,19 @@ class HealthAlertsCoordinator extends ChangeNotifier {
     }
     final scoped = health.withProfile(effectiveProfile);
     _liveProviderAuth[key] = scoped;
+    _updateLiveProviderAuthAlert(owner, effectiveProfile, slug, key, scoped);
+    _changed();
+  }
+
+  void _updateLiveProviderAuthAlert(
+    ProfileWorkspaceController owner,
+    String effectiveProfile,
+    String slug,
+    (String, String, String) key,
+    ProviderAuthHealth scoped,
+  ) {
     if (scoped.isStale) {
       final previous = _liveProviderAuthAlerts[key];
-      final detail =
-          scoped.detail ??
-          'OAuth credentials are stale. Refresh or sign in again.';
       _liveProviderAuthAlerts[key] = HealthAlert(
         id: '${owner.connectionIdentity}:profile:$effectiveProfile:provider-auth:$slug',
         connectionIdentity: owner.connectionIdentity,
@@ -286,7 +294,9 @@ class HealthAlertsCoordinator extends ChangeNotifier {
         profileName: effectiveProfile,
         destination: 'Access and connectors',
         title: '${scoped.providerLabel} sign-in',
-        detail: detail,
+        detail:
+            scoped.detail ??
+            'OAuth credentials are stale. Refresh or sign in again.',
         severity: HealthAlertSeverity.critical,
         observedAt: scoped.checkedAt,
         occurrence: previous?.occurrence ?? ++_liveProviderAuthOccurrence,
@@ -296,7 +306,6 @@ class HealthAlertsCoordinator extends ChangeNotifier {
     } else {
       _liveProviderAuthAlerts.remove(key);
     }
-    _changed();
   }
 
   /// Replaces live OAuth provider health observations for one profile from a
@@ -327,28 +336,7 @@ class HealthAlertsCoordinator extends ChangeNotifier {
       }
       final scoped = item.withProfile(effectiveProfile);
       _liveProviderAuth[key] = scoped;
-      if (scoped.isStale) {
-        final previous = _liveProviderAuthAlerts[key];
-        _liveProviderAuthAlerts[key] = HealthAlert(
-          id: '${owner.connectionIdentity}:profile:$effectiveProfile:provider-auth:$slug',
-          connectionIdentity: owner.connectionIdentity,
-          connectionLabel: owner.connection.label,
-          scope: HealthAlertScope.profile,
-          profileName: effectiveProfile,
-          destination: 'Access and connectors',
-          title: '${scoped.providerLabel} sign-in',
-          detail:
-              scoped.detail ??
-              'OAuth credentials are stale. Refresh or sign in again.',
-          severity: HealthAlertSeverity.critical,
-          observedAt: scoped.checkedAt,
-          occurrence: previous?.occurrence ?? ++_liveProviderAuthOccurrence,
-          acknowledged: previous?.acknowledged ?? false,
-          snoozedUntil: previous?.snoozedUntil,
-        );
-      } else {
-        _liveProviderAuthAlerts.remove(key);
-      }
+      _updateLiveProviderAuthAlert(owner, effectiveProfile, slug, key, scoped);
     }
     _liveProviderAuth.removeWhere(
       (key, _) =>
@@ -363,44 +351,6 @@ class HealthAlertsCoordinator extends ChangeNotifier {
           !seen.contains(key),
     );
     _changed();
-  }
-
-  /// Latest live OAuth observation recorded for `(connectionId, profileName, provider)`.
-  ProviderAuthHealth? providerAuthHealth(
-    String connectionId,
-    String profileName,
-    String provider,
-  ) {
-    final owner = _savedOwnerForId(connectionId);
-    if (owner == null) return null;
-    final effectiveProfile =
-        profileName.trim().isEmpty ? 'default' : profileName.trim();
-    return _liveProviderAuth[(
-      owner.connectionIdentity,
-      effectiveProfile,
-      normalizeProviderAuthSlug(provider),
-    )];
-  }
-
-  /// All currently stale live OAuth observations for [connectionId], optionally
-  /// filtered to [profileName].
-  List<ProviderAuthHealth> staleProviderAuthFor(
-    String connectionId, {
-    String? profileName,
-  }) {
-    final owner = _savedOwnerForId(connectionId);
-    if (owner == null) return const [];
-    final filterProfile =
-        profileName == null || profileName.trim().isEmpty
-            ? null
-            : profileName.trim();
-    return List.unmodifiable([
-      for (final entry in _liveProviderAuth.entries)
-        if (entry.key.$1 == owner.connectionIdentity &&
-            (filterProfile == null || entry.key.$2 == filterProfile) &&
-            entry.value.isStale)
-          entry.value,
-    ]);
   }
 
   /// Forward a completed background observation from its exact connection
@@ -433,7 +383,7 @@ class HealthAlertsCoordinator extends ChangeNotifier {
   bool get saving => _sessions.values.any((session) => session.saving);
   String? error(HealthAlert alert) => _sessions[ownerFor(alert)]?.error;
 
-  bool _applyLiveProviderAuthSilencing(
+  void _applyLiveProviderAuthSilencing(
     Iterable<HealthAlert> findings,
     HealthAlertSilencing? Function(HealthAlert current) choose,
   ) {
@@ -454,73 +404,69 @@ class HealthAlertsCoordinator extends ChangeNotifier {
       }
     }
     if (updated) _changed();
-    return updated;
   }
 
-  Future<void> acknowledge(HealthAlertGroup group) async {
+  Future<void> _applyGroupSilencing(
+    HealthAlertGroup group, {
+    required HealthAlertSilencing? Function(HealthAlert current) chooseLive,
+    required Future<void> Function(
+      HealthAlertsSession session,
+      List<HealthAlert> findings,
+    )
+    forwardToSession,
+  }) async {
     final liveIds = {for (final a in _liveProviderAuthAlerts.values) a.id};
     final sessionFindings = group.findings
         .where((f) => !liveIds.contains(f.id))
         .toList();
-    _applyLiveProviderAuthSilencing(
-      group.findings,
-      (current) => current.acknowledged
-          ? null
-          : (acknowledged: true, snoozedUntil: null),
-    );
+    _applyLiveProviderAuthSilencing(group.findings, chooseLive);
     if (sessionFindings.isNotEmpty) {
-      await _sessions[ownerFor(group.lead)]?.acknowledge(sessionFindings);
+      final session = _sessions[ownerFor(group.lead)];
+      if (session != null) {
+        await forwardToSession(session, sessionFindings);
+      }
     }
   }
 
-  Future<void> snooze(HealthAlertGroup group) async {
-    final liveIds = {for (final a in _liveProviderAuthAlerts.values) a.id};
-    final sessionFindings = group.findings
-        .where((f) => !liveIds.contains(f.id))
-        .toList();
+  Future<void> acknowledge(HealthAlertGroup group) => _applyGroupSilencing(
+    group,
+    chooseLive: (current) => current.acknowledged
+        ? null
+        : (acknowledged: true, snoozedUntil: null),
+    forwardToSession: (session, findings) => session.acknowledge(findings),
+  );
+
+  Future<void> snooze(HealthAlertGroup group) {
     final time = now;
-    _applyLiveProviderAuthSilencing(
-      group.findings,
-      (current) => current.remindsAt(time)
-          ? (acknowledged: false, snoozedUntil: time.add(const Duration(minutes: 30)))
+    return _applyGroupSilencing(
+      group,
+      chooseLive: (current) => current.remindsAt(time)
+          ? (
+              acknowledged: false,
+              snoozedUntil: time.add(const Duration(minutes: 30)),
+            )
           : null,
+      forwardToSession: (session, findings) => session.snooze(findings),
     );
-    if (sessionFindings.isNotEmpty) {
-      await _sessions[ownerFor(group.lead)]?.snooze(sessionFindings);
-    }
   }
 
-  Future<void> unacknowledge(HealthAlertGroup group) async {
-    final liveIds = {for (final a in _liveProviderAuthAlerts.values) a.id};
-    final sessionFindings = group.findings
-        .where((f) => !liveIds.contains(f.id))
-        .toList();
-    _applyLiveProviderAuthSilencing(
-      group.findings,
-      (current) => current.acknowledged
+  Future<void> unacknowledge(HealthAlertGroup group) => _applyGroupSilencing(
+    group,
+    chooseLive: (current) => current.acknowledged
+        ? (acknowledged: false, snoozedUntil: null)
+        : null,
+    forwardToSession: (session, findings) => session.unacknowledge(findings),
+  );
+
+  Future<void> unsnooze(HealthAlertGroup group) {
+    final time = now;
+    return _applyGroupSilencing(
+      group,
+      chooseLive: (current) => !current.acknowledged && !current.remindsAt(time)
           ? (acknowledged: false, snoozedUntil: null)
           : null,
+      forwardToSession: (session, findings) => session.unsnooze(findings),
     );
-    if (sessionFindings.isNotEmpty) {
-      await _sessions[ownerFor(group.lead)]?.unacknowledge(sessionFindings);
-    }
-  }
-
-  Future<void> unsnooze(HealthAlertGroup group) async {
-    final liveIds = {for (final a in _liveProviderAuthAlerts.values) a.id};
-    final sessionFindings = group.findings
-        .where((f) => !liveIds.contains(f.id))
-        .toList();
-    final time = now;
-    _applyLiveProviderAuthSilencing(
-      group.findings,
-      (current) => !current.acknowledged && !current.remindsAt(time)
-          ? (acknowledged: false, snoozedUntil: null)
-          : null,
-    );
-    if (sessionFindings.isNotEmpty) {
-      await _sessions[ownerFor(group.lead)]?.unsnooze(sessionFindings);
-    }
   }
 
   @override

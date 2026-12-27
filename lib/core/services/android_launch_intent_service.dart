@@ -6,13 +6,10 @@ enum AndroidLaunchAction { quickChat, activity, searchChats }
 /// Bridges Android launcher actions into the Flutter navigation lifecycle.
 class AndroidLaunchIntentService {
   static const channelName = 'com.tarkilhk.wing/launch';
+  static const _channel = MethodChannel(channelName);
 
-  final MethodChannel _channel;
   final pendingAction = ValueNotifier<AndroidLaunchAction?>(null);
   bool _initialized = false;
-
-  AndroidLaunchIntentService({MethodChannel? channel})
-    : _channel = channel ?? const MethodChannel(channelName);
 
   Future<void> initialize() async {
     if (_initialized) return;

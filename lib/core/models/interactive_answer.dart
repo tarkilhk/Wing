@@ -32,9 +32,10 @@ class InteractiveAnswer {
         (body['components'] as List).length > 128) {
       throw const FormatException('Unexpected answer identity or catalog');
     }
-    return InteractiveAnswer(
-      document,
-      data['response'] as Map<String, dynamic>?,
-    );
+    final Object? response = data['response'];
+    if (response is! Map<String, dynamic>?) {
+      throw const FormatException('Invalid interactive answer response');
+    }
+    return InteractiveAnswer(document, response);
   }
 }

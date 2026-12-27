@@ -23,6 +23,7 @@ import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/user_message_attachment.dart';
 import 'package:wing/core/models/attachment_draft.dart';
+import 'support/profile_test_helpers.dart';
 
 Future<void> settleImages(WidgetTester tester) async {
   await tester.pump();
@@ -1608,21 +1609,11 @@ void main() {
           );
           Future<void> capture(String state) async {
             if (!const bool.fromEnvironment('CAPTURE_ATTACHMENTS')) return;
-            await tester.runAsync(() async {
-              final render =
-                  boundary.currentContext!.findRenderObject()!
-                      as RenderRepaintBoundary;
-              final image = await render.toImage();
-              final data = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final file = File(
-                'build/attachment-review/error-$state-${brightness.name}-${scale}x.png',
-              );
-              await file.parent.create(recursive: true);
-              await file.writeAsBytes(data!.buffer.asUint8List());
-              image.dispose();
-            });
+            await captureBoundaryPng(
+              tester,
+              boundary,
+              'build/attachment-review/error-$state-${brightness.name}-${scale}x.png',
+            );
           }
 
           final failure = find.text('Can’t load image');
@@ -1733,19 +1724,11 @@ void main() {
             if (frame == 30) await tester.tap(find.byTooltip('Next image'));
             if (frame == 90) await tester.tap(find.byTooltip('Previous image'));
             await tester.pump(const Duration(microseconds: 16667));
-            await tester.runAsync(() async {
-              final render =
-                  boundary.currentContext!.findRenderObject()!
-                      as RenderRepaintBoundary;
-              final image = await render.toImage();
-              final data = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              await File(
-                '${directory.path}/${frame.toString().padLeft(3, '0')}.png',
-              ).writeAsBytes(data!.buffer.asUint8List());
-              image.dispose();
-            });
+            await captureBoundaryPng(
+              tester,
+              boundary,
+              '${directory.path}/${frame.toString().padLeft(3, '0')}.png',
+            );
           }
           await settleImages(tester);
           expect(find.text('1 / 3'), findsOneWidget);
@@ -1769,19 +1752,11 @@ void main() {
         expect(tester.getRect(second).left, inExclusiveRange(0, viewportWidth));
         expect(tester.getRect(strip), stripRect);
         if (const bool.fromEnvironment('CAPTURE_ATTACHMENTS')) {
-          await tester.runAsync(() async {
-            final render =
-                boundary.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary;
-            final image = await render.toImage();
-            final data = await image.toByteData(format: ui.ImageByteFormat.png);
-            final file = File(
-              'build/attachment-review/gallery-motion-${brightness.name}-$scale.png',
-            );
-            await file.parent.create(recursive: true);
-            await file.writeAsBytes(data!.buffer.asUint8List());
-            image.dispose();
-          });
+          await captureBoundaryPng(
+            tester,
+            boundary,
+            'build/attachment-review/gallery-motion-${brightness.name}-$scale.png',
+          );
         }
         final forward = controller.page!;
         await finger.moveBy(const Offset(35, 0));
@@ -1903,19 +1878,11 @@ void main() {
                 greaterThanOrEqualTo(48),
               );
             }
-            await tester.runAsync(() async {
-              final render =
-                  appBoundary.currentContext!.findRenderObject()!
-                      as RenderRepaintBoundary;
-              final image = await render.toImage();
-              final data = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              await File(
-                'build/attachment-review/gallery-${brightness.name}-$scale.png',
-              ).writeAsBytes(data!.buffer.asUint8List());
-              image.dispose();
-            });
+            await captureBoundaryPng(
+              tester,
+              appBoundary,
+              'build/attachment-review/gallery-${brightness.name}-$scale.png',
+            );
             tester.view.physicalSize = Size(width, 900);
             await settleImages(tester);
             await tester.pageBack();
@@ -1924,21 +1891,11 @@ void main() {
           expect(tester.takeException(), isNull);
           if ([3, 5, 10, 40].contains(count) &&
               const bool.fromEnvironment('CAPTURE_ATTACHMENTS')) {
-            await tester.runAsync(() async {
-              final render =
-                  boundary.currentContext!.findRenderObject()!
-                      as RenderRepaintBoundary;
-              final image = await render.toImage();
-              final data = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final file = File(
-                'build/attachment-review/grid-$count-${brightness.name}-$scale.png',
-              );
-              await file.parent.create(recursive: true);
-              await file.writeAsBytes(data!.buffer.asUint8List());
-              image.dispose();
-            });
+            await captureBoundaryPng(
+              tester,
+              boundary,
+              'build/attachment-review/grid-$count-${brightness.name}-$scale.png',
+            );
           }
           if (count == 3) {
             for (var index = 0; index < count; index++) {
@@ -2008,19 +1965,11 @@ void main() {
         expect(imageRect.right, lessThanOrEqualTo(320));
         expect(tester.takeException(), isNull);
         if (const bool.fromEnvironment('CAPTURE_ATTACHMENTS')) {
-          await tester.runAsync(() async {
-            final render =
-                boundary.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary;
-            final image = await render.toImage();
-            final data = await image.toByteData(format: ui.ImageByteFormat.png);
-            final file = File(
-              'build/attachment-review/${brightness.name}-$scale.png',
-            );
-            await file.parent.create(recursive: true);
-            await file.writeAsBytes(data!.buffer.asUint8List());
-            image.dispose();
-          });
+          await captureBoundaryPng(
+            tester,
+            boundary,
+            'build/attachment-review/${brightness.name}-$scale.png',
+          );
         }
       });
     }
@@ -2345,19 +2294,12 @@ void main() {
       expect(tester.takeException(), isNull);
 
       if (const bool.fromEnvironment('CAPTURE_VIDEO_THUMBNAILS')) {
-        await tester.runAsync(() async {
-          final render =
-              boundary.currentContext!.findRenderObject()!
-                  as RenderRepaintBoundary;
-          final image = await render.toImage(pixelRatio: 2.0);
-          final data = await image.toByteData(format: ui.ImageByteFormat.png);
-          final file = File(
-            'build/design-previews/video-thumbnails-${config.name}.png',
-          );
-          await file.parent.create(recursive: true);
-          await file.writeAsBytes(data!.buffer.asUint8List());
-          image.dispose();
-        });
+        await captureBoundaryPng(
+          tester,
+          boundary,
+          'build/design-previews/video-thumbnails-${config.name}.png',
+          pixelRatio: 2.0,
+        );
       }
     });
   }

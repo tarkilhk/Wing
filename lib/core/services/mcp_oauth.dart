@@ -10,9 +10,6 @@ import 'oauth_loopback.dart';
 import 'ws_client.dart';
 import 'workspace_connection_failure.dart';
 
-typedef McpLoopbackFactory = OAuthLoopbackFactory;
-typedef McpLoopback = OAuthLoopback;
-
 /// One profile-owned PKCE flow. Hermes owns state/PKCE validation and tokens;
 /// Wing captures only the browser callback and relays it through the stock RPC.
 class McpOAuth extends ChangeNotifier {
@@ -22,9 +19,9 @@ class McpOAuth extends ChangeNotifier {
   String get terminalCommand =>
       "hermes --profile ${_shellQuote(profileName)} mcp login ${_shellQuote(name)}";
   final String name;
-  final McpLoopbackFactory bindLoopback;
+  final OAuthLoopbackFactory bindLoopback;
   late final _gateway = _administration.gateway;
-  McpLoopback? _listener;
+  OAuthLoopback? _listener;
   Timer? _timer;
   bool _disposed = false;
   bool _polling = false;
@@ -59,7 +56,7 @@ class McpOAuth extends ChangeNotifier {
   McpOAuth({
     required ProfileAdministration profile,
     required this.name,
-    this.bindLoopback = McpLoopback.bind,
+    this.bindLoopback = OAuthLoopback.bind,
   }) : _administration = profile {
     _administration.server.retain();
   }
@@ -210,7 +207,7 @@ class McpOAuth extends ChangeNotifier {
       }
       final callback = target!;
       _callbackUri = target;
-      _manualOnly = !_isPhoneCallback(callback);
+      _manualOnly = !OAuthLoopback.isPhoneLoopback(callback);
       if (!_manualOnly && !pluginOwned) {
         _listener = await bindLoopback(
           callback,
@@ -257,7 +254,7 @@ class McpOAuth extends ChangeNotifier {
           );
         }
         _callbackUri = returned;
-        _manualOnly = !_isPhoneCallback(returned!);
+        _manualOnly = !OAuthLoopback.isPhoneLoopback(returned!);
         if (!_manualOnly) {
           _listener = await bindLoopback(
             returned,
@@ -431,7 +428,5 @@ bool _validCallback(Uri? uri) =>
     uri.userInfo.isEmpty &&
     !uri.hasQuery &&
     !uri.hasFragment;
-
-bool _isPhoneCallback(Uri uri) => OAuthLoopback.isPhoneLoopback(uri);
 
 String _shellQuote(String value) => "'${value.replaceAll("'", "'\"'\"'")}'";

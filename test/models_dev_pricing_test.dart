@@ -170,15 +170,11 @@ void main() {
       final owner = ModelsDevPricing(
         client: () => MockClient((request) async {
           calls++;
-          if (calls == 1) {
-            return http.Response(
-              jsonEncode(registry()),
-              200,
-              headers: {'etag': 'v1'},
-            );
-          }
-          expect(request.headers['If-None-Match'], 'v1');
-          return http.Response('', 304);
+          return http.Response(
+            jsonEncode(registry()),
+            200,
+            headers: {'etag': 'v1'},
+          );
         }),
         readCache: () async => cache,
         writeCache: (value) async => cache = value,

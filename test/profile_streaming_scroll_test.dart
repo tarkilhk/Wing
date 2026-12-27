@@ -1,60 +1,36 @@
-import 'package:wing/core/models/transcript_presentation.dart';
-import 'package:wing/core/models/transcript_timeline.dart';
 import 'package:wing/core/models/transcript_reading.dart';
 import 'support/composer_fixture.dart';
 import 'package:wing/core/models/profile_session_key.dart';
-import 'package:wing/core/services/app_preferences.dart';
-import 'package:wing/core/services/connection_access.dart';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:wing/core/screens/profile_transcript.dart';
-import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/profile_message.dart';
 
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'helpers/pump_markdown_widget.dart';
 import 'support/profile_history_fixture.dart';
+import 'support/profile_test_helpers.dart';
 
 void main({Future<void> Function(WidgetTester, String)? captureFrame}) {
   const capture = bool.fromEnvironment('CAPTURE_STREAMING_SCROLL');
   setUpAll(() async {
     if (!capture) return;
-    const root = String.fromEnvironment('CAPTURE_FONT_DIR');
-    for (final font in {
-      'Roboto': 'Roboto-Regular.ttf',
-      'MaterialIcons': 'MaterialIcons-Regular.otf',
-    }.entries) {
-      await (FontLoader(font.key)..addFont(
-            File(
-              '$root/${font.value}',
-            ).readAsBytes().then((bytes) => bytes.buffer.asByteData()),
-          ))
-          .load();
-    }
+    await loadCaptureFontsFromDir(const {
+      'Roboto': ['Roboto-Regular.ttf'],
+      'MaterialIcons': ['MaterialIcons-Regular.otf'],
+    });
   });
 
   Future<void> snapshot(WidgetTester tester, String name) async {
     if (captureFrame != null) await captureFrame(tester, name);
     if (!capture) return;
-    final boundary = tester.renderObject<RenderRepaintBoundary>(
-      find.byKey(const ValueKey('capture')),
+    await captureKeyPng(
+      tester,
+      const ValueKey('capture'),
+      'build/streaming-scroll/$name.png',
     );
-    await tester.runAsync(() async {
-      final image = await boundary.toImage();
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      final file = File('build/streaming-scroll/$name.png');
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(data!.buffer.asUint8List());
-      image.dispose();
-    });
   }
 
   for (final brightness in Brightness.values) {
@@ -67,23 +43,13 @@ void main({Future<void> Function(WidgetTester, String)? captureFrame}) {
             tester.view.devicePixelRatio = 1;
             addTearDown(tester.view.reset);
           }
-          SharedPreferences.setMockInitialValues({});
           final fixture = ProfileHistoryFixture();
-          final preferences = await SharedPreferences.getInstance();
-          final appPreferences = AppPreferences(preferences);
-          addTearDown(appPreferences.dispose);
-          final controller = ProfileWorkspaceController(
-            access: ConnectionAccess(
-              connection: identityTestConnection(),
-              dashboardOAuth: null,
-            ),
+          final workspace = await createTestProfileWorkspaceController(
+            connection: identityTestConnection(),
             connectionIdentity: 'streaming-scroll',
-            preferences: preferences,
-            appPreferences: appPreferences,
             gatewayFactory: fixture.gateway,
           );
-          addTearDown(controller.dispose);
-          await controller.initialize();
+          final controller = workspace.controller;
           final chat = await openFixtureChat(
             controller: controller,
             key: ProfileSessionKey(controller.current!.scope, 'chat-0'),
@@ -120,40 +86,11 @@ void main({Future<void> Function(WidgetTester, String)? captureFrame}) {
                 child: Scaffold(
                   body: ListenableBuilder(
                     listenable: controller,
-                    builder: (_, _) => ProfileTranscript(
-                      presentation: TranscriptPresentation.capture(
-                        identity: chat.key,
-                        reader: chat.reading,
-                        timeline: TranscriptTimeline.project(
-                          [
-                            ...chat.reading.messages,
-                            ?chat.reading.streamingMessage,
-                          ],
-                          presentationId: chat.reading.messagePresentationId,
-                          liveMessageIndex:
-                              chat.reading.streamingMessage == null
-                              ? null
-                              : chat.reading.messages.length,
-                        ),
-                        needsInput: chat.runtime.needsInput,
-                        turnAdmissionBlocked: chat.runtime.blocksTurnAdmission,
-                      ),
-                      openingContent: chat.runtime.opening
-                          ? ProfileTranscriptOpening(
-                              status: controller.connectionStatus,
-                              error: chat.runtime.openingError,
-                              onRetry: controller.resumeConnection,
-                            )
-                          : null,
-                      notificationReading: chat.reading,
-                      onAnswerRead: (target) =>
-                          controller.notificationAnswerRead(chat, target),
-                      onRefreshHistory: () => controller.refreshHistory(chat),
-                      onLoadOlder: () => controller.loadOlderMessages(chat),
+                    builder: (_, _) => buildTestProfileTranscript(
+                      controller: controller,
+                      chat: chat,
                       messageBuilder: (message) =>
                           ProfileMessage(message: message.message),
-
-                      tail: const [],
                     ),
                   ),
                 ),
@@ -168,16 +105,7 @@ void main({Future<void> Function(WidgetTester, String)? captureFrame}) {
           // newest text is visible, including when the answer exceeds the screen.
           for (var update = 0; update < 5; update++) {
             chat.reading.appendStreaming('\n\nLive update $update');
-            tester
-                .element(
-                  find
-                      .ancestor(
-                        of: find.byType(ProfileTranscript),
-                        matching: find.byType(ListenableBuilder),
-                      )
-                      .first,
-                )
-                .markNeedsBuild();
+            markTranscriptBuilderDirty(tester);
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 16));
             await tester.settleMarkdown();
@@ -208,16 +136,7 @@ void main({Future<void> Function(WidgetTester, String)? captureFrame}) {
             chat.reading.appendStreaming(
               '\n\nMore text is arriving at the bottom. ' * 3,
             );
-            tester
-                .element(
-                  find
-                      .ancestor(
-                        of: find.byType(ProfileTranscript),
-                        matching: find.byType(ListenableBuilder),
-                      )
-                      .first,
-                )
-                .markNeedsBuild();
+            markTranscriptBuilderDirty(tester);
             await tester.pump();
             expect(tester.getTopLeft(marker).dy, closeTo(before, 1));
             await tester.pump(const Duration(milliseconds: 16));
@@ -245,21 +164,7 @@ void main({Future<void> Function(WidgetTester, String)? captureFrame}) {
             ...chat.reading.messages,
             {'id': 2, 'role': 'assistant', 'content': chat.reading.streaming},
           ]);
-          chat.reading.updateStreaming('');
-          tester
-              .element(
-                find
-                    .ancestor(
-                      of: find.byType(ProfileTranscript),
-                      matching: find.byType(ListenableBuilder),
-                    )
-                    .first,
-              )
-              .markNeedsBuild();
-          await tester.pump();
-          expect(tester.getTopLeft(marker).dy, closeTo(before, 1));
-          await tester.settleMarkdown();
-          expect(tester.getTopLeft(marker).dy, closeTo(before, 1));
+          await verifyStreamingToSavedAnchor(tester, chat, marker, before);
           expect(
             tester
                 .widgetList<MarkdownBody>(find.bySubtype<MarkdownBody>())
@@ -278,16 +183,7 @@ void main({Future<void> Function(WidgetTester, String)? captureFrame}) {
           chat.reading.updateStreaming(
             'Following resumes after returning to Latest.',
           );
-          tester
-              .element(
-                find
-                    .ancestor(
-                      of: find.byType(ProfileTranscript),
-                      matching: find.byType(ListenableBuilder),
-                    )
-                    .first,
-              )
-              .markNeedsBuild();
+          markTranscriptBuilderDirty(tester);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 16));
           await tester.settleMarkdown();

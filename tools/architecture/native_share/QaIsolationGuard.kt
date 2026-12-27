@@ -1,10 +1,3 @@
-import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
-import org.jetbrains.kotlin.config.CompilerConfiguration
-import org.jetbrains.kotlin.cli.extensionsStorage
-import org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar
-import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
-import org.jetbrains.kotlin.com.intellij.psi.PsiErrorElement
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.psi.*
@@ -14,24 +7,19 @@ private const val QA_PACKAGE = "com.tarkilhk.wing.notificationqa"
 private const val FIXTURE_PACKAGE = "com.tarkilhk.wing.shareqa.fixture"
 
 /** Scoped syntax contract, complementary to compiled APK isolation checks. */
-@OptIn(org.jetbrains.kotlin.CoreEnvironmentDeprecation::class,
-    org.jetbrains.kotlin.DeprecatedForRemovalCompilerApi::class, CompilerConfiguration.Internals::class,
-    org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi::class)
-fun checkQaIsolation(native: String, gradle: String): Pair<List<Pair<Int, String>>, List<Pair<Int, String>>> {
-    val disposable = Disposer.newDisposable()
-    try {
-        val environment = KotlinCoreEnvironment.createForProduction(disposable,
-            CompilerConfiguration().apply { extensionsStorage = CompilerPluginRegistrar.ExtensionStorage() },
-            EnvironmentConfigFiles.JVM_CONFIG_FILES)
-        val factory = KtPsiFactory(environment.project)
-        val activity = factory.createFile("MainActivity.kt", native)
-        val build = factory.createFile("build.gradle.kts", gradle)
-        for (file in listOf(activity, build)) {
-            require(PsiTreeUtil.findChildrenOfType(file, PsiErrorElement::class.java).isEmpty()) {
-                "Cannot parse QA isolation input"
-            }
-        }
-        val main = activity.declarations.filterIsInstance<KtClass>().single { it.name == "MainActivity" }
+fun checkQaIsolation(native: String, gradle: String): Pair<List<Pair<Int, String>>, List<Pair<Int, String>>> =
+    withParsedKotlinFiles(
+        listOf("MainActivity.kt" to native, "build.gradle.kts" to gradle),
+        "Cannot parse QA isolation input",
+    ) { (activity, build) -> checkQaIsolation(activity, native, build, gradle) }
+
+internal fun checkQaIsolation(
+    activity: KtFile,
+    native: String,
+    build: KtFile,
+    gradle: String,
+): Pair<List<Pair<Int, String>>, List<Pair<Int, String>>> {
+    val main = activity.declarations.filterIsInstance<KtClass>().single { it.name == "MainActivity" }
         val nativeFindings = mutableListOf<Pair<Int, String>>()
         val buildFindings = mutableListOf<Pair<Int, String>>()
         fun fail(node: PsiElement, text: String, findings: MutableList<Pair<Int, String>>, reason: String) {
@@ -157,5 +145,4 @@ fun checkQaIsolation(native: String, gradle: String): Pair<List<Pair<Int, String
             fail(suffixes.firstOrNull() ?: build, gradle, buildFindings, "Keep opted-in debug QA in its isolated application ID")
         }
         return nativeFindings.distinct().sortedBy { it.first } to buildFindings.distinct().sortedBy { it.first }
-    } finally { Disposer.dispose(disposable) }
 }

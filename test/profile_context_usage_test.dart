@@ -4,11 +4,7 @@ import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/services/profile_gateway.dart';
@@ -19,6 +15,7 @@ import 'package:wing/core/widgets/context_ring.dart';
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'profile_workspace_controller_test.dart' show Host;
 import 'support/profile_intelligence_fixture.dart';
+import 'support/profile_test_helpers.dart';
 import 'support/composer_fixture.dart' show emitChatEvent;
 import 'package:wing/core/models/chat_intelligence.dart';
 import 'package:wing/core/models/model_choice.dart';
@@ -27,18 +24,7 @@ void main() {
   const capture = bool.fromEnvironment('CAPTURE_ACTIVE_CONTEXT');
   setUpAll(() async {
     if (!capture) return;
-    for (final entry in {
-      'Roboto': 'build/studio-roboto.ttf',
-      'Ahem': 'build/studio-roboto.ttf',
-      'MaterialIcons': 'build/studio-icons.otf',
-    }.entries) {
-      await (FontLoader(entry.key)..addFont(
-            Future.value(
-              ByteData.sublistView(File(entry.value).readAsBytesSync()),
-            ),
-          ))
-          .load();
-    }
+    await loadStudioPreviewFonts();
   });
   late Host host;
   late ProfileWorkspaceController controller;
@@ -658,25 +644,11 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
         Future<void> screenshot(String state) async {
           if (!capture) return;
-          await tester.runAsync(() async {
-            final image = await tester
-                .renderObject<RenderRepaintBoundary>(find.byKey(frame))
-                .toImage();
-            try {
-              final bytes = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final dir = Directory(
-                'build/design-previews/active-context/site',
-              );
-              await dir.create(recursive: true);
-              await File(
-                '${dir.path}/${brightness.name}-$scale-$state.png',
-              ).writeAsBytes(bytes!.buffer.asUint8List());
-            } finally {
-              image.dispose();
-            }
-          });
+          await captureKeyPng(
+            tester,
+            frame,
+            'build/design-previews/active-context/site/${brightness.name}-$scale-$state.png',
+          );
         }
 
         final ring = find.byKey(const ValueKey('context-ring-details'));

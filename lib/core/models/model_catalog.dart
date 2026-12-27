@@ -140,9 +140,6 @@ class ModelCatalog {
         slug: slug,
         name: _text(row['name']) ?? slug,
         authType: _text(row['auth_type']),
-        authenticated: row['authenticated'] is bool
-            ? row['authenticated'] as bool
-            : null,
         warning: _text(row['warning']),
         usage: _usage(row['usage']),
         planUsage: PlanUsage.parse(row['plan_usage']),

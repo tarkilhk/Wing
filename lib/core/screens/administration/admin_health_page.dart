@@ -99,28 +99,6 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
   Future<void>? _wideRefresh;
   Future<void>? _inspectorHostRefresh;
 
-  AdministrationHealth get health => widget.health;
-  HostResourcesSession get hostResources => widget.hostResources;
-  HealthOperatorToolsSession? get operatorTools => widget.operatorTools;
-  String? get persistenceError => widget.persistenceError;
-  ProfileAdministration? get profile => widget.profile;
-  ProfileDiagnosticsController? Function() get accessChecks =>
-      widget.accessChecks;
-  VoidCallback? get onConnections => widget.onConnections;
-  Future<void> Function() get onRefresh => widget.onRefresh;
-  Future<void> Function()? get onCheckProfile => widget.onCheckProfile;
-  Future<void> Function(
-    Future<void> Function(ProfileAdministration profile) openEditor,
-  )?
-  get onReviewAccess => widget.onReviewAccess;
-  bool get checkingProfile => widget.checkingProfile;
-  DateTime? get profileCheckedAt => widget.profileCheckedAt;
-  Future<void> Function(String destination) get onOpenDestination =>
-      widget.onOpenDestination;
-  ProfileWorkspaceController? get chatController => widget.chatController;
-  Future<void> Function(ProfileSessionKey)? get onOpenSession =>
-      widget.onOpenSession;
-
   @override
   void didUpdateWidget(AdminHealthContent oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -138,7 +116,7 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
 
   Future<void> _runWideRefresh() async {
     if (_wideRefresh != null) return;
-    final pending = onRefresh();
+    final pending = widget.onRefresh();
     setState(() {
       _wideRefresh = pending;
     });
@@ -153,7 +131,7 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
 
   Future<void> _runInspectorHostRefresh() async {
     if (_inspectorHostRefresh != null) return;
-    final pending = hostResources.refresh();
+    final pending = widget.hostResources.refresh();
     setState(() {
       _inspectorHostRefresh = pending;
     });
@@ -168,11 +146,11 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
 
   @override
   Widget build(BuildContext context) {
-    final findings = health.profileFindings;
+    final findings = widget.health.profileFindings;
     final mainScrollBody = StudioRefresh(
       available: true,
       label: 'Refreshing health',
-      onRefresh: onRefresh,
+      onRefresh: widget.onRefresh,
       child: SingleChildScrollView(
         key: const PageStorageKey('administration-health-findings'),
         physics: const AlwaysScrollableScrollPhysics(),
@@ -180,50 +158,50 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (persistenceError case final message?)
+            if (widget.persistenceError case final message?)
               AdminNotice.error(message),
             const AdminHealthAlerts(),
             AdminHostHealth(
-              resources: hostResources,
-              operatorTools: operatorTools,
+              resources: widget.hostResources,
+              operatorTools: widget.operatorTools,
             ),
             const SizedBox(height: 16),
             AdminRuntimeHealth(
-              health: health,
-              operatorTools: operatorTools,
-              chatController: chatController,
-              onOpenSession: onOpenSession,
+              health: widget.health,
+              operatorTools: widget.operatorTools,
+              chatController: widget.chatController,
+              onOpenSession: widget.onOpenSession,
             ),
             const SizedBox(height: 16),
             StudioPageLoading(
-              active: checkingProfile,
+              active: widget.checkingProfile,
               label: 'Checking profile health',
               child: AdminHealthSectionHeading(
                 title: 'Profile',
-                checkedAt: profileCheckedAt,
-                checking: checkingProfile,
-                incomplete: health.profileCheckIncomplete,
+                checkedAt: widget.profileCheckedAt,
+                checking: widget.checkingProfile,
+                incomplete: widget.health.profileCheckIncomplete,
                 refresh: StudioRefreshMorphButton(
                   tooltip: 'Refresh profile status',
-                  onPressed: profile == null || checkingProfile
+                  onPressed: widget.profile == null || widget.checkingProfile
                       ? null
-                      : onCheckProfile,
+                      : widget.onCheckProfile,
                 ),
               ),
             ),
-            if (profile == null)
+            if (widget.profile == null)
               const AdminNotice('Select an available profile to view its health.')
             else ...[
               AdminGroup(
                 children: [
-                  if (accessChecks() case final checks?
-                      when onReviewAccess != null)
+                  if (widget.accessChecks() case final checks?
+                      when widget.onReviewAccess != null)
                     ProfileModelAccessRow(
                       controller: checks,
-                      modelObservation: health.modelAccess,
-                      refreshing: health.modelAccess.loading,
-                      onRetry: () => onCheckProfile?.call(),
-                      onManageConnections: onConnections,
+                      modelObservation: widget.health.modelAccess,
+                      refreshing: widget.health.modelAccess.loading,
+                      onRetry: () => widget.onCheckProfile?.call(),
+                      onManageConnections: widget.onConnections,
                       onFixAccess: () => _fixAccess(context),
                     )
                   else
@@ -272,9 +250,9 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
 
     final tokens = WingTokens.of(context);
     final theme = Theme.of(context);
-    final scopeText = profile == null
-        ? health.server.connectionLabel
-        : '${health.server.connectionLabel} / ${profile!.name}';
+    final scopeText = widget.profile == null
+        ? widget.health.server.connectionLabel
+        : '${widget.health.server.connectionLabel} / ${widget.profile!.name}';
 
     return AdaptiveInspectorShortcutScope(
       onToggle: _toggleInspector,
@@ -348,13 +326,13 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
                   active: _inspectorHostRefresh != null,
                   label: 'Refreshing host resources',
                   child: _HealthTelemetryInspector(
-                    health: health,
-                    hostResources: hostResources,
-                    operatorTools: operatorTools,
+                    health: widget.health,
+                    hostResources: widget.hostResources,
+                    operatorTools: widget.operatorTools,
                     onRefreshHost: _inspectorHostRefresh != null
                         ? null
                         : _runInspectorHostRefresh,
-                    onConnections: onConnections,
+                    onConnections: widget.onConnections,
                   ),
                 ),
               ),
@@ -365,8 +343,8 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
   }
 
   Widget _configuration(BuildContext context) {
-    final issues = health.configurationIssues;
-    final error = health.configurationReadError;
+    final issues = widget.health.configurationIssues;
+    final error = widget.health.configurationReadError;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       child: Column(
@@ -377,8 +355,8 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
             style: TextStyle(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: WingSpacing.xs),
-          if (health.configurationRefresh(profile?.name) != null ||
-              (checkingProfile && issues == null && error == null))
+          if (widget.health.configurationRefresh(widget.profile?.name) != null ||
+              (widget.checkingProfile && issues == null && error == null))
             Semantics(
               liveRegion: true,
               child: Text(
@@ -522,12 +500,12 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
   Future<void> _detail(BuildContext context, String title, String source) =>
       adminPushProfile(
         context,
-        profile!,
+        widget.profile!,
         (context, profile) => ListenableBuilder(
-          listenable: health,
+          listenable: widget.health,
           builder: (context, _) {
-            final finding = health.profileName == profile.name
-                ? health.profileFindings
+            final finding = widget.health.profileName == profile.name
+                ? widget.health.profileFindings
                       .where((f) => f.title == source)
                       .firstOrNull
                 : null;
@@ -565,7 +543,7 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
                                   (context, profile) =>
                                       profileConnectorsPage(profile),
                                 )
-                              : onOpenDestination(destination),
+                              : widget.onOpenDestination(destination),
                         ),
                       ],
                     ),
@@ -577,7 +555,7 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
       );
 
   Future<void> _fixAccess(BuildContext context) =>
-      onReviewAccess!((profile) async {
+      widget.onReviewAccess!((profile) async {
         await adminPushProfile(
           context,
           profile,

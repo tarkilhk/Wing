@@ -82,16 +82,4 @@ final class WingWindowLayout {
   double get maxReadingWidth => 840;
 
   double get readingColumnWidth => 760;
-
-  @override
-  bool operator ==(Object other) =>
-      other is WingWindowLayout &&
-      other.windowClass == windowClass &&
-      other.width == width;
-
-  @override
-  int get hashCode => Object.hash(windowClass, width);
-
-  @override
-  String toString() => 'WingWindowLayout($windowClass, width: $width)';
 }

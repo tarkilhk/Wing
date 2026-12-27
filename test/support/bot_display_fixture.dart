@@ -134,7 +134,7 @@ class DisplayFixture {
   String viewer = 'phone-viewer';
   String holder = 'agent';
   String? held;
-  int epoch = 0, retains = 0, releases = 0;
+  int epoch = 0, releases = 0;
   bool running = true,
       installed = true,
       failRelease = false,
@@ -159,9 +159,6 @@ class DisplayFixture {
     groupObservations: GroupObservations(roster.repository.scope),
     scope: roster.repository.scope,
     instance: 'Home server',
-    retain: () {
-      retains++;
-    },
     release: () {
       releases++;
     },

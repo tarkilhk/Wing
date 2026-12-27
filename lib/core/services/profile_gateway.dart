@@ -137,9 +137,6 @@ Map<String, dynamic> _decodeGatewayResult(
   return Map<String, dynamic>.from(result);
 }
 
-Duration _gatewayRpcTimeout(String method, Map<String, dynamic> params) =>
-    ProfileGateway.rpcTimeout(method, params);
-
 /// Short-lived, reference-counted read-only WebSocket multiplexed across
 /// profiles of one saved connection. Closes as soon as active readers settle
 /// and never owns conversation streaming or live-chat availability.
@@ -460,7 +457,7 @@ class ProfileGatewayConnection {
           final envelope = await current.send(
             method,
             params,
-            timeout: _gatewayRpcTimeout(method, params),
+            timeout: ProfileGateway.rpcTimeout(method, params),
           );
           return _decodeGatewayResult(method, envelope);
         } catch (failure) {
@@ -516,47 +513,21 @@ class ProfileGatewayConnection {
       throw ArgumentError('Connection does not own this workspace');
     }
     late final ProfileGateway gateway;
+    final transport = ProfileGateway._dashboardTransport(
+      _dashboard,
+      () => gateway._closed,
+    );
     gateway = ProfileGateway(
       loadClientIdentity: _loadClientIdentity,
       apiPricing: ModelsDevPricing.shared.load,
       scope: scope,
-      get: (endpoint, query) =>
-          _dashboard.apiGet(endpoint, queryParameters: query),
-      ownedPatch: ProfileGateway._ownedWrite(
-        _dashboard,
-        () => gateway._closed,
-        'PATCH',
-        ProfileGateway._ownedMutationTimeout,
-      ),
-      ownedDelete: ProfileGateway._ownedQueryDelete(
-        _dashboard,
-        () => gateway._closed,
-      ),
-      ownedDeleteJson: ProfileGateway._ownedWrite(
-        _dashboard,
-        () => gateway._closed,
-        'DELETE',
-        ProfileGateway._ownedMutationTimeout,
-      ),
-      post: (endpoint, body) => _dashboard.apiPost(
-        endpoint,
-        body: body,
-        timeout: endpoint.startsWith('chat/media-upload')
-            ? ProfileGateway.attachmentTransferTimeout
-            : ProfileGateway._ownedPostTimeout,
-      ),
-      ownedPost: ProfileGateway._ownedWrite(
-        _dashboard,
-        () => gateway._closed,
-        'POST',
-        ProfileGateway._ownedPostTimeout,
-      ),
-      ownedPut: ProfileGateway._ownedWrite(
-        _dashboard,
-        () => gateway._closed,
-        'PUT',
-        ProfileGateway._ownedPostTimeout,
-      ),
+      get: transport.get,
+      ownedPatch: transport.ownedPatch,
+      ownedDelete: transport.ownedDelete,
+      ownedDeleteJson: transport.ownedDeleteJson,
+      post: transport.post,
+      ownedPost: transport.ownedPost,
+      ownedPut: transport.ownedPut,
       rpc: (method, params) async {
         if (gateway._closed || _closed) {
           throw JsonRpcError(
@@ -576,7 +547,7 @@ class ProfileGatewayConnection {
           final envelope = await live.send(
             method,
             params,
-            timeout: _gatewayRpcTimeout(method, params),
+            timeout: ProfileGateway.rpcTimeout(method, params),
           );
           return _decodeGatewayResult(method, envelope);
         }
@@ -597,7 +568,7 @@ class ProfileGatewayConnection {
           final envelope = await current.send(
             method,
             params,
-            timeout: _gatewayRpcTimeout(method, params),
+            timeout: ProfileGateway.rpcTimeout(method, params),
           );
           return _decodeGatewayResult(method, envelope);
         } catch (failure) {
@@ -976,6 +947,45 @@ class ProfileGateway {
     }
   };
 
+  static ({
+    ScopedGet get,
+    ScopedOwnedPost ownedPatch,
+    ScopedOwnedPost ownedDelete,
+    ScopedOwnedPost ownedDeleteJson,
+    ScopedPost post,
+    ScopedOwnedPost ownedPost,
+    ScopedOwnedPost ownedPut,
+  })
+  _dashboardTransport(DashboardClient dashboard, bool Function() isClosed) => (
+    // The dashboard transport bounds and aborts the actual response read.
+    // A shorter Future timeout rejects healthy slow history while leaving
+    // its HTTP request running after the conversation reports failure.
+    get: (endpoint, query) =>
+        dashboard.apiGet(endpoint, queryParameters: query),
+    ownedPatch: _ownedWrite(
+      dashboard,
+      isClosed,
+      'PATCH',
+      _ownedMutationTimeout,
+    ),
+    ownedDelete: _ownedQueryDelete(dashboard, isClosed),
+    ownedDeleteJson: _ownedWrite(
+      dashboard,
+      isClosed,
+      'DELETE',
+      _ownedMutationTimeout,
+    ),
+    post: (endpoint, body) => dashboard.apiPost(
+      endpoint,
+      body: body,
+      timeout: endpoint.startsWith('chat/media-upload')
+          ? attachmentTransferTimeout
+          : _ownedPostTimeout,
+    ),
+    ownedPost: _ownedWrite(dashboard, isClosed, 'POST', _ownedPostTimeout),
+    ownedPut: _ownedWrite(dashboard, isClosed, 'PUT', _ownedPostTimeout),
+  );
+
   static Future<void> _nothing() async {}
   static void _noop() {}
 
@@ -1091,7 +1101,7 @@ class ProfileGateway {
         // The transport opening does not yet admit this profile's reads.
         if (value) return;
         connected = value;
-        if (!value && identical(socket, candidate)) {
+        if (identical(socket, candidate)) {
           onLiveSocketRetired?.call(candidate);
           gateway._liveChanged(false);
         }
@@ -1167,50 +1177,21 @@ class ProfileGateway {
       }
     }
 
+    final transport = ProfileGateway._dashboardTransport(
+      dashboard,
+      () => gateway._closed,
+    );
     gateway = ProfileGateway(
       loadClientIdentity: loadClientIdentity,
       apiPricing: ModelsDevPricing.shared.load,
       scope: scope,
-      // The dashboard transport bounds and aborts the actual response read.
-      // A shorter Future timeout rejects healthy slow history while leaving
-      // its HTTP request running after the conversation reports failure.
-      get: (endpoint, query) =>
-          dashboard.apiGet(endpoint, queryParameters: query),
-      ownedPatch: ProfileGateway._ownedWrite(
-        dashboard,
-        () => gateway._closed,
-        'PATCH',
-        ProfileGateway._ownedMutationTimeout,
-      ),
-      ownedDelete: ProfileGateway._ownedQueryDelete(
-        dashboard,
-        () => gateway._closed,
-      ),
-      ownedDeleteJson: ProfileGateway._ownedWrite(
-        dashboard,
-        () => gateway._closed,
-        'DELETE',
-        ProfileGateway._ownedMutationTimeout,
-      ),
-      post: (endpoint, body) => dashboard.apiPost(
-        endpoint,
-        body: body,
-        timeout: endpoint.startsWith('chat/media-upload')
-            ? ProfileGateway.attachmentTransferTimeout
-            : ProfileGateway._ownedPostTimeout,
-      ),
-      ownedPost: ProfileGateway._ownedWrite(
-        dashboard,
-        () => gateway._closed,
-        'POST',
-        ProfileGateway._ownedPostTimeout,
-      ),
-      ownedPut: ProfileGateway._ownedWrite(
-        dashboard,
-        () => gateway._closed,
-        'PUT',
-        ProfileGateway._ownedPostTimeout,
-      ),
+      get: transport.get,
+      ownedPatch: transport.ownedPatch,
+      ownedDelete: transport.ownedDelete,
+      ownedDeleteJson: transport.ownedDeleteJson,
+      post: transport.post,
+      ownedPost: transport.ownedPost,
+      ownedPut: transport.ownedPut,
       serverResponse: (requestId, result) {
         final current = socket;
         if (current == null) {
@@ -1234,7 +1215,7 @@ class ProfileGateway {
         final envelope = await current.send(
           method,
           params,
-          timeout: _gatewayRpcTimeout(method, params),
+          timeout: ProfileGateway.rpcTimeout(method, params),
         );
         return _decodeGatewayResult(method, envelope);
       },
@@ -1961,23 +1942,6 @@ class ProfileGateway {
     onDispatched: onDispatched,
   );
 
-  Future<Map<String, dynamic>> updatePlugin(
-    String name, {
-    bool acceptCapabilities = false,
-    bool force = false,
-    required bool Function() canDispatch,
-    required void Function() onDispatched,
-  }) => _mutatePlugin(
-    {
-      'action': 'update',
-      'name': name,
-      if (acceptCapabilities) 'accept_capabilities': true,
-      if (force) 'force': true,
-    },
-    canDispatch: canDispatch,
-    onDispatched: onDispatched,
-  );
-
   /// Stock owns eligibility, pins and review requirements for this profile.
   Future<Map<String, dynamic>> updateInstalledPlugins({
     required bool Function() canDispatch,
@@ -2033,15 +1997,16 @@ class ProfileGateway {
 
   /// A distinct capability for route-owned commands. Unsupported adapters fail
   /// closed; generic writes never substitute for physical dispatch fencing.
-  Future<Map<String, dynamic>> postOwned(
+  Future<Map<String, dynamic>> _sendOwnedWrite(
+    ScopedOwnedPost? send,
+    String unavailableMessage,
     String endpoint,
     Map<String, dynamic> body, {
     required bool Function() canDispatch,
     required void Function() onDispatched,
   }) {
-    final send = _ownedPost;
     if (send == null) {
-      throw StateError('Owned dashboard writes are unavailable');
+      throw StateError(unavailableMessage);
     }
     final uri = Uri.parse(endpoint);
     return send(
@@ -2059,31 +2024,33 @@ class ProfileGateway {
     );
   }
 
+  Future<Map<String, dynamic>> postOwned(
+    String endpoint,
+    Map<String, dynamic> body, {
+    required bool Function() canDispatch,
+    required void Function() onDispatched,
+  }) => _sendOwnedWrite(
+    _ownedPost,
+    'Owned dashboard writes are unavailable',
+    endpoint,
+    body,
+    canDispatch: canDispatch,
+    onDispatched: onDispatched,
+  );
+
   Future<Map<String, dynamic>> deleteJsonOwned(
     String endpoint,
     Map<String, dynamic> body, {
     required bool Function() canDispatch,
     required void Function() onDispatched,
-  }) {
-    final send = _ownedDeleteJson;
-    if (send == null) {
-      throw StateError('Owned dashboard JSON deletes are unavailable');
-    }
-    final uri = Uri.parse(endpoint);
-    return send(
-      uri
-          .replace(
-            queryParameters: {
-              ...uri.queryParameters,
-              'profile': scope.profileName,
-            },
-          )
-          .toString(),
-      body,
-      canDispatch,
-      onDispatched,
-    );
-  }
+  }) => _sendOwnedWrite(
+    _ownedDeleteJson,
+    'Owned dashboard JSON deletes are unavailable',
+    endpoint,
+    body,
+    canDispatch: canDispatch,
+    onDispatched: onDispatched,
+  );
 
   Future<Map<String, dynamic>> toggleToolset(
     String name,
@@ -2114,26 +2081,14 @@ class ProfileGateway {
     Map<String, dynamic> body, {
     required bool Function() canDispatch,
     required void Function() onDispatched,
-  }) {
-    final send = _ownedPut;
-    if (send == null) {
-      throw StateError('Owned dashboard writes are unavailable');
-    }
-    final uri = Uri.parse(endpoint);
-    return send(
-      uri
-          .replace(
-            queryParameters: {
-              ...uri.queryParameters,
-              'profile': scope.profileName,
-            },
-          )
-          .toString(),
-      body,
-      canDispatch,
-      onDispatched,
-    );
-  }
+  }) => _sendOwnedWrite(
+    _ownedPut,
+    'Owned dashboard writes are unavailable',
+    endpoint,
+    body,
+    canDispatch: canDispatch,
+    onDispatched: onDispatched,
+  );
 
   static const sessionPageSize = 50;
   static const projectSessionScanLimit = 5000;
@@ -2430,12 +2385,15 @@ class ProfileGateway {
 
     var offset = 0;
     final messages = <Map<String, dynamic>>[];
+    activePages:
     while (true) {
       final rows = await page(offset);
       for (final row in rows) {
         if (isBranchMessage(row)) messages.add(row);
         if (throughRowId != null && row['id'] == throughRowId) {
-          if (row['role'] != 'assistant' || !isBranchMessage(row)) break;
+          if (row['role'] != 'assistant' || !isBranchMessage(row)) {
+            break activePages;
+          }
           return messages;
         }
       }
@@ -3305,19 +3263,8 @@ class ProfileGateway {
   Future<SessionPresence> verifyDeletedSession(String id) async {
     if (id.isEmpty) return SessionPresence.unavailable;
     try {
-      await requireProfile();
-      final endpoint = 'sessions/${Uri.encodeComponent(id)}';
-      final Map<String, dynamic> row;
-      try {
-        row = await read(endpoint);
-      } on DashboardSessionNotFound catch (failure) {
-        if (failure.endpoint != endpoint) return SessionPresence.unavailable;
-        await requireProfile();
-        return SessionPresence.absent;
-      }
-      if (row['id'] != id || row['profile'] != scope.profileName) {
-        return SessionPresence.unavailable;
-      }
+      final row = await sessionMetadata(id);
+      if (row == null) return SessionPresence.absent;
       await requireProfile();
       return SessionPresence.present;
     } catch (_) {

@@ -11,6 +11,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/bots.dart';
 import 'package:wing/core/models/operational_error.dart';
 import 'package:wing/core/screens/bots/bot_group_screen.dart';
+import 'package:wing/core/services/android_share_intent_service.dart';
+import 'package:wing/core/services/attachment_draft_service.dart';
 import 'package:wing/core/services/bot_group_read_state.dart';
 import 'package:wing/core/services/bot_group_session.dart';
 import 'package:wing/core/services/bots_preferences.dart';
@@ -264,6 +266,93 @@ void main() {
       expect(session.canAddAttachments, isFalse);
       await session.send('Edited draft');
       expect(fixture.commands.last.$3['event_id'], unknownId);
+    },
+  );
+
+  test(
+    'refresh confirming a pending message during retry settles cleanly without false error or leaked preview',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'wing-group-retry-race-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final cacheDir = Directory('${directory.path}/cache');
+      final source = await File(
+        '${directory.path}/notes.txt',
+      ).writeAsString('hello');
+      final outcomes = <BotGroupSendOutcome>[];
+      Completer<void>? holdRetry;
+      final session = BotGroupSession(
+        fixture.repository,
+        group,
+        reads: BotGroupReadState(),
+        preferences: preferences,
+        groupMessages: null,
+        appearances: FixedGroupAppearances(const []),
+        beforeSend: (_, _) async => holdRetry?.future,
+        afterSend: (_, outcome) async => outcomes.add(outcome),
+        attachmentService: AttachmentDraftService(
+          cacheDirectoryProvider: () async => cacheDir,
+        ),
+      );
+      addTearDown(session.dispose);
+      fixture.commandHook = (_, method, _) async =>
+          method == 'groups.attachment.upload'
+          ? const {
+              'attachment_id': 'att_00000000000000000000000000000001',
+              'kind': 'file',
+              'name': 'notes.txt',
+              'mime': 'text/plain',
+              'size': 5,
+            }
+          : null;
+      expect(
+        await session.addAttachments([
+          AndroidSharedFile(
+            path: source.path,
+            name: 'notes.txt',
+            mediaType: 'text/plain',
+            byteLength: 5,
+          ),
+        ]),
+        isTrue,
+      );
+      expect(cacheDir.listSync(recursive: true).whereType<File>(), hasLength(1));
+
+      await session.editMentions('Hello team');
+      fixture.sendLost = true;
+      expect(await session.send('Hello team'), isFalse);
+      expect(session.pendingText, 'Hello team');
+      expect(
+        fixture.commands.where((call) => call.$2 == 'groups.send'),
+        hasLength(1),
+      );
+
+      holdRetry = Completer<void>();
+      final retrying = session.send('Hello team');
+      await Future<void>.delayed(Duration.zero);
+      await session.refresh(explicit: false);
+
+      holdRetry.complete();
+      expect(await retrying, isTrue);
+      expect(session.error, isNull);
+      expect(session.pendingText, isNull);
+      expect(session.draftText, isEmpty);
+      expect(session.attachments, isEmpty);
+      expect(
+        fixture.commands.where((call) => call.$2 == 'groups.send'),
+        hasLength(1),
+      );
+      expect(outcomes.last.sequence, 1);
+      for (
+        var i = 0;
+        i < 50 &&
+            cacheDir.listSync(recursive: true).whereType<File>().isNotEmpty;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(cacheDir.listSync(recursive: true).whereType<File>(), isEmpty);
     },
   );
 

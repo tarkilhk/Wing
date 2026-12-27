@@ -87,13 +87,13 @@ class UsageAnalyticsSession extends ChangeNotifier {
     _days = days;
     _publish();
     if (_closed) return;
-    await _loadPeriod(failedOnly: _periods[days]?.needsRecovery == true);
+    await _loadPeriod();
   }
 
   Future<void> recover() => Future.wait([
     if (_yearRetryable && !_yearLoading) _loadYear(),
     if (_periods[_days]?.needsRecovery == true && !_pending.containsKey(_days))
-      _loadPeriod(failedOnly: true),
+      _loadPeriod(),
   ]);
 
   Future<void> _loadYear({bool refresh = false}) {
@@ -135,7 +135,7 @@ class UsageAnalyticsSession extends ChangeNotifier {
     }
   }
 
-  Future<void> _loadPeriod({bool failedOnly = false, bool refresh = false}) {
+  Future<void> _loadPeriod({bool refresh = false}) {
     final days = _days;
     if (_closed) return Future.value();
     if (_pending[days] case final pending?) return pending;
@@ -144,7 +144,6 @@ class UsageAnalyticsSession extends ChangeNotifier {
     unawaited(
       _readPeriod(
         days,
-        failedOnly: failedOnly,
         refresh: refresh,
       ).then(settled.complete, onError: settled.completeError),
     );
@@ -153,26 +152,27 @@ class UsageAnalyticsSession extends ChangeNotifier {
 
   Future<void> _readPeriod(
     int days, {
-    required bool failedOnly,
     required bool refresh,
   }) async {
-    _publish();
-    if (_closed) return;
-    final result = await _reader.load(
-      days,
-      retry: failedOnly ? _periods[days] : null,
-      refresh: refresh,
-      canRead: () => !_closed,
-      onChanged: (progress) {
-        if (_closed) return;
-        _periods[days] = progress.retaining(_periods[days]);
-        _publish();
-      },
-    );
-    if (_closed) return;
-    _pending.remove(days);
-    _periods[days] = result.retaining(_periods[days]);
-    _publish();
+    try {
+      _publish();
+      if (_closed) return;
+      final result = await _reader.load(
+        days,
+        refresh: refresh,
+        canRead: () => !_closed,
+        onChanged: (progress) {
+          if (_closed) return;
+          _periods[days] = progress.retaining(_periods[days]);
+          _publish();
+        },
+      );
+      if (_closed) return;
+      _periods[days] = result.retaining(_periods[days]);
+    } finally {
+      _pending.remove(days);
+      if (!_closed) _publish();
+    }
   }
 
   void _publish() {

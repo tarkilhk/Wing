@@ -12,7 +12,6 @@ final class GatewayActiveWorkUnit {
     this.title,
     this.profile,
     this.sessionId,
-    this.sessionKey,
     this.elapsedSeconds,
     this.elapsedLabel,
     this.pid,
@@ -20,7 +19,6 @@ final class GatewayActiveWorkUnit {
     this.currentTool,
     this.waitingForUser = false,
     this.jobId,
-    this.workId,
     this.rawLine,
   });
 
@@ -28,7 +26,6 @@ final class GatewayActiveWorkUnit {
   final String? title;
   final String? profile;
   final String? sessionId;
-  final String? sessionKey;
   final int? elapsedSeconds;
   final String? elapsedLabel;
   final int? pid;
@@ -36,7 +33,6 @@ final class GatewayActiveWorkUnit {
   final String? currentTool;
   final bool waitingForUser;
   final String? jobId;
-  final String? workId;
   final String? rawLine;
 
   static GatewayActiveWorkUnit? fromJson(Object? raw) {
@@ -45,11 +41,9 @@ final class GatewayActiveWorkUnit {
     final title = _cleanString(raw['title'], maxLength: 240);
     final profile = _cleanString(raw['profile'], maxLength: 120);
     final sessionId = _cleanString(raw['session_id'], maxLength: 180);
-    final sessionKey = _cleanString(raw['session_key'], maxLength: 240);
     final model = _cleanString(raw['model'], maxLength: 160);
     final currentTool = _cleanString(raw['current_tool'], maxLength: 120);
     final jobId = _cleanString(raw['job_id'], maxLength: 120);
-    final workId = _cleanString(raw['work_id'], maxLength: 180);
     final elapsedSeconds = _readNonNegativeInt(raw['elapsed_s']);
     final pid = _readPositiveInt(raw['pid']);
     final waitingForUser = raw['waiting_for_user'] == true;
@@ -58,14 +52,12 @@ final class GatewayActiveWorkUnit {
       title: title,
       profile: profile,
       sessionId: sessionId,
-      sessionKey: sessionKey,
       elapsedSeconds: elapsedSeconds,
       pid: pid,
       model: model,
       currentTool: currentTool,
       waitingForUser: waitingForUser,
       jobId: jobId,
-      workId: workId,
     );
   }
 
@@ -202,25 +194,18 @@ final class GatewayRestartObservation {
   GatewayRestartObservation({
     required this.phase,
     this.actionPid,
-    this.running = false,
-    this.exitCode,
     this.waitRemainingSeconds,
     this.reportedWorkCount,
     List<GatewayActiveWorkUnit> activeWork = const [],
     this.failureReason,
-    DateTime? checkedAt,
-  }) : activeWork = List.unmodifiable(activeWork),
-       checkedAt = checkedAt ?? DateTime.now();
+  }) : activeWork = List.unmodifiable(activeWork);
 
   final GatewayRestartPhase phase;
   final int? actionPid;
-  final bool running;
-  final int? exitCode;
   final int? waitRemainingSeconds;
   final int? reportedWorkCount;
   final List<GatewayActiveWorkUnit> activeWork;
   final String? failureReason;
-  final DateTime checkedAt;
 
   bool get isWaiting => phase == GatewayRestartPhase.waiting;
   bool get isFailed => phase == GatewayRestartPhase.failed;
@@ -263,7 +248,6 @@ final class GatewayRestartObservation {
     Map<String, dynamic>? actionStatus,
     Map<String, dynamic>? activeWorkResponse,
     bool? gatewayDraining,
-    DateTime? checkedAt,
   }) {
     final structuredWork = _parseActiveWork(activeWorkResponse);
 
@@ -335,13 +319,10 @@ final class GatewayRestartObservation {
     return GatewayRestartObservation(
       phase: phase,
       actionPid: pid,
-      running: running,
-      exitCode: exitCode,
       waitRemainingSeconds: waiting ? logAnalysis.waitRemainingSeconds : null,
       reportedWorkCount: reportedCount,
       activeWork: waiting ? effectiveWork : const [],
       failureReason: failureReason,
-      checkedAt: checkedAt,
     );
   }
 

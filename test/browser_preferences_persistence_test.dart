@@ -1,5 +1,3 @@
-import 'package:wing/core/widgets/deleted_chat_recovery_notice.dart';
-import 'package:wing/core/services/chat_browser_data.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -7,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
-import 'package:wing/core/screens/profile_workspace_browser.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_manager.dart';
@@ -15,6 +12,7 @@ import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 
 import 'support/profile_browser_fixture.dart';
+import 'support/test_harness_helpers.dart';
 
 void main() {
   const identity = 'browser-preferences';
@@ -65,18 +63,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: wingTheme(Brightness.light),
-        home: ProfileWorkspaceBrowser(
-          onOpenBotChat: (_) {},
-          createData: () => ChatBrowserData(controller),
-          connectionLabel: controller.connection.label,
-          connectionIcon: controller.connection.icon,
-          connectionStatus: controller.connectionStatus,
-          createColors: controller.createProfileColors,
-          deletionRecovery: DeletedChatRecoveryNotice(
-            presentation: controller.deletedDraftCleanupPresentation,
-          ),
-          newProject: (_) async {},
-        ),
+        home: buildTestProfileWorkspaceBrowser(controller),
       ),
     );
     await tester.pumpAndSettle();

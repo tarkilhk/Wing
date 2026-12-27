@@ -189,24 +189,12 @@ class _UiSource extends ChangeNotifier implements RecentConversationSource {
   }
 }
 
-class _MountedCard extends StatefulWidget {
-  const _MountedCard({required this.owner, required this.child});
-  final RecentConversationKey owner;
+class _MountedCard extends StatelessWidget {
+  const _MountedCard({required this.child});
   final Widget child;
-  @override
-  State<_MountedCard> createState() => _MountedCardState();
-}
-
-class _MountedCardState extends State<_MountedCard> {
-  late final RecentConversationKey initialOwner;
-  @override
-  void initState() {
-    super.initState();
-    initialOwner = widget.owner;
-  }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) => child;
 }
 
 class _ScreenFixture extends ProfileBrowserFixture {
@@ -2418,7 +2406,6 @@ void main() {
                 scopeLabel: 'personal',
               );
               return _MountedCard(
-                owner: card.entry.key,
                 child: ConversationPreview(
                   card: RecentConversationCard(
                     entry: card.entry,
@@ -2532,6 +2519,97 @@ void main() {
         await _finishFrames(tester);
         expect(source.selected, source.entries[1].key);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'empty session adopts arriving catalog entries without dividing by zero',
+      (tester) async {
+        source.catalogEntries = const [];
+        session.dispose();
+        session = RecentConversationSession.fromRecents(
+          entries: const [],
+          source: source,
+          activity: activity,
+        );
+        await mount(tester, dormant: true, accessible: true);
+        expect(session.entries, isEmpty);
+
+        // Publishing entries into an initially empty membership must rebase
+        // cleanly instead of dividing by _membership.length (0).
+        source.catalogEntries = source.entries;
+        source.notifyListeners();
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(session.entries, hasLength(source.entries.length));
+
+        switcher.currentState!.openStack();
+        await _finishFrames(tester);
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics &&
+                widget.properties.label == 'Chat 0, conversation 1 of 3',
+          ),
+          findsOneWidget,
+        );
+
+        // Clearing membership back to empty while the stack is open also
+        // settles cleanly without dividing by zero.
+        source.catalogEntries = const [];
+        source.notifyListeners();
+        await _finishFrames(tester);
+        expect(find.byTooltip('Return to conversation'), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'idle preparation does not wrap and record another card when a queued key is removed',
+      (tester) async {
+        final droppedKey = source.entries[1].key;
+        final survivingNeighbor = source.entries[2].key;
+        var dropped = false;
+        await mount(
+          tester,
+          buildPreview: (card) {
+            if (!dropped && card.entry.key == survivingNeighbor) {
+              dropped = true;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                source.catalogEntries = [source.entries[0], source.entries[2]];
+                source.notifyListeners();
+              });
+            }
+            return Scaffold(body: Center(child: Text(card.entry.title)));
+          },
+        );
+
+        switcher.currentState!.openStack();
+        await _finishFrames(tester);
+        expect(dropped, isTrue);
+        expect(
+          find.byKey(ValueKey((survivingNeighbor, 'snapshot'))),
+          findsWidgets,
+        );
+
+        // Re-introduce the dropped key with a held preview read so it cannot
+        // be legitimately captured. If the stale idle loop wrapped cardAt(-1)
+        // to survivingNeighbor, droppedKey would now have a bogus snapshot.
+        source.waitingPreviews[droppedKey] =
+            Completer<RecentConversationPreview>();
+        source.catalogEntries = source.entries;
+        source.notifyListeners();
+        await _finishFrames(tester);
+        expect(
+          find.byKey(ValueKey((droppedKey, 'snapshot'))),
+          findsNothing,
+          reason:
+              'A key dropped mid-preparation must never receive another card\'s pixels',
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        session.dispose();
       },
     );
 
@@ -3566,7 +3644,6 @@ void main() {
       'unselected prose admits two fingers while code and buttons keep their gestures',
       (tester) async {
         await mount(tester);
-        final key = GlobalKey();
         await tester.pumpWidget(
           MaterialApp(
             home: Scaffold(
@@ -3577,10 +3654,9 @@ void main() {
                       height: 100,
                       child: Center(child: Text('Prose message')),
                     ),
-                    SizedBox(
-                      key: key,
+                    const SizedBox(
                       height: 100,
-                      child: const SelectableText('Selectable prose'),
+                      child: SelectableText('Selectable prose'),
                     ),
                     const SourceCodeBlock(
                       code: 'horizontal source code',
@@ -5128,6 +5204,7 @@ void main() {
         Future<Map<String, dynamic>> Function(String, Map<String, dynamic>) base,
       )?
       rpc,
+      AppDestination initialDestination = AppDestination.chats,
     }) async {
       SharedPreferences.setMockInitialValues({});
       final preferences = await SharedPreferences.getInstance();
@@ -5180,7 +5257,7 @@ void main() {
           ),
           home: ProfileWorkspaceScreen(
             controller: controller,
-            initialDestination: AppDestination.chats,
+            initialDestination: initialDestination,
             createBotsSession: () => BotsSession((_) async => const []),
           ),
         ),
@@ -5424,71 +5501,23 @@ void main() {
       'Recents tap opens destination during interrupted connection and recovers',
       (tester) async {
         var interrupted = false;
-        SharedPreferences.setMockInitialValues({});
-        final preferences = await SharedPreferences.getInstance();
-        final appPreferences = AppPreferences(preferences);
-        addTearDown(appPreferences.dispose);
-        final fixture = _ScreenFixture();
-        final controller = ProfileWorkspaceController(
-          access: ConnectionAccess(
-            connection: SavedConnection(
-              id: 'host',
-              label: 'Claw',
-              host: 'localhost',
-              port: 1,
-              apiKey: '',
-            ),
-            dashboardOAuth: null,
-          ),
-          connectionIdentity: 'settings',
-          preferences: preferences,
-          appPreferences: appPreferences,
-          gatewayFactory: (scope) {
-            final base = fixture.gateway(scope);
-            return ProfileGateway(
-              loadClientIdentity: loadTestWingClientIdentity,
-              scope: scope,
-              discover: () {
-                if (interrupted) {
-                  throw const SocketException('Connection interrupted');
-                }
-                return base.discover();
-              },
-              connect: () {
-                if (interrupted) {
-                  throw const SocketException('Connection interrupted');
-                }
-                return base.connect();
-              },
-              get: base.read,
-              rpc: base.call,
-            );
+        final env = await mountWorkspace(
+          tester,
+          initialDestination: AppDestination.activity,
+          discover: (_, base) {
+            if (interrupted) {
+              throw const SocketException('Connection interrupted');
+            }
+            return base();
+          },
+          connect: (_, base) {
+            if (interrupted) {
+              throw const SocketException('Connection interrupted');
+            }
+            return base();
           },
         );
-        addTearDown(controller.dispose);
-        await controller.initialize();
-        await controller.refreshRecents();
-        final activity = ValueNotifier<ChatNoticeActivity?>(null);
-        addTearDown(activity.dispose);
-        tester.view.physicalSize = const Size(390, 844);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        await tester.pumpWidget(
-          MaterialApp(
-            debugShowCheckedModeBanner: false,
-            theme: wingTheme(Brightness.dark),
-            builder: (context, child) => ChatNoticeActivityScope(
-              activity: activity,
-              child: child!,
-            ),
-            home: ProfileWorkspaceScreen(
-              controller: controller,
-              initialDestination: AppDestination.activity,
-              createBotsSession: () => BotsSession((_) async => const []),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
+        final controller = env.controller;
 
         interrupted = true;
         controller.connectionStatus.accessFailed(

@@ -80,16 +80,15 @@ class _BrowserPreferences {
 
   ValueListenable<BrowserPreferencesFact> channel(String identity) {
     final entry = _entry(identity);
-    return entry.channel ??= _BrowserPreferencesChannel(_fact(entry));
+    return entry.channel ??= _PreferenceChannel<BrowserPreferencesFact>(
+      _fact(entry),
+    );
   }
 
   Future<BrowserPreferencesSaveOutcome> choose(
     String identity,
     BrowserPreferenceIntent intent,
   ) {
-    if (owner._closed) {
-      return Future.value(BrowserPreferencesSaveOutcome.retired);
-    }
     final entry = _entry(identity);
     entry.pending.add(intent);
     entry.failed = false;
@@ -196,28 +195,5 @@ class _BrowserPreferencesEntry {
   bool unverified = false;
   bool failed = false;
   final pending = <BrowserPreferenceIntent>[];
-  _BrowserPreferencesChannel? channel;
-}
-
-class _BrowserPreferencesChannel extends ValueNotifier<BrowserPreferencesFact> {
-  _BrowserPreferencesChannel(super.value);
-  bool _closed = false;
-  int _depth = 0;
-  void publish(BrowserPreferencesFact fact) {
-    if (_closed || value == fact) return;
-    _depth++;
-    try {
-      value = fact;
-    } finally {
-      _depth--;
-      if (_closed && _depth == 0) super.dispose();
-    }
-  }
-
-  @override
-  void dispose() {
-    if (_closed) return;
-    _closed = true;
-    if (_depth == 0) super.dispose();
-  }
+  _PreferenceChannel<BrowserPreferencesFact>? channel;
 }

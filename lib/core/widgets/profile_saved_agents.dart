@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../models/chat_list_view.dart';
 import '../presentation/agent_task_presentation.dart';
 import '../presentation/saved_activity.dart';
 import '../presentation/tool_activity_details.dart';
@@ -177,15 +178,9 @@ class ProfileSavedAgents extends StatelessWidget {
 
 String? _formatSavedAgentTokens(int? input, int? output) {
   if (input != null && output != null) {
-    return '${_compactSavedAgentTokens(input)} in / ${_compactSavedAgentTokens(output)} out tokens';
+    return '${compactTokens(input)} in / ${compactTokens(output)} out tokens';
   }
-  if (input != null) return '${_compactSavedAgentTokens(input)} in tokens';
-  if (output != null) return '${_compactSavedAgentTokens(output)} out tokens';
+  if (input != null) return '${compactTokens(input)} in tokens';
+  if (output != null) return '${compactTokens(output)} out tokens';
   return null;
 }
-
-String _compactSavedAgentTokens(int value) => value >= 1000000
-    ? '${(value / 1000000).toStringAsFixed(1)}M'
-    : value >= 1000
-    ? '${(value / 1000).toStringAsFixed(1)}k'
-    : '$value';

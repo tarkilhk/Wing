@@ -146,91 +146,95 @@ class WingAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Size get preferredSize => Size.fromHeight(_rowHeight + _bottomHeight);
   @override
-  Widget build(BuildContext context) => AppBar(
-    toolbarHeight: _rowHeight,
-    titleSpacing: titleSpacing,
-    leading: leading,
-    automaticallyImplyLeading: automaticallyImplyLeading,
-    centerTitle: centerTitle,
-    backgroundColor: backgroundColor,
-    surfaceTintColor: surfaceTintColor,
-    shape: shape,
-    titleTextStyle: titleStyle(context),
-    title: title == null
-        ? null
-        : MediaQuery(
-            data: MediaQuery.of(context),
-            child: title is Text && (title as Text).data != null
-                ? Text(
-                    (title as Text).data!,
-                    maxLines: (title as Text).maxLines ?? 6,
-                    softWrap: (title as Text).softWrap,
-                    overflow: (title as Text).overflow,
-                  )
-                : inlineContext && contextRow != null
-                ? Row(
-                    children: [
-                      Flexible(flex: 2, child: title!),
-                      const SizedBox(width: 12),
-                      Flexible(flex: 3, child: contextRow!),
-                    ],
-                  )
-                : title!,
-          ),
-    actions: [
-      const HealthAlertBell(),
-      if (inlineContext) ...contextActions,
-      if (!_large) ...actions,
-      if (contextRow == null || inlineContext) const StudioLoadingSlot(),
-    ],
-    bottom: _bottomHeight == 0
-        ? null
-        : PreferredSize(
-            preferredSize: Size.fromHeight(_bottomHeight),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (contextRow != null && !inlineContext)
-                  SizedBox(
-                    height: contextHeight,
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        left: 16,
-                        right: _actionsInContextRow ? 4 : 16,
-                      ),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(
-                              child: SizedBox(
-                                height: contextHeight,
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: contextRow!,
+  Widget build(BuildContext context) {
+    final titleWidget = title;
+    final resolvedTitle = titleWidget is Text && titleWidget.data != null
+        ? Text(
+            titleWidget.data!,
+            maxLines: titleWidget.maxLines ?? 6,
+            softWrap: titleWidget.softWrap,
+            overflow: titleWidget.overflow,
+          )
+        : titleWidget;
+    return AppBar(
+      toolbarHeight: _rowHeight,
+      titleSpacing: titleSpacing,
+      leading: leading,
+      automaticallyImplyLeading: automaticallyImplyLeading,
+      centerTitle: centerTitle,
+      backgroundColor: backgroundColor,
+      surfaceTintColor: surfaceTintColor,
+      shape: shape,
+      titleTextStyle: titleStyle(context),
+      title: resolvedTitle == null
+          ? null
+          : MediaQuery(
+              data: MediaQuery.of(context),
+              child: inlineContext && contextRow != null
+                  ? Row(
+                      children: [
+                        Flexible(flex: 2, child: resolvedTitle),
+                        const SizedBox(width: 12),
+                        Flexible(flex: 3, child: contextRow!),
+                      ],
+                    )
+                  : resolvedTitle,
+            ),
+      actions: [
+        const HealthAlertBell(),
+        if (inlineContext) ...contextActions,
+        if (!_large) ...actions,
+        if (contextRow == null || inlineContext) const StudioLoadingSlot(),
+      ],
+      bottom: _bottomHeight == 0
+          ? null
+          : PreferredSize(
+              preferredSize: Size.fromHeight(_bottomHeight),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (contextRow != null && !inlineContext)
+                    SizedBox(
+                      height: contextHeight,
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          left: 16,
+                          right: _actionsInContextRow ? 4 : 16,
+                        ),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(
+                                child: SizedBox(
+                                  height: contextHeight,
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: contextRow!,
+                                  ),
                                 ),
                               ),
-                            ),
-                            ...contextActions,
-                            const StudioLoadingSlot(),
-                            if (_actionsInContextRow) ...actions,
-                          ],
+                              ...contextActions,
+                              const StudioLoadingSlot(),
+                              if (_actionsInContextRow) ...actions,
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                if (_large && !_actionsInContextRow && actions.isNotEmpty)
-                  SizedBox(
-                    height: 48,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: actions,
+                  if (_large && !_actionsInContextRow && actions.isNotEmpty)
+                    SizedBox(
+                      height: 48,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: actions,
+                      ),
                     ),
-                  ),
-                ?bottom,
-              ],
+                  ?bottom,
+                ],
+              ),
             ),
-          ),
-  );
+    );
+  }
 }

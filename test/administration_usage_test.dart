@@ -2,7 +2,6 @@ import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -15,6 +14,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/screens/administration/usage_charts.dart';
 import 'support/administration_fixture.dart';
 import 'support/pull_refresh_helper.dart';
+import 'support/test_harness_helpers.dart';
 import 'package:wing/core/models/models_dev_prices.dart';
 
 Map<String, dynamic> _astra() => {
@@ -69,21 +69,7 @@ Map<String, dynamic> dailyData() {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const capture = bool.fromEnvironment('CAPTURE_USAGE');
-  setUpAll(() async {
-    if (!capture) return;
-    const root = String.fromEnvironment('CAPTURE_FONT_DIR');
-    for (final font in {
-      'Roboto': 'Roboto-Regular.ttf',
-      'MaterialIcons': 'MaterialIcons-Regular.otf',
-    }.entries) {
-      await (FontLoader(font.key)..addFont(
-            File(
-              '$root/${font.value}',
-            ).readAsBytes().then((b) => b.buffer.asByteData()),
-          ))
-          .load();
-    }
-  });
+  setUpAll(() => loadCaptureFonts(enabled: capture));
 
   late AdministrationFixture fixture;
   late List<Map<String, dynamic>> rows;
@@ -140,20 +126,13 @@ void main() {
     }
   }
 
-  Future<void> snapshot(WidgetTester tester, String name) async {
-    if (!capture) return;
-    final boundary = tester.renderObject<RenderRepaintBoundary>(
-      find.byKey(const ValueKey('usage-capture')),
-    );
-    await tester.runAsync(() async {
-      final image = await boundary.toImage(pixelRatio: 1.5);
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      final file = File('build/usage-review/$name.png');
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(data!.buffer.asUint8List());
-      image.dispose();
-    });
-  }
+  Future<void> snapshot(WidgetTester tester, String name) => captureBoundaryPng(
+    tester,
+    enabled: capture,
+    key: const ValueKey('usage-capture'),
+    outputPath: 'build/usage-review/$name.png',
+    pixelRatio: 1.5,
+  );
 
   final calendarSlot = find.byKey(const ValueKey('usage-calendar-slot'));
   final calendarLoading = find.byKey(const ValueKey('usage-calendar-loading'));

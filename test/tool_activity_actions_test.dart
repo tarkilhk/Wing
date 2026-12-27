@@ -18,6 +18,7 @@ import 'package:wing/core/widgets/resource_filename.dart';
 import 'package:wing/core/widgets/profile_tool_call.dart';
 
 import 'helpers/pump_markdown_widget.dart';
+import 'support/profile_test_helpers.dart';
 
 ToolCallPresentation call(String name, Map args, Map result) =>
     ToolCallPresentation.live(
@@ -46,18 +47,10 @@ void main() {
   const capture = bool.fromEnvironment('CAPTURE_ACTIVITY_ACTIONS');
   setUpAll(() async {
     if (!capture) return;
-    const fonts = String.fromEnvironment('CAPTURE_FONT_DIR');
-    for (final font in {
-      'Roboto': 'Roboto-Regular.ttf',
-      'MaterialIcons': 'MaterialIcons-Regular.otf',
-    }.entries) {
-      await (FontLoader(font.key)..addFont(
-            File(
-              '$fonts/${font.value}',
-            ).readAsBytes().then(ByteData.sublistView),
-          ))
-          .load();
-    }
+    await loadCaptureFontsFromDir(const {
+      'Roboto': ['Roboto-Regular.ttf'],
+      'MaterialIcons': ['MaterialIcons-Regular.otf'],
+    });
   });
 
   Future<void> capturePending(WidgetTester tester, String name) async {

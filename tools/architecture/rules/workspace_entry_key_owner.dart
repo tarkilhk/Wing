@@ -156,8 +156,9 @@ Future<List<Finding>> check(Snapshot snapshot, {String? sdkPath}) async {
       throw FormatException('Missing/ambiguous key authority: ${entry.key}');
     }
   }
-  final codecClass = snapshot.sources[codec]!.ast.declarations
-      .whereType<ClassDeclaration>()
+  final codecClass = snapshot.sources.values
+      .where((source) => snapshot.libraries[source.path] == codec)
+      .expand((source) => source.ast.declarations.whereType<ClassDeclaration>())
       .singleWhere(
         (node) => node.namePart.typeName.lexeme == 'WorkspaceEntryCodec',
       );

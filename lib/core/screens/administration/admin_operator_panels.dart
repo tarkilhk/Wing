@@ -105,7 +105,7 @@ class AdminGatewayControlsRow extends StatelessWidget {
   final Future<void> Function(ProfileSessionKey)? onOpenSession;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext sectionContext) => ListenableBuilder(
     listenable: session,
     builder: (context, _) {
       final tokens = WingTokens.of(context);
@@ -336,7 +336,7 @@ class AdminCheckpointsStorageRow extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext sectionContext) => ListenableBuilder(
     listenable: session,
     builder: (context, _) {
       final summary = session.checkpoints;
@@ -452,134 +452,42 @@ class AdminCheckpointsStorageRow extends StatelessWidget {
   );
 }
 
-/// Full administration screen for DM messaging pairing under Access & connectors.
-class AdminMessagingPairingPage extends StatefulWidget {
-  const AdminMessagingPairingPage({super.key, this.session, this.createSession})
-    : assert(session != null || createSession != null);
-
-  final MessagingPairingSession? session;
-  final MessagingPairingSession Function()? createSession;
-
-  @override
-  State<AdminMessagingPairingPage> createState() =>
-      _AdminMessagingPairingPageState();
-}
-
-class _AdminMessagingPairingPageState extends State<AdminMessagingPairingPage> {
-  late final MessagingPairingSession _session;
-  late final bool _ownsSession;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.session != null) {
-      _session = widget.session!;
-      _ownsSession = false;
-    } else {
-      _session = widget.createSession!();
-      _ownsSession = true;
-    }
-    if (!_session.hasObservation && !_session.loading) {
-      unawaited(_session.refresh());
-    }
-  }
-
-  @override
-  void dispose() {
-    if (_ownsSession) {
-      _session.dispose();
-    }
-    super.dispose();
-  }
-
-  Future<void> _openApproveByCodeDialog() async {
-    await showDialog<bool>(
-      context: context,
-      builder: (_) => _PairingApproveCodeDialog(session: _session),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _session,
-    builder: (context, _) {
-      return AdminPage(
-        title: 'Messaging pairing',
-        scope: _session.scopeLabel,
-        actions: [
-          _OperatorIconButton(
-            key: const ValueKey('pairing-approve-code-button'),
-            icon: Icons.key_outlined,
-            tooltip: 'Approve by pairing code',
-            onPressed: _session.mutating ? null : _openApproveByCodeDialog,
-          ),
-        ],
-        child: StudioPageLoading(
-          active: _session.busy,
-          label: _session.mutating ? 'Updating pairing' : 'Loading pairing',
-          child: StudioRefresh(
-            available: true,
-            enabled: !_session.busy,
-            label: 'Loading pairing',
-            onRefresh: _session.refresh,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(WingSpacing.lg),
-              children: [
-                AdminMessagingPairingSection(
-                  session: _session,
-                  showHeaderActions: false,
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    },
-  );
-}
-
-/// Reusable DM Pairing & Access panel embedded inside Connections -> Messaging
-/// and hosted standalone by [AdminMessagingPairingPage].
-class AdminMessagingPairingSection extends StatefulWidget {
-  const AdminMessagingPairingSection({
-    super.key,
-    required this.session,
-    this.showHeaderActions = true,
-  });
+/// Reusable DM Pairing & Access panel embedded inside Connections -> Messaging.
+class AdminMessagingPairingSection extends StatelessWidget {
+  const AdminMessagingPairingSection({super.key, required this.session});
 
   final MessagingPairingSession session;
-  final bool showHeaderActions;
 
-  @override
-  State<AdminMessagingPairingSection> createState() =>
-      _AdminMessagingPairingSectionState();
-}
-
-class _AdminMessagingPairingSectionState
-    extends State<AdminMessagingPairingSection> {
-  Future<void> _openApproveByCodeDialog() async {
+  Future<void> _openApproveByCodeDialog(BuildContext context) async {
     await showDialog<void>(
       context: context,
-      builder: (_) => _PairingApproveCodeDialog(session: widget.session),
+      builder: (_) => _PairingApproveCodeDialog(session: session),
     );
   }
 
-  Future<void> _confirmRevoke(PairingApprovedUser user) async {
+  Future<void> _confirmRevoke(
+    BuildContext context,
+    PairingApprovedUser user,
+  ) async {
     final confirmed = await adminConfirm(
       context,
       'Revoke pairing access',
-      'Revoke ${user.displayUser} (${user.platform}) on ${widget.session.scopeLabel}?',
+      'Revoke ${user.displayUser} (${user.platform}) on ${session.scopeLabel}?',
       action: 'Revoke access',
       actionIcon: Icons.close,
       destructive: true,
     );
-    if (!mounted || !confirmed) return;
-    await widget.session.revoke(user);
+    if (!context.mounted || !confirmed) return;
+    final current = context.widget;
+    if (current is! AdminMessagingPairingSection ||
+        !identical(current.session, session)) {
+      return;
+    }
+    await session.revoke(user);
   }
 
-  Future<void> _confirmClearPending() async {
-    final count = widget.session.pending.length;
+  Future<void> _confirmClearPending(BuildContext context) async {
+    final count = session.pending.length;
     final confirmed = await adminConfirm(
       context,
       'Clear pending requests',
@@ -588,17 +496,22 @@ class _AdminMessagingPairingSectionState
       actionIcon: Icons.clear_all,
       destructive: true,
     );
-    if (!mounted || !confirmed) return;
-    await widget.session.clearPending();
+    if (!context.mounted || !confirmed) return;
+    final current = context.widget;
+    if (current is! AdminMessagingPairingSection ||
+        !identical(current.session, session)) {
+      return;
+    }
+    await session.clearPending();
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.session,
+  Widget build(BuildContext sectionContext) => ListenableBuilder(
+    listenable: session,
     builder: (context, _) {
       final tokens = WingTokens.of(context);
-      final pending = widget.session.pending;
-      final approved = widget.session.approved;
+      final pending = session.pending;
+      final approved = session.approved;
       final large = _isLargeText(context);
 
       return Column(
@@ -613,26 +526,24 @@ class _AdminMessagingPairingSectionState
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
-              if (widget.showHeaderActions) ...[
-                _OperatorIconButton(
-                  key: const ValueKey('pairing-section-approve-code'),
-                  icon: Icons.key_outlined,
-                  tooltip: 'Approve by pairing code',
-                  onPressed: widget.session.mutating
-                      ? null
-                      : _openApproveByCodeDialog,
-                ),
-                _OperatorIconButton(
-                  key: const ValueKey('pairing-section-refresh'),
-                  icon: Icons.refresh,
-                  tooltip: 'Refresh pairing',
-                  busy: widget.session.loading,
-                  busyLabel: 'Refreshing pairing',
-                  onPressed: widget.session.busy
-                      ? null
-                      : () => unawaited(widget.session.refresh()),
-                ),
-              ],
+              _OperatorIconButton(
+                key: const ValueKey('pairing-section-approve-code'),
+                icon: Icons.key_outlined,
+                tooltip: 'Approve by pairing code',
+                onPressed: session.mutating
+                    ? null
+                    : () => _openApproveByCodeDialog(context),
+              ),
+              _OperatorIconButton(
+                key: const ValueKey('pairing-section-refresh'),
+                icon: Icons.refresh,
+                tooltip: 'Refresh pairing',
+                busy: session.loading,
+                busyLabel: 'Refreshing pairing',
+                onPressed: session.busy
+                    ? null
+                    : () => unawaited(session.refresh()),
+              ),
             ],
           ),
           const SizedBox(height: WingSpacing.xs),
@@ -643,15 +554,15 @@ class _AdminMessagingPairingSectionState
             ).textTheme.bodySmall?.copyWith(color: tokens.muted),
           ),
           const SizedBox(height: WingSpacing.md),
-          if (widget.session.error case final error?) ...[
+          if (session.error case final error?) ...[
             StudioRetryNotice(
               message: error,
-              busy: widget.session.loading,
-              onRetry: () => unawaited(widget.session.refresh()),
+              busy: session.loading,
+              onRetry: () => unawaited(session.refresh()),
             ),
             const SizedBox(height: WingSpacing.md),
           ],
-          if (widget.session.notice case final notice?) ...[
+          if (session.notice case final notice?) ...[
             Text(
               notice,
               style: Theme.of(
@@ -673,11 +584,11 @@ class _AdminMessagingPairingSectionState
                   key: const ValueKey('pairing-clear-pending-button'),
                   icon: Icons.clear_all,
                   tooltip: 'Clear pending requests',
-                  busy: widget.session.activeItemKey == 'clear-pending',
+                  busy: session.activeItemKey == 'clear-pending',
                   busyLabel: 'Clearing pending requests',
-                  onPressed: widget.session.mutating
+                  onPressed: session.mutating
                       ? null
-                      : () => unawaited(_confirmClearPending()),
+                      : () => unawaited(_confirmClearPending(sectionContext)),
                 ),
             ],
           ),
@@ -691,13 +602,11 @@ class _AdminMessagingPairingSectionState
                   _PairingPendingTile(
                     request: request,
                     large: large,
-                    busy:
-                        widget.session.activeItemKey == 'approve:${request.id}',
+                    busy: session.activeItemKey == 'approve:${request.id}',
                     disabled:
-                        widget.session.mutating ||
-                        !request.canApproveByRequestId,
+                        session.mutating || !request.canApproveByRequestId,
                     onApprove: () => unawaited(
-                      widget.session.approve(
+                      session.approve(
                         platform: request.platform,
                         requestId: request.id,
                       ),
@@ -723,10 +632,11 @@ class _AdminMessagingPairingSectionState
                     user: user,
                     large: large,
                     busy:
-                        widget.session.activeItemKey ==
+                        session.activeItemKey ==
                         'revoke:${user.platform}:${user.userId}',
-                    disabled: widget.session.mutating,
-                    onRevoke: () => unawaited(_confirmRevoke(user)),
+                    disabled: session.mutating,
+                    onRevoke: () =>
+                        unawaited(_confirmRevoke(sectionContext, user)),
                   ),
               ],
             ),
@@ -734,6 +644,62 @@ class _AdminMessagingPairingSectionState
       );
     },
   );
+}
+
+class _OperatorActionTile extends StatelessWidget {
+  const _OperatorActionTile({
+    required this.title,
+    required this.subtitle,
+    required this.large,
+    required this.trailing,
+  });
+
+  final String title;
+  final String subtitle;
+  final bool large;
+  final Widget trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final copy = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: Theme.of(
+            context,
+          ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 2),
+        Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: WingSpacing.md,
+        vertical: WingSpacing.sm,
+      ),
+      child: large
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                copy,
+                const SizedBox(height: WingSpacing.xs),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: trailing,
+                ),
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(child: copy),
+                const SizedBox(width: WingSpacing.sm),
+                trailing,
+              ],
+            ),
+    );
+  }
 }
 
 class _PairingPendingTile extends StatelessWidget {
@@ -759,54 +725,19 @@ class _PairingPendingTile extends StatelessWidget {
       if (request.ageMinutes != null) '${request.ageMinutes}m ago',
     ].join(' · ');
 
-    final copy = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          request.displayUser,
-          style: Theme.of(
-            context,
-          ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 2),
-        Text(details, style: Theme.of(context).textTheme.bodySmall),
-      ],
-    );
-
-    final approveButton = _OperatorIconButton(
-      key: ValueKey('pairing-approve-${request.id}'),
-      icon: Icons.check,
-      tooltip: 'Approve ${request.displayUser}',
-      filled: true,
-      busy: busy,
-      busyLabel: 'Approving ${request.displayUser}',
-      onPressed: disabled ? null : onApprove,
-    );
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: WingSpacing.md,
-        vertical: WingSpacing.sm,
+    return _OperatorActionTile(
+      title: request.displayUser,
+      subtitle: details,
+      large: large,
+      trailing: _OperatorIconButton(
+        key: ValueKey('pairing-approve-${request.id}'),
+        icon: Icons.check,
+        tooltip: 'Approve ${request.displayUser}',
+        filled: true,
+        busy: busy,
+        busyLabel: 'Approving ${request.displayUser}',
+        onPressed: disabled ? null : onApprove,
       ),
-      child: large
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                copy,
-                const SizedBox(height: WingSpacing.xs),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: approveButton,
-                ),
-              ],
-            )
-          : Row(
-              children: [
-                Expanded(child: copy),
-                const SizedBox(width: WingSpacing.sm),
-                approveButton,
-              ],
-            ),
     );
   }
 }
@@ -834,54 +765,19 @@ class _PairingApprovedTile extends StatelessWidget {
       if (user.userId.isNotEmpty) user.userId,
     ].join(' · ');
 
-    final copy = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          user.displayUser,
-          style: Theme.of(
-            context,
-          ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 2),
-        Text(details, style: Theme.of(context).textTheme.bodySmall),
-      ],
-    );
-
-    final revokeButton = _OperatorIconButton(
-      key: ValueKey('pairing-revoke-${user.platform}-${user.userId}'),
-      icon: Icons.close,
-      tooltip: 'Revoke ${user.displayUser}',
-      color: tokens.danger,
-      busy: busy,
-      busyLabel: 'Revoking ${user.displayUser}',
-      onPressed: disabled ? null : onRevoke,
-    );
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: WingSpacing.md,
-        vertical: WingSpacing.sm,
+    return _OperatorActionTile(
+      title: user.displayUser,
+      subtitle: details,
+      large: large,
+      trailing: _OperatorIconButton(
+        key: ValueKey('pairing-revoke-${user.platform}-${user.userId}'),
+        icon: Icons.close,
+        tooltip: 'Revoke ${user.displayUser}',
+        color: tokens.danger,
+        busy: busy,
+        busyLabel: 'Revoking ${user.displayUser}',
+        onPressed: disabled ? null : onRevoke,
       ),
-      child: large
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                copy,
-                const SizedBox(height: WingSpacing.xs),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: revokeButton,
-                ),
-              ],
-            )
-          : Row(
-              children: [
-                Expanded(child: copy),
-                const SizedBox(width: WingSpacing.sm),
-                revokeButton,
-              ],
-            ),
     );
   }
 }
@@ -1200,54 +1096,19 @@ class _CredentialPoolEntryRow extends StatelessWidget {
         entry.lastStatus!,
     ].join(' · ');
 
-    final copy = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          entry.label,
-          style: Theme.of(
-            context,
-          ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 2),
-        Text(metadata, style: Theme.of(context).textTheme.bodySmall),
-      ],
-    );
-
-    final deleteButton = _OperatorIconButton(
-      key: ValueKey('credential-pool-delete-${entry.provider}-${entry.index}'),
-      icon: Icons.delete_outline,
-      tooltip: 'Remove ${entry.label}',
-      color: tokens.danger,
-      busy: removing,
-      busyLabel: 'Removing ${entry.label}',
-      onPressed: disabled ? null : onRemove,
-    );
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: WingSpacing.md,
-        vertical: WingSpacing.sm,
+    return _OperatorActionTile(
+      title: entry.label,
+      subtitle: metadata,
+      large: large,
+      trailing: _OperatorIconButton(
+        key: ValueKey('credential-pool-delete-${entry.provider}-${entry.index}'),
+        icon: Icons.delete_outline,
+        tooltip: 'Remove ${entry.label}',
+        color: tokens.danger,
+        busy: removing,
+        busyLabel: 'Removing ${entry.label}',
+        onPressed: disabled ? null : onRemove,
       ),
-      child: large
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                copy,
-                const SizedBox(height: WingSpacing.xs),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: deleteButton,
-                ),
-              ],
-            )
-          : Row(
-              children: [
-                Expanded(child: copy),
-                const SizedBox(width: WingSpacing.sm),
-                deleteButton,
-              ],
-            ),
     );
   }
 }
@@ -1434,7 +1295,7 @@ class AdminProfileArchiveSection extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext sectionContext) => ListenableBuilder(
     listenable: session,
     builder: (context, _) {
       final tokens = WingTokens.of(context);

@@ -29,16 +29,12 @@ final _samplePng = base64Decode(
 );
 
 class _FakeRemoteFiles implements RemoteFilesDataSource {
-  final downloads = <(String, String, String)>[];
-  final textReads = <(String, String, String)>[];
-
   @override
   Future<RemoteFileDownload> download(
     String path, {
     required String profileName,
     required String storedSessionId,
   }) async {
-    downloads.add((profileName, storedSessionId, path));
     return RemoteFileDownload(
       filename: path.split('/').last,
       bytes: path.endsWith('.png')
@@ -53,7 +49,6 @@ class _FakeRemoteFiles implements RemoteFilesDataSource {
     required String profileName,
     required String storedSessionId,
   }) async {
-    textReads.add((profileName, storedSessionId, path));
     return RemoteTextPreview(
       path: path,
       text: '# Release Notes\nAll checks passed for $path.',

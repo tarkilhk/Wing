@@ -715,8 +715,7 @@ class ProfileMessage extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               date ?? const SizedBox.shrink(),
-              if (controls.isNotEmpty)
-                Row(mainAxisSize: MainAxisSize.min, children: controls),
+              Row(mainAxisSize: MainAxisSize.min, children: controls),
             ],
           )
         : Wrap(

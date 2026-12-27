@@ -167,10 +167,6 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
     return _probe.error == null && !_probe.checking;
   }
 
-  Future<void> _check() async {
-    await _checkManually();
-  }
-
   Future<void> _save() async {
     if (_nameForm.currentState?.validate() != false) await _session.save();
   }
@@ -445,10 +441,6 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
     ],
   );
 
-  Future<void> _discoverCloud({bool switchAccount = false}) =>
-      _session.refreshCloud(switchAccount: switchAccount);
-  Future<void> _continueCloud() => _session.continueCloud();
-
   Future<void> _openPortal() async {
     try {
       if (await launchUrl(
@@ -489,7 +481,7 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
         const SizedBox(height: 16),
         StudioButtonPress(
           child: TextButton(
-            onPressed: _cloudBusy ? null : () => _discoverCloud(),
+            onPressed: _cloudBusy ? null : () => _session.refreshCloud(),
             child: const Text('Refresh instances'),
           ),
         ),
@@ -497,7 +489,7 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
           child: TextButton(
             onPressed: _cloudBusy
                 ? null
-                : () => _discoverCloud(switchAccount: true),
+                : () => _session.refreshCloud(switchAccount: true),
             child: const Text('Sign in again'),
           ),
         ),
@@ -576,7 +568,7 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
           children: [
             StudioButtonPress(
               child: TextButton(
-                onPressed: _cloudBusy ? null : () => _discoverCloud(),
+                onPressed: _cloudBusy ? null : () => _session.refreshCloud(),
                 child: const Text('Refresh'),
               ),
             ),
@@ -597,7 +589,7 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
               child: TextButton(
                 onPressed: _cloudBusy
                     ? null
-                    : () => _discoverCloud(switchAccount: true),
+                    : () => _session.refreshCloud(switchAccount: true),
                 child: const Text('Switch account'),
               ),
             ),
@@ -824,7 +816,7 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
                   ),
                 ),
                 onChanged: _session.editPassword,
-                onFieldSubmitted: (_) => _check(),
+                onFieldSubmitted: (_) => _checkManually(),
                 validator: _session.validatePassword,
                 selectionWidthStyle: .tight,
               ),
@@ -1066,7 +1058,7 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
       ConnectionSetupStep.choose => ('Next', _continue),
       ConnectionSetupStep.cloud => (
         _alreadySaved == null ? 'Next' : 'Open instance',
-        _continueCloud,
+        _session.continueCloud,
       ),
       ConnectionSetupStep.address => ('Next', _continue),
       ConnectionSetupStep.signIn ||
@@ -1170,9 +1162,7 @@ String _accessDescription(ConnectionSetupAccess access) {
     if (access.headers.isNotEmpty)
       '${access.headers.length} access ${access.headers.length == 1 ? 'header' : 'headers'}',
   ];
-  return configured.isEmpty
-      ? 'Only if your administrator gave you extra settings'
-      : configured.join(' · ');
+  return configured.join(' · ');
 }
 
 class _CustomSetupScreen extends StatefulWidget {

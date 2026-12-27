@@ -226,10 +226,10 @@ class StudioActionLabel extends StatelessWidget {
   const StudioActionLabel.row(
     this.label, {
     required this.busy,
-    this.confirmed = false,
     required IconData icon,
     super.key,
-  }) : _leadingIcon = icon,
+  }) : confirmed = false,
+       _leadingIcon = icon,
        _compact = false,
        _swapLeadingWhenBusy = false;
 

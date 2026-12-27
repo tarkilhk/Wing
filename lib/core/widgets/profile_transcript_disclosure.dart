@@ -12,10 +12,8 @@ class ProfileTranscriptDisclosure extends StatefulWidget {
     this.trailing,
     this.initiallyExpanded = false,
     this.anchorExpansion = true,
-    this.isError = false,
     this.maintainState = true,
     this.onExpansionChanged,
-    this.childrenPadding = EdgeInsets.zero,
   });
 
   final String label;
@@ -25,10 +23,8 @@ class ProfileTranscriptDisclosure extends StatefulWidget {
   final List<Widget> children;
   final bool initiallyExpanded;
   final bool anchorExpansion;
-  final bool isError;
   final bool maintainState;
   final ValueChanged<bool>? onExpansionChanged;
-  final EdgeInsetsGeometry childrenPadding;
 
   @override
   State<ProfileTranscriptDisclosure> createState() =>
@@ -51,7 +47,7 @@ class _ProfileTranscriptDisclosureState
         maintainState: widget.maintainState,
         minTileHeight: widget.trailing == null ? 28 : 48,
         tilePadding: EdgeInsets.zero,
-        childrenPadding: widget.childrenPadding,
+        childrenPadding: EdgeInsets.zero,
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         shape: const Border(),
         collapsedShape: const Border(),
@@ -71,13 +67,7 @@ class _ProfileTranscriptDisclosureState
           child: Row(
             children: [
               if (widget.icon != null)
-                Icon(
-                  widget.icon,
-                  size: 16,
-                  color: widget.isError
-                      ? Theme.of(context).colorScheme.error
-                      : color,
-                ),
+                Icon(widget.icon, size: 16, color: color),
               if (widget.icon != null) const SizedBox(width: 8),
               Expanded(
                 child: Wrap(

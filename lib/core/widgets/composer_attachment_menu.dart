@@ -372,11 +372,14 @@ class _AttachmentTrayState extends State<_AttachmentTray>
     });
     try {
       final files = await ComposerAttachmentPicker.pickRecent(ids);
-      if (mounted && ModalRoute.isCurrentOf(context) == true) {
+      if (!mounted) return;
+      if (ModalRoute.isCurrentOf(context) == true) {
         Navigator.pop(context, (
           source: ComposerAttachmentSource.photoLibrary,
           recent: files,
         ));
+      } else {
+        setState(() => _copying = false);
       }
     } catch (_) {
       if (mounted) {

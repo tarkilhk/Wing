@@ -17,7 +17,6 @@ final class TurnFailure {
     this.description,
     this.model,
     this.authKind,
-    this.apiKeyEnvironment,
     this.resetsAt,
     this.usageLimit,
   });
@@ -26,12 +25,7 @@ final class TurnFailure {
   final bool? retryable;
   final bool contentRefused;
   final bool _freeModel;
-  final String? provider,
-      providerLabel,
-      description,
-      model,
-      authKind,
-      apiKeyEnvironment;
+  final String? provider, providerLabel, description, model, authKind;
   final DateTime? resetsAt;
   final TurnUsageLimit? usageLimit;
 
@@ -54,7 +48,6 @@ final class TurnFailure {
       description: _text(data['message']),
       model: _text(data['model']),
       authKind: _text(data['auth_kind']),
-      apiKeyEnvironment: _text(data['api_key_env']),
       resetsAt: _epoch(data['resets_at'], 1000),
       usageLimit: TurnUsageLimit.parse(data['usage_limit']),
     );
@@ -148,12 +141,11 @@ final class TurnUsageLimit {
   TurnUsageLimit._({
     required this.name,
     required this.message,
-    required this.scope,
     required Iterable<TurnModelSuggestion> suggestions,
     this.resetsAt,
     this.creditsAction,
   }) : suggestions = List.unmodifiable(suggestions);
-  final String name, message, scope;
+  final String name, message;
   final DateTime? resetsAt;
   final List<TurnModelSuggestion> suggestions;
   final String? creditsAction;
@@ -169,7 +161,6 @@ final class TurnUsageLimit {
     return TurnUsageLimit._(
       name: value['limit_name'] as String,
       message: value['message'] as String,
-      scope: _text(value['scope']) ?? '',
       resetsAt: _epoch(value['resets_at_ms'], 1),
       creditsAction: credits is Map ? _text(credits['action']) : null,
       suggestions: [

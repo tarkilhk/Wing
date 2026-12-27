@@ -15,12 +15,14 @@ import 'package:image/image.dart' as img;
 
 import 'chat_inline_image_test.dart' show settleImages;
 import 'helpers/pump_markdown_widget.dart';
+import 'support/profile_test_helpers.dart';
 import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/models/gateway_activity.dart';
 import 'package:wing/core/models/transcript_message.dart';
 import 'package:wing/core/presentation/tool_call_presentation.dart';
 import 'package:wing/core/presentation/tool_activity_details.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/activity/skill_document_viewer.dart';
 import 'package:wing/core/widgets/activity_display_scope.dart';
 import 'package:wing/core/widgets/chat_inline_image.dart';
 import 'package:wing/core/widgets/chat_image_preview.dart';
@@ -162,19 +164,11 @@ void main() {
   const capture = bool.fromEnvironment('CAPTURE_TOOL_RESULTS');
   setUpAll(() async {
     if (!capture) return;
-    const root = String.fromEnvironment('CAPTURE_FONT_DIR');
-    for (final (family, file) in [
-      ('Roboto', 'Roboto-Regular.ttf'),
-      ('MaterialIcons', 'MaterialIcons-Regular.otf'),
-      ('monospace', 'DejaVuSansMono.ttf'),
-    ]) {
-      await (FontLoader(family)..addFont(
-            File(
-              '$root/$file',
-            ).readAsBytes().then((b) => b.buffer.asByteData()),
-          ))
-          .load();
-    }
+    await loadCaptureFontsFromDir(const {
+      'Roboto': ['Roboto-Regular.ttf'],
+      'MaterialIcons': ['MaterialIcons-Regular.otf'],
+      'monospace': ['DejaVuSansMono.ttf'],
+    });
   });
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
@@ -303,22 +297,7 @@ void main() {
         final outer = ScrollController();
         addTearDown(outer.dispose);
         var opened = 0;
-        String? copied;
-        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          (call) async {
-            if (call.method == 'Clipboard.setData') {
-              copied = (call.arguments as Map)['text'] as String;
-            }
-            return null;
-          },
-        );
-        addTearDown(
-          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            SystemChannels.platform,
-            null,
-          ),
-        );
+        final copied = installTestClipboardRecorder(tester);
         final call = ToolCallPresentation.live(
           GatewayToolActivity.fromGatewayEvent('tool.complete', {
             'tool_id': 'read-markdown',
@@ -376,7 +355,7 @@ void main() {
         expect(find.byTooltip('Share file'), findsOneWidget);
         await tester.tap(find.byTooltip('Copy content'));
         await tester.pump();
-        expect(copied, receipt);
+        expect(copied.text, receipt);
         await tester.pump(const Duration(seconds: 2));
         Future<void> captureRead(String mode) async {
           if (!capture) return;
@@ -825,23 +804,10 @@ void main() {
             final card = find.byType(ToolActivityDetailsView);
             final leading = find.byIcon(Icons.code_rounded).first;
             expect(tester.getTopLeft(card).dx, tester.getTopLeft(leading).dx);
-            String? copied;
-            tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-              SystemChannels.platform,
-              (call) async {
-                if (call.method == 'Clipboard.setData') {
-                  copied = (call.arguments as Map)['text'] as String;
-                }
-                return null;
-              },
-            );
-            addTearDown(
-              () => tester.binding.defaultBinaryMessenger
-                  .setMockMethodCallHandler(SystemChannels.platform, null),
-            );
+            final copied = installTestClipboardRecorder(tester);
             await tester.tap(find.byTooltip('Copy Code'));
             await tester.pump();
-            expect(copied, args['code']);
+            expect(copied.text, args['code']);
             expect(find.byTooltip('Copy Code: copied'), findsOneWidget);
             await tester.pump(const Duration(seconds: 2));
           }
@@ -926,33 +892,26 @@ void main() {
           tester.widget<SingleChildScrollView>(region).controller!.offset,
           greaterThan(0),
         );
-        String? copied;
-        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          (call) async {
-            if (call.method == 'Clipboard.setData') {
-              copied = (call.arguments as Map)['text'] as String;
-            }
-            return null;
-          },
-        );
-        addTearDown(
-          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            SystemChannels.platform,
-            null,
-          ),
-        );
+        final copied = installTestClipboardRecorder(tester);
         await tester.ensureVisible(find.byTooltip('Copy skill instructions'));
         await tester.tap(find.byTooltip('Copy skill instructions'));
         await tester.pump();
-        expect(copied, text);
+        expect(copied.text, text);
         await tester.pump(const Duration(seconds: 2));
         await tester.ensureVisible(find.byTooltip('Open skill instructions'));
         await tester.tap(find.byTooltip('Open skill instructions'));
         await tester.pumpAndSettle();
+        await tester.settleMarkdown();
+        final viewer = find.byType(SkillDocumentViewer);
+        expect(viewer, findsOneWidget);
+        final viewerMarkdown = find.descendant(
+          of: viewer,
+          matching: find.byType(MarkdownMessageContent),
+        );
+        expect(viewerMarkdown, findsOneWidget);
         expect(
-          find.byType(MarkdownMessageContent).evaluate().length,
-          greaterThanOrEqualTo(1),
+          tester.widget<MarkdownMessageContent>(viewerMarkdown).data,
+          text,
         );
         expect(tester.takeException(), isNull);
       },
@@ -1214,20 +1173,7 @@ void main() {
                       'result': raw,
                     })!,
                   );
-            String? copied;
-            tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-              SystemChannels.platform,
-              (method) async {
-                if (method.method == 'Clipboard.setData') {
-                  copied = (method.arguments as Map)['text'] as String;
-                }
-                return null;
-              },
-            );
-            addTearDown(
-              () => tester.binding.defaultBinaryMessenger
-                  .setMockMethodCallHandler(SystemChannels.platform, null),
-            );
+            final copied = installTestClipboardRecorder(tester);
             final displayOptions = ValueNotifier(
               ActivityDisplayOptions.defaults,
             );
@@ -1321,7 +1267,7 @@ void main() {
             await tester.pumpAndSettle();
             await tester.ensureVisible(find.byTooltip('Copy Output'));
             await tester.tap(find.byTooltip('Copy Output'));
-            expect(copied, raw);
+            expect(copied.text, raw);
             expect(tester.takeException(), isNull);
           },
         );
@@ -1640,20 +1586,7 @@ void main() {
             })!,
           );
           final images = <String>[];
-          String? copied;
-          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            SystemChannels.platform,
-            (method) async {
-              if (method.method == 'Clipboard.setData') {
-                copied = (method.arguments as Map)['text'] as String;
-              }
-              return null;
-            },
-          );
-          addTearDown(
-            () => tester.binding.defaultBinaryMessenger
-                .setMockMethodCallHandler(SystemChannels.platform, null),
-          );
+          final copied = installTestClipboardRecorder(tester);
           final displayOptions = ValueNotifier(ActivityDisplayOptions.defaults);
           addTearDown(displayOptions.dispose);
           await tester.pumpWidget(
@@ -1721,7 +1654,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.ensureVisible(find.byTooltip('Copy Output'));
           await tester.tap(find.byTooltip('Copy Output'));
-          expect(copied, output);
+          expect(copied.text, output);
           expect(tester.takeException(), isNull);
         },
       );

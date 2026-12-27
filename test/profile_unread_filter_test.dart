@@ -1,13 +1,9 @@
 import 'package:wing/core/services/bots_session.dart';
-import 'package:wing/core/services/app_preferences.dart';
-import 'package:wing/core/services/connection_access.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:wing/core/services/connection_manager.dart';
-import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'support/profile_browser_fixture.dart';
+import 'support/profile_test_helpers.dart';
 
 class _UnreadFixture extends ProfileBrowserFixture {
   @override
@@ -27,29 +23,12 @@ void main() {
   testWidgets(
     'unread filter finds older matches across profiles and intersects search',
     (tester) async {
-      SharedPreferences.setMockInitialValues({});
       final fixture = _UnreadFixture();
-      final preferences = await SharedPreferences.getInstance();
-      final appPreferences = AppPreferences(preferences);
-      addTearDown(appPreferences.dispose);
-      final controller = ProfileWorkspaceController(
-        access: ConnectionAccess(
-          connection: SavedConnection(
-            id: 'host',
-            label: 'Test',
-            host: 'localhost',
-            port: 1,
-            apiKey: '',
-          ),
-          dashboardOAuth: null,
-        ),
+      final workspace = await createTestProfileWorkspaceController(
         connectionIdentity: 'settings',
-        preferences: preferences,
-        appPreferences: appPreferences,
         gatewayFactory: fixture.gateway,
       );
-      addTearDown(controller.dispose);
-      await controller.initialize();
+      final controller = workspace.controller;
       await tester.binding.setSurfaceSize(const Size(400, 1000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(

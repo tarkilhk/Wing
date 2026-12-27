@@ -88,28 +88,6 @@ class BackendUpdateCheck {
     );
   }
 
-  BackendUpdateCheck withComparison({
-    int? behind,
-    List<BackendUpdateCommit>? commits,
-    BackendUpdateComparisonSource? comparisonSource,
-  }) => BackendUpdateCheck(
-    currentVersion: currentVersion,
-    installMethod: installMethod,
-    behind: behind ?? this.behind,
-    updateAvailable: updateAvailable,
-    canApply: canApply,
-    message: message,
-    rollbackTo: rollbackTo,
-    failed: failed,
-    commits: commits == null ? this.commits : List.unmodifiable(commits),
-    comparisonSource: comparisonSource ?? this.comparisonSource,
-    channel: channel,
-    branch: branch,
-    sourceVersion: sourceVersion,
-    aheadOfRelease: aheadOfRelease,
-    channelSelectable: channelSelectable,
-  );
-
   bool get canStart => !failed && canApply == true && updateAvailable == true;
 }
 
@@ -129,7 +107,6 @@ class BackendUpdateChannel {
     required this.aheadOfRelease,
     required this.rollback,
     required this.fetchedAt,
-    this.repository,
     this.selectable,
   });
 
@@ -154,7 +131,7 @@ class BackendUpdateChannel {
   }
 
   final String installId, installPath, home, name, currentSha;
-  final String? branch, targetSha, targetVersion, error, repository;
+  final String? branch, targetSha, targetVersion, error;
   final bool aheadOfRelease, rollback;
   final int fetchedAt;
   final bool? selectable;

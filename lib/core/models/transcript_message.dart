@@ -106,11 +106,7 @@ final class TranscriptMessage {
       sender: user
           ? null
           : (event.actorName.isNotEmpty ? event.actorName : member?.name) ??
-                (event.isPass
-                    ? event.memberId
-                    : event.actorName.isNotEmpty
-                    ? event.actorName
-                    : event.actor),
+                (event.isPass ? event.memberId : event.actor),
       senderHandle: user ? null : member?.handle,
       groupTools: event.tools,
       groupToolsOmitted: event.toolsOmitted,

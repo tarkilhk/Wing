@@ -150,12 +150,6 @@ void main() {
         desktopGatewayUrl: 'http://127.0.0.1:${proxy.port}',
         apiKey: '',
       );
-      final manager = await ConnectionManager.create(preferences);
-      await manager.importConnections(
-        [connection],
-        replaceExisting: false,
-        canCommit: () => true,
-      );
       final appPreferences = AppPreferences(preferences);
       expect(
         (await appPreferences

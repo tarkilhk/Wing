@@ -80,11 +80,7 @@ class _AdminDelegationModelPageState extends State<AdminDelegationModelPage> {
                 ),
                 child: StudioFormActions(
                   onCancel: state.saving ? null : _close,
-                  onConfirm: state.canSave
-                      ? () async {
-                          await _session.save();
-                        }
-                      : null,
+                  onConfirm: state.canSave ? _session.save : null,
                   confirmLabel: 'Save subagent model',
                   busy: state.saving,
                   progressLabel: 'Saving subagent model',

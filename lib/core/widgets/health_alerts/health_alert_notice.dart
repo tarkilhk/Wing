@@ -50,9 +50,12 @@ class _HealthAlertNoticeState extends State<HealthAlertNotice> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final next = HealthAlertsScope.maybeOf(context);
-    if (next?.alerts != _scope?.alerts) {
+    final alertsChanged = next?.alerts != _scope?.alerts;
+    if (alertsChanged) {
       _scope?.alerts.removeListener(_changed);
-      _scope = next;
+    }
+    _scope = next;
+    if (alertsChanged) {
       _scope?.alerts.addListener(_changed);
       _seen.clear();
       for (final group

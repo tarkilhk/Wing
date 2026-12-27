@@ -243,7 +243,6 @@ class _BotDisplaySurfaceState extends State<BotDisplaySurface> {
     _cancel();
     _pending = null;
     _image?.dispose();
-    widget.viewport.release();
     super.dispose();
   }
 

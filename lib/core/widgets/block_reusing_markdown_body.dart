@@ -162,7 +162,6 @@ class _BlockReusingMarkdownBodyState extends State<MarkdownWidget> {
     final buildStart = CompletionDiagnostics.enabled
         ? CompletionDiagnostics.start()
         : 0;
-    MediaQuery.sizeOf(context);
     final cupertino =
         widget.styleSheetTheme == MarkdownStyleSheetBaseTheme.cupertino ||
         (widget.styleSheetTheme == MarkdownStyleSheetBaseTheme.platform &&

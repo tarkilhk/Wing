@@ -21,7 +21,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -312,7 +311,6 @@ def run(source: Path, output: Path, device: str | None = None) -> dict:
             finally:
                 if not receipt['passed']:
                     android.capture_failure(serial, output)
-        receipt['backend_cleaned'] = not Path(receipt['backend']['temporary_home']).exists()
         stage = 'source recheck'
         if checkout_revision(source) != receipt['hermes_revision']:
             raise ValueError('Hermes checkout changed during execution')

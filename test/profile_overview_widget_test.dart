@@ -26,7 +26,6 @@ void main() {
   tearDown(() => session.dispose());
   Future<void> show(
     WidgetTester tester, {
-    Widget? results,
     Map<ProfileOverviewDestination, FutureOr<void> Function()?> destinations =
         const {},
     ThemeData? theme,
@@ -41,7 +40,6 @@ void main() {
             session: session,
             selector: const Text('Personal profile'),
             search: const Text('Search settings'),
-            searchResults: results,
             destinations: destinations,
           ),
         ),

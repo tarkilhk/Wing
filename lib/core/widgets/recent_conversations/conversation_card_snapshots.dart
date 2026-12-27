@@ -56,12 +56,14 @@ final class ConversationCardSnapshots {
     final env = environment();
     try {
       final png = await _diskStore.readPng(key, env);
-      if (png == null || imageFor(key) != null) return false;
+      if (png == null || environment() != env || imageFor(key) != null) {
+        return false;
+      }
       final codec = await ui.instantiateImageCodec(png);
       try {
         final frame = await codec.getNextFrame();
         final decoded = frame.image;
-        if (imageFor(key) != null) {
+        if (environment() != env || imageFor(key) != null) {
           decoded.dispose();
           return false;
         }

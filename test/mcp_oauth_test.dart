@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/services/mcp_oauth.dart';
+import 'package:wing/core/services/oauth_loopback.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'support/administration_fixture.dart';
 
@@ -21,7 +22,7 @@ class FlowFixture {
     bindLoopback: (uri, callback) async {
       target = uri;
       receive = callback;
-      return McpLoopback(
+      return OAuthLoopback(
         close: () async {
           closed++;
         },
@@ -482,7 +483,7 @@ void main() {
       await reservation.close();
       Uri? received;
       final target = Uri.parse('http://127.0.0.1:$port/callback');
-      final listener = await McpLoopback.bind(target, (uri) async {
+      final listener = await OAuthLoopback.bind(target, (uri) async {
         received = uri;
         return true;
       });

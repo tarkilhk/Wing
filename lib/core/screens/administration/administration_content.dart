@@ -22,6 +22,7 @@ import '../../models/profile_session_key.dart';
 import 'package:wing/core/models/settings_edit.dart';
 import 'dart:async';
 import '../analytics_content.dart';
+import '../desktop_pane_header.dart';
 import '../../models/profile_overview_summary.dart';
 import '../../services/profile_overview_session.dart';
 import '../../services/scheduled_tasks_controller.dart';
@@ -183,8 +184,6 @@ class _HermesAdministrationContentState
         ? Future.value()
         : _healthSession.refresh(workspace.gateway, checkConfiguration: true);
   }
-
-  Future<void> _checkProfile() => _refreshHealthProfile();
 
   Future<void> Function(
     Future<void> Function(ProfileAdministration profile) openEditor,
@@ -365,44 +364,15 @@ class _HermesAdministrationContentState
       });
       return Future.value();
     }
-    return switch (subKey) {
-      'execution' => _settings(
-        profile,
-        'Execution',
-        executionFields,
+    return adminPushProfile(
+      context,
+      profile,
+      (context, selected) => _buildBehaviorSubSectionEditor(
+        selected,
+        subKey,
         initialField: initialField,
       ),
-      'approval' => _settings(
-        profile,
-        'Approval policy',
-        approvalFields,
-        initialField: initialField,
-      ),
-      'compression' => _settings(
-        profile,
-        'Compression',
-        compressionFields,
-        initialField: initialField,
-      ),
-      'reach' => _settings(
-        profile,
-        'Reach and recovery',
-        reachFields,
-        initialField: initialField,
-      ),
-      'voice' => adminPushProfile(
-        context,
-        profile,
-        (context, profile) =>
-            profileVoicePage(profile, device: AndroidVoice.instance),
-      ),
-      _ => _settings(
-        profile,
-        'Execution',
-        executionFields,
-        initialField: initialField,
-      ),
-    };
+    );
   }
 
   Widget _buildBehaviorSubSectionEditor(
@@ -496,17 +466,9 @@ class _HermesAdministrationContentState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              height: 44,
+            DesktopPaneHeader(
               padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: tokens.raised,
-                border: Border(
-                  bottom: BorderSide(
-                    color: tokens.border.withValues(alpha: 0.65),
-                  ),
-                ),
-              ),
+              backgroundColor: tokens.raised,
               child: Row(
                 children: [
                   Expanded(
@@ -584,9 +546,7 @@ class _HermesAdministrationContentState
                                           style: TextStyle(
                                             fontSize: 14,
                                             fontWeight: FontWeight.w600,
-                                            color: _behaviorSubKey == item.key
-                                                ? tokens.onSurface
-                                                : tokens.onSurface,
+                                            color: tokens.onSurface,
                                           ),
                                         ),
                                         const SizedBox(height: 2),
@@ -807,13 +767,13 @@ class _HermesAdministrationContentState
       Icons.build_outlined,
       p == null
           ? null
-          : () => _openAdminSection(
-              p,
-              'skills',
-              (context, profile) {
-                final root = ModalRoute.of(context);
-                final navigator = Navigator.of(context);
-                return profileCapabilitiesPage(
+          : () {
+              final root = ModalRoute.of(context);
+              final navigator = Navigator.of(context);
+              return _openAdminSection(
+                p,
+                'skills',
+                (context, profile) => profileCapabilitiesPage(
                   context,
                   profile,
                   openCardsChat: widget.openCardsChat,
@@ -825,9 +785,9 @@ class _HermesAdministrationContentState
                             navigator.popUntil((route) => route == root);
                           }
                         },
-                );
-              },
-            ),
+                ),
+              );
+            },
       overviewDestination: ProfileOverviewDestination.skills,
     ),
     _Destination(
@@ -1222,7 +1182,7 @@ class _HermesAdministrationContentState
           },
           onCheckProfile: _checkingProfile || widget.controller.switching
               ? null
-              : _checkProfile,
+              : _refreshHealthProfile,
           checkingProfile: _checkingProfile,
           profileCheckedAt: _healthSession.checkedAt(_profile?.name),
           accessChecks: _checksForCurrentProfile,
@@ -1327,7 +1287,7 @@ class _HermesAdministrationContentState
                 title: StudioError(widget.controller.error!),
                 trailing: StudioButtonPress(
                   child: TextButton(
-                    onPressed: widget.controller.retry,
+                    onPressed: widget.controller.resumeConnection,
                     child: const Text('Retry'),
                   ),
                 ),

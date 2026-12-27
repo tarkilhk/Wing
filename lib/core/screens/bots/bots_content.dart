@@ -28,6 +28,14 @@ import 'bot_screen_view.dart';
 import 'bot_settings_screen.dart';
 import 'bots_create_screen.dart';
 
+String _botPresenceLabel(BotPresence presence) => switch (presence) {
+  BotPresence.working => 'Running',
+  BotPresence.groupWorking => 'Group running',
+  BotPresence.needsInput => 'Needs input',
+  BotPresence.unknown => 'Unknown',
+  BotPresence.idle => 'Ready',
+};
+
 /// Presentation choices live with the workspace route, so Back from a bot chat
 /// returns to the same tab and search without giving them I/O authority.
 @immutable
@@ -83,11 +91,19 @@ class _BotsContentState extends State<BotsContent> {
     setState(() => _inspectorOpen = !_inspectorOpen);
   }
 
-  Future<void> _openScreen(BotRecord bot) {
-    final repository = widget.session.repository(bot.scope.connectionIdentity);
+  Future<void> _openScreen(
+    BotRecord bot, {
+    BotScreenSession Function()? createSession,
+  }) {
+    final factory =
+        createSession ??
+        () => BotScreenSession(
+          widget.session.repository(bot.scope.connectionIdentity),
+          bot,
+        );
     return _push(
       BotScreenView(
-        createSession: () => BotScreenSession(repository, bot),
+        createSession: factory,
         conversation: widget.session,
         readConversation: () => [],
         readRequest: () =>
@@ -234,15 +250,9 @@ class _BotsContentState extends State<BotsContent> {
       case 'hide':
         await widget.session.setHidden(bot, canUse: _canUse);
       case 'screen':
-        await _push(
-          BotScreenView(
-            createSession: () => BotScreenSession(repository, bot),
-            conversation: widget.session,
-            readConversation: () => [],
-            readRequest: () =>
-                'Open the screen from a bot chat to see its conversation here.',
-            sendMessage: null,
-          ),
+        await _openScreen(
+          bot,
+          createSession: () => BotScreenSession(repository, bot),
         );
       case 'settings':
         if (server != null) {
@@ -349,18 +359,7 @@ class _BotsContentState extends State<BotsContent> {
     }
   }
 
-  Future<BotGroup?> _editGroup(
-    BotGroup group, {
-    bool fromDiscussion = false,
-  }) async {
-    if (fromDiscussion) {
-      return openGroupEditor(
-        context,
-        widget.session,
-        group,
-        onOpenMemberChat: widget.onOpenGroupMemberChat,
-      );
-    }
+  Future<BotGroup?> _editGroup(BotGroup group) async {
     widget.session.setVisible(false);
     try {
       return await openGroupEditor(
@@ -502,14 +501,19 @@ class _BotsContentState extends State<BotsContent> {
                       ),
                     ),
                   if (view.tab == 0 && bots.isNotEmpty)
-                    _roster(context, [
-                      for (final bot in bots) _botRow(context, bot, state.busy),
-                    ]),
+                    Column(
+                      children: [
+                        for (final bot in bots)
+                          _botRow(context, bot, state.busy),
+                      ],
+                    ),
                   if (view.tab == 1 && groups.isNotEmpty)
-                    _roster(context, [
-                      for (final group in groups)
-                        _groupRow(context, group, state.busy),
-                    ]),
+                    Column(
+                      children: [
+                        for (final group in groups)
+                          _groupRow(context, group, state.busy),
+                      ],
+                    ),
                 ],
               ),
               ),
@@ -651,8 +655,6 @@ class _BotsContentState extends State<BotsContent> {
       );
     },
   );
-  Widget _roster(BuildContext context, List<Widget> rows) =>
-      Column(children: rows);
   Widget status(String label) {
     final t = WingTokens.of(context);
     final running = label == 'Running' || label == 'Group running';
@@ -718,15 +720,7 @@ class _BotsContentState extends State<BotsContent> {
   Widget _botRow(BuildContext context, BotRecord bot, bool busy) {
     final t = WingTokens.of(context);
     final key = GlobalKey();
-    final label = bot.presence == BotPresence.working
-        ? 'Running'
-        : bot.presence == BotPresence.groupWorking
-        ? 'Group running'
-        : bot.presence == BotPresence.needsInput
-        ? 'Needs input'
-        : bot.presence == BotPresence.unknown
-        ? 'Unknown'
-        : 'Ready';
+    final label = _botPresenceLabel(bot.presence);
     return card(
       identity: 'bot-${bot.id}',
       main: Padding(
@@ -1011,15 +1005,7 @@ class _BotsContentState extends State<BotsContent> {
     }
     final repository = widget.session.repository(bot.scope.connectionIdentity);
     final server = repository.server;
-    final presenceLabel = bot.presence == BotPresence.working
-        ? 'Running'
-        : bot.presence == BotPresence.groupWorking
-        ? 'Group running'
-        : bot.presence == BotPresence.needsInput
-        ? 'Needs input'
-        : bot.presence == BotPresence.unknown
-        ? 'Unknown'
-        : 'Ready';
+    final presenceLabel = _botPresenceLabel(bot.presence);
     return SingleChildScrollView(
       key: ValueKey('bots-wide-inspector-${bot.id}'),
       padding: const EdgeInsets.all(WingSpacing.xl),
@@ -1083,16 +1069,10 @@ class _BotsContentState extends State<BotsContent> {
                   icon: const Icon(Icons.desktop_windows_outlined),
                   onPressed: busy
                       ? null
-                      : () => _push(
-                          BotScreenView(
-                            createSession: () =>
-                                BotScreenSession(repository, bot),
-                            conversation: widget.session,
-                            readConversation: () => [],
-                            readRequest: () =>
-                                'Open the screen from a bot chat to see its conversation here.',
-                            sendMessage: null,
-                          ),
+                      : () => _openScreen(
+                          bot,
+                          createSession: () =>
+                              BotScreenSession(repository, bot),
                         ),
                 ),
               ),
@@ -1264,9 +1244,8 @@ class _BotsContentState extends State<BotsContent> {
                   ),
                   onPressed: busy
                       ? null
-                      : () => widget.session.groupAction(
+                      : () => widget.session.setGroupPinned(
                           group,
-                          'pin',
                           canUse: _canUse,
                         ),
                 ),
@@ -1322,15 +1301,7 @@ class _BotsContentState extends State<BotsContent> {
     final repository = widget.session.repository(bot.scope.connectionIdentity);
     final server = repository.server;
     final profileAdmin = server?.profile(bot.profile.name);
-    final presenceLabel = bot.presence == BotPresence.working
-        ? 'Running'
-        : bot.presence == BotPresence.groupWorking
-        ? 'Group running'
-        : bot.presence == BotPresence.needsInput
-        ? 'Needs input'
-        : bot.presence == BotPresence.unknown
-        ? 'Unknown'
-        : 'Ready';
+    final presenceLabel = _botPresenceLabel(bot.presence);
     final modelLabel = (bot.profile.model ?? '').trim().isNotEmpty
         ? bot.profile.model!.trim()
         : 'Default';
@@ -1755,6 +1726,7 @@ class _BotRoutinesInspectorSectionState
     extends State<_BotRoutinesInspectorSection> {
   ScheduledTasksController? _controller;
   bool _acquiring = false;
+  String? _acquireError;
   int _generation = 0;
 
   @override
@@ -1775,12 +1747,14 @@ class _BotRoutinesInspectorSectionState
 
   @override
   void dispose() {
-    _generation++;
     _releaseController();
     super.dispose();
   }
 
   void _releaseController() {
+    _generation++;
+    _acquiring = false;
+    _acquireError = null;
     final controller = _controller;
     _controller = null;
     if (controller != null) {
@@ -1803,16 +1777,27 @@ class _BotRoutinesInspectorSectionState
     }
     final generation = ++_generation;
     _acquiring = true;
+    _acquireError = null;
     unawaited(
-      ScheduledTasksController.acquireDefault(profile).then((resolved) {
-        if (!mounted || generation != _generation) {
-          resolved.release();
-          return;
-        }
-        _acquiring = false;
-        _attachController(resolved);
-        setState(() {});
-      }),
+      ScheduledTasksController.acquireDefault(profile).then(
+        (resolved) {
+          if (!mounted || generation != _generation) {
+            resolved.release();
+            return;
+          }
+          _acquiring = false;
+          _acquireError = null;
+          _attachController(resolved);
+          setState(() {});
+        },
+        onError: (Object error, StackTrace _) {
+          if (!mounted || generation != _generation) return;
+          setState(() {
+            _acquiring = false;
+            _acquireError = 'Could not load routines.';
+          });
+        },
+      ),
     );
   }
 
@@ -1847,7 +1832,36 @@ class _BotRoutinesInspectorSectionState
       );
     }
     final controller = _controller;
-    if (controller == null || (_acquiring && controller.tasks == null)) {
+    if (_acquireError != null && controller == null && !_acquiring) {
+      return AdaptiveInspectorCard(
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                _acquireError!,
+                style: TextStyle(fontSize: 12, color: tokens.danger),
+              ),
+            ),
+            StudioButtonPress(
+              child: IconButton(
+                key: const ValueKey('bot-routines-retry'),
+                icon: const Icon(Icons.refresh, size: 18),
+                tooltip: 'Retry loading routines',
+                visualDensity: VisualDensity.compact,
+                onPressed: () {
+                  setState(() {
+                    _releaseController();
+                    _bindController();
+                  });
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    if (controller == null ||
+        ((_acquiring || controller.loading) && controller.tasks == null)) {
       return AdaptiveInspectorCard(
         child: Row(
           children: [
@@ -1872,27 +1886,6 @@ class _BotRoutinesInspectorSectionState
     final botTasks = allTasks
         ?.where((task) => task.profileName == profile.name)
         .toList();
-
-    if (controller.loading && botTasks == null) {
-      return AdaptiveInspectorCard(
-        child: Row(
-          children: [
-            StudioWorkingIndicator.independent(
-              label: 'Loading routines',
-              size: 14,
-              color: tokens.accent,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Loading routines…',
-                style: TextStyle(fontSize: 12.5, color: tokens.muted),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
 
     if (controller.error != null && (botTasks == null || botTasks.isEmpty)) {
       return AdaptiveInspectorCard(

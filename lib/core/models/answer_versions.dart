@@ -204,50 +204,6 @@ bool isHumanAnswerPrompt(Map<String, dynamic> message) =>
     !isHiddenAnswerMessage(message) &&
     userMessageDelivery(answerMessageDisplayText(message)) == null;
 
-/// Index of the turn-starting row (human prompt or producer notice) that
-/// initiated the turn containing [index], or 0 when no turn starter precedes it.
-int answerTurnStartIndex(List<Map<String, dynamic>> messages, int index) {
-  if (messages.isEmpty) return 0;
-  final clamped = index.clamp(0, messages.length - 1);
-  for (var i = clamped; i >= 0; i--) {
-    final row = messages[i];
-    if (isTurnStartingNotice(row) || isAnswerPrompt(row)) return i;
-  }
-  return 0;
-}
-
-/// Slice of [messages] belonging to the turn containing [index], stopping at
-/// turn-starting producer notice boundaries (`#173933`) as well as user prompts.
-List<Map<String, dynamic>> answerTurnSlice(
-  List<Map<String, dynamic>> messages,
-  int index,
-) {
-  if (index < 0 || index >= messages.length) return const [];
-  final start = answerTurnStartIndex(messages, index);
-  var end = messages.length;
-  for (var i = start + 1; i < messages.length; i++) {
-    final row = messages[i];
-    if (isTurnStartingNotice(row) || isAnswerPrompt(row)) {
-      end = i;
-      break;
-    }
-  }
-  return messages.sublist(start, end);
-}
-
-/// Whether the assistant answer at [index] can be regenerated/retried.
-/// Explicitly disabled when the immediately preceding turn-starter is a
-/// producer notice (`process_complete` or `async_delegation_complete`) or
-/// non-human delivery (`#173933`).
-bool canRegenerateAnswerAt(List<Map<String, dynamic>> messages, int index) {
-  final target = AnswerTarget.at(messages, index);
-  if (target == null || !target.canRegenerate) return false;
-  final start = answerTurnStartIndex(messages, index);
-  if (start < 0 || start >= messages.length) return false;
-  final starter = messages[start];
-  return !isTurnStartingNotice(starter) && isHumanAnswerPrompt(starter);
-}
-
 int? answerMessageId(Map<String, dynamic> message) {
   final id = message['row_id'] ?? message['id'];
   return id is int ? id : null;

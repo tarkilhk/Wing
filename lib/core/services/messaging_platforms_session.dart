@@ -27,10 +27,6 @@ class MessagingPlatformsSession extends ChangeNotifier {
   int _notificationDepth = 0;
 
   String get scopeLabel => _profile.label;
-  String get profileName => _profile.name;
-  MessagingPlatformsSnapshot? get snapshot => _snapshot;
-  List<MessagingPlatform> get platforms =>
-      _snapshot?.platforms ?? const <MessagingPlatform>[];
   bool get loading => _loading;
   bool get mutating => _mutating;
   bool get busy => _loading || _mutating || _testingPlatformId != null;
@@ -55,7 +51,7 @@ class MessagingPlatformsSession extends ChangeNotifier {
     }
   }
 
-  Future<void> refresh({bool bestEffort = false}) async {
+  Future<void> refresh() async {
     if (_disposed) return;
     final generation = ++_generation;
     _loading = true;
@@ -69,9 +65,7 @@ class MessagingPlatformsSession extends ChangeNotifier {
       _error = null;
     } catch (error) {
       if (!_live(generation)) return;
-      if (!bestEffort) {
-        _error = administrationError(error);
-      }
+      _error = administrationError(error);
     } finally {
       if (_live(generation)) {
         _loading = false;
@@ -100,18 +94,14 @@ class MessagingPlatformsSession extends ChangeNotifier {
       final result = MessagingPlatformTestResult.fromJson(id, response);
       _testResults[id] = result;
       _notice = result.message.isNotEmpty ? result.message : null;
-      _emit();
       return result;
     } catch (error) {
       if (!_live(generation)) return null;
       _error = administrationError(error);
-      _emit();
       return null;
     } finally {
-      if (_live(generation)) {
-        _testingPlatformId = null;
-        _emit();
-      }
+      _testingPlatformId = null;
+      if (!_disposed) _emit();
     }
   }
 
@@ -137,6 +127,7 @@ class MessagingPlatformsSession extends ChangeNotifier {
         sanitizedEnv[entry.key] = trimmed;
       }
     }
+    var saved = false;
     try {
       final response = await _profile.write(
         'PUT',
@@ -152,10 +143,7 @@ class MessagingPlatformsSession extends ChangeNotifier {
       _notice = hotServed
           ? 'Saved and applied to the running gateway.'
           : 'Saved. Restart the gateway if needed to apply changes.';
-      _mutating = false;
-      _emit();
-      await refresh();
-      return true;
+      saved = true;
     } catch (error) {
       if (!_live(generation)) return false;
       var message = administrationError(error);
@@ -165,10 +153,13 @@ class MessagingPlatformsSession extends ChangeNotifier {
         }
       }
       _error = message;
+    } finally {
       _mutating = false;
-      _emit();
-      return false;
+      if (!_disposed) _emit();
     }
+    if (!saved || _disposed) return false;
+    await refresh();
+    return true;
   }
 
   @override

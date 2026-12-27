@@ -162,18 +162,14 @@ class _AdminDefaultsPageState extends State<AdminDefaultsPage> {
       ProviderAccessState.expired => tokens.warning,
       _ => tokens.muted,
     };
-    return StudioLoadingRegion(
-      available: true,
-      busy: _edit.accessLoading,
-      label: 'Loading defaults',
-      child: StudioRefresh(
-        available: false,
-        enabled: !(_edit.busy || _edit.loading),
-        label: 'Refreshing defaults',
-        onRefresh: _edit.load,
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(WingSpacing.lg),
+    return StudioRefresh(
+      available: false,
+      enabled: !(_edit.busy || _edit.loading),
+      label: 'Refreshing defaults',
+      onRefresh: _edit.load,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(WingSpacing.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -372,7 +368,6 @@ class _AdminDefaultsPageState extends State<AdminDefaultsPage> {
             ),
           ],
         ),
-      ),
       ),
     );
   }

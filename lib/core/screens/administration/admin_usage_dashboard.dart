@@ -15,6 +15,7 @@ import '../../widgets/read_recovery.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/studio_loading.dart';
 import '../../widgets/subscription_quota_view.dart';
+import '../desktop_pane_header.dart';
 import 'usage_charts.dart';
 
 /// Top-level Analytics view tab when live quotas are available.
@@ -474,24 +475,63 @@ class _UsageDashboardState extends State<UsageDashboard> {
           ],
         ),
         const SizedBox(height: 12),
-        _buildStatRow(
+        ..._buildAnalyticsSections(
           context: context,
           observation: observation,
           models: models,
+          daily: daily,
           summary: summary,
           costTitle: costTitle,
+          selected: selected,
+          modelsError: modelsError,
+          dailyError: dailyError,
+          showBreakdown: showBreakdown,
+          showTrend: showTrend,
           framed: false,
         ),
+        if (updatedAt != null) ...[
+          const SizedBox(height: 8),
+          _quiet(
+            'Updated ${MaterialLocalizations.of(context).formatShortDate(updatedAt)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(updatedAt))}',
+          ),
+        ],
+      ],
+    ),
+    );
+  }
+
+  List<Widget> _buildAnalyticsSections({
+    required BuildContext context,
+    required UsageAnalyticsState observation,
+    required UsageModels? models,
+    required UsageDaily? daily,
+    required UsageCostSummary? summary,
+    required String costTitle,
+    required UsageDay? selected,
+    required String? modelsError,
+    required String? dailyError,
+    required bool showBreakdown,
+    required bool showTrend,
+    required bool framed,
+  }) {
+    final theme = Theme.of(context);
+    final locale = MaterialLocalizations.of(context);
+    return [
+      _buildStatRow(
+        context: context,
+        observation: observation,
+        models: models,
+        summary: summary,
+        costTitle: costTitle,
+        framed: framed,
+      ),
       const SizedBox(height: 24),
       Wrap(
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: 12,
         children: [
-          Text(
-            'Usage by day',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
+          Text('Usage by day', style: theme.textTheme.titleMedium),
           _quiet('${_days}D selected'),
         ],
       ),
@@ -528,9 +568,7 @@ class _UsageDashboardState extends State<UsageDashboard> {
           _quiet(
             selected == null
                 ? 'Last $_days ${_days == 1 ? 'day' : 'days'} · all models'
-                : MaterialLocalizations.of(
-                    context,
-                  ).formatFullDate(selected.date),
+                : locale.formatFullDate(selected.date),
           ),
           if (selected != null)
             StudioButtonPress(
@@ -586,15 +624,7 @@ class _UsageDashboardState extends State<UsageDashboard> {
         ),
       const SizedBox(height: 20),
       _about(models),
-      if (updatedAt != null) ...[
-        const SizedBox(height: 8),
-        _quiet(
-          'Updated ${MaterialLocalizations.of(context).formatShortDate(updatedAt)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(updatedAt))}',
-        ),
-      ],
-    ],
-    ),
-    );
+    ];
   }
 
   Widget _buildStatRow({
@@ -897,17 +927,7 @@ class _UsageDashboardState extends State<UsageDashboard> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                height: 44,
-                padding: const EdgeInsets.only(left: 20, right: 8),
-                decoration: BoxDecoration(
-                  color: tokens.surface,
-                  border: Border(
-                    bottom: BorderSide(
-                      color: tokens.border.withValues(alpha: 0.65),
-                    ),
-                  ),
-                ),
+              DesktopPaneHeader(
                 child: Row(
                   children: [
                     Expanded(
@@ -999,128 +1019,21 @@ class _UsageDashboardState extends State<UsageDashboard> {
                       )
                     : ListView(
                         padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-                  children: [
-                    _buildStatRow(
-                      context: context,
-                      observation: observation,
-                      models: models,
-                      summary: summary,
-                      costTitle: costTitle,
-                      framed: true,
-                    ),
-                    const SizedBox(height: 24),
-                    Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 12,
-                      children: [
-                        Text(
-                          'Usage by day',
-                          style: theme.textTheme.titleMedium,
-                        ),
-                        _quiet('${_days}D selected'),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    _UsageCalendarSlot(
-                      daily: observation.year,
-                      pending: observation.yearLoading,
-                      error: observation.yearError,
-                      explicitRefresh: _refreshing,
-                      periodDates: daily?.reportedDates ?? const {},
-                      selected: _selected,
-                      onSelected: (day) => setState(
-                        () => _selected = _selected == day.id ? null : day.id,
-                      ),
-                    ),
-                    if (observation.year != null &&
-                        observation.yearError != null)
-                      Padding(
-                        key: const ValueKey('usage-retained-year-error'),
-                        padding: const EdgeInsets.only(top: 8),
-                        child: StudioError(observation.yearError!),
-                      ),
-                    const SizedBox(height: 20),
-                    _ChartHeader(
-                      section: 'Breakdown',
-                      models: _breakdownModels,
-                      cost: _breakdownCost,
-                      onGroup: () =>
-                          setState(() => _breakdownModels = !_breakdownModels),
-                      onCost: (v) => setState(() => _breakdownCost = v),
-                    ),
-                    Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      children: [
-                        _quiet(
-                          selected == null
-                              ? 'Last $_days ${_days == 1 ? 'day' : 'days'} · all models'
-                              : locale.formatFullDate(selected.date),
-                        ),
-                        if (selected != null)
-                          StudioButtonPress(
-                            child: TextButton(
-                              onPressed: () =>
-                                  setState(() => _selected = null),
-                              child: const Text('Selected period'),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    _UsageChartSlot(
-                      identity: 'breakdown',
-                      height: _breakdownHeight(context),
-                      pending: models == null && observation.periodLoading,
-                      child: modelsError != null && !showBreakdown
-                          ? _periodReadError(modelsError)
-                          : _breakdown(models, selected),
-                    ),
-                    if (modelsError != null && showBreakdown)
-                      Padding(
-                        key: const ValueKey('usage-retained-models-error'),
-                        padding: const EdgeInsets.only(top: 8),
-                        child: _periodReadError(
-                          modelsError,
-                          retainedAt: models == null
-                              ? null
-                              : observation.data?.loadedAt,
+                        children: _buildAnalyticsSections(
+                          context: context,
+                          observation: observation,
+                          models: models,
+                          daily: daily,
+                          summary: summary,
+                          costTitle: costTitle,
+                          selected: selected,
+                          modelsError: modelsError,
+                          dailyError: dailyError,
+                          showBreakdown: showBreakdown,
+                          showTrend: showTrend,
+                          framed: true,
                         ),
                       ),
-                    const SizedBox(height: 24),
-                    _ChartHeader(
-                      section: 'Trend',
-                      models: _trendModels,
-                      cost: _trendCost,
-                      onGroup: () =>
-                          setState(() => _trendModels = !_trendModels),
-                      onCost: (v) => setState(() => _trendCost = v),
-                    ),
-                    const SizedBox(height: 8),
-                    _UsageChartSlot(
-                      identity: 'trend',
-                      height: _trendHeight(context),
-                      pending: daily == null && observation.periodLoading,
-                      child: dailyError != null && !showTrend
-                          ? _periodReadError(dailyError)
-                          : _trend(daily),
-                    ),
-                    if (dailyError != null && showTrend)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: _periodReadError(
-                          dailyError,
-                          retainedAt: daily == null
-                              ? null
-                              : observation.data?.loadedAt,
-                        ),
-                      ),
-                    const SizedBox(height: 20),
-                    _about(models),
-                  ],
-                ),
               ),
             ],
           ),

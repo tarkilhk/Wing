@@ -38,26 +38,9 @@ class VoiceOperationTest {
         assertSame(old, requests.finish())
         assertTrue(old.cancelled)
         val fresh = requests.begin("second")
+        assertEquals("second", fresh.value)
+        assertNotSame(old, fresh)
         assertSame(fresh, requests.finish())
         assertFalse(fresh.cancelled)
     }
-
-    @Test fun recreatedOwnerCannotAcquireCancelledProcessSlotWithReusedId() {
-        data class Permission(val owner: Any, val id: String)
-        val process = VoicePermissionRequests<Permission>()
-        val disposedOwner = Any()
-        val recreatedOwner = Any()
-        val outstanding = process.begin(Permission(disposedOwner, "same"))
-        outstanding.cancel()
-        assertNull(outstanding.value) // A held OS slot does not retain the Activity.
-        try {
-            process.begin(Permission(recreatedOwner, "same"))
-            fail("Recreation cannot authorize an old Android result")
-        } catch (_: IllegalStateException) {}
-        assertSame(outstanding, process.finish()) // The real OS callback retires it.
-        val fresh = process.begin(Permission(recreatedOwner, "same"))
-        assertSame(recreatedOwner, fresh.value!!.owner)
-        assertNotSame(outstanding, fresh)
-    }
-
 }

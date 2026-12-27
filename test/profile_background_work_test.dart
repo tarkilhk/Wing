@@ -54,7 +54,6 @@ class _BackgroundHost extends Host {
   Completer<Map<String, dynamic>>? pendingList;
   Completer<Map<String, dynamic>>? pendingKill;
   bool listFails = false;
-  Object? listError;
   int controlRevision = 0;
   Object? sideTasks = const {'retention': 'live_session', 'tasks': <Object>[]};
   bool includeSideTasks = true;
@@ -78,7 +77,6 @@ class _BackgroundHost extends Host {
           calls.add((scope.profileName, method, params));
           final pending = pendingList;
           if (pending != null) return pending.future;
-          if (listError case final error?) throw error;
           if (listFails) {
             throw JsonRpcError(
               'process.list',

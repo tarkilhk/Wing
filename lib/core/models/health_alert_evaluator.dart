@@ -27,7 +27,6 @@ class HealthAlertEvaluator {
     }
   }
 
-  void resetPeriods() => _periods.clear();
   void pause() {
     for (final entry in _alerts.entries.toList()) {
       _alerts[entry.key] = entry.value.copyWith(lastKnown: true);
@@ -36,7 +35,7 @@ class HealthAlertEvaluator {
 
   void clearHostAlerts() {
     _alerts.removeWhere((_, alert) => alert.scope == HealthAlertScope.host);
-    resetPeriods();
+    _periods.clear();
   }
 
   void remove(String key) {
@@ -70,7 +69,6 @@ class HealthAlertEvaluator {
   void host({
     required HostMetric metric,
     required HealthAlertRule rule,
-    required DateTime now,
     DateTime? sampledAt,
     double? value,
     bool critical = false,

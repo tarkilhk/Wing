@@ -25,13 +25,10 @@ class AdminToolSetupPage extends StatefulWidget {
 class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
   late final _session = widget.createSession();
   final StudioOperationController _operation = StudioOperationController();
-  late final Future<void> Function(BuildContext, ToolSetupCredential)
-  _onCredential;
 
   @override
   void initState() {
     super.initState();
-    _onCredential = widget.onCredential;
     _session.refresh();
   }
 
@@ -335,8 +332,10 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
                                       ),
                                       onTap: state.canReviewCredentials
                                           ? () => _session.reviewCredentials(
-                                              () =>
-                                                  _onCredential(context, field),
+                                              () => widget.onCredential(
+                                                context,
+                                                field,
+                                              ),
                                             )
                                           : null,
                                     ),
@@ -372,16 +371,33 @@ class AdminToolModelsPage extends StatefulWidget {
 class _AdminToolModelsPageState extends State<AdminToolModelsPage> {
   late final _session = widget.session;
   late final _editor = widget.editor;
+  bool _initialReadPending = true;
 
   @override
   void initState() {
     super.initState();
-    _session.loadModels(_editor);
+    // AdminToolSetupPage still listens to this borrowed session while
+    // Navigator builds the models route. Notify it only after that frame,
+    // keeping loading visible now.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _initialReadPending = false;
+      _session.loadModels(_editor);
+      if (!_session.state.busy) {
+        setState(() {});
+      }
+    });
   }
 
   @override
   void dispose() {
-    _session.releaseModelEditor(_editor);
+    if (_session.state.phase == ToolSetupPhase.loadingModels) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _session.releaseModelEditor(_editor);
+      });
+    } else {
+      _session.releaseModelEditor(_editor);
+    }
     super.dispose();
   }
 
@@ -396,10 +412,12 @@ class _AdminToolModelsPageState extends State<AdminToolModelsPage> {
         listenable: _session,
         builder: (context, _) {
           final state = _session.state;
-          final models = state.models;
+          final models = state.models?.provider == _editor.provider
+              ? state.models
+              : null;
           return StudioLoadingRegion(
             available: models != null && !state.saving,
-            busy: state.busy,
+            busy: _initialReadPending || state.busy,
             label: state.saving ? 'Saving model' : 'Loading models',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

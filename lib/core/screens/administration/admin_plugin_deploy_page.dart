@@ -687,18 +687,16 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
         : null;
     final canLeaveWhileDeploying = _coordinator != null;
 
-    return ListenableBuilder(
-      listenable: _session,
-      builder: (context, _) => PopScope(
-        canPop: canLeaveWhileDeploying || !state.deploying,
-        onPopInvokedWithResult: (didPop, _) {
-          if (didPop) {
-            _detachFromCoordinatorIfOwned();
-          } else if (state.deploying) {
-            unawaited(_showDeployingBackWarning());
-          }
-        },
-        child: AdminPage(
+    return PopScope(
+      canPop: canLeaveWhileDeploying || !state.deploying,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          _detachFromCoordinatorIfOwned();
+        } else if (state.deploying) {
+          unawaited(_showDeployingBackWarning());
+        }
+      },
+      child: AdminPage(
           title: pageTitle,
           scope: _session.connectionLabel,
           bottomNavigationBar: SafeArea(
@@ -1188,7 +1186,6 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
             ),
           ),
         ),
-      ),
     );
   }
 }

@@ -20,7 +20,6 @@ class ProfilePersonalitiesState {
     required this.snapshot,
     required this.loading,
     required this.saving,
-    required this.applyingName,
     required this.error,
     required this.actionError,
     required this.canRecover,
@@ -29,7 +28,6 @@ class ProfilePersonalitiesState {
   final ConversationStylesSnapshot? snapshot;
   final bool loading;
   final bool saving;
-  final String? applyingName;
   final String? error;
   final String? actionError;
   final bool canRecover;
@@ -51,7 +49,6 @@ class ProfilePersonalitiesSession extends ChangeNotifier {
   bool _saving = false;
   bool _retryable = false;
   bool _disposed = false;
-  String? _applyingName;
   String? _error;
   String? _actionError;
   int _generation = 0;
@@ -60,10 +57,9 @@ class ProfilePersonalitiesSession extends ChangeNotifier {
     snapshot: _snapshot,
     loading: _loading,
     saving: _saving,
-    applyingName: _applyingName,
     error: _error,
     actionError: _actionError,
-    canRecover: !_disposed && !_loading && _retryable,
+    canRecover: !_disposed && !_loading && !_saving && _retryable,
   );
 
   bool _owns(int generation) => !_disposed && generation == _generation;
@@ -81,7 +77,7 @@ class ProfilePersonalitiesSession extends ChangeNotifier {
   }
 
   Future<void> refresh() async {
-    if (_disposed) return;
+    if (_disposed || _saving) return;
     final generation = ++_generation;
     _loading = true;
     _retryable = false;
@@ -120,8 +116,8 @@ class ProfilePersonalitiesSession extends ChangeNotifier {
     final generation = ++_generation;
     var dispatchActive = true;
     var dispatched = false;
+    _loading = false;
     _saving = true;
-    _applyingName = target;
     _actionError = null;
     profile.server.retain();
     try {
@@ -188,7 +184,6 @@ class ProfilePersonalitiesSession extends ChangeNotifier {
       profile.server.release();
       if (_owns(generation)) {
         _saving = false;
-        _applyingName = null;
         _emit();
       }
     }
@@ -226,8 +221,8 @@ class ProfilePersonalitiesSession extends ChangeNotifier {
     final generation = ++_generation;
     var dispatchActive = true;
     var dispatched = false;
+    _loading = false;
     _saving = true;
-    _applyingName = applyImmediately ? folded : null;
     _actionError = null;
     profile.server.retain();
     try {
@@ -309,7 +304,6 @@ class ProfilePersonalitiesSession extends ChangeNotifier {
       profile.server.release();
       if (_owns(generation)) {
         _saving = false;
-        _applyingName = null;
         _emit();
       }
     }

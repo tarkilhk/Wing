@@ -81,6 +81,84 @@ class ProfilePluginsSession extends ChangeNotifier {
     }
   }
 
+  PluginInstallOutcome _decodeInstallOutcome(
+    Map<String, dynamic> response, {
+    required String fallbackName,
+    required String refusedMessage,
+  }) {
+    if (response['ok'] == false && response['scan_blocked'] != true) {
+      final serverError = response['error'] is String
+          ? response['error'] as String
+          : null;
+      final scanOutcome = serverError == null
+          ? null
+          : PluginInstallOutcome.tryDecodeScanBlockedError(
+              serverError,
+              fallbackName: fallbackName,
+            );
+      if (scanOutcome != null) return scanOutcome;
+      throw AdministrationFailure(refusedMessage, serverError: serverError);
+    }
+    return PluginInstallOutcome.decode(response, fallbackName: fallbackName);
+  }
+
+  PluginInstallOutcome? _tryScanBlockedError(
+    Object error, {
+    required String fallbackName,
+  }) => error is JsonRpcError
+      ? PluginInstallOutcome.tryDecodeScanBlockedError(
+          error.message,
+          fallbackName: fallbackName,
+        )
+      : null;
+
+  void _publishIdleScanBlocked(
+    Iterable<ProfilePlugin> rows, {
+    required bool verified,
+    bool? hasObservation,
+  }) {
+    _publish(
+      _copyState(
+        rows: rows,
+        phase: ProfilePluginsPhase.idle,
+        verified: verified,
+        hasObservation: hasObservation,
+        clearError: true,
+        retryable: false,
+        clearActiveInstall: true,
+      ),
+    );
+  }
+
+  List<PluginCatalogEntry> _catalogWithInstallState(
+    String catalogName, {
+    required bool installed,
+    required String? Function(PluginCatalogEntry entry) installedShaFor,
+  }) => _state.catalog
+      .map(
+        (entry) => entry.name == catalogName
+            ? PluginCatalogEntry(
+                name: entry.name,
+                repo: entry.repo,
+                sha: entry.sha,
+                description: entry.description,
+                tier: entry.tier,
+                subdir: entry.subdir,
+                platforms: entry.platforms,
+                title: entry.title,
+                version: entry.version,
+                category: entry.category,
+                maintainer: entry.maintainer,
+                installed: installed,
+                installedSha: installedShaFor(entry),
+                updateAvailable: false,
+                knownIssues: entry.knownIssues,
+                requiresEnv: entry.requiresEnv,
+              )
+            : entry,
+      )
+      .toList();
+
   ProfilePluginsState _copyState({
     bool? hasObservation,
     Iterable<ProfilePlugin>? rows,
@@ -108,7 +186,6 @@ class ProfilePluginsSession extends ChangeNotifier {
     Set<String>? disabledSkills,
     Map<String, String>? pluginOrigins,
     WingPluginCardsState? wingCards,
-    bool clearWingCards = false,
     bool? wingCardsLoading,
     String? wingCardsError,
     bool clearWingCardsError = false,
@@ -142,7 +219,7 @@ class ProfilePluginsSession extends ChangeNotifier {
         : (activeInstall ?? _state.activeInstall),
     disabledSkills: disabledSkills ?? _state.disabledSkills,
     pluginOrigins: pluginOrigins ?? _state.pluginOrigins,
-    wingCards: clearWingCards ? null : (wingCards ?? _state.wingCards),
+    wingCards: wingCards ?? _state.wingCards,
     wingCardsLoading: wingCardsLoading ?? _state.wingCardsLoading,
     wingCardsError: clearWingCardsError
         ? null
@@ -1000,51 +1077,15 @@ class ProfilePluginsSession extends ChangeNotifier {
         onDispatched: () => dispatched = true,
       );
       if (!_active(generation)) return null;
-      if (response['ok'] == false && response['scan_blocked'] != true) {
-        final serverError = response['error'] is String
-            ? response['error'] as String
-            : null;
-        final scanOutcome = serverError == null
-            ? null
-            : PluginInstallOutcome.tryDecodeScanBlockedError(
-                serverError,
-                fallbackName: fallbackName,
-              );
-        if (scanOutcome != null) {
-          _publish(
-            _copyState(
-              rows: rows,
-              phase: ProfilePluginsPhase.idle,
-              verified: previousVerified,
-              clearError: true,
-              retryable: false,
-              clearActiveInstall: true,
-            ),
-          );
-          return scanOutcome;
-        }
-        throw AdministrationFailure(
-          'Hermes refused to install the plugin.',
-          serverError: serverError,
-        );
-      }
-      outcome = PluginInstallOutcome.decode(
+      outcome = _decodeInstallOutcome(
         response,
         fallbackName: fallbackName,
+        refusedMessage: 'Hermes refused to install the plugin.',
       );
       if (outcome.isScanBlocked) {
         // Nothing was installed on disk; restore verified state so the user
         // can review the findings and retry with force if allowed.
-        _publish(
-          _copyState(
-            rows: rows,
-            phase: ProfilePluginsPhase.idle,
-            verified: previousVerified,
-            clearError: true,
-            retryable: false,
-            clearActiveInstall: true,
-          ),
-        );
+        _publishIdleScanBlocked(rows, verified: previousVerified);
         return outcome;
       }
       rows = await _read();
@@ -1060,31 +1101,12 @@ class ProfilePluginsSession extends ChangeNotifier {
       final activationKey = installedRow?.key ?? outcome.pluginName;
       final matchedCatalogName =
           trimmedCatalog ?? installedRow?.name ?? outcome.pluginName;
-      final updatedCatalog = _state.catalog
-          .map(
-            (entry) => entry.name == matchedCatalogName
-                ? PluginCatalogEntry(
-                    name: entry.name,
-                    repo: entry.repo,
-                    sha: entry.sha,
-                    description: entry.description,
-                    tier: entry.tier,
-                    subdir: entry.subdir,
-                    platforms: entry.platforms,
-                    title: entry.title,
-                    version: entry.version,
-                    category: entry.category,
-                    maintainer: entry.maintainer,
-                    installed: true,
-                    installedSha:
-                        installedRow?.installedSha ?? inspectedSha ?? entry.sha,
-                    updateAvailable: false,
-                    knownIssues: entry.knownIssues,
-                    requiresEnv: entry.requiresEnv,
-                  )
-                : entry,
-          )
-          .toList();
+      final updatedCatalog = _catalogWithInstallState(
+        matchedCatalogName,
+        installed: true,
+        installedShaFor: (entry) =>
+            installedRow?.installedSha ?? inspectedSha ?? entry.sha,
+      );
       final nextOrigins =
           trimmedRepo != null && trimmedRepo.isNotEmpty
           ? {
@@ -1109,24 +1131,12 @@ class ProfilePluginsSession extends ChangeNotifier {
       return outcome;
     } catch (error) {
       if (!_active(generation)) return outcome;
-      if (outcome == null && error is JsonRpcError) {
-        final scanOutcome = PluginInstallOutcome.tryDecodeScanBlockedError(
-          error.message,
-          fallbackName: fallbackName,
-        );
-        if (scanOutcome != null) {
-          _publish(
-            _copyState(
-              rows: rows,
-              phase: ProfilePluginsPhase.idle,
-              verified: previousVerified,
-              clearError: true,
-              retryable: false,
-              clearActiveInstall: true,
-            ),
-          );
-          return scanOutcome;
-        }
+      final scanOutcome = outcome == null
+          ? _tryScanBlockedError(error, fallbackName: fallbackName)
+          : null;
+      if (scanOutcome != null) {
+        _publishIdleScanBlocked(rows, verified: previousVerified);
+        return scanOutcome;
       }
       final definite =
           _isServerRpcRefusal(error) || error is AdministrationFailure;
@@ -1648,7 +1658,7 @@ class ProfilePluginsSession extends ChangeNotifier {
   /// `wing_email` toolset states for this profile.
   Future<void> loadWingCards({bool forceRefresh = false}) async {
     if (_disposed) return;
-    if (_state.wingCardsLoading) return;
+    if (_state.wingCardsLoading || _state.busyWingToolset != null) return;
     if (_state.wingCards != null && !forceRefresh) return;
     final generation = ++_wingCardsGeneration;
     _profile.server.retain();
@@ -1698,6 +1708,7 @@ class ProfilePluginsSession extends ChangeNotifier {
     _profile.server.retain();
     _publish(
       _copyState(
+        wingCardsLoading: false,
         busyWingToolset: toolsetName,
         clearWingCardsError: true,
       ),
@@ -1946,61 +1957,17 @@ class ProfilePluginsSession extends ChangeNotifier {
         onDispatched: () => installDispatched = true,
       );
       if (!_active(generation)) return null;
-      if (installResponse['ok'] == false &&
-          installResponse['scan_blocked'] != true) {
-        final serverError = installResponse['error'] is String
-            ? installResponse['error'] as String
-            : null;
-        final scanOutcome = serverError == null
-            ? null
-            : PluginInstallOutcome.tryDecodeScanBlockedError(
-                serverError,
-                fallbackName: 'wing',
-              );
-        if (scanOutcome != null) {
-          rows = await _readBestEffort(
-            fallback: rows.where((r) => !r.isWingCompanion).toList(),
-          );
-          if (!_active(generation)) return scanOutcome;
-          _publish(
-            _copyState(
-              rows: rows,
-              phase: ProfilePluginsPhase.idle,
-              verified: true,
-              hasObservation: true,
-              clearError: true,
-              retryable: false,
-              clearActiveInstall: true,
-            ),
-          );
-          return scanOutcome;
-        }
-        throw AdministrationFailure(
-          'Hermes refused to install wing from GitHub main.',
-          serverError: serverError,
-        );
-      }
-
-      outcome = PluginInstallOutcome.decode(
+      outcome = _decodeInstallOutcome(
         installResponse,
         fallbackName: 'wing',
+        refusedMessage: 'Hermes refused to install wing from GitHub main.',
       );
       if (outcome.isScanBlocked) {
         rows = await _readBestEffort(
           fallback: rows.where((r) => !r.isWingCompanion).toList(),
         );
         if (!_active(generation)) return outcome;
-        _publish(
-          _copyState(
-            rows: rows,
-            phase: ProfilePluginsPhase.idle,
-            verified: true,
-            hasObservation: true,
-            clearError: true,
-            retryable: false,
-            clearActiveInstall: true,
-          ),
-        );
+        _publishIdleScanBlocked(rows, verified: true, hasObservation: true);
         return outcome;
       }
 
@@ -2010,30 +1977,11 @@ class ProfilePluginsSession extends ChangeNotifier {
           .where((r) => r.isWingCompanion || r.name == outcome!.pluginName)
           .firstOrNull;
       final activationKey = installedRow?.key ?? outcome.pluginName;
-      final updatedCatalog = _state.catalog
-          .map(
-            (entry) => entry.name == 'wing'
-                ? PluginCatalogEntry(
-                    name: entry.name,
-                    repo: entry.repo,
-                    sha: entry.sha,
-                    description: entry.description,
-                    tier: entry.tier,
-                    subdir: entry.subdir,
-                    platforms: entry.platforms,
-                    title: entry.title,
-                    version: entry.version,
-                    category: entry.category,
-                    maintainer: entry.maintainer,
-                    installed: installedRow != null,
-                    installedSha: installedRow?.installedSha,
-                    updateAvailable: false,
-                    knownIssues: entry.knownIssues,
-                    requiresEnv: entry.requiresEnv,
-                  )
-                : entry,
-          )
-          .toList();
+      final updatedCatalog = _catalogWithInstallState(
+        'wing',
+        installed: installedRow != null,
+        installedShaFor: (_) => installedRow?.installedSha,
+      );
       _publish(
         _copyState(
           rows: rows,
@@ -2054,30 +2002,21 @@ class ProfilePluginsSession extends ChangeNotifier {
       return outcome;
     } catch (error) {
       if (!_active(generation)) return outcome;
-      if (outcome == null && error is JsonRpcError) {
-        final scanOutcome = PluginInstallOutcome.tryDecodeScanBlockedError(
-          error.message,
-          fallbackName: 'wing',
-        );
-        if (scanOutcome != null) {
-          if (removed) {
-            rows = await _readBestEffort(
-              fallback: rows.where((r) => !r.isWingCompanion).toList(),
-            );
-            if (!_active(generation)) return scanOutcome;
-          }
-          _publish(
-            _copyState(
-              rows: rows,
-              phase: ProfilePluginsPhase.idle,
-              verified: removed ? true : previousVerified,
-              clearError: true,
-              retryable: false,
-              clearActiveInstall: true,
-            ),
+      final scanOutcome = outcome == null
+          ? _tryScanBlockedError(error, fallbackName: 'wing')
+          : null;
+      if (scanOutcome != null) {
+        if (removed) {
+          rows = await _readBestEffort(
+            fallback: rows.where((r) => !r.isWingCompanion).toList(),
           );
-          return scanOutcome;
+          if (!_active(generation)) return scanOutcome;
         }
+        _publishIdleScanBlocked(
+          rows,
+          verified: removed ? true : previousVerified,
+        );
+        return scanOutcome;
       }
       if (removed && outcome == null) {
         rows = await _readBestEffort(

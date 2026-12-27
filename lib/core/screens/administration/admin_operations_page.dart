@@ -44,7 +44,7 @@ class _AdminActionPageState extends State<AdminActionPage> {
     super.initState();
     widget.operation.addListener(_changed);
     _draft = widget.createDraftSession?.call();
-    _draft?.addListener(_draftChanged);
+    _draft?.addListener(_changed);
     _syncOperationBanner();
   }
 
@@ -102,17 +102,15 @@ class _AdminActionPageState extends State<AdminActionPage> {
     if (!identical(oldWidget.operation, widget.operation)) {
       oldWidget.operation.removeListener(_changed);
       widget.operation.addListener(_changed);
-      _draft?.removeListener(_draftChanged);
+      _draft?.removeListener(_changed);
       _draft?.dispose();
       _draft = widget.createDraftSession?.call();
-      _draft?.addListener(_draftChanged);
+      _draft?.addListener(_changed);
       _observedRunning = false;
       _operationBanner.clear();
       _syncOperationBanner();
     }
   }
-
-  void _draftChanged() => _changed();
 
   Future<void> _askHermes(int index) async {
     final navigate = widget.onOpenSession;
@@ -137,7 +135,7 @@ class _AdminActionPageState extends State<AdminActionPage> {
   void dispose() {
     _operationBanner.dispose();
     widget.operation.removeListener(_changed);
-    _draft?.removeListener(_draftChanged);
+    _draft?.removeListener(_changed);
     _draft?.dispose();
     super.dispose();
   }

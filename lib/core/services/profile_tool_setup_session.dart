@@ -180,8 +180,6 @@ class ProfileToolSetupSession extends ChangeNotifier {
   Future<void> loadModels(ToolModelEditor editor) async {
     final provider = editor.provider;
     if (!_ownsEditor(editor) ||
-        provider.isEmpty ||
-        !const {'image_gen', 'video_gen'}.contains(tool) ||
         (_state.busy && _state.phase != ToolSetupPhase.loadingModels)) {
       return;
     }

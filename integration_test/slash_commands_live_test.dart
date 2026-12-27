@@ -1,17 +1,12 @@
-import 'package:flutter/widgets.dart';
-import 'package:wing/core/services/app_preferences.dart';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:wing/main.dart';
-import 'package:wing/core/services/connection_manager.dart';
-import 'package:wing/core/services/profile_connection_identity.dart';
-import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/widgets/slash_command_suggestions.dart';
+
+import 'support/live_qa_workspace.dart';
 
 /// Real emulator + Prestige's installed gateway. No model prompts are submitted.
 void main() {
@@ -21,56 +16,23 @@ void main() {
     'live mobile command discovery, completion and read-only execution',
     (tester) async {
       expect(port, greaterThan(0), reason: 'Supply the local QA gateway port');
-      SharedPreferences.setMockInitialValues({});
-      final preferences = await SharedPreferences.getInstance();
-      final manager = await ConnectionManager.create(preferences);
-      final connection = SavedConnection(
-        id: 'prestige-local-slash-qa',
-        label: 'Prestige local QA',
-        host: '127.0.0.1',
+      const pollTimeout = Duration(seconds: 60);
+      Future<void> until(bool Function() condition) => waitForLiveQaCondition(
+        tester,
+        condition,
+        timeout: pollTimeout,
+        checkExceptions: true,
+      );
+
+      final controller = await mountLiveQaWorkspace(
+        tester,
         port: port,
-        dashboardPortOverride: port,
-        apiKey: '',
+        connectionId: 'prestige-local-slash-qa',
+        label: 'Prestige local QA',
+        resetMockPreferences: true,
+        timeout: pollTimeout,
+        checkExceptions: true,
       );
-      await manager.importConnections(
-        [connection],
-        replaceExisting: false,
-        canCommit: () => true,
-      );
-      await preferences.setString('last_connection_id', connection.id);
-      final appPreferences = AppPreferences(preferences);
-      addTearDown(appPreferences.dispose);
-      expect(
-        (await appPreferences
-                .admitProfileSelection(
-                  await ProfileConnectionIdentity().resolve(connection),
-                  'android-qa-a',
-                )
-                .settled)
-            .confirmed,
-        isTrue,
-      );
-      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
-      await tester.pumpWidget(
-        WingApp(connManager: manager, appPreferences: appPreferences),
-      );
-
-      Future<void> until(bool Function() condition) async {
-        final deadline = DateTime.now().add(const Duration(seconds: 60));
-        while (!condition() && DateTime.now().isBefore(deadline)) {
-          await tester.pump(const Duration(milliseconds: 200));
-          expect(tester.takeException(), isNull);
-        }
-        expect(condition(), isTrue);
-      }
-
-      await until(
-        () => find.byType(ProfileWorkspaceScreen).evaluate().isNotEmpty,
-      );
-      final controller = tester
-          .widget<ProfileWorkspaceScreen>(find.byType(ProfileWorkspaceScreen))
-          .controller;
-      await until(() => controller.current != null || controller.error != null);
       expect(controller.error, isNull, reason: 'Initial profile discovery');
       debugPrint('slash-qa: connected to the real gateway');
       expect(controller.current!.scope.profileName, 'android-qa-a');

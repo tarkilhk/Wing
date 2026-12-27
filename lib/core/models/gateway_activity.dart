@@ -142,17 +142,19 @@ class GatewayToolActivity {
     };
     if (phase == null) return null;
 
-    final toolId = _firstText(data, const ['tool_id']);
-    final name = _firstText(data, const ['name']) ?? 'tool';
+    final toolId = _firstText(data, 'tool_id');
+    final name = _firstText(data, 'name') ?? 'tool';
+    final context = _firstText(data, 'context');
+    final summary = _firstText(data, 'summary');
     final durationSeconds = _duration(data['duration_s']);
     final detail = switch (phase) {
       GatewayToolActivityPhase.completed => _normalizeText(
-        _firstText(data, const ['summary']),
+        summary,
         _maxDetailLength,
       ),
       GatewayToolActivityPhase.generating => null,
       GatewayToolActivityPhase.running => _normalizeText(
-        _firstText(data, const ['context']),
+        context,
         _maxDetailLength,
       ),
     };
@@ -165,8 +167,8 @@ class GatewayToolActivity {
       durationSeconds: durationSeconds,
       arguments: _payload(data['args']),
       result: _payload(data['result'] ?? data['result_text']),
-      context: _firstText(data, const ['context']),
-      summary: _firstText(data, const ['summary']),
+      context: context,
+      summary: summary,
       labels: ToolCallLabel.parse(data['labels']),
       startedAt: eventType == 'tool.start' ? receivedAt : null,
       progress: eventType == 'tool.progress'
@@ -206,12 +208,9 @@ class GatewayToolActivity {
     startedAt: startedAt,
   );
 
-  static String? _firstText(Map<String, dynamic> data, List<String> keys) {
-    for (final key in keys) {
-      final value = data[key];
-      if (value is String && value.trim().isNotEmpty) return value;
-    }
-    return null;
+  static String? _firstText(Map<String, dynamic> data, String key) {
+    final value = data[key];
+    return value is String && value.trim().isNotEmpty ? value : null;
   }
 
   static String? _normalizeText(String? value, int maxLength) {

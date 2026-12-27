@@ -15,7 +15,7 @@ class _WorkspaceEntryPreferences {
   bool _failed = false;
   int _pending = 0;
   Future<WorkspaceEntrySettlement>? _latest;
-  _WorkspaceEntryChannel? _channel;
+  _PreferenceChannel<WorkspaceEntryFact>? _channel;
 
   void observe() {
     if (_unverified || owner._reloadFailed) {
@@ -61,7 +61,7 @@ class _WorkspaceEntryPreferences {
   }
 
   ValueListenable<WorkspaceEntryFact> get channel =>
-      _channel ??= _WorkspaceEntryChannel(fact);
+      _channel ??= _PreferenceChannel<WorkspaceEntryFact>(fact);
 
   void freshlyReloaded() {
     if (_unverified) {
@@ -176,36 +176,4 @@ class _WorkspaceEntryPreferences {
   }
 
   void dispose() => _channel?.dispose();
-}
-
-class _WorkspaceEntryChannel extends ValueNotifier<WorkspaceEntryFact> {
-  _WorkspaceEntryChannel(super.value);
-  bool _closed = false;
-  int _depth = 0;
-
-  void publish(WorkspaceEntryFact fact) {
-    if (_closed || value == fact) {
-      return;
-    }
-    _depth++;
-    try {
-      value = fact;
-    } finally {
-      _depth--;
-      if (_closed && _depth == 0) {
-        super.dispose();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    if (_closed) {
-      return;
-    }
-    _closed = true;
-    if (_depth == 0) {
-      super.dispose();
-    }
-  }
 }

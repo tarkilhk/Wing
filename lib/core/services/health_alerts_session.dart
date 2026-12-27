@@ -232,7 +232,6 @@ class HealthAlertsSession extends ChangeNotifier {
         _evaluator.host(
           metric: metric,
           rule: policy.rules[metric]!,
-          now: now,
           sampledAt: current
               ? data.stats.readAt
               : reported == HostPressure.critical

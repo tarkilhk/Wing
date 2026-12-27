@@ -9,6 +9,7 @@ import 'package:analyzer/dart/element/type.dart';
 import '../dart_sdk.dart';
 import '../model.dart';
 import '../semantic_context.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_CHAT_RUNTIME_OBSERVATION';
 const owner = 'lib/core/services/profile_workspace_controller.dart';
@@ -355,25 +356,5 @@ Future<List<Finding>> check(Directory directory, {String? sdkPath}) async {
   return findings..sort();
 }
 
-Future<void> main(List<String> args) async {
-  try {
-    var root = '.';
-    String? sdk;
-    final seen = <String>{};
-    for (var i = 0; i < args.length; i += 2) {
-      if (i + 1 == args.length ||
-          !{'--root', '--sdk'}.contains(args[i]) ||
-          !seen.add(args[i])) {
-        throw const FormatException('Use [--root PATH] [--sdk PATH]');
-      }
-      if (args[i] == '--root') root = args[i + 1];
-      if (args[i] == '--sdk') sdk = args[i + 1];
-    }
-    final findings = await check(Directory(root), sdkPath: sdk);
-    findings.forEach(stdout.writeln);
-    exitCode = findings.isEmpty ? 0 : 1;
-  } on Object catch (error) {
-    stderr.writeln('[$id INPUT] $error');
-    exitCode = 2;
-  }
-}
+Future<void> main(List<String> args) =>
+    runRootSdkRuleCli(args, id: id, check: check);

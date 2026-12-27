@@ -2162,26 +2162,16 @@ fixture-value-amber-729
           expect(first.userOrdinal, 0);
           expect(first.userRowId, 1);
           expect(first.canRegenerate, isTrue);
-          expect(canRegenerateAnswerAt(rows, 1), isTrue);
 
           final afterNotice = AnswerTarget.at(rows, 3)!;
           expect(afterNotice.userOrdinal, -1);
           expect(afterNotice.userRowId, isNull);
           expect(afterNotice.canRegenerate, isFalse);
-          expect(canRegenerateAnswerAt(rows, 3), isFalse);
 
           final afterSecondHuman = AnswerTarget.at(rows, 5)!;
           expect(afterSecondHuman.userOrdinal, 1);
           expect(afterSecondHuman.userRowId, 5);
           expect(afterSecondHuman.canRegenerate, isTrue);
-          expect(canRegenerateAnswerAt(rows, 5), isTrue);
-
-          expect(answerTurnStartIndex(rows, 1), 0);
-          expect(answerTurnStartIndex(rows, 3), 2);
-          expect(answerTurnStartIndex(rows, 5), 4);
-          expect(answerTurnSlice(rows, 1).map((r) => r['row_id']), [1, 2]);
-          expect(answerTurnSlice(rows, 3).map((r) => r['row_id']), [3, 4]);
-          expect(answerTurnSlice(rows, 5).map((r) => r['row_id']), [5, 6]);
         },
       );
     }
@@ -2203,15 +2193,11 @@ fixture-value-amber-729
         receipt(steerEvidence: 'consumed'),
       );
       expect(consumed.steerEvidence, 'consumed');
-      expect(consumed.steerConsumed, isTrue);
-      expect(consumed.steerNeedsConfirmation, isFalse);
 
       final needsConfirm = CanonicalAdmission.fromJson(
         receipt(steerEvidence: 'needs_confirmation'),
       );
       expect(needsConfirm.steerEvidence, 'needs_confirmation');
-      expect(needsConfirm.steerConsumed, isFalse);
-      expect(needsConfirm.steerNeedsConfirmation, isTrue);
 
       final unknown = CanonicalAdmission.fromJson(
         receipt(steerEvidence: 'unknown'),

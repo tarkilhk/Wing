@@ -29,10 +29,6 @@ final class TimelineRailEntry {
   final String? sender;
   final bool archived;
 
-  /// Anchor identity used by `ProfileTranscript` to jump locally.
-  Object? get localAnchorId =>
-      presentationId == null ? null : (rowId ?? presentationId);
-
   bool matchesAnchor(Object anchor) =>
       anchor == id ||
       (rowId != null && anchor == rowId) ||

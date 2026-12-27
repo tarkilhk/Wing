@@ -22,24 +22,19 @@ AdminSpeechSynthesisPage profileSpeechSynthesisPage(
 }) => AdminSpeechSynthesisPage(
   createSession: () =>
       ProfileVoiceController(ProfileVoiceRepository(profile), device: device),
-  onCredential: (context, field) async {
-    await adminPushProfile(
-      context,
-      profile,
-      (context, selected) =>
-          AdminSecretPage(profile: selected, name: field.key),
-    );
-  },
-  onResult: (context, operation) async {
-    await adminPush(
-      context,
-      (_) => AdminActionPage(
-        operation: operation,
-        title: 'Speech setup',
-        scope: profile.label,
-      ),
-    );
-  },
+  onCredential: (context, field) => adminPushProfile(
+    context,
+    profile,
+    (context, selected) => AdminSecretPage(profile: selected, name: field.key),
+  ),
+  onResult: (context, operation) => adminPush(
+    context,
+    (_) => AdminActionPage(
+      operation: operation,
+      title: 'Speech setup',
+      scope: profile.label,
+    ),
+  ),
 );
 
 AdminVoicePage profileVoicePage(
@@ -48,52 +43,41 @@ AdminVoicePage profileVoicePage(
 }) => AdminVoicePage(
   createSession: () =>
       ProfileVoiceController(ProfileVoiceRepository(profile), device: device),
-  onLiveVoice: (context) async {
-    await adminPushProfile(
-      context,
-      profile,
-      (context, selected) => AdminSettingsPage(
-        profile: selected,
-        title: 'Live voice (GPT-Live)',
-        fields: liveVoiceFields,
-        explanation:
-            'Shared GPT-Live settings for this Hermes profile. Changes apply to new calls.',
+  onLiveVoice: (context) => adminPushProfile(
+    context,
+    profile,
+    (context, selected) => AdminSettingsPage(
+      profile: selected,
+      title: 'Live voice (GPT-Live)',
+      fields: liveVoiceFields,
+      explanation:
+          'Shared GPT-Live settings for this Hermes profile. Changes apply to new calls.',
+    ),
+  ),
+  onRecognition: (context) => adminPushProfile(
+    context,
+    profile,
+    (context, selected) => AdminToolSetupPage(
+      createSession: () => ProfileToolSetupSession(selected, tool: 'stt'),
+      onCredential: (context, field) => adminPushProfile(
+        context,
+        selected,
+        (context, target) => AdminSecretPage(profile: target, name: field.key),
       ),
-    );
-  },
-  onRecognition: (context) async {
-    await adminPushProfile(
-      context,
-      profile,
-      (context, selected) => AdminToolSetupPage(
-        createSession: () => ProfileToolSetupSession(selected, tool: 'stt'),
-        onCredential: (context, field) async {
-          await adminPushProfile(
-            context,
-            selected,
-            (context, target) =>
-                AdminSecretPage(profile: target, name: field.key),
-          );
-        },
-      ),
-    );
-  },
-  onSynthesis: (context) async {
-    await adminPushProfile(
-      context,
-      profile,
-      (context, selected) =>
-          profileSpeechSynthesisPage(selected, device: device),
-    );
-  },
-  onDefaults: (context) async {
-    await adminPushProfile(
-      context,
-      profile,
-      (context, selected) =>
-          _ProfileSpeechDefaults(profile: selected, device: device),
-    );
-  },
+    ),
+  ),
+  onSynthesis: (context) => adminPushProfile(
+    context,
+    profile,
+    (context, selected) =>
+        profileSpeechSynthesisPage(selected, device: device),
+  ),
+  onDefaults: (context) => adminPushProfile(
+    context,
+    profile,
+    (context, selected) =>
+        _ProfileSpeechDefaults(profile: selected, device: device),
+  ),
 );
 
 /// Provides this route's current field catalog to the existing settings editor.

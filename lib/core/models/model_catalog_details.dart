@@ -217,7 +217,6 @@ class ModelProvider {
     required this.slug,
     required this.name,
     this.authType,
-    this.authenticated,
     this.warning,
     this.usage,
     this.planUsage,
@@ -226,7 +225,6 @@ class ModelProvider {
   final String slug;
   final String name;
   final String? authType;
-  final bool? authenticated;
   final String? warning;
   final ProviderAccountUsage? usage;
   final PlanUsage? planUsage;

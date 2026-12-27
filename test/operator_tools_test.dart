@@ -804,7 +804,7 @@ void main() {
     });
 
     testWidgets(
-      'AdminMessagingPairingPage approves, revokes, and opens code dialog with SelectionViewport',
+      'AdminMessagingPairingSection approves, revokes, and opens code dialog with SelectionViewport',
       (tester) async {
         var pending = [
           {
@@ -845,10 +845,16 @@ void main() {
         );
 
         final session = MessagingPairingSession(repo.profile('default'));
+        await session.refresh();
         await tester.pumpWidget(
           MaterialApp(
             theme: wingTheme(Brightness.light),
-            home: AdminMessagingPairingPage(session: session),
+            home: Scaffold(
+              body: ListView(
+                padding: const EdgeInsets.all(WingSpacing.lg),
+                children: [AdminMessagingPairingSection(session: session)],
+              ),
+            ),
           ),
         );
         await tester.pumpAndSettle();
@@ -857,7 +863,7 @@ void main() {
 
         // Open Approve-by-code dialog and confirm SelectionViewport wraps fields.
         await tester.tap(
-          find.byKey(const ValueKey('pairing-approve-code-button')),
+          find.byKey(const ValueKey('pairing-section-approve-code')),
         );
         await tester.pumpAndSettle();
         expect(find.byType(StudioDialog), findsOneWidget);
@@ -1173,7 +1179,7 @@ void main() {
           expect(stopSize.width, greaterThanOrEqualTo(48));
           expect(stopSize.height, greaterThanOrEqualTo(48));
 
-          // Also render full AdminMessagingPairingPage at 200% text.
+          // Also render full AdminMessagingPairingSection at 200% text.
           await tester.pumpWidget(
             MaterialApp(
               theme: wingTheme(brightness),
@@ -1182,7 +1188,14 @@ void main() {
                   size: Size(320, 720),
                   textScaler: TextScaler.linear(2.0),
                 ),
-                child: AdminMessagingPairingPage(session: pairingSession),
+                child: Scaffold(
+                  body: ListView(
+                    padding: const EdgeInsets.all(WingSpacing.lg),
+                    children: [
+                      AdminMessagingPairingSection(session: pairingSession),
+                    ],
+                  ),
+                ),
               ),
             ),
           );

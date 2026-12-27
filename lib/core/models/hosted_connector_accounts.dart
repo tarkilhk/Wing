@@ -69,17 +69,11 @@ final class HostedConnectorStatus {
     required this.connector,
     required this.enabled,
     required this.connected,
-    this.connectionStatus,
-    this.statusReason,
-    this.gatewayDisabledTools = const [],
   });
 
   final String connector;
   final bool enabled;
   final bool connected;
-  final String? connectionStatus;
-  final String? statusReason;
-  final List<String> gatewayDisabledTools;
 
   static HostedConnectorStatus fromJson(Map row) {
     final disabledTools = row['gateway_disabled_tools'];
@@ -88,15 +82,12 @@ final class HostedConnectorStatus {
             disabledTools.any((item) => item is! String))) {
       throw const FormatException('Invalid connector gateway_disabled_tools');
     }
+    _optionalText(row, 'connection_status');
+    _optionalText(row, 'status_reason');
     return HostedConnectorStatus(
       connector: _text(row, 'connector'),
       enabled: _boolean(row, 'enabled'),
       connected: _boolean(row, 'connected'),
-      connectionStatus: _optionalText(row, 'connection_status'),
-      statusReason: _optionalText(row, 'status_reason'),
-      gatewayDisabledTools: List.unmodifiable(
-        (disabledTools as List?)?.cast<String>() ?? const <String>[],
-      ),
     );
   }
 }
@@ -128,12 +119,10 @@ final class HostedConnectorPolicy {
   HostedConnectorPolicy({
     required this.revision,
     required this.effectiveMode,
-    Iterable<String> disabledConnectors = const [],
-  }) : disabledConnectors = List.unmodifiable(disabledConnectors);
+  });
 
   final String revision;
   final String effectiveMode;
-  final List<String> disabledConnectors;
 
   static HostedConnectorPolicy decode(Map<String, dynamic> response) {
     final effective = response['effective'];
@@ -158,7 +147,6 @@ final class HostedConnectorPolicy {
     return HostedConnectorPolicy(
       revision: revision,
       effectiveMode: mode,
-      disabledConnectors: (disabled as List?)?.cast<String>() ?? const [],
     );
   }
 }

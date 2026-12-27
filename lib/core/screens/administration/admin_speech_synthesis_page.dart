@@ -319,36 +319,28 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                LayoutBuilder(
-                                  builder: (context, constraints) {
-                                    if (MediaQuery.textScalerOf(
-                                          context,
-                                        ).scale(16) >
-                                        24) {
-                                      return Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          voice,
-                                          const SizedBox(
-                                            height: WingSpacing.sm,
-                                          ),
-                                          Align(
-                                            alignment: Alignment.centerLeft,
-                                            child: play,
-                                          ),
-                                        ],
-                                      );
-                                    }
-                                    return Row(
-                                      children: [
-                                        Expanded(child: voice),
-                                        const SizedBox(width: WingSpacing.sm),
-                                        play,
-                                      ],
-                                    );
-                                  },
-                                ),
+                                if (MediaQuery.textScalerOf(context).scale(16) >
+                                    24)
+                                  Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      voice,
+                                      const SizedBox(height: WingSpacing.sm),
+                                      Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: play,
+                                      ),
+                                    ],
+                                  )
+                                else
+                                  Row(
+                                    children: [
+                                      Expanded(child: voice),
+                                      const SizedBox(width: WingSpacing.sm),
+                                      play,
+                                    ],
+                                  ),
                                 if (state.saving)
                                   Padding(
                                     padding: const EdgeInsets.only(
@@ -412,12 +404,16 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
                       AdminGroup(children: _credentials(provider)),
                     ],
                   ],
-                  if (provider != null) ...[
+                  if (provider != null &&
+                      ready &&
+                      (settings?.key != null ||
+                          provider.credentials.isNotEmpty ||
+                          provider.setupKey != null)) ...[
                     const SizedBox(height: WingSpacing.md),
                     AdminDisclosureCard(
                       title: 'Advanced',
                       children: [
-                        if (ready && settings?.key != null)
+                        if (settings?.key != null)
                           Focus(
                             onFocusChange: (focused) {
                               if (!focused && state.canEnterVoice) {
@@ -438,11 +434,11 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
                               ),
                             ),
                           ),
-                        if (ready && provider.credentials.isNotEmpty) ...[
+                        if (provider.credentials.isNotEmpty) ...[
                           const SizedBox(height: WingSpacing.sm),
                           AdminGroup(children: _credentials(provider)),
                         ],
-                        if (ready && provider.setupKey != null) ...[
+                        if (provider.setupKey != null) ...[
                           const SizedBox(height: WingSpacing.sm),
                           Align(
                             alignment: AlignmentDirectional.centerStart,

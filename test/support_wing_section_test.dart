@@ -1,9 +1,6 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:url_launcher_platform_interface/link.dart';
@@ -11,6 +8,7 @@ import 'package:url_launcher_platform_interface/url_launcher_platform_interface.
 import 'package:wing/core/config/support_wing.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/support_wing_section.dart';
+import 'support/profile_test_helpers.dart';
 
 // Uses the configured destination with a fake launcher; makes no network calls.
 final _destinations = [
@@ -87,18 +85,7 @@ Future<void> _show(
 
 Future<void> _captureFrame(WidgetTester tester, String name) async {
   if (!_capture) return;
-  final boundary = tester.renderObject<RenderRepaintBoundary>(
-    find.byKey(_frame),
-  );
-  await tester.runAsync(() async {
-    final image = await boundary.toImage();
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    Directory('build/support-review').createSync(recursive: true);
-    File(
-      'build/support-review/$name.png',
-    ).writeAsBytesSync(bytes!.buffer.asUint8List());
-    image.dispose();
-  });
+  await captureKeyPng(tester, _frame, 'build/support-review/$name.png');
 }
 
 void main() {
@@ -106,22 +93,13 @@ void main() {
   late _Browser browser;
 
   setUpAll(() async {
-    const directory = String.fromEnvironment('CAPTURE_FONT_DIR');
-    if (directory.isEmpty) return;
-    for (final entry in {
-      'Roboto': ['Roboto-Regular.ttf', 'Roboto-Medium.ttf'],
-      'MaterialIcons': ['MaterialIcons-Regular.otf'],
-    }.entries) {
-      final loader = FontLoader(entry.key);
-      for (final name in entry.value) {
-        loader.addFont(
-          Future.value(
-            ByteData.sublistView(File('$directory/$name').readAsBytesSync()),
-          ),
-        );
-      }
-      await loader.load();
-    }
+    await loadCaptureFontsFromDir(
+      const {
+        'Roboto': ['Roboto-Regular.ttf', 'Roboto-Medium.ttf'],
+        'MaterialIcons': ['MaterialIcons-Regular.otf'],
+      },
+      skipIfEmpty: true,
+    );
   });
 
   setUp(() {

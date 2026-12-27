@@ -1141,6 +1141,11 @@
       "feature": "connections",
       "library": "lib/core/screens/connection_setup_screen.dart"
     },
+    "lib/core/screens/desktop_pane_header.dart": {
+      "role": "view",
+      "feature": "ui-foundations",
+      "library": "lib/core/screens/desktop_pane_header.dart"
+    },
     "lib/core/screens/fleet_overview_screen.dart": {
       "role": "view",
       "feature": "connections",

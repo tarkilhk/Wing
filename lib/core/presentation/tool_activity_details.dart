@@ -120,7 +120,7 @@ final class ToolActivityDetails {
   /// Gateway decisions borrow the existing question/command detail family.
   /// These observations establish permission/input outcomes, never execution.
   factory ToolActivityDetails.question(HermesQuestion question) {
-    final p = _ToolProjection(question.kind.name, null, null);
+    final p = _ToolProjection(null, null);
     if (question.description.isNotEmpty) {
       p.addRequest(
         'Question',
@@ -173,7 +173,7 @@ final class ToolActivityDetails {
     required Object? input,
     required Object? output,
   }) {
-    final p = _ToolProjection(name, input, output);
+    final p = _ToolProjection(input, output);
     switch (name) {
       case 'read_file':
         _readFile(p);
@@ -281,10 +281,9 @@ void _messageAgent(_ToolProjection p) {
 
 /// Private builders share formatting, never automatic field promotion or I/O.
 final class _ToolProjection {
-  _ToolProjection(this.name, Object? input, this.output)
+  _ToolProjection(Object? input, this.output)
     : args = input is Map ? input : const {},
       data = output is Map ? output : const {};
-  final String name;
   final Map args, data;
   final Object? output;
   final request = <ToolDetailBlock>[], response = <ToolDetailBlock>[];
@@ -304,8 +303,6 @@ final class _ToolProjection {
     bool markdown = false,
     bool copyable = false,
     List<String> facts = const [],
-    String? target,
-    String? exactCopyText,
     String? language,
   }) {
     if (value is! String) return;
@@ -319,8 +316,6 @@ final class _ToolProjection {
         markdown: markdown,
         copyable: copyable,
         facts: facts,
-        resourceTarget: target,
-        exactCopyText: exactCopyText,
         language: language,
       ),
     );
@@ -336,10 +331,8 @@ final class _ToolProjection {
     List<String> facts = const [],
     String? target,
     Uri? link,
-    bool numberedLines = false,
     bool secondary = false,
     String? exactCopyText,
-    String? language,
   }) {
     if (value is! String || value.trim().isEmpty) return;
     response.add(
@@ -353,10 +346,8 @@ final class _ToolProjection {
         facts: facts,
         resourceTarget: target,
         link: link,
-        numberedLines: numberedLines,
         secondary: secondary,
         exactCopyText: exactCopyText,
-        language: language,
       ),
     );
   }

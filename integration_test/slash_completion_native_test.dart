@@ -214,22 +214,29 @@ void main() {
         await frames();
         expect(chat.composer.observation.text, '/approvals ');
 
+        final directory = await getExternalStorageDirectory();
+        Future<void> capturePng(String filename) async {
+          final boundary = tester.renderObject<RenderRepaintBoundary>(
+            find.byKey(captureKey),
+          );
+          final frame = await boundary.toImage();
+          try {
+            final bytes = (await frame.toByteData(
+              format: ui.ImageByteFormat.png,
+            ))!.buffer.asUint8List();
+            await File('${directory!.path}/$filename').writeAsBytes(bytes);
+          } finally {
+            frame.dispose();
+          }
+        }
+
         final failed = find
             .text('Could not load commands.')
             .evaluate()
             .isNotEmpty;
         final name =
             'slash-${failed ? 'error' : 'fixed'}-${brightness.name}-$scale';
-        final boundary = tester.renderObject<RenderRepaintBoundary>(
-          find.byKey(captureKey),
-        );
-        final frame = await boundary.toImage();
-        final bytes = (await frame.toByteData(
-          format: ui.ImageByteFormat.png,
-        ))!.buffer.asUint8List();
-        frame.dispose();
-        final directory = await getExternalStorageDirectory();
-        await File('${directory!.path}/$name.png').writeAsBytes(bytes);
+        await capturePng('$name.png');
         expect(find.text('Could not load commands.'), findsNothing);
         expect(
           host.commandCalls
@@ -358,21 +365,7 @@ void main() {
         expect(find.text('Running command…').hitTestable(), findsOneWidget);
         expect(tester.widget<TextField>(composer).enabled, isFalse);
         expect(input.text, '/compress here 2 --preview');
-        Future<void> captureCompression(String state) async {
-          final boundary = tester.renderObject<RenderRepaintBoundary>(
-            find.byKey(captureKey),
-          );
-          final frame = await boundary.toImage();
-          final bytes = (await frame.toByteData(
-            format: ui.ImageByteFormat.png,
-          ))!.buffer.asUint8List();
-          frame.dispose();
-          await File(
-            '${directory.path}/compression-$state-$label.png',
-          ).writeAsBytes(bytes);
-        }
-
-        await captureCompression('pending');
+        await capturePng('compression-pending-$label.png');
         compression.complete({
           'session_id': chat.runtime.runtimeId,
           'operation': 'compress',
@@ -406,7 +399,7 @@ void main() {
           ),
           isTrue,
         );
-        await captureCompression('preview');
+        await capturePng('compression-preview-$label.png');
         await Scrollable.ensureVisible(tester.element(composer));
         await tester.tap(composer.hitTestable());
         await frames();

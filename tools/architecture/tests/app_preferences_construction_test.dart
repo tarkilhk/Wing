@@ -1,113 +1,44 @@
-import 'dart:convert';
-import 'dart:io';
-
-import '../dart_sdk.dart';
-import '../model.dart';
 import '../rules/app_preferences_construction.dart' as rule;
-import '../proof_process.dart';
+import 'proof_test_harness.dart';
 
 const caller = 'lib/caller.dart';
 const ownerImport = "import 'package:wing/core/services/app_preferences.dart';";
 const ownerModel =
     'class AppPreferences { AppPreferences([Object? preferences]); AppPreferences.named([Object? preferences]); }';
 
-class Case {
+class Case extends CompiledProofCase {
   const Case(
-    this.name,
-    this.source, {
-    this.extra = const {},
-    this.count = 0,
-    this.input = false,
-    this.file = caller,
-    this.line = 2,
-    this.cli = false,
+    super.name,
+    super.source, {
+    super.extra = const {},
+    super.count = 0,
+    super.input = false,
+    super.file = caller,
+    super.line = 2,
+    super.cli = false,
   });
-  final String name, source, file;
-  final Map<String, String> extra;
-  final int count, line;
-  final bool input, cli;
 }
 
-class Workspace {
-  void load(Case fixture) {
-    // Recreate fixture inputs while retaining analyzer-owned SDK summaries.
-    for (final name in ['lib', 'tools']) {
-      final input = Directory('${directory.path}/$name');
-      if (input.existsSync()) input.deleteSync(recursive: true);
-    }
-    final sources = {
+Future<void> main(List<String> args) => runCompiledApiCliProof(
+  args: args,
+  ruleId: rule.id,
+  check: rule.check,
+  ruleScript: 'tools/architecture/rules/app_preferences_construction.dart',
+  createWorkspace: () => RebasedProofWorkspace(
+    tempPrefix: 'wing-preferences-construction-',
+    sourcePath: caller,
+    baseSources: const {
       rule.definition: ownerModel,
       rule.bootstrap: 'void createApplicationDependencies() {}',
-      caller: fixture.source,
-      ...fixture.extra,
-    };
-    final roles = <String, Object>{};
-    for (final entry in sources.entries) {
-      final file = File('${directory.path}/${entry.key}');
-      file.parent.createSync(recursive: true);
-      file.writeAsStringSync(
-        entry.value.replaceAll('{{ROOT}}', directory.uri.toString()),
-      );
-      if (entry.key.startsWith('lib/')) {
-        roles[entry.key] = {
-          'role': 'application',
-          'feature': 'app-preferences',
-          'library': entry.key,
-        };
-      }
-    }
-    File(
-      rolesPath,
-    ).writeAsStringSync(jsonEncode({'schema': 1, 'files': roles}));
-    final original = File('.dart_tool/package_config.json');
-    final configuration = jsonDecode(original.readAsStringSync()) as Map;
-    final config = File('${directory.path}/.dart_tool/package_config.json');
-    config.parent.createSync(recursive: true);
-    config.writeAsStringSync(
-      jsonEncode({
-        ...configuration,
-        'packages': [
-          for (final package in (configuration['packages'] as List).cast<Map>())
-            {
-              ...package,
-              'rootUri': package['name'] == 'wing'
-                  ? directory.uri.toString()
-                  : original.uri
-                        .resolve(package['rootUri'] as String)
-                        .toString(),
-            },
-        ],
-      }),
-    );
-  }
-
-  final directory = Directory.systemTemp.createTempSync(
-    'wing-preferences-construction-',
-  );
-  String get rolesPath => '${directory.path}/roles.json';
-  Snapshot get snapshot => Snapshot.load(directory.path, rolesPath);
-  void dispose() => directory.deleteSync(recursive: true);
-}
-
-void require(bool condition, String message) {
-  if (!condition) throw StateError(message);
-}
-
-Future<void> main(List<String> args) =>
-    withProofProcesses(() => _proofMain(args));
-
-Future<void> _proofMain(List<String> args) async {
-  String? compiled;
-  if (args.isNotEmpty) {
-    if (args.length != 2 ||
-        args.first != '--compiled' ||
-        !File(args.last).existsSync()) {
-      throw const FormatException('Use [--compiled EXISTING_BINARY]');
-    }
-    compiled = File(args.last).absolute.path;
-  }
-  final sdk = dartSdkPath(Directory.current.path);
-  final cases = [
+    },
+    role: 'application',
+    feature: 'app-preferences',
+    cleanDirectories: const ['lib', 'tools'],
+    onlyUnderLib: true,
+    substituteRoot: true,
+  ),
+  runAllCompiled: false,
+  cases: [
     const Case(
       'direct consumer',
       cli: true,
@@ -485,126 +416,5 @@ Future<void> _proofMain(List<String> args) async {
             '$ownerImport\nvoid createApplicationDependencies() { void createApplicationDependencies() { AppPreferences(); } createApplicationDependencies(); }',
       },
     ),
-  ];
-  // All 52 resolved API fixtures retain their full identity/location assertions.
-  // CLI source/AOT runs need one representative per exit, plus invalid SDK.
-  final cliExits = <String, Set<int>>{
-    'source': {},
-    if (compiled != null) 'aot': {},
-  };
-  var passed = 0;
-  final workspace = Workspace();
-  try {
-    for (final fixture in cases) {
-      workspace.load(fixture);
-      List<Finding>? findings;
-      var actual = 0;
-      try {
-        findings = await rule.check(
-          workspace.snapshot,
-          workspace.directory.path,
-          sdkPath: sdk,
-        );
-        actual = findings.isEmpty ? 0 : 1;
-      } on FormatException {
-        actual = 2;
-      }
-      final expected = fixture.input
-          ? 2
-          : fixture.count == 0
-          ? 0
-          : 1;
-      require(
-        actual == expected,
-        '${fixture.name}: expected $expected, got $actual: $findings',
-      );
-      if (!fixture.input) {
-        require(
-          findings!.length == fixture.count,
-          '${fixture.name}: wrong finding count',
-        );
-        require(
-          findings.every(
-            (finding) =>
-                finding.id == rule.id &&
-                finding.file == fixture.file &&
-                finding.line == fixture.line,
-          ),
-          '${fixture.name}: wrong diagnostic provenance/location: $findings',
-        );
-      }
-      for (final (executable, prefix) in [
-        if (fixture.cli)
-          (
-            proofDartExecutable,
-            [
-              'run',
-              'tools/architecture/rules/app_preferences_construction.dart',
-            ],
-          ),
-        if (fixture.cli && compiled != null) (compiled, <String>[]),
-      ]) {
-        final result = await runProofProcess(executable, [
-          ...prefix,
-          '--root',
-          workspace.directory.path,
-          '--roles',
-          workspace.rolesPath,
-          '--sdk',
-          sdk,
-          '--json',
-        ]);
-        require(
-          result.exitCode == expected,
-          '${fixture.name}: actual CLI ${result.exitCode}: ${result.stdout}${result.stderr}',
-        );
-        cliExits[prefix.isEmpty ? 'aot' : 'source']!.add(result.exitCode);
-        if (expected == 2) {
-          require(
-            '${result.stderr}'.contains('[${rule.id} INPUT]'),
-            '${fixture.name}: missing input diagnostic',
-          );
-        } else {
-          final rows =
-              ((jsonDecode(result.stdout as String) as Map)['findings'] as List)
-                  .cast<Map>();
-          require(
-            rows.length == fixture.count &&
-                rows.every(
-                  (finding) =>
-                      finding['id'] == rule.id &&
-                      finding['file'] == fixture.file &&
-                      finding['line'] == fixture.line,
-                ),
-            '${fixture.name}: wrong CLI diagnostic',
-          );
-        }
-        if (expected == 0) {
-          final invalid = await runProofProcess(executable, [
-            ...prefix,
-            '--root',
-            workspace.directory.path,
-            '--roles',
-            workspace.rolesPath,
-            '--sdk',
-            '${workspace.directory.path}/missing-sdk',
-          ]);
-          require(
-            invalid.exitCode == 2,
-            '${fixture.name}: invalid SDK accepted clean scope',
-          );
-        }
-      }
-      passed++;
-    }
-  } finally {
-    workspace.dispose();
-  }
-  require(
-    cliExits.values.every((exits) => exits.containsAll({0, 1, 2})),
-    'Every enabled CLI mode must prove rejection, acceptance and input failure',
-  );
-  stdout.writeln(
-    '${rule.id}: $passed API fixtures; actual source${compiled == null ? '' : '+AOT'} CLI invalid1/valid0/input2 and invalid SDK2 passed.',
-  );
-}
+  ],
+);

@@ -14,6 +14,7 @@ import 'dart:ui' show FramePhase, FrameTiming;
 import 'package:flutter/foundation.dart';
 import 'package:wing/core/services/performance_instrumentation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:wing/core/models/answer_versions.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
@@ -199,13 +200,20 @@ class _Measurement {
         if (renderedCharacters > 0) firstReadyUs ??= now;
         finalSentinelMounted =
             finalSentinelMounted ||
-            _walk(body).any(
-              (e) =>
-                  e.widget is RichText &&
-                  (e.widget as RichText).text.toPlainText().contains(
-                    owned.sentinel,
-                  ),
-            );
+            _walk(body).any((e) {
+              if (e is! RenderObjectElement) return false;
+              final render = e.renderObject;
+              if (render is RenderEditable) {
+                return render.hasSize &&
+                    (render.text?.toPlainText().contains(owned.sentinel) ??
+                        false);
+              }
+              if (render is RenderParagraph) {
+                return render.hasSize &&
+                    render.text.toPlainText().contains(owned.sentinel);
+              }
+              return false;
+            });
       }
       renderReady = latestResponseMounted && allReady;
       if (renderReady &&

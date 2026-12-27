@@ -723,32 +723,6 @@ class ProfileAdministration {
     return policy;
   }
 
-  Future<HostedConnectorPolicyUpdate> setHostedConnectorEnabled(
-    String connector, {
-    required bool enabled,
-    required String expectedRevision,
-  }) async {
-    final generation = _nextConnectorPolicyGeneration();
-    _nextConnectorListGeneration();
-    final result = await rpc('connectors.policy.set', {
-      'change': {
-        'type': 'connector',
-        'connector': connector,
-        'enabled': enabled,
-      },
-      'expected_revision': expectedRevision,
-    }, true);
-    final updated = HostedConnectorPolicyUpdate.decode(result);
-    if (!server._closed &&
-        server._hostedConnectorPolicyGenerations[name] == generation) {
-      server._hostedConnectorPolicies[name] = HostedConnectorPolicy(
-        revision: updated.revision,
-        effectiveMode: updated.effectiveMode,
-      );
-    }
-    return updated;
-  }
-
   /// Single profile-scoped owner for per-agent hosted connector policy toggles
   /// (`connectors.policy.set`) and `POLICY_CONFLICT` reconciliation.
   ///

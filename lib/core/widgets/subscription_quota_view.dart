@@ -278,7 +278,6 @@ class ProviderQuotaCard extends StatelessWidget {
     this.historySeries,
     this.showEmptyHistory = false,
     this.highlightAsCurrentChat = false,
-    this.trailingSlot,
   });
 
   final ProviderQuotaSnapshot snapshot;
@@ -291,7 +290,6 @@ class ProviderQuotaCard extends StatelessWidget {
   /// this provider. Stays false on vanilla Hermes.
   final bool showEmptyHistory;
   final bool highlightAsCurrentChat;
-  final Widget? trailingSlot;
 
   QuotaMeterObservation? _primaryTrendMeter() {
     final candidates = snapshot.allMeters.toList();
@@ -574,10 +572,6 @@ class ProviderQuotaCard extends StatelessWidget {
                   ),
                 ),
               ),
-            ],
-            if (trailingSlot case final slot?) ...[
-              const Divider(height: WingSpacing.lg),
-              slot,
             ],
           ],
         ),
@@ -975,8 +969,7 @@ class ComposerQuotaPill extends StatelessWidget {
   }
 }
 
-/// Shared Providers quota & credit panel rendered inside Usage (`Providers`)
-/// and pushed chat usage views.
+/// Shared Providers quota & credit panel rendered inside Usage (`Providers`).
 class LiveQuotasPanel extends StatelessWidget {
   const LiveQuotasPanel({
     super.key,
@@ -985,9 +978,6 @@ class LiveQuotasPanel extends StatelessWidget {
     required this.onRefresh,
     this.options = QuotaDisplayOptions.defaults,
     this.extraSnapshots = const [],
-    this.activeProviderSlug,
-    this.activeChatTrailingSlot,
-    this.standaloneActiveChatCard,
     this.padding = const EdgeInsets.fromLTRB(16, 0, 16, 24),
   });
 
@@ -996,9 +986,6 @@ class LiveQuotasPanel extends StatelessWidget {
   final Future<bool> Function() onRefresh;
   final QuotaDisplayOptions options;
   final List<ProviderQuotaSnapshot> extraSnapshots;
-  final String? activeProviderSlug;
-  final Widget? activeChatTrailingSlot;
-  final Widget? standaloneActiveChatCard;
   final EdgeInsetsGeometry padding;
 
   @override
@@ -1008,21 +995,6 @@ class LiveQuotasPanel extends StatelessWidget {
       ...state.snapshots,
       ...extraSnapshots,
     ];
-
-    // Float the active chat's provider to the top when opened from a chat.
-    ProviderQuotaSnapshot? activeMatch;
-    if (activeProviderSlug != null) {
-      final index = combined.indexWhere(
-        (s) => ProviderQuotaSnapshot.matchesProviderSlug(
-          s.providerSlug,
-          activeProviderSlug!,
-        ),
-      );
-      if (index >= 0) {
-        activeMatch = combined.removeAt(index);
-        combined.insert(0, activeMatch);
-      }
-    }
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -1062,10 +1034,6 @@ class LiveQuotasPanel extends StatelessWidget {
           ),
           const SizedBox(height: WingSpacing.md),
         ],
-        if (activeMatch == null && standaloneActiveChatCard != null) ...[
-          standaloneActiveChatCard!,
-          const SizedBox(height: WingSpacing.md),
-        ],
         if (state.loading && !state.loadedOnce && combined.isEmpty)
           _StableLoadingPlaceholder()
         else if (combined.isEmpty && state.error == null)
@@ -1090,12 +1058,6 @@ class LiveQuotasPanel extends StatelessWidget {
               options: options,
               historySeries: state.historyFor(combined[i]),
               showEmptyHistory: state.historyAvailable,
-              highlightAsCurrentChat:
-                  activeMatch != null && identical(combined[i], activeMatch),
-              trailingSlot:
-                  activeMatch != null && identical(combined[i], activeMatch)
-                  ? activeChatTrailingSlot
-                  : null,
             ),
           ],
       ],

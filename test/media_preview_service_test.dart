@@ -154,7 +154,6 @@ void main() {
   );
 
   test('video classification and duration formatting share one policy', () {
-    const service = MediaPreviewService();
     for (final name in [
       'clip.mp4',
       'clip.M4V',
@@ -166,7 +165,6 @@ void main() {
       '/srv/video.mpeg?token=1',
     ]) {
       expect(isSupportedVideoMedia(name), isTrue, reason: name);
-      expect(service.supportsVideo(name), isTrue, reason: name);
     }
     expect(isSupportedVideoMedia('song.mp3'), isFalse);
     expect(isSupportedVideoMedia('photo.jpg'), isFalse);

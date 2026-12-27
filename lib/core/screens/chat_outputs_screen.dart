@@ -12,7 +12,7 @@ import '../models/chat_output.dart';
 import '../models/app_preferences.dart';
 import '../services/chat_outputs_session.dart';
 import '../services/file_open_error_message.dart';
-import '../services/remote_files_client.dart';
+import '../services/remote_files_client.dart' show RemoteFileDownload;
 import '../widgets/chat_image_preview.dart';
 import '../widgets/read_recovery.dart';
 import '../widgets/resource_filename.dart';
@@ -25,6 +25,471 @@ import 'pdf_preview_screen.dart';
 import 'html_preview_screen.dart';
 
 enum _FileAction { share, save, open, play }
+
+/// Formats a byte count using B / KB / MB units with one decimal place for
+/// kilobytes and megabytes.
+String formatByteSize(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
+
+/// Presents a file open/save failure as either a transient error or a retryable
+/// dialog depending on whether [onRetry] is provided.
+void showFileActionError(
+  BuildContext context,
+  Object error, {
+  VoidCallback? onRetry,
+  bool saving = false,
+}) {
+  if (!context.mounted) return;
+  final message = saving
+      ? fileSaveErrorMessage(error)
+      : fileOpenErrorMessage(error);
+  if (onRetry == null) {
+    showStudioError(context, message);
+    return;
+  }
+  unawaited(
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StudioDialog(
+        content: StudioError(message),
+        actions: [
+          const StudioButtonPress(child: CloseButton()),
+          StudioButtonPress(
+            child: IconButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                onRetry();
+              },
+              tooltip: 'Retry',
+              icon: const Icon(Icons.refresh),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Runs a guarded screen-level file action with optional retry on transient
+/// file-open failures.
+Future<void> runFileAction({
+  required BuildContext context,
+  required bool Function() isMounted,
+  required bool Function() isWorking,
+  required void Function(String? label) setWorkingLabel,
+  required Future<void> Function() action,
+  required String label,
+  bool offerRetry = false,
+  bool saving = false,
+}) async {
+  if (isWorking()) return;
+  setWorkingLabel(label);
+  try {
+    await action();
+  } catch (error) {
+    if (isMounted() && context.mounted) {
+      showFileActionError(
+        context,
+        error,
+        saving: saving,
+        onRetry: offerRetry && canRetryFileOpen(error)
+            ? () => unawaited(
+                runFileAction(
+                  context: context,
+                  isMounted: isMounted,
+                  isWorking: isWorking,
+                  setWorkingLabel: setWorkingLabel,
+                  action: action,
+                  label: label,
+                  offerRetry: true,
+                  saving: saving,
+                ),
+              )
+            : null,
+      );
+    }
+  } finally {
+    if (isMounted()) setWorkingLabel(null);
+  }
+}
+
+/// Pushes the appropriate viewer route (SVG, image, HTML, PDF, or inline
+/// text/markdown/binary preview) for a prepared [OutputPreview].
+///
+/// External-link previews ([OutputPreviewKind.external]) are handled by each
+/// owning screen before calling this helper so owner-specific link routing
+/// stays with its screen.
+Future<void> pushPreparedOutputPreview(
+  BuildContext context, {
+  required OutputPreview prepared,
+  required ChatOutput target,
+  required bool Function() isOwnerMounted,
+  required Future<RemoteFileDownload> Function(String? path) download,
+  required Future<void> Function(RemoteFileDownload file) share,
+  required Future<bool> Function(RemoteFileDownload file) save,
+  required Future<bool> Function(RemoteFileDownload file, {String? mimeType})
+  open,
+  required Future<bool> Function(
+    RemoteFileDownload file, {
+    required String title,
+    String? mimeType,
+    required Map<String, int> appearance,
+  })
+  play,
+  required Future<void> Function(String url) onOpenExternalImageUrl,
+  required Future<void> Function(ChatOutput linked) onOpenRemoteFile,
+  required String shareSvgErrorKey,
+  required String copyErrorKey,
+  required Key documentSheetKey,
+}) async {
+  final path = target.path;
+
+  if (prepared.kind == OutputPreviewKind.svg) {
+    final imageFile = prepared.file!;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => WebOutputPreview(
+          source: prepared.svgSource!,
+          format: WebOutputFormat.svg,
+          title: target.label,
+          resourceTarget: path,
+          actionLabel: 'Save or share',
+          onAction: (anchor) async {
+            dismissTransientError(anchor, errorKey: shareSvgErrorKey);
+            try {
+              await share(imageFile);
+            } catch (error) {
+              if (anchor.mounted) {
+                showTransientError(
+                  anchor,
+                  fileOpenErrorMessage(error),
+                  errorKey: shareSvgErrorKey,
+                  icon: Icons.share_outlined,
+                );
+              }
+            }
+          },
+        ),
+      ),
+    );
+    return;
+  }
+
+  if (prepared.kind == OutputPreviewKind.image) {
+    final imageFile = prepared.file;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ChatImagePreview(
+          uri: prepared.uri,
+          bytes: imageFile?.bytes,
+          title: target.label,
+          resourceTarget: path,
+          actionLabel: imageFile == null ? 'Open in browser' : 'Save or share',
+          actionIcon: imageFile == null
+              ? Icons.open_in_new
+              : Icons.share_outlined,
+          onOpenExternal: () async {
+            try {
+              if (imageFile != null) {
+                await share(imageFile);
+              } else {
+                await onOpenExternalImageUrl(target.url!);
+              }
+              return null;
+            } catch (error) {
+              return fileOpenErrorMessage(error);
+            }
+          },
+        ),
+      ),
+    );
+    return;
+  }
+
+  if (prepared.kind == OutputPreviewKind.html) {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => HtmlPreviewScreen(
+          title: target.label,
+          resourceTarget: path,
+          download: () => download(path),
+          share: share,
+        ),
+      ),
+    );
+    return;
+  }
+
+  if (prepared.kind == OutputPreviewKind.pdf) {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PdfPreviewScreen(
+          title: target.label,
+          resourceTarget: path,
+          download: () => download(path),
+          onOpenInApp: (file) => open(file, mimeType: 'application/pdf'),
+          onShare: share,
+          onSave: save,
+        ),
+      ),
+    );
+    return;
+  }
+
+  final preview = prepared.text!;
+  final canOpen = prepared.canOpen;
+  final canPlay = prepared.canPlay;
+  final isMarkdown = prepared.isMarkdown;
+  var delivering = false;
+  String? deliveryError;
+  var showMarkdownSource = false;
+
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => StatefulBuilder(
+        builder: (previewContext, setPreviewState) {
+          Future<void> deliverFile(_FileAction action) async {
+            if (!isOwnerMounted() || delivering) return;
+            setPreviewState(() {
+              delivering = true;
+              deliveryError = null;
+            });
+            try {
+              final file = await download(path);
+              if (!isOwnerMounted() || !previewContext.mounted) return;
+              switch (action) {
+                case _FileAction.share:
+                  await share(file);
+                case _FileAction.save:
+                  final saved = await save(file);
+                  if (saved && previewContext.mounted) {
+                    ScaffoldMessenger.of(previewContext).showSnackBar(
+                      const SnackBar(content: Text('File saved')),
+                    );
+                  }
+                case _FileAction.open:
+                  final opened = await open(file, mimeType: preview.mimeType);
+                  if (!opened && previewContext.mounted) {
+                    setPreviewState(
+                      () => deliveryError =
+                          'No compatible app was found. Use Save or share instead.',
+                    );
+                  }
+                case _FileAction.play:
+                  final theme = Theme.of(previewContext);
+                  final opened = await play(
+                    file,
+                    title: target.label,
+                    mimeType: preview.mimeType,
+                    appearance: {
+                      'dark': theme.brightness == Brightness.dark ? 1 : 0,
+                      'surface': theme.colorScheme.surface.toARGB32(),
+                      'text': theme.colorScheme.onSurface.toARGB32(),
+                      'accent': theme.colorScheme.primary.toARGB32(),
+                      'onAccent': theme.colorScheme.onPrimary.toARGB32(),
+                      'error': theme.colorScheme.error.toARGB32(),
+                    },
+                  );
+                  if (!opened && previewContext.mounted) {
+                    setPreviewState(
+                      () => deliveryError =
+                          'Media playback is unavailable on this device. Try Open in app or Save or share.',
+                    );
+                  }
+              }
+            } catch (error) {
+              if (previewContext.mounted) {
+                setPreviewState(
+                  () => deliveryError = switch (action) {
+                    _FileAction.play =>
+                      'This media could not be played on this device.',
+                    _FileAction.save => fileSaveErrorMessage(error),
+                    _FileAction.share ||
+                    _FileAction.open => fileOpenErrorMessage(error),
+                  },
+                );
+              }
+            } finally {
+              if (previewContext.mounted) {
+                setPreviewState(() => delivering = false);
+              }
+            }
+          }
+
+          final actions = <Widget>[
+            if (isMarkdown)
+              ResourceViewerAction(
+                label: showMarkdownSource
+                    ? 'Show formatted content'
+                    : 'Show Raw content',
+                icon: showMarkdownSource
+                    ? Icons.notes_outlined
+                    : Icons.code_rounded,
+                onPressed: () => setPreviewState(
+                  () => showMarkdownSource = !showMarkdownSource,
+                ),
+              ),
+            ResourceViewerAction(
+              label: 'Download',
+              icon: Icons.download_outlined,
+              onPressed: delivering
+                  ? null
+                  : () => deliverFile(_FileAction.save),
+            ),
+            if (isMarkdown) ...[
+              ResourceViewerAction(
+                label: 'Share file',
+                icon: Icons.share_outlined,
+                onPressed: delivering
+                    ? null
+                    : () => deliverFile(_FileAction.share),
+              ),
+              Builder(
+                builder: (anchor) => ResourceViewerAction(
+                  label: 'Copy content',
+                  icon: Icons.copy_outlined,
+                  onPressed: () async {
+                    dismissTransientError(anchor, errorKey: copyErrorKey);
+                    try {
+                      await Clipboard.setData(
+                        ClipboardData(text: preview.text),
+                      );
+                    } catch (_) {
+                      if (anchor.mounted) {
+                        showTransientError(
+                          anchor,
+                          'Could not copy this text. Try again.',
+                          errorKey: copyErrorKey,
+                          icon: Icons.copy_outlined,
+                        );
+                      }
+                    }
+                  },
+                ),
+              ),
+            ],
+          ];
+
+          return Scaffold(
+            appBar: ResourceViewerAppBar(
+              context: previewContext,
+              title: target.label,
+              target: preview.path,
+              actions: actions,
+            ),
+            body: StudioPageLoading(
+              active: delivering,
+              label: 'Preparing file',
+              child: ListView(
+                padding: const EdgeInsets.all(WingSpacing.sm),
+                children: [
+                  if (deliveryError case final error?)
+                    StudioError(
+                      error,
+                      icon: Icons.insert_drive_file_outlined,
+                    ),
+                  if (preview.binary)
+                    Text(
+                      canOpen
+                          ? 'Open this file in a compatible app, or save/share a copy.'
+                          : 'Use Save or share to open this file in another app.',
+                    )
+                  else if (!isMarkdown) ...[
+                    if (preview.truncated)
+                      const Text(
+                        'Preview shortened by Hermes. Save the file to read it all.',
+                      ),
+                    MarkdownCodeBlock(
+                      code: preview.text,
+                      language: preview.language,
+                    ),
+                  ] else
+                    DecoratedBox(
+                      key: documentSheetKey,
+                      decoration: BoxDecoration(
+                        color: WingTokens.of(previewContext).raised,
+                        borderRadius: WingRadius.card,
+                        border: Border.all(
+                          color: WingTokens.of(previewContext).border,
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(WingSpacing.sm),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (preview.truncated)
+                              const Text(
+                                'Preview shortened by Hermes. Save the file to read it all.',
+                              ),
+                            if (!showMarkdownSource)
+                              MarkdownMessageContent(
+                                data: preview.text,
+                                documentPath: preview.path,
+                                initialFragment: target.fragment,
+                                onOpenRemoteFile: onOpenRemoteFile,
+                                loadImage: (imagePath) async =>
+                                    (await download(imagePath)).bytes,
+                                onDownloadRemoteFile: (linked) async =>
+                                    save(await download(linked.path)),
+                              )
+                            else
+                              viewportSelection(
+                                SelectableText(
+                                  preview.text,
+                                  style: WingTokens.of(
+                                    previewContext,
+                                  ).typography.mono,
+                                  selectionWidthStyle: .tight,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (canPlay || canOpen || !isMarkdown)
+                    Wrap(
+                      spacing: WingSpacing.sm,
+                      runSpacing: WingSpacing.sm,
+                      children: [
+                        if (canPlay)
+                          ResourceViewerAction(
+                            icon: Icons.play_arrow,
+                            label: 'Play media',
+                            onPressed: delivering
+                                ? null
+                                : () => deliverFile(_FileAction.play),
+                          ),
+                        if (canOpen)
+                          ResourceViewerAction(
+                            icon: Icons.open_in_new,
+                            label: 'Open in app',
+                            onPressed: delivering
+                                ? null
+                                : () => deliverFile(_FileAction.open),
+                          ),
+                        if (!isMarkdown)
+                          ResourceViewerAction(
+                            icon: Icons.share_outlined,
+                            label: 'Save or share',
+                            onPressed: delivering
+                                ? null
+                                : () => deliverFile(_FileAction.share),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    ),
+  );
+}
 
 class ChatOutputsScreen extends StatefulWidget {
   final String chatTitle;
@@ -86,36 +551,6 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
     }
   }
 
-  void _error(BuildContext context, Object error, {VoidCallback? onRetry}) {
-    if (!context.mounted) return;
-    final message = fileOpenErrorMessage(error);
-    if (onRetry == null) {
-      showStudioError(context, message);
-      return;
-    }
-    unawaited(
-      showDialog<void>(
-        context: context,
-        builder: (dialogContext) => StudioDialog(
-          content: StudioError(message),
-          actions: [
-            const StudioButtonPress(child: CloseButton()),
-            StudioButtonPress(
-              child: IconButton(
-                onPressed: () {
-                  Navigator.of(dialogContext).pop();
-                  onRetry();
-                },
-                tooltip: 'Retry',
-                icon: const Icon(Icons.refresh),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   void _changed() {
     if (mounted) setState(() {});
   }
@@ -148,8 +583,6 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
     }
   }
 
-  Future<void> _share(RemoteFileDownload file) => _session.share(file);
-
   @override
   void dispose() {
     _session.removeListener(_changed);
@@ -161,393 +594,41 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
     Future<void> Function() action, {
     bool offerRetry = false,
     String label = 'Opening output',
-  }) async {
-    if (_working) return;
-    setState(() => _workingLabel = label);
-    try {
-      await action();
-    } catch (error) {
-      if (mounted) {
-        _error(
-          context,
-          error,
-          onRetry: offerRetry && canRetryFileOpen(error)
-              ? () => unawaited(_run(action, offerRetry: true, label: label))
-              : null,
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _workingLabel = null);
-    }
-  }
+  }) => runFileAction(
+    context: context,
+    isMounted: () => mounted,
+    isWorking: () => _working,
+    setWorkingLabel: (value) => setState(() => _workingLabel = value),
+    action: action,
+    offerRetry: offerRetry,
+    label: label,
+  );
 
   Future<void> _preview(ChatOutput output) async {
     final prepared = await _session.prepare(output);
     if (!mounted) return;
-    final path = output.path;
     if (prepared.kind == OutputPreviewKind.external) {
       return _session.openLink(
         output.url!,
         WebLinkScope.destinationOf(context),
       );
     }
-    if (prepared.kind == OutputPreviewKind.image ||
-        prepared.kind == OutputPreviewKind.svg) {
-      final imageFile = prepared.file;
-      final uri = prepared.uri;
-      if (prepared.kind == OutputPreviewKind.svg) {
-        final source = prepared.svgSource!;
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => WebOutputPreview(
-              source: source,
-              format: WebOutputFormat.svg,
-              title: output.label,
-              resourceTarget: path,
-              actionLabel: 'Save or share',
-              onAction: (anchor) async {
-                const key = 'share-svg-output';
-                dismissTransientError(anchor, errorKey: key);
-                try {
-                  await _share(imageFile!);
-                } catch (error) {
-                  if (anchor.mounted) {
-                    showTransientError(
-                      anchor,
-                      fileOpenErrorMessage(error),
-                      errorKey: key,
-                      icon: Icons.share_outlined,
-                    );
-                  }
-                }
-              },
-            ),
-          ),
-        );
-        return;
-      }
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => ChatImagePreview(
-            uri: uri,
-            bytes: imageFile?.bytes,
-            title: output.label,
-            resourceTarget: path,
-            actionLabel: imageFile == null
-                ? 'Open in browser'
-                : 'Save or share',
-            actionIcon: imageFile == null
-                ? Icons.open_in_new
-                : Icons.share_outlined,
-            onOpenExternal: () async {
-              try {
-                if (imageFile != null) {
-                  await _share(imageFile);
-                } else {
-                  await _session.openLink(
-                    output.url!,
-                    WebLinkDestination.externalBrowser,
-                  );
-                }
-                return null;
-              } catch (error) {
-                return fileOpenErrorMessage(error);
-              }
-            },
-          ),
-        ),
-      );
-      return;
-    }
-    if (prepared.kind == OutputPreviewKind.html) {
-      return _previewHtml(output, path!);
-    }
-    if (prepared.kind == OutputPreviewKind.pdf) {
-      return _previewPdf(output, path!);
-    }
-    final preview = prepared.text!;
-    final canOpen = prepared.canOpen;
-    final canPlay = prepared.canPlay;
-    final isMarkdown = prepared.isMarkdown;
-    var delivering = false;
-    String? deliveryError;
-    var showMarkdownSource = false;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => StatefulBuilder(
-          builder: (previewContext, setPreviewState) {
-            Future<void> deliverFile(_FileAction action) async {
-              if (!mounted || delivering) return;
-              setPreviewState(() {
-                delivering = true;
-                deliveryError = null;
-              });
-              try {
-                final file = await _session.download(path!);
-                if (!mounted || !previewContext.mounted) return;
-                switch (action) {
-                  case _FileAction.share:
-                    await _share(file);
-                  case _FileAction.save:
-                    final saved = await _session.save(file);
-                    if (saved && previewContext.mounted) {
-                      ScaffoldMessenger.of(previewContext).showSnackBar(
-                        const SnackBar(content: Text('File saved')),
-                      );
-                    }
-                  case _FileAction.open:
-                    final opened = await _session.open(
-                      file,
-                      mimeType: preview.mimeType,
-                    );
-                    if (!opened && previewContext.mounted) {
-                      setPreviewState(
-                        () => deliveryError =
-                            'No compatible app was found. Use Save or share instead.',
-                      );
-                    }
-                  case _FileAction.play:
-                    final theme = Theme.of(previewContext);
-                    final opened = await _session.play(
-                      file,
-                      title: output.label,
-                      mimeType: preview.mimeType,
-                      appearance: {
-                        'dark': theme.brightness == Brightness.dark ? 1 : 0,
-                        'surface': theme.colorScheme.surface.toARGB32(),
-                        'text': theme.colorScheme.onSurface.toARGB32(),
-                        'accent': theme.colorScheme.primary.toARGB32(),
-                        'onAccent': theme.colorScheme.onPrimary.toARGB32(),
-                        'error': theme.colorScheme.error.toARGB32(),
-                      },
-                    );
-                    if (!opened && previewContext.mounted) {
-                      setPreviewState(
-                        () => deliveryError =
-                            'Media playback is unavailable on this device. Try Open in app or Save or share.',
-                      );
-                    }
-                }
-              } catch (error) {
-                if (previewContext.mounted) {
-                  setPreviewState(
-                    () => deliveryError = switch (action) {
-                      _FileAction.play =>
-                        'This media could not be played on this device.',
-                      _FileAction.save => fileSaveErrorMessage(error),
-                      _FileAction.share ||
-                      _FileAction.open => fileOpenErrorMessage(error),
-                    },
-                  );
-                }
-              } finally {
-                if (previewContext.mounted) {
-                  setPreviewState(() => delivering = false);
-                }
-              }
-            }
-
-            final actions = <Widget>[
-              if (isMarkdown) ...[
-                ResourceViewerAction(
-                  label: showMarkdownSource
-                      ? 'Show formatted content'
-                      : 'Show Raw content',
-                  icon: showMarkdownSource
-                      ? Icons.notes_outlined
-                      : Icons.code_rounded,
-                  onPressed: () => setPreviewState(
-                    () => showMarkdownSource = !showMarkdownSource,
-                  ),
-                ),
-              ],
-              ResourceViewerAction(
-                label: 'Download',
-                icon: Icons.download_outlined,
-                onPressed: delivering
-                    ? null
-                    : () => deliverFile(_FileAction.save),
-              ),
-              if (isMarkdown) ...[
-                ResourceViewerAction(
-                  label: 'Share file',
-                  icon: Icons.share_outlined,
-                  onPressed: delivering
-                      ? null
-                      : () => deliverFile(_FileAction.share),
-                ),
-                Builder(
-                  builder: (anchor) => ResourceViewerAction(
-                    label: 'Copy content',
-                    icon: Icons.copy_outlined,
-                    onPressed: () async {
-                      dismissTransientError(anchor, errorKey: 'copy-output');
-                      try {
-                        await Clipboard.setData(
-                          ClipboardData(text: preview.text),
-                        );
-                      } catch (_) {
-                        if (anchor.mounted) {
-                          showTransientError(
-                            anchor,
-                            'Could not copy this text. Try again.',
-                            errorKey: 'copy-output',
-                            icon: Icons.copy_outlined,
-                          );
-                        }
-                      }
-                    },
-                  ),
-                ),
-              ],
-            ];
-
-            return Scaffold(
-              appBar: ResourceViewerAppBar(
-                context: previewContext,
-                title: output.label,
-                target: preview.path,
-                actions: actions,
-              ),
-              body: StudioPageLoading(
-                active: delivering,
-                label: 'Preparing file',
-                child: ListView(
-                  padding: const EdgeInsets.all(WingSpacing.sm),
-                  children: [
-                    if (deliveryError case final error?)
-                      StudioError(
-                        error,
-                        icon: Icons.insert_drive_file_outlined,
-                      ),
-                    if (preview.binary)
-                      Text(
-                        canOpen
-                            ? 'Open this file in a compatible app, or save/share a copy.'
-                            : 'Use Save or share to open this file in another app.',
-                      )
-                    else if (!isMarkdown) ...[
-                      if (preview.truncated)
-                        const Text(
-                          'Preview shortened by Hermes. Save the file to read it all.',
-                        ),
-                      MarkdownCodeBlock(
-                        code: preview.text,
-                        language: preview.language,
-                      ),
-                    ] else
-                      DecoratedBox(
-                        key: const ValueKey('resource-document-sheet'),
-                        decoration: BoxDecoration(
-                          color: WingTokens.of(previewContext).raised,
-                          borderRadius: WingRadius.card,
-                          border: Border.all(
-                            color: WingTokens.of(previewContext).border,
-                          ),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(WingSpacing.sm),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (preview.truncated)
-                                const Text(
-                                  'Preview shortened by Hermes. Save the file to read it all.',
-                                ),
-                              if (!showMarkdownSource)
-                                MarkdownMessageContent(
-                                  data: preview.text,
-                                  documentPath: preview.path,
-                                  initialFragment: output.fragment,
-                                  onOpenRemoteFile: _preview,
-                                  loadImage: (path) async =>
-                                      (await _session.download(path)).bytes,
-                                  onDownloadRemoteFile: (output) async =>
-                                      _session.save(
-                                        await _session.download(output.path!),
-                                      ),
-                                )
-                              else
-                                viewportSelection(
-                                  SelectableText(
-                                    preview.text,
-                                    style: WingTokens.of(
-                                      previewContext,
-                                    ).typography.mono,
-                                    selectionWidthStyle: .tight,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    if (canPlay || canOpen || !isMarkdown)
-                      Wrap(
-                        spacing: WingSpacing.sm,
-                        runSpacing: WingSpacing.sm,
-                        children: [
-                          if (canPlay)
-                            ResourceViewerAction(
-                              icon: Icons.play_arrow,
-                              label: 'Play media',
-                              onPressed: delivering
-                                  ? null
-                                  : () => deliverFile(_FileAction.play),
-                            ),
-                          if (canOpen)
-                            ResourceViewerAction(
-                              icon: Icons.open_in_new,
-                              label: 'Open in app',
-                              onPressed: delivering
-                                  ? null
-                                  : () => deliverFile(_FileAction.open),
-                            ),
-                          if (!isMarkdown)
-                            ResourceViewerAction(
-                              icon: Icons.share_outlined,
-                              label: 'Save or share',
-                              onPressed: delivering
-                                  ? null
-                                  : () => deliverFile(_FileAction.share),
-                            ),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  Future<void> _previewHtml(ChatOutput output, String path) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => HtmlPreviewScreen(
-          title: output.label,
-          resourceTarget: path,
-          download: () => _session.download(path),
-          share: _share,
-        ),
-      ),
-    );
-  }
-
-  Future<void> _previewPdf(ChatOutput output, String path) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PdfPreviewScreen(
-          title: output.label,
-          resourceTarget: path,
-          download: () => _session.download(path),
-          onOpenInApp: (file) =>
-              _session.open(file, mimeType: 'application/pdf'),
-          onShare: _share,
-          onSave: _session.save,
-        ),
-      ),
+    await pushPreparedOutputPreview(
+      context,
+      prepared: prepared,
+      target: output,
+      isOwnerMounted: () => mounted,
+      download: (path) => _session.download(path!),
+      share: _session.share,
+      save: _session.save,
+      open: _session.open,
+      play: _session.play,
+      onOpenExternalImageUrl: (url) =>
+          _session.openLink(url, WebLinkDestination.externalBrowser),
+      onOpenRemoteFile: _preview,
+      shareSvgErrorKey: 'share-svg-output',
+      copyErrorKey: 'copy-output',
+      documentSheetKey: const ValueKey('resource-document-sheet'),
     );
   }
 
@@ -813,7 +894,7 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
             onPressed: _working
                 ? null
                 : () => _run(
-                    () async => _share(await _session.download(path)),
+                    () async => _session.share(await _session.download(path)),
                     label: 'Preparing share',
                   ),
           ),

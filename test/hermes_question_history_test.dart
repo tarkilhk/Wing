@@ -96,7 +96,6 @@ void main() {
       runtime.finishQuestionAnswer(first, answer: 'one', remaining: ['q1']);
       runtime.receiveQuestions(batch);
       expect(runtime.observation.pendingQuestion?.questionId, 'q1');
-      expect(runtime.observation.questions?.pendingNumber, 2);
       final second = runtime.beginQuestionAnswer(
         runtime.observation.questions,
       )!;

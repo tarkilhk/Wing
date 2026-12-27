@@ -450,6 +450,24 @@ void main() {
       tester,
     ) async {
       var failFlaky = true;
+      final cachedMessages = <(String, String), List<Map<String, dynamic>>>{
+        ('default', 's1'): [
+          {
+            'id': 10,
+            'role': 'assistant',
+            'content':
+                'MEDIA:/srv/release-notes.md\n'
+                'Read https://status.example.test/release',
+          },
+        ],
+        ('work', 's2'): [
+          {
+            'id': 20,
+            'role': 'assistant',
+            'content': 'MEDIA:/srv/mockups/hero.png',
+          },
+        ],
+      };
       final source = _FakeLibrarySource(
         chats: [
           chat(
@@ -462,24 +480,7 @@ void main() {
           chat('work', 's2', 'Design Assets', age: const Duration(hours: 2)),
           chat('work', 's3', 'Older Archive', age: const Duration(days: 2)),
         ],
-        cached: {
-          ('default', 's1'): [
-            {
-              'id': 10,
-              'role': 'assistant',
-              'content':
-                  'MEDIA:/srv/release-notes.md\n'
-                  'Read https://status.example.test/release',
-            },
-          ],
-          ('work', 's2'): [
-            {
-              'id': 20,
-              'role': 'assistant',
-              'content': 'MEDIA:/srv/mockups/hero.png',
-            },
-          ],
-        },
+        cached: cachedMessages,
         onFetch: (profile, sessionId, _) async {
           if (sessionId == 's3' && failFlaky) {
             throw StateError('Connection dropped');
@@ -493,7 +494,10 @@ void main() {
               },
             ];
           }
-          return sourceCached(sessionId);
+          return [
+            for (final row in cachedMessages[(profile, sessionId)] ?? const [])
+              Map<String, dynamic>.from(row),
+          ];
         },
       );
 
@@ -1005,23 +1009,3 @@ void main() {
     );
   });
 }
-
-List<Map<String, dynamic>> sourceCached(String sessionId) => switch (sessionId) {
-  's1' => [
-    {
-      'id': 10,
-      'role': 'assistant',
-      'content':
-          'MEDIA:/srv/release-notes.md\n'
-          'Read https://status.example.test/release',
-    },
-  ],
-  's2' => [
-    {
-      'id': 20,
-      'role': 'assistant',
-      'content': 'MEDIA:/srv/mockups/hero.png',
-    },
-  ],
-  _ => const [],
-};

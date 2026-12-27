@@ -1,18 +1,11 @@
 import 'support/wing_client_identity_fixture.dart';
-import 'package:wing/core/widgets/deleted_chat_recovery_notice.dart';
-import 'package:wing/core/services/chat_browser_data.dart';
-import 'package:wing/core/services/app_preferences.dart';
-import 'package:wing/core/services/connection_access.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:wing/core/screens/profile_workspace_browser.dart';
-import 'package:wing/core/services/connection_manager.dart';
-import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'support/profile_browser_fixture.dart';
+import 'support/test_harness_helpers.dart';
 
 class _HomeFixture extends ProfileBrowserFixture {
   final resumeDelays = <String, Completer<void>>{};
@@ -56,46 +49,16 @@ void main() {
   testWidgets('a pending chat resume does not lock chats after a Home toggle', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({});
     final fixture = _HomeFixture();
-    final preferences = await SharedPreferences.getInstance();
-    final appPreferences = AppPreferences(preferences);
-    addTearDown(appPreferences.dispose);
-    final controller = ProfileWorkspaceController(
-      access: ConnectionAccess(
-        connection: SavedConnection(
-          id: 'host',
-          label: 'Test',
-          host: 'localhost',
-          port: 1,
-          apiKey: '',
-        ),
-        dashboardOAuth: null,
-      ),
-      connectionIdentity: 'home-navigation',
-      preferences: preferences,
-      appPreferences: appPreferences,
-      gatewayFactory: fixture.gateway,
-    );
-    addTearDown(controller.dispose);
-    await controller.initialize();
+    final (:controller, appPreferences: _) =
+        await createInitializedWorkspaceController(
+          gatewayFactory: fixture.gateway,
+          connectionIdentity: 'home-navigation',
+        );
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
-      MaterialApp(
-        home: ProfileWorkspaceBrowser(
-          onOpenBotChat: (_) {},
-          createData: () => ChatBrowserData(controller),
-          connectionLabel: controller.connection.label,
-          connectionIcon: controller.connection.icon,
-          connectionStatus: controller.connectionStatus,
-          createColors: controller.createProfileColors,
-          deletionRecovery: DeletedChatRecoveryNotice(
-            presentation: controller.deletedDraftCleanupPresentation,
-          ),
-          newProject: (_) async {},
-        ),
-      ),
+      MaterialApp(home: buildTestProfileWorkspaceBrowser(controller)),
     );
     await tester.pumpAndSettle();
     final delayed = Completer<void>();
@@ -124,46 +87,16 @@ void main() {
   testWidgets(
     'Home headers can collapse and expand before opening either profile',
     (tester) async {
-      SharedPreferences.setMockInitialValues({});
       final fixture = _HomeFixture();
-      final preferences = await SharedPreferences.getInstance();
-      final appPreferences = AppPreferences(preferences);
-      addTearDown(appPreferences.dispose);
-      final controller = ProfileWorkspaceController(
-        access: ConnectionAccess(
-          connection: SavedConnection(
-            id: 'host',
-            label: 'Test',
-            host: 'localhost',
-            port: 1,
-            apiKey: '',
-          ),
-          dashboardOAuth: null,
-        ),
-        connectionIdentity: 'home-navigation',
-        preferences: preferences,
-        appPreferences: appPreferences,
-        gatewayFactory: fixture.gateway,
-      );
-      addTearDown(controller.dispose);
-      await controller.initialize();
+      final (:controller, appPreferences: _) =
+          await createInitializedWorkspaceController(
+            gatewayFactory: fixture.gateway,
+            connectionIdentity: 'home-navigation',
+          );
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
-        MaterialApp(
-          home: ProfileWorkspaceBrowser(
-            onOpenBotChat: (_) {},
-            createData: () => ChatBrowserData(controller),
-            connectionLabel: controller.connection.label,
-            connectionIcon: controller.connection.icon,
-            connectionStatus: controller.connectionStatus,
-            createColors: controller.createProfileColors,
-            deletionRecovery: DeletedChatRecoveryNotice(
-              presentation: controller.deletedDraftCleanupPresentation,
-            ),
-            newProject: (_) async {},
-          ),
-        ),
+        MaterialApp(home: buildTestProfileWorkspaceBrowser(controller)),
       );
       await tester.pumpAndSettle();
       for (var cycle = 0; cycle < 4; cycle++) {

@@ -56,7 +56,6 @@ void main() {
       addTearDown(controller.dispose);
       await controller.initialize();
       final original = await controller.createChat(canDispatch: () => true);
-      // Make the protected chat unambiguously oldest, even on a fast fixture.
       final navigator = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
         MaterialApp(

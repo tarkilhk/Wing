@@ -87,6 +87,20 @@ class VideoThumbnailSurface extends StatelessWidget {
       );
     } else {
       final hasFrame = thumbnailBytes != null && thumbnailBytes!.isNotEmpty;
+      Widget fallback() => ColoredBox(
+        color: colors.surfaceContainerHighest,
+        child: SizedBox(
+          width: width ?? (compact ? 96 : 240),
+          height: height ?? (compact ? 96 : 135),
+          child: Center(
+            child: Icon(
+              Icons.movie_outlined,
+              size: compact ? 24 : 32,
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ),
+      );
       final base = hasFrame
           ? Image.memory(
               thumbnailBytes!,
@@ -96,35 +110,9 @@ class VideoThumbnailSurface extends StatelessWidget {
               alignment: Alignment.center,
               gaplessPlayback: true,
               excludeFromSemantics: true,
-              errorBuilder: (_, _, _) => ColoredBox(
-                color: colors.surfaceContainerHighest,
-                child: SizedBox(
-                  width: width ?? (compact ? 96 : 240),
-                  height: height ?? (compact ? 96 : 135),
-                  child: Center(
-                    child: Icon(
-                      Icons.movie_outlined,
-                      size: compact ? 24 : 32,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ),
+              errorBuilder: (_, _, _) => fallback(),
             )
-          : ColoredBox(
-              color: colors.surfaceContainerHighest,
-              child: SizedBox(
-                width: width ?? (compact ? 96 : 240),
-                height: height ?? (compact ? 96 : 135),
-                child: Center(
-                  child: Icon(
-                    Icons.movie_outlined,
-                    size: compact ? 24 : 32,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            );
+          : fallback();
       content = Stack(
         fit: compact ? StackFit.expand : StackFit.passthrough,
         alignment: Alignment.center,
@@ -543,29 +531,26 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
     try {
       var opened = false;
       if (loadImage != null) {
-        final bytes = await loadImage(widget.attachment.remotePath);
-        if (!mounted || generation != _videoOpenGeneration) return;
-        if (bytes.isNotEmpty && bytes.length <= MediaPreviewService.maxBytes) {
-          opened = await service.open(
-            RemoteFileDownload(filename: widget.attachment.name, bytes: bytes),
-            title: widget.attachment.name,
-            appearance: appearance,
-          );
+        try {
+          final bytes = await loadImage(widget.attachment.remotePath);
+          if (!mounted || generation != _videoOpenGeneration) return;
+          if (bytes.isNotEmpty &&
+              bytes.length <= MediaPreviewService.maxBytes) {
+            opened = await service.open(
+              RemoteFileDownload(
+                filename: widget.attachment.name,
+                bytes: bytes,
+              ),
+              title: widget.attachment.name,
+              appearance: appearance,
+            );
+          }
+        } catch (_) {
+          // Fall back to opening the file when native preview fails.
         }
       }
       if (!opened && mounted && generation == _videoOpenGeneration) {
         if (onOpenFile != null) {
-          await onOpenFile(widget.attachment);
-        } else {
-          setState(
-            () => _videoOpenError =
-                'This video could not be played on this device.',
-          );
-        }
-      }
-    } catch (_) {
-      if (mounted && generation == _videoOpenGeneration) {
-        if (onOpenFile != null && loadImage != null) {
           try {
             await onOpenFile(widget.attachment);
           } catch (_) {

@@ -6,20 +6,11 @@ import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/screens/app_settings_content.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_manager.dart'
-    show ConnectionManager, CredentialStore;
+    show ConnectionManager;
 import 'package:wing/main.dart';
 import 'package:wing/core/widgets/web_link_scope.dart';
 
-class _Credentials implements CredentialStore {
-  final values = <String, String>{};
-
-  @override
-  Future<void> delete(String key) async => values.remove(key);
-  @override
-  Future<String?> read(String key) async => values[key];
-  @override
-  Future<void> write(String key, String value) async => values[key] = value;
-}
+import 'support/test_harness_helpers.dart';
 
 void main() {
   testWidgets(
@@ -44,7 +35,7 @@ void main() {
         owner = AppPreferences(storage);
         manager = await ConnectionManager.create(
           storage,
-          credentialStore: _Credentials(),
+          credentialStore: MemoryCredentialStore(),
         );
       });
       await tester.pumpWidget(

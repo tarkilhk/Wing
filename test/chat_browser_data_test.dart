@@ -16,6 +16,7 @@ import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/services/administration_repository.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'support/profile_paging_fixture.dart';
+import 'support/test_harness_helpers.dart';
 
 class ReaderFixture extends ProfilePagingFixture {
   final opened = <int>{}, closed = <int>{};
@@ -127,27 +128,13 @@ void main() {
   late AppPreferences appPreferences;
   late ChatBrowserData data;
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
     fixture = ReaderFixture();
-    final preferences = await SharedPreferences.getInstance();
-    appPreferences = AppPreferences(preferences);
-    controller = ProfileWorkspaceController(
-      access: ConnectionAccess(
-        connection: SavedConnection(
-          id: 'host',
-          label: 'Test',
-          host: 'localhost',
-          port: 1,
-          apiKey: '',
-        ),
-        dashboardOAuth: null,
-      ),
-      connectionIdentity: 'test',
-      preferences: preferences,
-      appPreferences: appPreferences,
+    final harness = await createInitializedWorkspaceController(
       gatewayFactory: fixture.gateway,
+      registerTearDown: false,
     );
-    await controller.initialize();
+    appPreferences = harness.appPreferences;
+    controller = harness.controller;
     data = ChatBrowserData(
       controller,
       readBotAppearances: fixture.botAppearances,

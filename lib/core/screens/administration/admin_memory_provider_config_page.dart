@@ -267,7 +267,7 @@ class _AdminMemoryProviderConfigPageState
     });
   }
 
-  bool _isEntryDirty(MemoryProviderField field, int index) {
+  bool _isEntryDirty(MemoryProviderField field) {
     if (field.kind == MemoryProviderFieldKind.secret) {
       return (_secretDrafts[field.key]?.trim().isNotEmpty ?? false);
     }
@@ -280,7 +280,7 @@ class _AdminMemoryProviderConfigPageState
     final visible = _visibleEntries();
     final dirtyKeys = <String>{};
     for (final entry in visible) {
-      if (_isEntryDirty(entry.field, entry.index)) {
+      if (_isEntryDirty(entry.field)) {
         dirtyKeys.add(entry.field.key);
       }
     }
@@ -362,7 +362,7 @@ class _AdminMemoryProviderConfigPageState
         }
         continue;
       }
-      if (_isEntryDirty(field, entry.index) ||
+      if (_isEntryDirty(field) ||
           _editedBranches.contains(_branchId(field, entry.index)) ||
           field.when != null) {
         payload[field.key] = field.coerceForSubmit(_draftValues[field.key]);

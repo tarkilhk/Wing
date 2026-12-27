@@ -16,7 +16,6 @@ import os
 from pathlib import Path
 import re
 import shlex
-import signal
 import subprocess
 import sys
 import time
@@ -24,8 +23,10 @@ import uuid
 import xml.etree.ElementTree as ET
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / 'tools/qa'))
 from check_external_share import Device, HELPER, build_helper  # noqa: E402
+from scripts.test import stop_process_group  # noqa: E402
 
 PACKAGE = 'com.tarkilhk.wing.dev'
 STAGE = '/sdcard/Android/data/' + PACKAGE + '/files/backup-qa-stage'
@@ -329,13 +330,13 @@ def main():
         evidence = {'device': args.device, 'package': PACKAGE, 'native_steps': sorted(completed),
                     'exports': driver.exports, 'flutter_exit': result}
     finally:
-        if driver.process is not None and driver.process.poll() is None:
-            os.killpg(driver.process.pid, signal.SIGTERM)
+        if driver.process is not None:
             try:
-                driver.process.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                os.killpg(driver.process.pid, signal.SIGKILL)
+                stop_process_group(driver.process)
+            except ProcessLookupError:
                 driver.process.wait(timeout=10)
+            except Exception as error:
+                cleanup_errors.append(str(error))
         if installed:
             try:
                 # Retain partial-save ownership even if Flutter failed mid-dialog.

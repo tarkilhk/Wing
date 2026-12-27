@@ -9,11 +9,9 @@ import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:wing/core/models/slash_command.dart';
 import 'package:wing/core/models/answer_versions.dart';
@@ -32,6 +30,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'profile_workspace_controller_test.dart' show Host;
+import 'support/profile_test_helpers.dart';
 
 class CommandHost extends Host {
   final skillReads = <Map<String, String>>[];
@@ -3470,21 +3469,13 @@ void main() {
           addTearDown(tester.view.reset);
           final boundary = GlobalKey();
           await tester.pumpWidget(
-            RepaintBoundary(
-              key: boundary,
-              child: MaterialApp(
-                theme: wingTheme(brightness),
-                debugShowCheckedModeBanner: false,
-                builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(
-                    context,
-                  ).copyWith(textScaler: TextScaler.linear(scale)),
-                  child: child!,
-                ),
-                home: ProfileWorkspaceScreen(
-                  controller: controller,
-                  createBotsSession: () => BotsSession((_) async => const []),
-                ),
+            scaledWingApp(
+              captureKey: boundary,
+              brightness: brightness,
+              scale: scale,
+              home: ProfileWorkspaceScreen(
+                controller: controller,
+                createBotsSession: () => BotsSession((_) async => const []),
               ),
             ),
           );
@@ -3535,21 +3526,11 @@ void main() {
           );
           expect(chat.composer.observation.text, '/a-skill ');
           if (Platform.environment.containsKey('CAPTURE_SKILL_COMPOSER')) {
-            await tester.runAsync(() async {
-              final render =
-                  boundary.currentContext!.findRenderObject()!
-                      as RenderRepaintBoundary;
-              final image = await render.toImage();
-              final data = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final file = File(
-                'build/skill-composer/draft-save-failed-${brightness.name}-${scale}x.png',
-              );
-              await file.parent.create(recursive: true);
-              await file.writeAsBytes(data!.buffer.asUint8List());
-              image.dispose();
-            });
+            await captureBoundaryPng(
+              tester,
+              boundary,
+              'build/skill-composer/draft-save-failed-${brightness.name}-${scale}x.png',
+            );
           }
 
           write = Completer<void>();
@@ -3573,22 +3554,14 @@ void main() {
         addTearDown(tester.view.reset);
         final captureKey = GlobalKey();
         await tester.pumpWidget(
-          RepaintBoundary(
-            key: captureKey,
-            child: MaterialApp(
-              theme: wingTheme(brightness),
-              debugShowCheckedModeBanner: false,
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(context).copyWith(
-                  textScaler: TextScaler.linear(scale),
-                  viewInsets: EdgeInsets.only(bottom: scale == 1 ? 280 : 0),
-                ),
-                child: child!,
-              ),
-              home: ProfileWorkspaceScreen(
-                controller: controller,
-                createBotsSession: () => BotsSession((_) async => const []),
-              ),
+          scaledWingApp(
+            captureKey: captureKey,
+            brightness: brightness,
+            scale: scale,
+            viewInsets: EdgeInsets.only(bottom: scale == 1 ? 280 : 0),
+            home: ProfileWorkspaceScreen(
+              controller: controller,
+              createBotsSession: () => BotsSession((_) async => const []),
             ),
           ),
         );
@@ -3596,21 +3569,11 @@ void main() {
           if (!Platform.environment.containsKey('CAPTURE_SKILL_COMPOSER')) {
             return;
           }
-          await tester.runAsync(() async {
-            final render =
-                captureKey.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary;
-            final image = await render.toImage();
-            final bytes = await image.toByteData(
-              format: ui.ImageByteFormat.png,
-            );
-            final file = File(
-              'build/skill-composer/${brightness.name}-$scale-distinction-$state.png',
-            );
-            await file.parent.create(recursive: true);
-            await file.writeAsBytes(bytes!.buffer.asUint8List());
-            image.dispose();
-          });
+          await captureBoundaryPng(
+            tester,
+            captureKey,
+            'build/skill-composer/${brightness.name}-$scale-distinction-$state.png',
+          );
         }
 
         final composer = find.byKey(const Key('profile-message-composer'));
@@ -3752,21 +3715,11 @@ void main() {
           if (!Platform.environment.containsKey('CAPTURE_SKILL_COMPOSER')) {
             return;
           }
-          await tester.runAsync(() async {
-            final render =
-                captureKey.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary;
-            final image = await render.toImage();
-            final bytes = await image.toByteData(
-              format: ui.ImageByteFormat.png,
-            );
-            final file = File(
-              'build/skill-composer/${brightness.name}-$scale-refresh-$state.png',
-            );
-            await file.parent.create(recursive: true);
-            await file.writeAsBytes(bytes!.buffer.asUint8List());
-            image.dispose();
-          });
+          await captureBoundaryPng(
+            tester,
+            captureKey,
+            'build/skill-composer/${brightness.name}-$scale-refresh-$state.png',
+          );
         }
 
         await capture('empty');
@@ -3848,21 +3801,13 @@ void main() {
             if (skillName != '/a-skill') host.extraSkillNames.add(skillName);
             final captureKey = GlobalKey();
             await tester.pumpWidget(
-              RepaintBoundary(
-                key: captureKey,
-                child: MaterialApp(
-                  theme: wingTheme(brightness),
-                  debugShowCheckedModeBanner: false,
-                  builder: (context, child) => MediaQuery(
-                    data: MediaQuery.of(
-                      context,
-                    ).copyWith(textScaler: TextScaler.linear(scale)),
-                    child: child!,
-                  ),
-                  home: ProfileWorkspaceScreen(
-                    controller: controller,
-                    createBotsSession: () => BotsSession((_) async => const []),
-                  ),
+              scaledWingApp(
+                captureKey: captureKey,
+                brightness: brightness,
+                scale: scale,
+                home: ProfileWorkspaceScreen(
+                  controller: controller,
+                  createBotsSession: () => BotsSession((_) async => const []),
                 ),
               ),
             );
@@ -3875,21 +3820,11 @@ void main() {
               if (!Platform.environment.containsKey('CAPTURE_SKILL_COMPOSER')) {
                 return;
               }
-              await tester.runAsync(() async {
-                final render =
-                    captureKey.currentContext!.findRenderObject()!
-                        as RenderRepaintBoundary;
-                final image = await render.toImage();
-                final bytes = await image.toByteData(
-                  format: ui.ImageByteFormat.png,
-                );
-                final file = File(
-                  'build/skill-composer/${brightness.name}-$scale-${skillName.contains(':') ? 'plugin-' : ''}$state.png',
-                );
-                await file.parent.create(recursive: true);
-                await file.writeAsBytes(bytes!.buffer.asUint8List());
-                image.dispose();
-              });
+              await captureBoundaryPng(
+                tester,
+                captureKey,
+                'build/skill-composer/${brightness.name}-$scale-${skillName.contains(':') ? 'plugin-' : ''}$state.png',
+              );
             }
 
             await capture('picker');

@@ -253,8 +253,6 @@ void main() {
           SharedPreferences.setMockInitialValues({});
           final owner = AppPreferences(await SharedPreferences.getInstance());
           addTearDown(owner.dispose);
-          final focusNode = FocusNode();
-          addTearDown(focusNode.dispose);
           final frame = GlobalKey();
           var selected = 'default';
           late StateSetter update;

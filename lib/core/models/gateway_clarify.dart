@@ -54,8 +54,6 @@ class GatewayClarifyRequest {
   });
 
   bool get hasChoices => choices.isNotEmpty;
-  bool get hasCountdown =>
-      remainingS != null || timeoutS != null || deadlineAt != null;
 
   /// Remaining time until the prompt's deadline, anchored to the monotonic
   /// receipt timestamp [receivedAt] whenever [remainingS] or [timeoutS] is
@@ -111,17 +109,9 @@ class GatewayClarifyRequest {
     final requestId = data['request_id']?.toString().trim() ?? '';
     if (requestId.isEmpty) return const [];
 
-    final createdAt = _optionalDouble(data['created_at']);
-    final deadlineAt = _optionalDouble(data['deadline_at']);
-    final remainingS = _optionalDouble(data['remaining_s']);
-    final timeoutS = _optionalInt(data['timeout_s']);
-    final restored = data['restored'] == true;
-    final hasTimer =
-        remainingS != null || timeoutS != null || deadlineAt != null;
-    final stamp = receivedAt ?? (hasTimer ? clarifyMonotonicNow() : null);
-
     final rawQuestions = data['questions'];
     if (rawQuestions is List) {
+      final meta = _extractMetadata(data, receivedAt: receivedAt);
       final requests = <GatewayClarifyRequest>[];
       for (final rawQuestion in rawQuestions) {
         if (rawQuestion is! Map) continue;
@@ -136,19 +126,19 @@ class GatewayClarifyRequest {
             choices: choices,
             multiSelect:
                 rawQuestion['multi_select'] == true && choices.isNotEmpty,
-            createdAt: createdAt,
-            deadlineAt: deadlineAt,
-            remainingS: remainingS,
-            timeoutS: timeoutS,
-            restored: restored,
-            receivedAt: stamp,
+            createdAt: meta.createdAt,
+            deadlineAt: meta.deadlineAt,
+            remainingS: meta.remainingS,
+            timeoutS: meta.timeoutS,
+            restored: meta.restored,
+            receivedAt: meta.receivedAt,
           ),
         );
       }
       return requests;
     }
 
-    final flat = fromEventData(data, receivedAt: stamp);
+    final flat = fromEventData(data, receivedAt: receivedAt);
     return flat == null ? const [] : [flat];
   }
 
@@ -162,14 +152,7 @@ class GatewayClarifyRequest {
 
     final choices = _normalizeChoices(data['choices']);
     final question = _normalizeQuestion(data['question']?.toString());
-    final createdAt = _optionalDouble(data['created_at']);
-    final deadlineAt = _optionalDouble(data['deadline_at']);
-    final remainingS = _optionalDouble(data['remaining_s']);
-    final timeoutS = _optionalInt(data['timeout_s']);
-    final restored = data['restored'] == true;
-    final hasTimer =
-        remainingS != null || timeoutS != null || deadlineAt != null;
-    final stamp = receivedAt ?? (hasTimer ? clarifyMonotonicNow() : null);
+    final meta = _extractMetadata(data, receivedAt: receivedAt);
 
     return GatewayClarifyRequest(
       requestId: requestId,
@@ -178,12 +161,38 @@ class GatewayClarifyRequest {
           : question,
       choices: choices,
       multiSelect: data['multi_select'] == true && choices.isNotEmpty,
+      createdAt: meta.createdAt,
+      deadlineAt: meta.deadlineAt,
+      remainingS: meta.remainingS,
+      timeoutS: meta.timeoutS,
+      restored: meta.restored,
+      receivedAt: meta.receivedAt,
+    );
+  }
+
+  static ({
+    double? createdAt,
+    double? deadlineAt,
+    double? remainingS,
+    int? timeoutS,
+    bool restored,
+    Duration? receivedAt,
+  })
+  _extractMetadata(Map<String, dynamic> data, {Duration? receivedAt}) {
+    final createdAt = _optionalDouble(data['created_at']);
+    final deadlineAt = _optionalDouble(data['deadline_at']);
+    final remainingS = _optionalDouble(data['remaining_s']);
+    final timeoutS = _optionalInt(data['timeout_s']);
+    final restored = data['restored'] == true;
+    final hasTimer =
+        remainingS != null || timeoutS != null || deadlineAt != null;
+    return (
       createdAt: createdAt,
       deadlineAt: deadlineAt,
       remainingS: remainingS,
       timeoutS: timeoutS,
       restored: restored,
-      receivedAt: stamp,
+      receivedAt: receivedAt ?? (hasTimer ? clarifyMonotonicNow() : null),
     );
   }
 

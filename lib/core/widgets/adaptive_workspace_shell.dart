@@ -76,8 +76,6 @@ class AdaptiveNavigationRail extends StatelessWidget {
     required this.items,
     required this.selected,
     required this.onSelected,
-    this.leading,
-    this.trailing,
     this.width = 72,
     this.expanded = false,
     this.expandedWidth = 220,
@@ -111,8 +109,6 @@ class AdaptiveNavigationRail extends StatelessWidget {
   final List<AdaptiveNavigationRailItem> items;
   final AppDestination selected;
   final ValueChanged<AppDestination> onSelected;
-  final Widget? leading;
-  final Widget? trailing;
   final double width;
   final bool expanded;
   final double expandedWidth;
@@ -262,10 +258,6 @@ class AdaptiveNavigationRail extends StatelessWidget {
                     ? CrossAxisAlignment.stretch
                     : CrossAxisAlignment.center,
                 children: [
-                  if (leading != null) ...[
-                    leading!,
-                    const SizedBox(height: WingSpacing.md),
-                  ],
                   for (final item in primaryItems)
                     _buildItem(item, surfaceColor),
                 ],
@@ -297,11 +289,6 @@ class AdaptiveNavigationRail extends StatelessWidget {
               ),
             ),
           ],
-          if (trailing != null)
-            Padding(
-              padding: const EdgeInsets.only(top: WingSpacing.sm),
-              child: trailing!,
-            ),
         ],
       ),
     );
@@ -335,10 +322,6 @@ class AdaptiveNavigationRail extends StatelessWidget {
                   : CrossAxisAlignment.center,
               children: [
                 if (_hasHeader) _buildHeader(context),
-                if (leading != null) ...[
-                  leading!,
-                  const SizedBox(height: WingSpacing.md),
-                ],
                 for (var index = 0; index < items.length; index++) ...[
                   if (index > 0 &&
                       _destinationGroup(items[index].destination) !=
@@ -354,11 +337,6 @@ class AdaptiveNavigationRail extends StatelessWidget {
                 ],
               ],
             ),
-            if (trailing != null)
-              Padding(
-                padding: const EdgeInsets.only(top: WingSpacing.md),
-                child: trailing!,
-              ),
           ],
         ),
       ),
@@ -1143,7 +1121,6 @@ class WingWorkspaceShortcuts extends StatelessWidget {
     this.onToggleRail,
     this.onEscape,
     this.onSelectDestinationIndex,
-    this.focusNode,
     this.autofocus = false,
   });
 
@@ -1158,7 +1135,6 @@ class WingWorkspaceShortcuts extends StatelessWidget {
   /// for `Ctrl/Cmd+9`).
   final ValueChanged<int>? onSelectDestinationIndex;
 
-  final FocusNode? focusNode;
   final bool autofocus;
 
   static final Map<ShortcutActivator, Intent> _shortcuts = {
@@ -1234,9 +1210,7 @@ class WingWorkspaceShortcuts extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final content = focusNode != null || autofocus
-        ? Focus(focusNode: focusNode, autofocus: autofocus, child: child)
-        : child;
+    final content = autofocus ? Focus(autofocus: true, child: child) : child;
     return Shortcuts(
       shortcuts: _shortcuts,
       child: Actions(

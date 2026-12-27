@@ -90,14 +90,10 @@ class _FakeServerFilesHost {
   Completer<void>? uploadGate;
   Completer<void>? renameGate;
   Completer<void>? deleteGate;
-  Completer<void>? readTextGate;
-  Completer<void>? writeTextGate;
   bool failUpload = false;
   Object? renameError;
 
-  ServerFilesRepository createRepository({
-    bool allowDelete = true,
-  }) => ServerFilesRepository(
+  ServerFilesRepository createRepository() => ServerFilesRepository(
     read: (endpoint, query) async {
       requests.add((endpoint, query));
       if (endpoint == 'status') {
@@ -258,23 +254,20 @@ class _FakeServerFilesHost {
       }
       throw StateError('Unexpected write $endpoint');
     },
-    deleteEntry: allowDelete
-        ? (endpoint, body, canDispatch) async {
-            if (deleteGate != null) await deleteGate!.future;
-            if (!canDispatch()) {
-              throw DashboardRequestNotSentException(StateError('Retired'));
-            }
-            requests.add(('DELETE:$endpoint', body));
-            final path = body['path'] as String;
-            final parent = ServerReferencePath.pathContext.dirname(path);
-            directories[parent]?.removeWhere((row) => row['path'] == path);
-            directories.remove(path);
-            fileContents.remove(path);
-            return {'ok': true, 'path': path};
-          }
-        : null,
+    deleteEntry: (endpoint, body, canDispatch) async {
+      if (deleteGate != null) await deleteGate!.future;
+      if (!canDispatch()) {
+        throw DashboardRequestNotSentException(StateError('Retired'));
+      }
+      requests.add(('DELETE:$endpoint', body));
+      final path = body['path'] as String;
+      final parent = ServerReferencePath.pathContext.dirname(path);
+      directories[parent]?.removeWhere((row) => row['path'] == path);
+      directories.remove(path);
+      fileContents.remove(path);
+      return {'ok': true, 'path': path};
+    },
     writeTextEntry: (endpoint, body, canDispatch) async {
-      if (writeTextGate != null) await writeTextGate!.future;
       if (!canDispatch()) {
         throw DashboardRequestNotSentException(StateError('Retired'));
       }
@@ -367,7 +360,6 @@ class _FakeProfileRemoteFilesDataSource
     String? storedSessionId,
   }) async {
     readTextCalls.add((path, profileName, storedSessionId));
-    if (host.readTextGate != null) await host.readTextGate!.future;
     final content = host.fileContents[path];
     if (content == null) {
       throw const DashboardHttpException(

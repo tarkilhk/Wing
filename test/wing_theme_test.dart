@@ -410,7 +410,7 @@ void main() {
 
   group('WingTypography', () {
     test('the ramp is ordered and mono is a monospace family', () {
-      final ramp = WingTypography.ramp(Brightness.dark);
+      final ramp = WingTypography.ramp();
 
       expect(ramp.display.fontSize, greaterThan(ramp.title.fontSize!));
       expect(ramp.title.fontSize, greaterThan(ramp.section.fontSize!));
@@ -442,7 +442,7 @@ void main() {
         ).style;
         expect(
           titleStyle.fontSize,
-          WingTypography.ramp(brightness).section.fontSize,
+          WingTypography.ramp().section.fontSize,
         );
         expect(titleStyle.fontFamily, WingTypography.sans);
       });

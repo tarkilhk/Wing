@@ -37,36 +37,34 @@ class WorkspaceProfilePicker extends StatelessWidget {
   final ValueChanged<BuildContext> onPressed;
 
   @override
-  Widget build(BuildContext context) => Builder(
-    builder: (anchor) => Semantics(
-      label: '$label. Choose profile',
-      button: true,
-      excludeSemantics: true,
-      onTap: () => onPressed(anchor),
-      child: Tooltip(
-        message: 'Choose profile',
-        child: StudioButtonPress(
-          child: InkWell(
-            key: const ValueKey('analytics-profile-picker-target'),
-            borderRadius: WingRadius.control,
-            onTap: () => onPressed(anchor),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+  Widget build(BuildContext context) => Semantics(
+    label: '$label. Choose profile',
+    button: true,
+    excludeSemantics: true,
+    onTap: () => onPressed(context),
+    child: Tooltip(
+      message: 'Choose profile',
+      child: StudioButtonPress(
+        child: InkWell(
+          key: const ValueKey('analytics-profile-picker-target'),
+          borderRadius: WingRadius.control,
+          onTap: () => onPressed(context),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
-                  const SizedBox(width: 4),
-                  const Icon(Icons.expand_more, size: 16),
-                ],
-              ),
+                ),
+                const SizedBox(width: 4),
+                const Icon(Icons.expand_more, size: 16),
+              ],
             ),
           ),
         ),
@@ -96,7 +94,11 @@ Future<WorkspaceChoice?> showWorkspacePicker(
     );
   }
 
-  var lastPosition = positionFor(context.findRenderObject()! as RenderBox);
+  // A live update can deactivate the invoking element before the popup's
+  // first layout. Capture its render box while the element is still active;
+  // mounted alone does not make a later findRenderObject() safe.
+  final box = context.findRenderObject()! as RenderBox;
+  var lastPosition = positionFor(box);
   var closed = false;
   PopupMenuItem<WorkspaceChoice> heading(String label) => StudioPopupMenuItem(
     enabled: false,
@@ -140,11 +142,12 @@ Future<WorkspaceChoice?> showWorkspacePicker(
     semanticLabel: mode.label,
     requestFocus: true,
     positionBuilder: (_, _) {
-      if (!closed && context.mounted && overlay.attached) {
-        final box = context.findRenderObject();
-        if (box is RenderBox && box.attached && box.hasSize) {
-          lastPosition = positionFor(box);
-        }
+      if (!closed &&
+          box.attached &&
+          overlay.attached &&
+          box.hasSize &&
+          overlay.hasSize) {
+        lastPosition = positionFor(box);
       }
       return lastPosition;
     },

@@ -140,10 +140,18 @@ class ProfileLiveWorkDockState extends State<ProfileLiveWorkDock>
     final selectionRemoved = !tabs.contains(_selected);
     if (selectionRemoved) _selected = tabs.first;
     if (_open) {
+      final generation = ++_generation;
       _openingPages = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_open || !_pages.hasClients) return;
-        _pages.jumpToPage(_tabs.indexOf(_selected));
+        if (!mounted ||
+            !_open ||
+            generation != _generation ||
+            !_pages.hasClients) {
+          return;
+        }
+        final page = _tabs.indexOf(_selected);
+        if (page < 0) return;
+        _pages.jumpToPage(page);
         setState(() => _openingPages = false);
         if (selectionRemoved) _refreshTab(_selected);
       });
@@ -182,7 +190,7 @@ class ProfileLiveWorkDockState extends State<ProfileLiveWorkDock>
     }
     _instantHeight = keyboard;
     final wasOpen = _open;
-    ++_generation;
+    final generation = ++_generation;
     setState(() {
       _open = true;
       _selected = index;
@@ -200,21 +208,44 @@ class ProfileLiveWorkDockState extends State<ProfileLiveWorkDock>
         _reveal.forward();
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _open && _pages.hasClients) {
-          _pages.jumpToPage(_tabs.indexOf(index));
-          _openingPages = false;
+        if (!mounted ||
+            !_open ||
+            generation != _generation ||
+            !_pages.hasClients) {
+          return;
         }
+        final page = _tabs.indexOf(_selected);
+        if (page < 0) return;
+        _pages.jumpToPage(page);
+        _openingPages = false;
       });
     } else if (_pages.hasClients) {
-      if (_reduced || keyboard) {
-        _pages.jumpToPage(_tabs.indexOf(index));
-      } else {
-        _pages.animateToPage(
-          _tabs.indexOf(index),
-          duration: ProfileLiveWorkDock.slideDuration,
-          curve: const _WorkPageCurve(),
-        );
+      final page = _tabs.indexOf(index);
+      if (page >= 0) {
+        if (_reduced || keyboard) {
+          _pages.jumpToPage(page);
+        } else {
+          _pages.animateToPage(
+            page,
+            duration: ProfileLiveWorkDock.slideDuration,
+            curve: const _WorkPageCurve(),
+          );
+        }
       }
+    } else {
+      _openingPages = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            !_open ||
+            generation != _generation ||
+            !_pages.hasClients) {
+          return;
+        }
+        final page = _tabs.indexOf(_selected);
+        if (page < 0) return;
+        _pages.jumpToPage(page);
+        _openingPages = false;
+      });
     }
     _refreshTab(index);
   }
@@ -594,12 +625,8 @@ class ProfileLiveWorkDockState extends State<ProfileLiveWorkDock>
     final large =
         MediaQuery.textScalerOf(context).scale(12) > 16 || _tabs.length > 2;
     final labels = [
-      widget.subagentCount == null
-          ? 'Subagents'
-          : '${widget.subagentCount} subagents',
-      widget.taskCount == null
-          ? 'Tasks'
-          : 'Tasks ${widget.completedTasks}/${widget.taskCount}',
+      '${widget.subagentCount} subagents',
+      'Tasks ${widget.completedTasks}/${widget.taskCount}',
       (widget.processCount ?? 0) > 0
           ? 'Background ${widget.processCount}'
           : 'Background',

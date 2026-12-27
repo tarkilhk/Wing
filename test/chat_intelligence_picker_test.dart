@@ -233,21 +233,7 @@ void main() {
     'reasoning keyboard uses the same selector and commits with Enter',
     (tester) async {
       final writes = <String>[];
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: wingTheme(Brightness.dark),
-          home: Scaffold(
-            body: Align(
-              alignment: Alignment.bottomCenter,
-              child: ChatReasoningScrubControl(
-                effort: 'high',
-                choices: const ['low', 'medium', 'high'],
-                onChanged: writes.add,
-              ),
-            ),
-          ),
-        ),
-      );
+      await renderReasoning(tester, writes);
       final control = find.byKey(const Key('composer-reasoning-control'));
       FocusScope.of(tester.element(control)).nextFocus();
       await tester.pump();

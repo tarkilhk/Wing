@@ -514,14 +514,6 @@ class _StudioLoadingSlotState extends State<StudioLoadingSlot> {
   final _centerKey = GlobalKey();
   _LoadingPresentation? _presentation;
 
-  Offset? _globalCenter() {
-    final render = _centerKey.currentContext?.findRenderObject();
-    if (render is! RenderBox || !render.hasSize || !render.attached) {
-      return null;
-    }
-    return render.localToGlobal(render.size.center(Offset.zero));
-  }
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -534,7 +526,7 @@ class _StudioLoadingSlotState extends State<StudioLoadingSlot> {
       _identity,
       (ModalRoute.isCurrentOf(context) ?? true) &&
           TickerMode.valuesOf(context).enabled,
-      center: _globalCenter,
+      center: () => _globalCenterOfKey(_centerKey),
     );
   }
 
@@ -1041,7 +1033,7 @@ typedef _WingFlightGlyphBuilder =
 class _WingFlightHandle {
   _WingFlightHandle(this._cancel);
 
-  final void Function({bool releaseHold, double? handoffPhase}) _cancel;
+  final VoidCallback _cancel;
   bool _active = true;
 
   bool get isActive => _active;
@@ -1050,19 +1042,16 @@ class _WingFlightHandle {
     _active = false;
   }
 
-  void cancel({bool releaseHold = true, double? handoffPhase}) {
+  void cancel() {
     if (!_active) return;
     _active = false;
-    _cancel(releaseHold: releaseHold, handoffPhase: handoffPhase);
+    _cancel();
   }
 }
 
 Offset? _globalCenterOfKey(GlobalKey key) {
-  final render = key.currentContext?.findRenderObject();
-  if (render is! RenderBox || !render.hasSize || !render.attached) {
-    return null;
-  }
-  return render.localToGlobal(render.size.center(Offset.zero));
+  final context = key.currentContext;
+  return context == null ? null : _globalCenterOfContext(context);
 }
 
 Offset? _globalCenterOfContext(BuildContext context) {
@@ -1190,20 +1179,30 @@ _WingFlightHandle? _launchWingFlight(
   // never appear simultaneously.
   var slotHeld = !presentation.isSlotCurrentlyShowing;
   var closed = false;
-  late final OverlayEntry entry;
+  var entryInserted = false;
+  OverlayEntry? entry;
   late final _WingFlightHandle handle;
   VoidCallback? stopController;
 
-  void finish({bool releaseHold = true, double? handoffPhase}) {
+  void disposeEntry() {
+    final current = entry;
+    if (current == null) return;
+    entry = null;
+    if (entryInserted) {
+      entryInserted = false;
+      current.remove();
+    }
+    current.dispose();
+  }
+
+  void finish({double? handoffPhase}) {
     if (closed) return;
     closed = true;
     handle._markClosed();
     stopController?.call();
     presentation.releaseFlight(identity);
-    if (entry.mounted) {
-      entry.remove();
-    }
-    if (releaseHold && (slotHeld || handoffPhase != null)) {
+    disposeEntry();
+    if (slotHeld || handoffPhase != null) {
       slotHeld = false;
       presentation.holdSlotForFlight(
         identity,
@@ -1213,17 +1212,18 @@ _WingFlightHandle? _launchWingFlight(
     }
   }
 
-  handle = _WingFlightHandle(finish);
+  handle = _WingFlightHandle(() => finish());
 
   // Claim exclusive flight ownership on this presentation, cancelling any
   // previous pull or morph flight before holding the slot.
-  presentation.claimFlight(identity, () => finish(releaseHold: true));
+  presentation.claimFlight(identity, () => finish());
 
   if (slotHeld) {
     presentation.holdSlotForFlight(identity, true);
   }
+  if (closed) return null;
 
-  entry = OverlayEntry(
+  final overlayEntry = OverlayEntry(
     builder: (context) => _StudioWingFlightOverlay(
       presentation: presentation,
       plan: plan,
@@ -1237,12 +1237,13 @@ _WingFlightHandle? _launchWingFlight(
       isWaitingInSlot: () => isWaitingInSlot(presentation),
       registerStop: (stop) => stopController = stop,
       onFinish: ({double? handoffPhase}) =>
-          finish(releaseHold: true, handoffPhase: handoffPhase),
+          finish(handoffPhase: handoffPhase),
       onOverlayDisposed: () {
         if (closed) return;
         closed = true;
         handle._markClosed();
         presentation.releaseFlight(identity);
+        disposeEntry();
         if (slotHeld) {
           slotHeld = false;
           presentation.holdSlotForFlight(identity, false);
@@ -1251,8 +1252,9 @@ _WingFlightHandle? _launchWingFlight(
       glyphBuilder: glyphBuilder,
     ),
   );
-
-  plan.overlay.insert(entry);
+  entry = overlayEntry;
+  plan.overlay.insert(overlayEntry);
+  entryInserted = true;
   return handle;
 }
 
@@ -1663,7 +1665,7 @@ class _StudioRefreshState extends State<StudioRefresh>
     super.didChangeDependencies();
     final next = _LoadingPresentation.maybeOf(context);
     if (!identical(next, _presentation)) {
-      _flightHandle?.cancel(releaseHold: true);
+      _flightHandle?.cancel();
       _flightHandle = null;
       _presentation = next;
     }
@@ -1672,7 +1674,7 @@ class _StudioRefreshState extends State<StudioRefresh>
 
   @override
   void dispose() {
-    _flightHandle?.cancel(releaseHold: true);
+    _flightHandle?.cancel();
     _flightHandle = null;
     _pullPulse.dispose();
     _retract.dispose();
@@ -1772,14 +1774,6 @@ class _StudioRefreshState extends State<StudioRefresh>
     }
   }
 
-  Offset? _pullWingGlobalCenter() {
-    final render = _pullWingKey.currentContext?.findRenderObject();
-    if (render is! RenderBox || !render.hasSize || !render.attached) {
-      return null;
-    }
-    return render.localToGlobal(render.size.center(Offset.zero));
-  }
-
   void _beginRetract({
     required double fromGap,
     required double fromProgress,
@@ -1841,7 +1835,7 @@ class _StudioRefreshState extends State<StudioRefresh>
     if (!mounted) return false;
     final handle = _launchWingFlight(
       context,
-      startGlobal: _pullWingGlobalCenter(),
+      startGlobal: _globalCenterOfKey(_pullWingKey),
       presentation: _presentation,
       initialPulsePhase: _pullPulse.value,
       isWaitingInSlot: (presentation) =>

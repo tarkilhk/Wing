@@ -163,6 +163,7 @@ class AdminHostDetailsPage extends StatelessWidget {
           ),
           ('API process threads', '${stats?.process?.threads ?? '—'}'),
         ];
+        final large = MediaQuery.textScalerOf(context).scale(16) >= 24;
         return StudioRefresh(
           available: false,
           enabled: !state.refreshing,
@@ -186,33 +187,38 @@ class AdminHostDetailsPage extends StatelessWidget {
             for (final (label, value) in facts)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final large =
-                        MediaQuery.textScalerOf(context).scale(16) >= 24;
-                    final labelWidget = Text(
-                      label,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    );
-                    final valueWidget = Text(
-                      value,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    );
-                    return large
-                        ? Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [labelWidget, valueWidget],
-                          )
-                        : Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(child: labelWidget),
-                              const SizedBox(width: 12),
-                              Flexible(child: valueWidget),
-                            ],
-                          );
-                  },
-                ),
+                child: large
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            label,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          Text(
+                            value,
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        ],
+                      )
+                    : Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              label,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Flexible(
+                            child: Text(
+                              value,
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                          ),
+                        ],
+                      ),
               ),
             const SizedBox(height: 8),
             Text(

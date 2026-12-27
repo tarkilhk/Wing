@@ -292,6 +292,49 @@ class SystemTraceTests(unittest.TestCase):
             self.assertFalse(database_paths[0].exists())
             self.assertFalse(list(Path(directory).glob('.system-analysis-*')))
 
+    def test_capture_cli_normalizes_raw_replay_extension_payload(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(system, 'BUILD_ROOT', Path(directory)):
+            clocks = iter([100, 200, 100000])
+            raw_replay = {
+                'startUs': 300,
+                'endUs': 50000,
+                'source': 'PRIVATE',
+                'draft': 'PRIVATE',
+                'frames': [
+                    {'startUs': 1000, 'buildUs': 11000, 'rasterStartUs': 1500, 'rasterUs': 12000},
+                    {'startUs': 48000, 'buildUs': 11000, 'rasterStartUs': 49000, 'rasterUs': 11000},
+                ],
+            }
+
+            def rpc(_, method, **params):
+                if method == 'getIsolate':
+                    return {'extensionRPCs': [system.REPLAY_EXTENSION]}
+                if method == system.REPLAY_EXTENSION:
+                    return raw_replay
+                return {'timestamp': next(clocks)}
+
+            client = SimpleNamespace(isolate='iso-1', adb=['adb', '-s', 'ser'])
+            client_cm = Mock()
+            client_cm.__enter__ = Mock(return_value=client)
+            client_cm.__exit__ = Mock(return_value=False)
+            argv = [
+                'trace_render_system.py', 'capture',
+                '--serial', 'ser',
+                '--output', str(Path(directory) / 'capture'),
+                '--trace-processor', str(Path(directory) / 'tp'),
+            ]
+            with patch('sys.argv', argv), \
+                    patch.object(system, 'WingPerfClient', return_value=client_cm), \
+                    patch.object(system, 'focused'), \
+                    patch.object(system, 'rpc', side_effect=rpc), \
+                    patch.object(system, 'adb_call', return_value=SimpleNamespace(returncode=0, stdout='123')), \
+                    patch.object(system.Session, 'start'), \
+                    patch.object(system.Session, 'finish'), \
+                    patch.object(system, 'analyze', return_value={}) as analyze:
+                self.assertEqual(system.main(), 0)
+            self.assertEqual(analyze.call_args.args[-2], [(1000, 11000)])
+            self.assertEqual(analyze.call_args.args[-1], [(1500, 12000)])
+
 
 if __name__ == '__main__':
     unittest.main()

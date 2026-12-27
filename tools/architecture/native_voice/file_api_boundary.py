@@ -11,12 +11,12 @@ from provider_boundary import ROOT, tooling
 SOURCE = Path(__file__).with_name('VoiceFileApiGuard.kt')
 
 
-def command(*, source=SOURCE, companions=(), main_class="VoiceFileApiGuardKt", cache_name="native-voice-guard"):
+def command(*, source=SOURCE, companions=(), main_class="VoiceFileApiGuardKt", cache_name="native-voice-guard", cache_dir=None):
     sources = [source, *companions]
     java, jars = tooling()
     version = subprocess.check_output([str(java), '-version'], stderr=subprocess.STDOUT)
     fingerprint = hashlib.sha256(b"".join(item.read_bytes() for item in sources) + main_class.encode() + version + b''.join(hashlib.sha256(jar.read_bytes()).digest() for jar in jars)).hexdigest()
-    destination = ROOT / 'build' / cache_name / fingerprint
+    destination = (cache_dir or ROOT / 'build' / cache_name) / fingerprint
     classpath = os.pathsep.join(map(str, jars))
     if not (destination / (main_class + '.class')).is_file():
         destination.mkdir(parents=True, exist_ok=True)

@@ -892,7 +892,6 @@ void main({
             }
             final name =
                 '$status-${brightness.name}-${large ? 'large' : 'phone'}';
-            await snapshot(tester, '$name-overview');
             await snapshot(tester, '$name-health');
             final vertical = find
                 .byWidgetPredicate(

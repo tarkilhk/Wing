@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'support/gateway_application_requests.dart';
 import 'support/loopback_http_fixtures.dart';
+import 'support/test_harness_helpers.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -26,26 +27,6 @@ String? _header(http.BaseRequest request, String name) {
     if (entry.key.toLowerCase() == lower) return entry.value;
   }
   return null;
-}
-
-class _MemoryCredentialStore implements CredentialStore {
-  final Map<String, String> values = <String, String>{};
-
-  @override
-  Future<void> delete(String key) async {
-    values.remove(key);
-  }
-
-  @override
-  Future<String?> read(String key) async {
-    final value = values[key];
-    return value;
-  }
-
-  @override
-  Future<void> write(String key, String value) async {
-    values[key] = value;
-  }
 }
 
 void main() {
@@ -1054,7 +1035,7 @@ void main() {
       () async {
         SharedPreferences.setMockInitialValues({});
         final prefs = await SharedPreferences.getInstance();
-        final store = _MemoryCredentialStore();
+        final store = MemoryCredentialStore();
         final manager = await ConnectionManager.create(
           prefs,
           credentialStore: store,
@@ -1158,6 +1139,151 @@ void main() {
       },
     );
 
+    test(
+      'retired DashboardClients cannot resurrect deleted cookies or overwrite/clear rotated authority cookies',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final credStore = MemoryCredentialStore();
+        final cookieStore = MemoryCredentialStore();
+        final manager = await ConnectionManager.create(
+          prefs,
+          credentialStore: credStore,
+          cookieStore: cookieStore,
+        );
+        final saved = await manager.saveConnection(
+          'Fixture',
+          'hermes.local',
+          9119,
+          '',
+          dashboardUsername: 'fixture',
+          dashboardPassword: 'first',
+        );
+
+        // Part 1: Retired login, rotation, and rejection after authority change.
+        final oldLoginEntered = Completer<void>();
+        final releaseOldLogin = Completer<void>();
+        final oldAccess = manager.accessFor(saved);
+        final oldClient = DashboardClient(
+          host: saved.host,
+          port: saved.dashboardPort,
+          username: saved.dashboardUsername,
+          password: saved.dashboardPassword,
+          authentication: oldAccess.dashboardAuthentication,
+          httpClient: MockClient((request) async {
+            if (request.url.path == '/auth/password-login') {
+              if (!oldLoginEntered.isCompleted) oldLoginEntered.complete();
+              await releaseOldLogin.future;
+              return http.Response(
+                '{}',
+                200,
+                headers: {
+                  'set-cookie': 'hermes_session_at=OLD_COOKIE; Path=/',
+                },
+              );
+            }
+            return http.Response('{}', 200);
+          }),
+        );
+        addTearDown(oldClient.close);
+
+        final oldRead = oldClient.apiGet('health');
+        await oldLoginEntered.future;
+
+        await manager.updateConnection(
+          saved.id,
+          saved.label,
+          saved.host,
+          saved.port,
+          saved.apiKey,
+          dashboardUsername: 'fixture',
+          dashboardPassword: 'second',
+        );
+        final updated = manager.getConnections().single;
+
+        releaseOldLogin.complete();
+        await oldRead;
+        expect(cookieStore.values, isEmpty);
+
+        var newLogins = 0;
+        final newAccess = manager.accessFor(updated);
+        final newClient = DashboardClient(
+          host: updated.host,
+          port: updated.dashboardPort,
+          username: updated.dashboardUsername,
+          password: updated.dashboardPassword,
+          authentication: newAccess.dashboardAuthentication,
+          httpClient: MockClient((request) async {
+            if (request.url.path == '/auth/password-login') {
+              newLogins++;
+              return http.Response(
+                '{}',
+                200,
+                headers: {
+                  'set-cookie': 'hermes_session_at=NEW_COOKIE; Path=/',
+                },
+              );
+            }
+            expect(_header(request, 'cookie'), 'hermes_session_at=NEW_COOKIE');
+            return http.Response('{}', 200);
+          }),
+        );
+        addTearDown(newClient.close);
+        await newClient.apiGet('health');
+        expect(newLogins, 1);
+        expect(cookieStore.values.values.single, contains('NEW_COOKIE'));
+
+        oldAccess.dashboardAuthentication.adopt(
+          newClient.baseUrl,
+          DashboardCredentialKind.cookie,
+          expected: 'hermes_session_at=OLD_COOKIE',
+          updated: 'hermes_session_at=OLD_ROTATED',
+        );
+        oldAccess.dashboardAuthentication.reject(
+          newClient.baseUrl,
+          DashboardCredentialKind.cookie,
+          'hermes_session_at=OLD_ROTATED',
+        );
+        expect(cookieStore.values.values.single, contains('NEW_COOKIE'));
+
+        // Part 2: Retired client after deleteConnection cannot resurrect cookies.
+        final lateLoginEntered = Completer<void>();
+        final releaseLateLogin = Completer<void>();
+        final deleteTestClient = DashboardClient(
+          host: updated.host,
+          port: updated.dashboardPort,
+          pathPrefix: '/sub',
+          username: updated.dashboardUsername,
+          password: updated.dashboardPassword,
+          authentication: newAccess.dashboardAuthentication,
+          httpClient: MockClient((request) async {
+            if (request.url.path == '/sub/auth/password-login') {
+              if (!lateLoginEntered.isCompleted) lateLoginEntered.complete();
+              await releaseLateLogin.future;
+              return http.Response(
+                '{}',
+                200,
+                headers: {
+                  'set-cookie': 'hermes_session_at=RESURRECTED; Path=/',
+                },
+              );
+            }
+            return http.Response('{}', 200);
+          }),
+        );
+        addTearDown(deleteTestClient.close);
+
+        final pendingBeforeDelete = deleteTestClient.apiGet('health');
+        await lateLoginEntered.future;
+        await manager.deleteConnection(updated.id);
+        expect(cookieStore.values, isEmpty);
+
+        releaseLateLogin.complete();
+        await pendingBeforeDelete;
+        expect(cookieStore.values, isEmpty);
+      },
+    );
+
     setUp(() {
       TestWidgetsFlutterBinding.ensureInitialized();
       SharedPreferences.setMockInitialValues({});
@@ -1167,7 +1293,7 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final mgr = await ConnectionManager.create(
         prefs,
-        credentialStore: _MemoryCredentialStore(),
+        credentialStore: MemoryCredentialStore(),
       );
       await mgr.saveConnection(
         'Home',
@@ -1189,7 +1315,7 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final mgr = await ConnectionManager.create(
         prefs,
-        credentialStore: _MemoryCredentialStore(),
+        credentialStore: MemoryCredentialStore(),
       );
       await mgr.saveConnection('Home', '192.168.1.50', 8642, 'key');
 
@@ -1260,7 +1386,7 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final mgr = await ConnectionManager.create(
         prefs,
-        credentialStore: _MemoryCredentialStore(),
+        credentialStore: MemoryCredentialStore(),
       );
       await mgr.saveConnection(
         'Home',
@@ -1308,7 +1434,7 @@ void main() {
         final prefs = await SharedPreferences.getInstance();
         final mgr = await ConnectionManager.create(
           prefs,
-          credentialStore: _MemoryCredentialStore(),
+          credentialStore: MemoryCredentialStore(),
         );
         await mgr.saveConnection(
           'Home',
@@ -2002,23 +2128,6 @@ void main() {
       });
 
       expect(event?.type, 'error');
-    });
-
-    test('omits bare custom provider from an early session model switch', () {
-      expect(
-        WsClient.buildSessionModelValue(
-          provider: 'custom',
-          model: 'wing-fixture',
-        ),
-        'wing-fixture --session',
-      );
-      expect(
-        WsClient.buildSessionModelValue(
-          provider: 'anthropic',
-          model: 'claude-sonnet-4.6',
-        ),
-        'claude-sonnet-4.6 --provider anthropic --session',
-      );
     });
   });
 }

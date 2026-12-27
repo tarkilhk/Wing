@@ -31,7 +31,6 @@ final class ProfileQuotaState {
     Iterable<String> nonPostpaidProviderSlugs = const [],
     this.checkedAt,
     this.error,
-    this.partialFailureCount = 0,
   }) : snapshots = List.unmodifiable(snapshots),
        historySeries = List.unmodifiable(historySeries),
        nonPostpaidProviderSlugs = Set.unmodifiable(nonPostpaidProviderSlugs);
@@ -48,7 +47,6 @@ final class ProfileQuotaState {
   final bool loadedOnce;
   final DateTime? checkedAt;
   final String? error;
-  final int partialFailureCount;
 
   ProviderQuotaSnapshot? forProvider(String providerSlug) {
     for (final snapshot in snapshots) {
@@ -109,7 +107,6 @@ class ProfileQuotaSession extends ChangeNotifier {
     required this.readModelOptions,
     this.readPickerUsage,
     this.readQuotaHistory,
-    this.historyDays = 7,
     this.providerFilter,
     this.cacheKey,
     List<Duration>? coldCacheRetryDelays,
@@ -138,7 +135,6 @@ class ProfileQuotaSession extends ChangeNotifier {
   final ProfileModelOptionsRead readModelOptions;
   final ProfilePickerUsageRead? readPickerUsage;
   final ProfileQuotaHistoryRead? readQuotaHistory;
-  final int historyDays;
   final String? providerFilter;
   final String? cacheKey;
   final List<Duration> _coldCacheRetryDelays;
@@ -151,7 +147,6 @@ class ProfileQuotaSession extends ChangeNotifier {
   final Set<String> _historyUnsupportedProfiles = {};
   DateTime? _checkedAt;
   String? _error;
-  int _partialFailureCount = 0;
   bool _loading = false;
   bool _loadedOnce = false;
   bool _disposed = false;
@@ -167,7 +162,6 @@ class ProfileQuotaSession extends ChangeNotifier {
     loadedOnce: _loadedOnce,
     checkedAt: _checkedAt,
     error: _error,
-    partialFailureCount: _partialFailureCount,
   );
 
   /// Loads live quotas if not yet loaded, or joins an in-flight read.
@@ -232,9 +226,7 @@ class ProfileQuotaSession extends ChangeNotifier {
           _snapshots = const [];
           _checkedAt = _clock();
           _error = null;
-          _partialFailureCount = 0;
           _loadedOnce = true;
-          _saveWarmCache();
           ok = true;
         }
         return;
@@ -262,7 +254,7 @@ class ProfileQuotaSession extends ChangeNotifier {
         try {
           final payload = await historyReader(
             profile,
-            days: historyDays,
+            days: 7,
           ).timeout(_historyTimeout);
           if (!_accepts(generation)) return false;
           if (payload == null) {
@@ -334,23 +326,31 @@ class ProfileQuotaSession extends ChangeNotifier {
         notifyListeners();
       }
 
+      List<ProviderQuotaSnapshot> ingestPayload(
+        Map<String, dynamic> payload,
+        String? labelProfile,
+      ) {
+        collectedNonPostpaid.addAll(
+          ProviderQuotaSnapshot.extractNonPostpaidProviderSlugs(payload),
+        );
+        final decoded = ProviderQuotaSnapshot.decodeModelOptions(
+          payload,
+          profileName: labelProfile,
+        );
+        for (final item in decoded) {
+          addOrReplaceSnapshot(item);
+        }
+        return decoded;
+      }
+
       await Future.wait([
         for (final profile in _profiles)
           () async {
             try {
               final payload = await readModelOptions(profile, refresh: refresh);
               if (!_accepts(generation)) return;
-              collectedNonPostpaid.addAll(
-                ProviderQuotaSnapshot.extractNonPostpaidProviderSlugs(payload),
-              );
               final labelProfile = _profiles.length > 1 ? profile : null;
-              final initialDecoded = ProviderQuotaSnapshot.decodeModelOptions(
-                payload,
-                profileName: labelProfile,
-              );
-              for (final item in initialDecoded) {
-                addOrReplaceSnapshot(item);
-              }
+              final initialDecoded = ingestPayload(payload, labelProfile);
               // Paint fast cached model/options providers immediately before
               // awaiting any cold-cache warm-up or slow on-demand probes.
               publishIntermediateSnapshots();
@@ -382,19 +382,10 @@ class ProfileQuotaSession extends ChangeNotifier {
                           refresh: false,
                         );
                         if (!_accepts(generation)) return;
-                        collectedNonPostpaid.addAll(
-                          ProviderQuotaSnapshot.extractNonPostpaidProviderSlugs(
-                            warmed,
-                          ),
+                        final warmedDecoded = ingestPayload(
+                          warmed,
+                          labelProfile,
                         );
-                        final warmedDecoded =
-                            ProviderQuotaSnapshot.decodeModelOptions(
-                              warmed,
-                              profileName: labelProfile,
-                            );
-                        for (final item in warmedDecoded) {
-                          addOrReplaceSnapshot(item);
-                        }
                         publishIntermediateSnapshots();
                         if (!ProviderQuotaSnapshot.needsColdCacheWarmup(
                           warmed,
@@ -414,19 +405,10 @@ class ProfileQuotaSession extends ChangeNotifier {
                         profile,
                       ).timeout(_pickerUsageTimeout);
                       if (!_accepts(generation)) return;
-                      collectedNonPostpaid.addAll(
-                        ProviderQuotaSnapshot.extractNonPostpaidProviderSlugs(
-                          onDemandPayload,
-                        ),
+                      final onDemandDecoded = ingestPayload(
+                        onDemandPayload,
+                        labelProfile,
                       );
-                      final onDemandDecoded =
-                          ProviderQuotaSnapshot.decodeModelOptions(
-                            onDemandPayload,
-                            profileName: labelProfile,
-                          );
-                      for (final item in onDemandDecoded) {
-                        addOrReplaceSnapshot(item);
-                      }
                       if (onDemandDecoded.isNotEmpty) {
                         onDemandSnapshotsByProfile[profile] = onDemandDecoded;
                       }
@@ -475,7 +457,6 @@ class ProfileQuotaSession extends ChangeNotifier {
       }
 
       if (historySucceeded) {
-        _historyAvailable = true;
         _historySeries = List.unmodifiable(flattenedHistory());
       }
 
@@ -483,7 +464,6 @@ class ProfileQuotaSession extends ChangeNotifier {
         _error = _snapshots.isEmpty
             ? 'Provider quotas could not be loaded.'
             : 'Provider quotas could not be refreshed. Showing the last received reading.';
-        _partialFailureCount = failures;
         _loadedOnce = true;
         ok = false;
       } else {
@@ -494,7 +474,6 @@ class ProfileQuotaSession extends ChangeNotifier {
           for (final item in collected) item.providerSlug.trim().toLowerCase(),
         });
         _checkedAt = _clock();
-        _partialFailureCount = failures;
         _error = failures > 0
             ? 'Some profiles could not be checked ($failures failed).'
             : null;

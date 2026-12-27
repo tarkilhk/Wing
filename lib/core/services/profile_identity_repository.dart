@@ -249,8 +249,7 @@ class ProfileIdentityRepository {
       } catch (error) {
         results[field] = !dispatched
             ? const ProfileIdentityFieldResult.notSent(_notSent)
-            : error is DashboardHttpException &&
-                  {400, 401, 403, 404, 405, 422}.contains(error.statusCode)
+            : isDashboardClientRejection(error, includeConflict: false)
             ? const ProfileIdentityFieldResult.rejected(
                 'The server rejected this change. Your edits are kept.',
               )

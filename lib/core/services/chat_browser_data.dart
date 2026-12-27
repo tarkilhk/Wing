@@ -23,6 +23,8 @@ import 'workspace_connection_failure.dart';
 import 'connection_diagnostics.dart';
 import 'ws_client.dart' show JsonRpcError;
 
+export '../models/chat_list_view.dart' show parseProjectAgents;
+
 typedef _BrowserSources = ({
   List<Object> snapshots,
   Set<ProfileSessionKey> chats,
@@ -123,21 +125,6 @@ Future<ProjectMembershipLookup> lookupProjectMembership(
       describeProjectMembershipError(error),
     );
   }
-}
-
-/// Parses optional server-confirmed `agents` list on project metadata (`U18`).
-List<String>? parseProjectAgents(Object? raw) {
-  if (raw is! List) return null;
-  final seen = <String>{};
-  final result = <String>[];
-  for (final item in raw) {
-    if (item is! String) continue;
-    final trimmed = item.trim();
-    if (trimmed.isNotEmpty && seen.add(trimmed)) {
-      result.add(trimmed);
-    }
-  }
-  return List.unmodifiable(result);
 }
 
 /// Scope-bound undo token emitted after archiving a chat (`U24a`).
@@ -693,14 +680,6 @@ final class ChatBrowserData extends ChangeNotifier {
     }
   }
 
-  /// Optional server-confirmed agent/profile list sharing [projectId] on
-  /// [profile], or null when project metadata omits `agents`.
-  List<String>? projectAgents(String profile, String projectId) {
-    final row = _projectRows(profile)
-        .where((project) => project['id'] == projectId)
-        .firstOrNull;
-    return parseProjectAgents(row?['agents']);
-  }
   Future<bool> run(Future<void> Function() command) async {
     if (_disposed || _running) return false;
     _running = true;
@@ -960,7 +939,7 @@ final class ChatBrowserData extends ChangeNotifier {
   }
 
   Future<void> retryConnection() async {
-    if (!_disposed) await _controller.retry();
+    if (!_disposed) await _controller.resumeConnection();
   }
 
   Future<void> selectProfile(String name) async {
@@ -1292,7 +1271,6 @@ final class ChatBrowserData extends ChangeNotifier {
         _values[key]!.value = entry;
         if (_disposed) return false;
       }
-      _values[key]!.retired = false;
     }
     for (final item in _values.entries.toList()) {
       if (!_positions.containsKey(item.key)) {
@@ -1420,11 +1398,9 @@ final class ChatBrowserData extends ChangeNotifier {
       if (_disposed || !_readActive || visit != _visitRefreshGeneration) {
         return;
       }
-      if (!_disposed) {
-        unawaited(
-          _controller.refreshActivity(discovery: _controller.discovery),
-        );
-      }
+      unawaited(
+        _controller.refreshActivity(discovery: _controller.discovery),
+      );
     } finally {
       _endInitialLoad();
     }
@@ -1439,7 +1415,7 @@ final class ChatBrowserData extends ChangeNotifier {
         _archived != archivedOnly) {
       return;
     }
-    if (!_disposed) unawaited(_controller.refreshActivity());
+    unawaited(_controller.refreshActivity());
   }
 
   Future<void> _startRefresh({
@@ -1603,7 +1579,7 @@ final class ChatBrowserData extends ChangeNotifier {
           }
           final profile = batch[cursor++].name;
           var primaryFirstPageAccounted = !isPrimaryBatch;
-          void markPrimaryFirstPageDone({bool hasMore = false}) {
+          void markPrimaryFirstPageDone() {
             if (primaryFirstPageAccounted) return;
             primaryFirstPageAccounted = true;
             if (--primaryFirstPagesRemaining == 0) {
@@ -1702,7 +1678,7 @@ final class ChatBrowserData extends ChangeNotifier {
           for (final row in firstPage.rows) {
             fetched[row['id'] as String] = row;
           }
-          markPrimaryFirstPageDone(hasMore: firstPage.nextOffset != null);
+          markPrimaryFirstPageDone();
           // Show a first page promptly on entry only when the profile has no
           // visible snapshot yet and project membership is already known (or
           // unused for archived chats). Otherwise keep existing rows stable
@@ -2502,22 +2478,6 @@ final class BrowserActionSession extends ChangeNotifier {
   late final List<String>? projectAgents;
   late final List<String> availableAgents;
   List<String> get sharedAgents => projectAgents ?? const [];
-
-  /// Reads current server membership for this project via `projects.get`.
-  Future<ProjectMembershipLookup> readFreshProjectMembership() async {
-    final target = project;
-    if (target == null) {
-      return const ProjectMembershipLookup.unsupported();
-    }
-    if (!_active) {
-      return const ProjectMembershipLookup.unknown(
-        'Profile changed. Open the menu again.',
-      );
-    }
-    return lookupProjectMembership(
-      () => _browser._controller.readProjectAgents(scope, target.id),
-    );
-  }
   bool get canRemoveProject =>
       currentProject != null && !currentProject!.isHome;
   BrowserActionState _state = const BrowserActionState();
@@ -2633,7 +2593,6 @@ final class BrowserActionSession extends ChangeNotifier {
     String icon = '',
     String? path,
     BrowserProject? target,
-    List<String>? agents,
   }) async {
     if (_state.submitting || _state.generatingTitle) return false;
     if (!_active) {

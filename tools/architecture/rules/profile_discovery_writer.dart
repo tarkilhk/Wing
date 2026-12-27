@@ -3,6 +3,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import '../cli.dart' as cli;
 import '../lexical_bindings.dart';
 import '../model.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_PROFILE_DISCOVERY_WRITER';
 const library = 'lib/core/services/profile_workspace_controller.dart';
@@ -11,46 +12,12 @@ const field = '_discovery';
 const writer = '_adoptDiscovery';
 const subject = '$ownerClass.$field';
 
-List<Source> _namespace(Snapshot snapshot) {
-  final source = snapshot.sources[library];
-  if (source == null ||
-      snapshot.libraries[library] != library ||
-      source.partOf != null ||
-      source.namedPartOf) {
-    throw const FormatException(
-      'Canonical discovery containing library required',
-    );
-  }
-  final targets = source.partTargets.toSet();
-  if (targets.length !=
-      source.ast.directives.whereType<PartDirective>().length) {
-    throw const FormatException('Unresolved or duplicate discovery parts');
-  }
-  final units = <Source>[source];
-  for (final target in targets) {
-    final part = snapshot.sources[target];
-    final owners = snapshot.partOwners[target] ?? const <String>[];
-    if (part == null ||
-        part.partOf != library ||
-        part.namedPartOf ||
-        part.partTargets.isNotEmpty ||
-        owners.length != 1 ||
-        owners.single != library ||
-        snapshot.libraries[target] != library) {
-      throw FormatException('Unsupported reciprocal discovery part: $target');
-    }
-    units.add(part);
-  }
-  if (snapshot.sources.values.any(
-    (part) => part.partOf == library && !targets.contains(part.path),
-  )) {
-    throw const FormatException('Orphan discovery part');
-  }
-  return units;
-}
-
 List<Finding> check(Snapshot snapshot) {
-  final units = _namespace(snapshot);
+  final units = validateUriOnlyLibraryNamespace(
+    snapshot,
+    library,
+    label: 'discovery',
+  );
   final classes = [
     for (final unit in units)
       ...unit.ast.declarations.whereType<ClassDeclaration>(),
@@ -79,7 +46,7 @@ List<Finding> check(Snapshot snapshot) {
   }
   final findings = <Finding>[];
   for (final source in units) {
-    final writes = _Writes(source, owner, classes, units);
+    final writes = _Writes(owner, classes, units);
     source.ast.accept(writes);
     if (fields.single.$2.initializer != null &&
         fields.single.$2.thisOrAncestorOfType<CompilationUnit>() ==
@@ -109,8 +76,7 @@ Expression? _unwrap(Expression? expression) {
 }
 
 class _Writes extends RecursiveAstVisitor<void> {
-  _Writes(this.source, this.owner, this.classes, this.units);
-  final Source source;
+  _Writes(this.owner, this.classes, this.units);
   final ClassDeclaration owner;
   final List<ClassDeclaration> classes;
   final List<Source> units;

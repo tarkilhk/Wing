@@ -102,50 +102,6 @@ AdministrationRepository _settingsCardServer({
 void main() {
   setUp(clearWingPluginReleaseCache);
 
-  test(
-    'activation reports both process gaps when the gateway did not reload',
-    () {
-      final activation = WingPluginActivation.decode({
-        'restart_required': true,
-        'gateway_reloaded': false,
-        'activation': {
-          'missing_in': ['backend'],
-        },
-      });
-      expect(activation.gatewayRestartRequired, isTrue);
-      expect(activation.guidance, contains('Restart the Hermes gateway'));
-      expect(activation.guidance, contains('Restart the Hermes dashboard'));
-    },
-  );
-
-  test('unchanged toggle does not claim a gateway reload', () {
-    final activation = WingPluginActivation.decode({
-      'restart_required': false,
-      'gateway_reloaded': false,
-      'unchanged': true,
-    });
-    expect(activation.gatewayRestartRequired, isFalse);
-    expect(activation.guidance, 'No activation change was needed.');
-  });
-
-  test('activation surfaces deferred tools, load errors, and backend errors', () {
-    final activation = WingPluginActivation.decode({
-      'restart_required': false,
-      'gateway_reloaded': true,
-      'backend_error': 'mount failed',
-      'activation': {
-        'deferred': {
-          'tools': ['wing_card'],
-        },
-        'load_error': 'import boom',
-      },
-    });
-    expect(activation.gatewayRestartRequired, isFalse);
-    expect(activation.guidance, contains('new chat'));
-    expect(activation.guidance, contains('dashboard plugin'));
-    expect(activation.guidance, contains('provider plugin'));
-  });
-
   test('cards distinguish missing tools, decode toolsets, and reject malformed grants', () {
     final emptyInventory = {'data': <Object>[]};
     expect(WingCardsSetup.decode(emptyInventory, {}).granted, isFalse);
@@ -207,10 +163,6 @@ void main() {
     expect(
       WingCardsSetup.multiProfilePermissionRequest(['default', 'work']),
       contains('["default","work"]'),
-    );
-    expect(
-      WingCardsSetup.allProfilesRequest(['default']),
-      contains(WingPluginRelease.repository),
     );
     expect(() => WingCardsSetup.permissionRequest('current'), throwsArgumentError);
     expect(() => WingCardsSetup.multiProfilePermissionRequest([]), throwsArgumentError);

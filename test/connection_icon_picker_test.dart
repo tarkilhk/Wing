@@ -1,9 +1,6 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/connection_icon.dart';
@@ -11,25 +8,17 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/connection_icon_picker.dart';
 import 'package:wing/core/widgets/server_connection_label.dart';
 
+import 'support/test_harness_helpers.dart';
+
 const _capture = bool.fromEnvironment('CAPTURE_CONNECTION_ICONS');
 const _frame = Key('icon-render');
 
-Future<void> capture(WidgetTester tester, String name) async {
-  if (!_capture) return;
-  final boundary = tester.renderObject<RenderRepaintBoundary>(
-    find.byKey(_frame),
-  );
-  await tester.runAsync(() async {
-    final image = await boundary.toImage();
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    final directory = Directory('build/connection-review')
-      ..createSync(recursive: true);
-    await File(
-      '${directory.path}/$name.png',
-    ).writeAsBytes(bytes!.buffer.asUint8List());
-    image.dispose();
-  });
-}
+Future<void> capture(WidgetTester tester, String name) => captureBoundaryPng(
+  tester,
+  enabled: _capture,
+  key: _frame,
+  outputPath: 'build/connection-review/$name.png',
+);
 
 Future<void> openPicker(
   WidgetTester tester, {
@@ -66,24 +55,9 @@ Future<void> openPicker(
 }
 
 void main() {
-  setUpAll(() async {
-    if (!_capture) return;
-    const directory = String.fromEnvironment('CAPTURE_FONT_DIR');
-    for (final entry in {
-      'Roboto': ['Roboto-Regular.ttf', 'Roboto-Medium.ttf', 'Roboto-Bold.ttf'],
-      'MaterialIcons': ['MaterialIcons-Regular.otf'],
-    }.entries) {
-      final loader = FontLoader(entry.key);
-      for (final name in entry.value) {
-        loader.addFont(
-          Future.value(
-            ByteData.sublistView(File('$directory/$name').readAsBytesSync()),
-          ),
-        );
-      }
-      await loader.load();
-    }
-  });
+  setUpAll(
+    () => loadCaptureFonts(enabled: _capture, multiWeightRoboto: true),
+  );
 
   for (final brightness in Brightness.values) {
     for (final width in [390.0, 320.0]) {

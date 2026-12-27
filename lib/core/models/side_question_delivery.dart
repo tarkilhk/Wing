@@ -27,19 +27,24 @@ class SideQuestionDelivery {
     required String result,
     String? question,
     bool failed = false,
-  }) => SideQuestionDelivery(
-    kind: kind,
-    taskId: taskId,
-    question: this.question.isNotEmpty && !questionTruncated
-        ? this.question
-        : question ?? this.question,
-    state: failed
-        ? SideQuestionDeliveryState.failed
-        : SideQuestionDeliveryState.completed,
-    result: result,
-    questionTruncated: question?.isNotEmpty == true ? false : questionTruncated,
-    resultTruncated: false,
-  );
+  }) {
+    final updatedQuestion = question != null && question.isNotEmpty
+        ? question
+        : null;
+    return SideQuestionDelivery(
+      kind: kind,
+      taskId: taskId,
+      question: this.question.isNotEmpty && !questionTruncated
+          ? this.question
+          : updatedQuestion ?? this.question,
+      state: failed
+          ? SideQuestionDeliveryState.failed
+          : SideQuestionDeliveryState.completed,
+      result: result,
+      questionTruncated: updatedQuestion != null ? false : questionTruncated,
+      resultTruncated: false,
+    );
+  }
 
   static List<SideQuestionDelivery> parseSnapshot(Object? value) {
     if (value is! Map ||

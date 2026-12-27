@@ -387,8 +387,6 @@ final class ConnectionSuggestion {
   static bool hasAccess(AppConnectionItem item) =>
       item.kind == AppConnectionKind.mcpServer || item.hasActiveAccount;
 
-  bool matches(String query) => matchesNormalized(query.trim().toLowerCase());
-
   bool matchesNormalized(String normalizedQuery) {
     if (normalizedQuery.isEmpty) return true;
     if (idea.title.toLowerCase().contains(normalizedQuery) ||

@@ -199,64 +199,61 @@ class _ChatFindSheetState extends State<ChatFindSheet> {
                             ),
                     ),
                     if (!state.loading || state.hasLoadedMessages)
-                      SafeArea(
-                        top: false,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight: MediaQuery.sizeOf(context).height * .28,
-                          ),
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (query.isNotEmpty && matches.isNotEmpty)
-                                  Text(
-                                    hasMore
-                                        ? '${_formatCount(matches.length)} matching ${matches.length == 1 ? 'message' : 'messages'} in loaded messages'
-                                        : '${_formatCount(matches.length)} matching ${matches.length == 1 ? 'message' : 'messages'}',
-                                  ),
-                                if (state.error != null &&
-                                    state.hasLoadedMessages)
-                                  StudioError(state.error!),
-                                if (state.error != null)
-                                  Wrap(
-                                    alignment: WrapAlignment.center,
-                                    children: [
-                                      StudioButtonPress(
-                                        child: IconButton(
-                                          tooltip: 'Retry search',
-                                          onPressed:
-                                              state.loading || state.retired
-                                              ? null
-                                              : _session.retry,
-                                          icon: const Icon(Icons.refresh),
-                                        ),
-                                      ),
-                                      StudioButtonPress(
-                                        child: IconButton(
-                                          tooltip: 'Close',
-                                          onPressed: () =>
-                                              Navigator.of(context).maybePop(),
-                                          icon: const Icon(Icons.close),
-                                        ),
-                                      ),
-                                    ],
-                                  )
-                                else if (query.isNotEmpty && hasMore)
-                                  StudioButtonPress(
-                                    child: IconButton(
-                                      tooltip: 'Search older messages',
-                                      onPressed: state.loading || state.retired
-                                          ? null
-                                          : _session.loadOlder,
-                                      icon: const Icon(
-                                        Icons.manage_search_outlined,
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: MediaQuery.sizeOf(context).height * .28,
+                        ),
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (query.isNotEmpty && matches.isNotEmpty)
+                                Text(
+                                  '${MaterialLocalizations.of(context).formatDecimal(matches.length)} '
+                                  'matching ${matches.length == 1 ? 'message' : 'messages'}'
+                                  '${hasMore ? ' in loaded messages' : ''}',
+                                ),
+                              if (state.error != null &&
+                                  state.hasLoadedMessages)
+                                StudioError(state.error!),
+                              if (state.error != null)
+                                Wrap(
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    StudioButtonPress(
+                                      child: IconButton(
+                                        tooltip: 'Retry search',
+                                        onPressed:
+                                            state.loading || state.retired
+                                            ? null
+                                            : _session.retry,
+                                        icon: const Icon(Icons.refresh),
                                       ),
                                     ),
+                                    StudioButtonPress(
+                                      child: IconButton(
+                                        tooltip: 'Close',
+                                        onPressed: () =>
+                                            Navigator.of(context).maybePop(),
+                                        icon: const Icon(Icons.close),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              else if (query.isNotEmpty && hasMore)
+                                StudioButtonPress(
+                                  child: IconButton(
+                                    tooltip: 'Search older messages',
+                                    onPressed: state.loading || state.retired
+                                        ? null
+                                        : _session.loadOlder,
+                                    icon: const Icon(
+                                      Icons.manage_search_outlined,
+                                    ),
                                   ),
-                              ],
-                            ),
+                                ),
+                            ],
                           ),
                         ),
                       ),
@@ -269,17 +266,6 @@ class _ChatFindSheetState extends State<ChatFindSheet> {
       ),
     );
   }
-}
-
-String _formatCount(int value) {
-  final digits = value.toString();
-  final firstGroup = digits.length % 3;
-  final buffer = StringBuffer();
-  for (var index = 0; index < digits.length; index++) {
-    if (index > 0 && (index - firstGroup) % 3 == 0) buffer.write(',');
-    buffer.write(digits[index]);
-  }
-  return buffer.toString();
 }
 
 class _Message extends StatelessWidget {

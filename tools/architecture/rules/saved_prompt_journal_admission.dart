@@ -3,6 +3,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 
 import '../cli.dart' as cli;
 import '../model.dart';
+import '../rule_helpers.dart';
 
 const id = 'ARCH_SAVED_PROMPT_JOURNAL_ADMISSION';
 const library = 'lib/core/services/profile_workspace_controller.dart';
@@ -12,48 +13,12 @@ const stages = {
   '_replaceSavedPrompt': 'stageSavedPromptEdit',
 };
 
-List<Source> _namespace(Snapshot snapshot) {
-  final source = snapshot.sources[library];
-  if (source == null ||
-      snapshot.libraries[library] != library ||
-      source.partOf != null ||
-      source.namedPartOf) {
-    throw const FormatException(
-      'Canonical saved-prompt containing library required',
-    );
-  }
-  final targets = source.partTargets.toSet();
-  if (targets.length !=
-      source.ast.directives.whereType<PartDirective>().length) {
-    throw const FormatException('Unresolved or duplicate saved-prompt parts');
-  }
-  final units = <Source>[source];
-  for (final target in targets) {
-    final part = snapshot.sources[target];
-    final owners = snapshot.partOwners[target] ?? const <String>[];
-    if (part == null ||
-        part.partOf != library ||
-        part.namedPartOf ||
-        part.partTargets.isNotEmpty ||
-        owners.length != 1 ||
-        owners.single != library ||
-        snapshot.libraries[target] != library) {
-      throw FormatException(
-        'Unsupported reciprocal saved-prompt part: $target',
-      );
-    }
-    units.add(part);
-  }
-  if (snapshot.sources.values.any(
-    (p) => p.partOf == library && !targets.contains(p.path),
-  )) {
-    throw const FormatException('Orphan saved-prompt part');
-  }
-  return units;
-}
-
 List<Finding> check(Snapshot snapshot) {
-  final units = _namespace(snapshot);
+  final units = validateUriOnlyLibraryNamespace(
+    snapshot,
+    library,
+    label: 'saved-prompt',
+  );
   final owners = [
     for (final source in units)
       for (final declaration

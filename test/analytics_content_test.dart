@@ -104,10 +104,6 @@ void main() {
       select(() => profileName = 'work');
       await tester.pumpAndSettle();
       expect(server.requests.skip(6), isEmpty);
-      expect(
-        server.requests.skip(6).every((r) => r.$3['profile'] == 'work'),
-        isTrue,
-      );
       expect(find.text('USD 7.00'), findsOneWidget);
       expect(controller.current!.scope.profileName, 'personal');
       pending.complete(models(99));

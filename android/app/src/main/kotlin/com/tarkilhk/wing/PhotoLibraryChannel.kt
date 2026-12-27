@@ -1,7 +1,6 @@
 package com.tarkilhk.wing
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -140,9 +139,6 @@ internal class PhotoLibraryChannel(
             pending = PendingPick(result, maxItems, maxTotalBytes)
             try {
                 activity.startActivityForResult(intent, REQUEST_CODE)
-            } catch (_: ActivityNotFoundException) {
-                pending = null
-                result.error("photo_library_unavailable", GENERIC_ERROR, null)
             } catch (_: Exception) {
                 pending = null
                 result.error("photo_library_unavailable", GENERIC_ERROR, null)

@@ -389,12 +389,6 @@ void main() {
         ),
         findsOneWidget,
       );
-      if (activity == 'reasoning') {
-        expect(
-          find.text('Native reasoning after the saved review'),
-          findsOneWidget,
-        );
-      }
       final saved = find.byType(ProfileToolActivitySection);
       await tester.tap(
         find.descendant(

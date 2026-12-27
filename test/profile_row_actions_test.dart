@@ -32,6 +32,7 @@ import 'package:wing/core/models/chat_list_status.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'support/profile_actions_fixture.dart';
+import 'support/profile_test_helpers.dart';
 
 void main() {
   setUpAll(loadFormFamilyFonts);
@@ -194,20 +195,14 @@ void main() {
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
           await tester.pumpWidget(
-            RepaintBoundary(
-              key: formFamilyCapture,
-              child: MaterialApp(
-                theme: wingTheme(brightness),
-                builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(
-                    context,
-                  ).copyWith(textScaler: TextScaler.linear(scale)),
-                  child: child!,
-                ),
-                home: ProfileWorkspaceScreen(
-                  controller: controller,
-                  createBotsSession: () => BotsSession((_) async => const []),
-                ),
+            scaledWingApp(
+              captureKey: formFamilyCapture,
+              debugShowCheckedModeBanner: true,
+              brightness: brightness,
+              scale: scale,
+              home: ProfileWorkspaceScreen(
+                controller: controller,
+                createBotsSession: () => BotsSession((_) async => const []),
               ),
             ),
           );
@@ -840,20 +835,14 @@ void main() {
             () => controller.openSession(key()),
           ))!;
           await tester.pumpWidget(
-            RepaintBoundary(
-              key: formFamilyCapture,
-              child: MaterialApp(
-                theme: wingTheme(brightness),
-                builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(
-                    context,
-                  ).copyWith(textScaler: TextScaler.linear(scale)),
-                  child: child!,
-                ),
-                home: ProfileWorkspaceScreen(
-                  controller: controller,
-                  createBotsSession: () => BotsSession((_) async => const []),
-                ),
+            scaledWingApp(
+              captureKey: formFamilyCapture,
+              debugShowCheckedModeBanner: true,
+              brightness: brightness,
+              scale: scale,
+              home: ProfileWorkspaceScreen(
+                controller: controller,
+                createBotsSession: () => BotsSession((_) async => const []),
               ),
             ),
           );
@@ -2781,7 +2770,6 @@ void main() {
       final created = await controller.createChat(
         canDispatch: () => true,
       );
-      expect(created, isNotNull);
       host.mutationSnapshotOverrides = {
         'exists': false,
         'runtime_generation': null,

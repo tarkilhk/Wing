@@ -1,17 +1,14 @@
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/models/profile_session_key.dart';
-import 'package:wing/core/services/app_preferences.dart';
-import 'package:wing/core/services/connection_access.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
-import 'package:wing/core/services/profile_workspace_controller.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'support/profile_actions_fixture.dart';
+import 'support/profile_test_helpers.dart';
 import 'support/recent_media_fixture.dart';
 
 void main() {
@@ -21,23 +18,13 @@ void main() {
   testWidgets('Camera launches once for the chat that opened the sheet', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({});
     final fixture = ProfileActionsFixture();
-    final preferences = await SharedPreferences.getInstance();
-    final appPreferences = AppPreferences(preferences);
-    addTearDown(appPreferences.dispose);
-    final controller = ProfileWorkspaceController(
-      access: ConnectionAccess(
-        connection: identityTestConnection(),
-        dashboardOAuth: null,
-      ),
+    final workspace = await createTestProfileWorkspaceController(
+      connection: identityTestConnection(),
       connectionIdentity: 'camera-action',
-      preferences: preferences,
-      appPreferences: appPreferences,
       gatewayFactory: fixture.gateway,
     );
-    addTearDown(controller.dispose);
-    await controller.initialize();
+    final controller = workspace.controller;
     final chat = await controller.createChat(canDispatch: () => true);
     final started = Completer<ProfileSessionKey>();
     final release = Completer<void>();

@@ -13,7 +13,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/hermes_profile.dart';
@@ -30,6 +29,7 @@ import 'package:wing/core/services/profiles_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/theme/project_icon_glyphs.dart';
+import 'support/profile_test_helpers.dart';
 
 const _capture = bool.fromEnvironment('CAPTURE_RECENTS');
 
@@ -333,24 +333,11 @@ void main() {
           );
         }
         if (_capture) {
-          final boundary =
-              frame.currentContext!.findRenderObject()!
-                  as RenderRepaintBoundary;
-          await tester.runAsync(() async {
-            final image = await boundary.toImage();
-            try {
-              final bytes = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final file = File(
-                'build/recents-review/${brightness.name}-$scale-inbox.png',
-              );
-              await file.parent.create(recursive: true);
-              await file.writeAsBytes(bytes!.buffer.asUint8List());
-            } finally {
-              image.dispose();
-            }
-          });
+          await captureBoundaryPng(
+            tester,
+            frame,
+            'build/recents-review/${brightness.name}-$scale-inbox.png',
+          );
         }
         await tester.tap(card);
         expect(opened?.key.sessionId, 'daily-run');
@@ -473,21 +460,11 @@ void main() {
           findsNothing,
         );
         if (_capture) {
-          final boundary =
-              frame.currentContext!.findRenderObject()!
-                  as RenderRepaintBoundary;
-          await tester.runAsync(() async {
-            final image = await boundary.toImage();
-            final bytes = await image.toByteData(
-              format: ui.ImageByteFormat.png,
-            );
-            final file = File(
-              'build/recents-review/${brightness.name}-$scale-approved.png',
-            );
-            await file.parent.create(recursive: true);
-            await file.writeAsBytes(bytes!.buffer.asUint8List());
-            image.dispose();
-          });
+          await captureBoundaryPng(
+            tester,
+            frame,
+            'build/recents-review/${brightness.name}-$scale-approved.png',
+          );
         }
         await tester.scrollUntilVisible(
           unassignedRow,
@@ -573,21 +550,11 @@ void main() {
           );
           await tester.pumpAndSettle();
           if (_capture) {
-            final boundary =
-                frame.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary;
-            await tester.runAsync(() async {
-              final image = await boundary.toImage();
-              final bytes = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final file = File(
-                'build/recents-review/${brightness.name}-$scale-outage.png',
-              );
-              await file.parent.create(recursive: true);
-              await file.writeAsBytes(bytes!.buffer.asUint8List());
-              image.dispose();
-            });
+            await captureBoundaryPng(
+              tester,
+              frame,
+              'build/recents-review/${brightness.name}-$scale-outage.png',
+            );
           }
           expect(find.byType(StudioError), findsNothing);
           expect(recents.catalog.error, isNull);

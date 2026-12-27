@@ -89,21 +89,6 @@ CustomStyleNameValidation validateCustomStyleName(String raw) {
   );
 }
 
-/// Renders a string, list, or structured map personality to prompt text.
-String renderPersonalityPrompt(Object? value) {
-  if (value is Map) {
-    final parts = <String>[
-      _promptText(value['system_prompt']),
-      if (_promptText(value['tone']).isNotEmpty)
-        'Tone: ${_promptText(value['tone'])}',
-      if (_promptText(value['style']).isNotEmpty)
-        'Style: ${_promptText(value['style'])}',
-    ];
-    return parts.where((part) => part.isNotEmpty).join('\n');
-  }
-  return _promptText(value);
-}
-
 /// Single-line preview matching `describe_personality` in `personality.py`.
 String previewPersonalityPrompt(Object? value) {
   String raw;
@@ -125,17 +110,14 @@ enum ConversationStyleSource {
 class ConversationStyle {
   ConversationStyle({
     required this.name,
-    required this.prompt,
     required this.systemPrompt,
     required this.preview,
     required this.source,
     required this.overridesBuiltin,
     this.rawMap,
-    this.rawConfigValue,
   });
 
   final String name;
-  final String prompt;
   final String systemPrompt;
   final String preview;
   final ConversationStyleSource source;
@@ -143,9 +125,6 @@ class ConversationStyle {
 
   /// Original structured map when defined as a YAML mapping (`{system_prompt, tone?, style?, description?, ...}`).
   final Map<String, Object?>? rawMap;
-
-  /// Immutable raw value as observed in `agent.personalities` (for conflict checks).
-  final Object? rawConfigValue;
 
   bool get isCustom => source != ConversationStyleSource.builtin;
   bool get isLegacyRoot => source == ConversationStyleSource.legacyRoot;
@@ -273,7 +252,6 @@ class ConversationStylesSnapshot {
       customStyles.add(
         ConversationStyle(
           name: name,
-          prompt: renderPersonalityPrompt(value),
           systemPrompt: systemPrompt,
           preview: previewPersonalityPrompt(value),
           source: fromAgent
@@ -281,7 +259,6 @@ class ConversationStylesSnapshot {
               : ConversationStyleSource.legacyRoot,
           overridesBuiltin: builtinPersonalities.containsKey(name),
           rawMap: rawMap,
-          rawConfigValue: fromAgent ? agentRaw[name] : null,
         ),
       );
       customNames.add(name);
@@ -293,7 +270,6 @@ class ConversationStylesSnapshot {
       builtins.add(
         ConversationStyle(
           name: entry.key,
-          prompt: entry.value,
           systemPrompt: entry.value,
           preview: previewPersonalityPrompt(entry.value),
           source: ConversationStyleSource.builtin,

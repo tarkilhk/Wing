@@ -472,6 +472,23 @@ def capture_system(client, output, seconds, scenario, trace_processor, native_st
     return report
 
 
+def normalize_replay(report):
+    """Translate raw ext.wingReplay.replay responses into capture_system's window schema."""
+    require(isinstance(report, dict))
+    if "startMonotonicUs" in report and "endMonotonicUs" in report:
+        return report
+    frames = report["frames"]
+    require(isinstance(frames, list) and all(isinstance(frame, dict) for frame in frames))
+    return {
+        "startMonotonicUs": report["startUs"],
+        "endMonotonicUs": report["endUs"],
+        "frameBuildStartUs": [frame["startUs"] for frame in frames],
+        "buildUs": [frame["buildUs"] for frame in frames],
+        "frameRasterStartUs": [frame["rasterStartUs"] for frame in frames],
+        "rasterUs": [frame["rasterUs"] for frame in frames],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
@@ -491,8 +508,10 @@ def main():
             print("Raw system trace stays in ignored local build/: do not upload or export it.", flush=True)
             with WingPerfClient(args.serial, PACKAGE) as client:
                 capture_system(client, args.output, args.seconds,
-                               lambda c: rpc(c, REPLAY_EXTENSION, timeout=args.seconds,
-                                             isolateId=c.isolate), args.trace_processor, args.native_stacks)
+                               lambda c: normalize_replay(
+                                   rpc(c, REPLAY_EXTENSION, timeout=args.seconds,
+                                       isolateId=c.isolate)),
+                               args.trace_processor, args.native_stacks)
         print(json.dumps({"complete": True}))
         return 0
     except (Exception, KeyboardInterrupt):

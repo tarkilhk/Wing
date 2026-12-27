@@ -173,8 +173,6 @@ class AdministrationOverview extends ChangeNotifier {
   /// request did not establish a result; false means Hermes reported failure.
   Map<String, bool?> _connectorChecks = const {};
   Map<String, bool?> get connectorChecks => _connectorChecks;
-  String? get connectorRuntimeError =>
-      profile.server.connectorInventory.runtimeError(profile.name);
   ConnectorRuntimeObservation? get connectorRuntime =>
       profile.server.connectorInventory.runtimeObservations[profile.name];
   Map<String, ConnectorRuntime> get connectorRuntimeIssues {
@@ -380,10 +378,7 @@ class AdministrationOverview extends ChangeNotifier {
             if (_disposed || generation != _generations[key]) return;
             if (!connector.enabled) continue;
             final name = connector.name;
-            final settle = profile.server.connectorInventory.beginTest(
-              profile.name,
-              connector,
-            );
+            void Function(bool?, Iterable<ConnectorTool>)? settle;
             bool? passed;
             List<ConnectorTool> tools = const [];
             try {
@@ -392,15 +387,22 @@ class AdministrationOverview extends ChangeNotifier {
                 refresh: true,
                 canDispatch: () =>
                     !_disposed && generation == _generations[key],
-                onDispatched: () {},
+                onDispatched: () {
+                  settle = profile.server.connectorInventory.beginTest(
+                    profile.name,
+                    connector,
+                  );
+                },
               );
               passed = result['ok'] is bool ? result['ok'] as bool : null;
               if (passed == true) {
                 tools = ConnectorProbe.decode(result, (_) => '').tools;
               }
-            } catch (_) {}
+            } catch (_) {
+            } finally {
+              settle?.call(passed, tools);
+            }
             if (_disposed || generation != _generations[key]) return;
-            settle(passed, tools);
           }
         }
         if (_disposed || generation != _generations[key]) return;

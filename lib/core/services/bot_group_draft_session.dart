@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:uuid/uuid.dart';
 
 import '../models/bots.dart';
 import '../models/profile_colors.dart';
@@ -23,8 +24,8 @@ class BotGroupDraftSession extends ChangeNotifier {
            existing?.iconColor ??
            ProfileColorChoice.values[(random ?? Random.secure()).nextInt(12) +
                1],
-       _roomId = existing?.id ?? _roster.newRoomId(),
-       _renameEvent = _roster.newRoomId(),
+       _roomId = existing?.id ?? const Uuid().v4(),
+       _renameEvent = const Uuid().v4(),
        _pictureIo = pictureIo ?? BotAvatarIo() {
     _identity =
         existing?.scope.connectionIdentity ?? hosts.firstOrNull?.identity;
@@ -231,7 +232,7 @@ class BotGroupDraftSession extends ChangeNotifier {
   }
 
   void select(BotRecord bot, bool value) {
-    if (!canSelect(bot) || !bots.any((row) => row.id == bot.id)) return;
+    if (!canSelect(bot)) return;
     if (value) {
       _members.add(bot.id);
     } else {

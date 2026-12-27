@@ -4,6 +4,7 @@ import 'dart:io';
 import '../model.dart';
 import '../rules/retired_answer_versions_namespace.dart' as rule;
 import '../proof_process.dart';
+import 'proof_test_harness.dart';
 
 class _Case {
   const _Case(
@@ -222,32 +223,20 @@ Future<void> _proofMain() async {
       if (!cliExits.add(fixture.exit)) {
         throw StateError('Duplicate CLI proof');
       }
-      final result = await runProofProcess(proofDartExecutable, [
-        'run',
-        'tools/architecture/rules/retired_answer_versions_namespace.dart',
-        '--root',
-        root.path,
-        '--roles',
-        roles,
-        '--json',
-      ]);
-      if (result.exitCode != fixture.exit) {
-        throw StateError(
-          '${fixture.name}: CLI ${result.exitCode}: ${result.stdout} ${result.stderr}',
-        );
-      }
-      if (fixture.exit == 2) {
-        if (!(result.stderr as String).contains('[ARCH_INPUT]')) {
-          throw StateError('Missing CLI input diagnostic');
-        }
-      } else {
-        final rows =
-            (jsonDecode(result.stdout as String) as Map)['problems'] as List;
+      final rows = await runCliProblemsProof(
+        caseName: fixture.name,
+        ruleScript:
+            'tools/architecture/rules/retired_answer_versions_namespace.dart',
+        rootPath: root.path,
+        rolesPath: roles,
+        expectedExit: fixture.exit,
+      );
+      if (rows != null) {
         if (rows.length != fixture.count) {
           throw StateError('Wrong CLI finding count');
         }
         for (final row in rows) {
-          identity(row as Map);
+          identity(row);
         }
       }
     } finally {

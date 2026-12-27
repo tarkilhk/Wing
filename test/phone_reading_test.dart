@@ -557,6 +557,12 @@ void main({
                   'content':
                       'Here is a comfortable reading measure that keeps long prose centered without stretching edge-to-edge across wide desktop monitors.',
                 },
+                {
+                  'id': 3,
+                  'role': 'user',
+                  'content':
+                      'Confirm the timeline rail stays anchored at the right edge.',
+                },
               ];
               final reader = _DesktopTranscriptReader(rows);
               final timeline = TranscriptTimeline.project(
@@ -602,17 +608,27 @@ void main({
                 find.byKey(const ValueKey('profile-transcript')),
               );
               expect(scrollRect.width, closeTo(1440.0, 0.5));
-              if (find.byType(TranscriptTimelineRail).evaluate().isNotEmpty) {
-                final railRect = tester.getRect(
-                  find.byType(TranscriptTimelineRail),
-                );
-                expect(railRect.right, closeTo(1440.0, 0.5));
-              }
+              final rail = find.byType(TranscriptTimelineRail);
+              expect(rail, findsOneWidget);
+              expect(tester.getRect(rail).right, closeTo(1440.0, 0.5));
+              final visibleRailTrack = find.descendant(
+                of: rail,
+                matching: find.byWidgetPredicate(
+                  (widget) =>
+                      widget is Semantics &&
+                      widget.properties.label == 'Conversation timeline',
+                ),
+              );
+              expect(visibleRailTrack, findsOneWidget);
+              final trackRect = tester.getRect(visibleRailTrack);
+              expect(trackRect.right, closeTo(1440.0, 0.5));
+              expect(trackRect.width, greaterThan(0));
+              expect(trackRect.height, greaterThanOrEqualTo(48.0));
 
               // Every message row anchor is <= 760dp wide and centered at x=720dp.
               final anchors = find.byType(TranscriptScrollAnchor);
-              expect(anchors, findsNWidgets(2));
-              for (var i = 0; i < 2; i++) {
+              expect(anchors, findsNWidgets(rows.length));
+              for (var i = 0; i < rows.length; i++) {
                 final anchorRect = tester.getRect(anchors.at(i));
                 expect(anchorRect.width, lessThanOrEqualTo(760.0));
                 expect(anchorRect.width, closeTo(760.0, 0.5));

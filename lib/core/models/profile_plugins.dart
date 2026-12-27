@@ -585,7 +585,6 @@ final class ProfilePluginAcknowledgement {
 /// One security-scan finding returned when a plugin install or update is scan-blocked.
 final class PluginScanFinding {
   const PluginScanFinding({
-    required this.patternId,
     required this.severity,
     required this.category,
     required this.file,
@@ -593,7 +592,6 @@ final class PluginScanFinding {
     required this.description,
   });
 
-  final String patternId;
   final String severity;
   final String category;
   final String file;
@@ -605,7 +603,6 @@ final class PluginScanFinding {
       throw const FormatException('Invalid plugin scan finding');
     }
     return PluginScanFinding(
-      patternId: raw['pattern_id'] is String ? raw['pattern_id'] as String : '',
       severity: raw['severity'] is String ? raw['severity'] as String : '',
       category: raw['category'] is String ? raw['category'] as String : '',
       file: raw['file'] is String ? raw['file'] as String : '',
@@ -1096,12 +1093,10 @@ final class PluginInstallOutcome {
     Iterable<String> missingEnv = const [],
     Iterable<String> knownIssues = const [],
     Iterable<String> warnings = const [],
-    Iterable<String> pythonDependencies = const [],
   }) : scanFindings = List.unmodifiable(scanFindings),
        missingEnv = List.unmodifiable(missingEnv),
        knownIssues = List.unmodifiable(knownIssues),
-       warnings = List.unmodifiable(warnings),
-       pythonDependencies = List.unmodifiable(pythonDependencies);
+       warnings = List.unmodifiable(warnings);
 
   final PluginInstallKind kind;
   final String pluginName;
@@ -1113,7 +1108,6 @@ final class PluginInstallOutcome {
   final List<String> missingEnv;
   final List<String> knownIssues;
   final List<String> warnings;
-  final List<String> pythonDependencies;
 
   bool get isScanBlocked => kind == PluginInstallKind.scanBlocked;
   bool get canForceScan =>
@@ -1188,9 +1182,6 @@ final class PluginInstallOutcome {
       warnings: response['warnings'] is List
           ? (response['warnings'] as List).whereType<String>()
           : const [],
-      pythonDependencies: response['python_dependencies'] is List
-          ? (response['python_dependencies'] as List).whereType<String>()
-          : const [],
     );
   }
 }
@@ -1235,7 +1226,6 @@ final class _ParsedScanBlock {
       if (match == null) continue;
       findings.add(
         PluginScanFinding(
-          patternId: '',
           severity: match.group(1)!.toLowerCase(),
           category: match.group(2)!,
           file: match.group(3)!.trim(),

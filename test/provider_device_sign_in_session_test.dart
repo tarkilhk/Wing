@@ -438,6 +438,97 @@ void main() {
       expect(edit.status, ProviderDeviceStatus.approved);
     });
 
+    test(
+      'terminal poll approval prevents concurrent submit error payload from clobbering status',
+      () async {
+        final f = ProviderEditFixture()
+          ..startResponse = {...pkceStartResponse}
+          ..pollGate = Completer<Map<String, dynamic>>()
+          ..submitGate = Completer<void>()
+          ..submitResponse = {
+            'ok': false,
+            'status': 'error',
+            'message': 'Session already finalized',
+          };
+        final edit = ProviderDeviceSignInSession(
+          f.server.profile('personal'),
+          googleTarget,
+          bindLoopback: (_, _) async => OAuthLoopback(close: () async {}),
+        );
+        addTearDown(edit.dispose);
+
+        await edit.start();
+        final pendingPoll = edit.poll();
+        await f.pollEntered.future;
+        final pendingSubmit = edit.submitCallback(
+          '$redirectUri?code=late-code&state=$stateToken',
+        );
+        await f.submitEntered.future;
+        expect(edit.polling, isTrue);
+        expect(edit.submitting, isTrue);
+
+        f.pollGate!.complete({
+          'session_id': 'pkce-session-1',
+          'status': 'approved',
+          'account_email': 'poll@example.com',
+        });
+        await pendingPoll;
+        expect(edit.status, ProviderDeviceStatus.approved);
+        expect(edit.accountEmail, 'poll@example.com');
+        expect(edit.error, isNull);
+
+        f.submitGate!.complete();
+        expect(await pendingSubmit, isFalse);
+        expect(edit.status, ProviderDeviceStatus.approved);
+        expect(edit.accountEmail, 'poll@example.com');
+        expect(edit.error, isNull);
+        expect(edit.submitting, isFalse);
+        expect(edit.busy, isFalse);
+      },
+    );
+
+    test(
+      'terminal poll approval prevents concurrent submit exception from clobbering error',
+      () async {
+        final f = ProviderEditFixture()
+          ..startResponse = {...pkceStartResponse}
+          ..pollGate = Completer<Map<String, dynamic>>()
+          ..submitGate = Completer<void>();
+        final edit = ProviderDeviceSignInSession(
+          f.server.profile('personal'),
+          googleTarget,
+          bindLoopback: (_, _) async => OAuthLoopback(close: () async {}),
+        );
+        addTearDown(edit.dispose);
+
+        await edit.start();
+        final pendingPoll = edit.poll();
+        await f.pollEntered.future;
+        final pendingSubmit = edit.submitCallback(
+          '$redirectUri?code=late-code&state=$stateToken',
+        );
+        await f.submitEntered.future;
+
+        f.pollGate!.complete({
+          'session_id': 'pkce-session-1',
+          'status': 'approved',
+          'account_email': 'poll@example.com',
+        });
+        await pendingPoll;
+        expect(edit.status, ProviderDeviceStatus.approved);
+        expect(edit.error, isNull);
+
+        f.submitGate!.completeError(
+          const AdministrationFailure('HTTP 404 session closed'),
+        );
+        expect(await pendingSubmit, isFalse);
+        expect(edit.status, ProviderDeviceStatus.approved);
+        expect(edit.error, isNull);
+        expect(edit.submitting, isFalse);
+        expect(edit.busy, isFalse);
+      },
+    );
+
     test('loopback bind failure degrades cleanly to manual callback URL paste', () async {
       final f = ProviderEditFixture()..startResponse = {...pkceStartResponse};
       final edit = ProviderDeviceSignInSession(

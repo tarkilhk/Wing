@@ -1,178 +1,24 @@
 import 'package:shared_preferences/shared_preferences.dart';
 import 'support/backend_update_channel_fixture.dart';
+import 'support/test_harness_helpers.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/studio_operation_banner.dart';
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/services/backend_update_controller.dart';
 import 'package:wing/core/services/backend_update_store.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/models/backend_update.dart';
-import 'package:wing/core/services/profile_gateway.dart';
-import 'package:wing/core/services/profiles_repository.dart';
 import 'package:wing/core/widgets/backend_version_card.dart';
 import 'package:wing/core/screens/versions_updates_screen.dart';
 import 'package:wing/core/services/versions_controller.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 
-const _available = <String, dynamic>{
-  'current_version': '1.2.3',
-  'install_method': 'git',
-  'behind': 2,
-  'update_available': true,
-  'can_apply': true,
-};
-
-class _UpdateHost {
-  final source = BackendUpdateChannelFixture();
-  Map<String, dynamic> checkResponse = _available;
-  bool? channelSelectable;
-  Map<String, dynamic> statusResponse = {
-    'running': true,
-    'action_id': 'action-1',
-    'pid': 41,
-    'exit_code': null,
-    'lines': <String>[],
-  };
-  Map<String, dynamic> postResponse = {
-    'ok': true,
-    'name': 'hermes-update',
-    'pid': 41,
-    'action_id': 'action-1',
-  };
-  Map<String, dynamic> receiptResponse = {
-    'receipt': {
-      'pid': 41,
-      'finished_at': '2026-09-12T12:00:00Z',
-      'outcome': 'success',
-      'action_id': 'previous-action',
-    },
-    'summary': 'success',
-  };
-  Completer<Map<String, dynamic>>? pendingHealth;
-  Completer<Map<String, dynamic>>? pendingCheck;
-  Completer<Map<String, dynamic>>? pendingStatus;
-  Completer<Map<String, dynamic>>? pendingCancel;
-  Completer<Map<String, dynamic>>? pendingChannelPost;
-  Object? channelPostError;
-  bool statusFails = false;
-  bool receiptFails = false;
-  final reads = <(String, Map<String, String>)>[];
-  final posts = <(String, Map<String, dynamic>)>[];
-  final channelPosts = <(String, Map<String, dynamic>)>[];
-
-  Map<String, dynamic> _stockCheckPayload([Map<String, dynamic>? base]) {
-    final payload = Map<String, dynamic>.of(base ?? checkResponse);
-    if (source.metadataUnavailable) {
-      return payload;
-    }
-    final selectable =
-        channelSelectable ??
-        (payload['can_apply'] == true &&
-            (source.channel != 'main' ||
-                source.branch == null ||
-                source.branch == 'main'));
-    if (payload['can_apply'] != false) {
-      payload.putIfAbsent('channel', () => source.channel);
-      if (source.branch != null) {
-        payload.putIfAbsent('branch', () => source.branch);
-      }
-      if (source.targetVersion != null) {
-        payload.putIfAbsent('source_version', () => source.targetVersion);
-      }
-      payload.putIfAbsent('ahead_of_release', () => source.aheadOfRelease);
-      payload.putIfAbsent('channel_selectable', () => selectable);
-      if (source.rollback) {
-        payload.putIfAbsent('rollback_to', () => source.targetVersion ?? '0.21.6');
-      }
-    } else {
-      payload.putIfAbsent('channel_selectable', () => false);
-    }
-    return payload;
-  }
-
-  late final ProfileGateway gateway = ProfileGateway(
-    scope: WorkspaceScope(connectionId: 'host', profileName: 'work'),
-    get: (endpoint, query) async {
-      reads.add((endpoint, query));
-      if (endpoint == 'health') {
-        if (pendingHealth != null) return pendingHealth!.future;
-        return {
-          'ok': true,
-          'version': checkResponse['current_version'],
-          'commit': BackendUpdateChannelFixture.currentSha,
-        };
-      }
-      if (endpoint == 'hermes/update/check') {
-        return pendingCheck != null
-            ? _stockCheckPayload(await pendingCheck!.future)
-            : _stockCheckPayload();
-      }
-      if (endpoint == 'hermes/update/receipt') {
-        if (receiptFails) {
-          throw const DashboardHttpException(503, 'hermes/update/receipt');
-        }
-        return receiptResponse;
-      }
-      if (endpoint != 'actions/hermes-update/status') {
-        throw StateError('Unexpected update read: $endpoint');
-      }
-      if (statusFails) {
-        throw StateError('private disconnected detail');
-      }
-      return pendingStatus?.future ?? statusResponse;
-    },
-    ownedPut: (endpoint, body, canDispatch, onDispatched) async {
-      throw StateError('Legacy PUT should not be called: $endpoint');
-    },
-    ownedPost: (endpoint, body, canDispatch, onDispatched) async {
-      if (!canDispatch()) throw StateError('Retired');
-      onDispatched();
-      if (Uri.parse(endpoint).path == 'hermes/update/channel') {
-        channelPosts.add((endpoint, body));
-        if (pendingChannelPost != null) {
-          return pendingChannelPost!.future;
-        }
-        if (source.pendingWrite != null) {
-          await source.pendingWrite!.future;
-        }
-        if (channelPostError != null) throw channelPostError!;
-        if (source.saveFails) throw StateError('Save failed');
-        final next = body['channel'] as String;
-        source
-          ..channel = next
-          ..branch = next == 'main' ? 'main' : null
-          ..targetVersion = next == 'main'
-              ? null
-              : next == 'canary'
-              ? '1.2.0-canary.1'
-              : '0.21.7'
-          ..rollback = false
-          ..aheadOfRelease = false;
-        return _stockCheckPayload();
-      }
-      posts.add((endpoint, body));
-      if (Uri.parse(endpoint).path == 'hermes/update/cancel') {
-        return pendingCancel!.future;
-      }
-      return postResponse;
-    },
-    rpc: (_, _) async => <String, dynamic>{},
-    discover: () async => const ProfileDiscovery(
-      profiles: [],
-      currentName: null,
-      activeName: null,
-    ),
-  );
-}
+const _available = BackendUpdateHostFixture.available;
+typedef _UpdateHost = BackendUpdateHostFixture;
 
 // Mirrors the production Versions route's ownership when exercising a card alone.
 class _UpdateCardOwner extends StatefulWidget {
@@ -197,33 +43,15 @@ class _UpdateCardOwnerState extends State<_UpdateCardOwner> {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   const capture = bool.fromEnvironment('CAPTURE_BACKEND_CHANNELS');
-  setUpAll(() async {
-    if (!capture) return;
-    for (final (family, path) in [
-      ('Roboto', 'build/studio-roboto.ttf'),
-      ('MaterialIcons', 'build/studio-icons.otf'),
-      ('monospace', 'build/studio-mono.ttf'),
-    ]) {
-      await (FontLoader(family)..addFont(
-            File(path).readAsBytes().then((bytes) => bytes.buffer.asByteData()),
-          ))
-          .load();
-    }
-  });
-  Future<void> snapshot(WidgetTester tester, String name) async {
-    if (!capture) return;
-    final boundary = tester.renderObject<RenderRepaintBoundary>(
-      find.byKey(const ValueKey('channels-capture')),
-    );
-    await tester.runAsync(() async {
-      final image = await boundary.toImage();
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      final file = File('build/design-previews/backend-channels/$name.png');
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(bytes!.buffer.asUint8List());
-      image.dispose();
-    });
-  }
+  setUpAll(
+    () => loadStudioReviewFonts(enabled: capture, includeWingIcons: false),
+  );
+  Future<void> snapshot(WidgetTester tester, String name) => captureBoundaryPng(
+    tester,
+    enabled: capture,
+    key: const ValueKey('channels-capture'),
+    outputPath: 'build/design-previews/backend-channels/$name.png',
+  );
 
   Future<void> settleTrackedUpdate(WidgetTester tester) async {
     for (var frame = 0; frame < 50; frame++) {
@@ -1011,9 +839,7 @@ void main() {
             };
           host.source
             ..channel = 'stable'
-            ..branch = null
-            ..error = 'release-unavailable'
-            ..targetSha = null;
+            ..branch = null;
           tester.view.physicalSize = Size(scale == 2 ? 320 : 390, 844);
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
@@ -1064,10 +890,7 @@ void main() {
           expect(tester.getRect(actions), before);
           await snapshot(tester, '${brightness.name}-$scale-checking');
           host.pendingCheck = null;
-          host.source
-            ..error = null
-            ..targetSha = '2222222222222222222222222222222222222222'
-            ..targetVersion = '0.21.7';
+          host.source.targetVersion = '0.21.7';
           host.checkResponse = {..._available, 'behind': -1};
           refresh.complete(host.checkResponse);
           await tester.pumpAndSettle();
@@ -1312,10 +1135,6 @@ void main() {
     );
   }
 
-  Future<void> check(WidgetTester tester) async {
-    await tester.pumpAndSettle();
-  }
-
   Future<void> openConfirmation(WidgetTester tester) async {
     await tester.tap(find.byTooltip('Update backend'));
     await tester.pumpAndSettle();
@@ -1344,7 +1163,7 @@ void main() {
           textScale: scale,
           brightness: brightness,
         );
-        await check(tester);
+        await tester.pumpAndSettle();
         await openConfirmation(tester);
         await tester.tap(find.byTooltip('Update backend').last);
         await settleTrackedUpdate(tester);
@@ -1634,7 +1453,7 @@ void main() {
     held.complete(_available);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
-    expect(host.source.writes, isEmpty);
+    expect(host.channelPosts, isEmpty);
     expect(host.posts, isEmpty);
     expect(tester.takeException(), isNull);
   });
@@ -1663,7 +1482,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Branch: feature/mobile'), findsOneWidget);
       expect(find.byTooltip('Change update channel'), findsNothing);
-      expect(host.source.writes, isEmpty);
+      expect(host.channelPosts, isEmpty);
       expect(host.posts, isEmpty);
     },
   );
@@ -1674,7 +1493,7 @@ void main() {
     final host = _UpdateHost()
       ..checkResponse = {..._available, 'behind': 0, 'update_available': false};
     await showCard(tester, host);
-    await check(tester);
+    await tester.pumpAndSettle();
 
     expect(
       host.reads.where((call) => call.$1 == 'hermes/update/check'),
@@ -1741,7 +1560,7 @@ void main() {
         'can_apply': false,
       };
     await showCard(tester, host);
-    await check(tester);
+    await tester.pumpAndSettle();
 
     expect(find.text('Update availability unknown.'), findsOneWidget);
     expect(
@@ -1756,7 +1575,7 @@ void main() {
   ) async {
     final host = _UpdateHost();
     await showCard(tester, host);
-    await check(tester);
+    await tester.pumpAndSettle();
     await openConfirmation(tester);
 
     expect(find.text('Update backend on Production host?'), findsOneWidget);
@@ -1776,7 +1595,7 @@ void main() {
   ) async {
     final host = _UpdateHost();
     await showCard(tester, host);
-    await check(tester);
+    await tester.pumpAndSettle();
     await openConfirmation(tester);
     await tester.tap(find.byTooltip('Update backend').last);
     await settleTrackedUpdate(tester);
@@ -1795,7 +1614,7 @@ void main() {
     (tester) async {
       final host = _UpdateHost();
       await showCard(tester, host);
-      await check(tester);
+      await tester.pumpAndSettle();
       await openConfirmation(tester);
       final preflight = Completer<Map<String, dynamic>>();
       host.pendingCheck = preflight;
@@ -1909,7 +1728,7 @@ void main() {
   ) async {
     final host = _UpdateHost();
     await showCard(tester, host);
-    await check(tester);
+    await tester.pumpAndSettle();
     await openConfirmation(tester);
     final held = Completer<Map<String, dynamic>>();
     host.pendingStatus = held;
@@ -1939,7 +1758,7 @@ void main() {
   ) async {
     final host = _UpdateHost();
     await showCard(tester, host);
-    await check(tester);
+    await tester.pumpAndSettle();
     host.checkResponse = {
       ..._available,
       'update_available': false,
@@ -1961,7 +1780,7 @@ void main() {
     (tester) async {
       final host = _UpdateHost();
       await showCard(tester, host);
-      await check(tester);
+      await tester.pumpAndSettle();
       await openConfirmation(tester);
       await tester.tap(find.byTooltip('Update backend').last);
       await settleTrackedUpdate(tester);
@@ -1983,7 +1802,7 @@ void main() {
   ) async {
     final host = _UpdateHost();
     await showCard(tester, host);
-    await check(tester);
+    await tester.pumpAndSettle();
     await openConfirmation(tester);
     await tester.tap(find.byTooltip('Update backend').last);
     await settleTrackedUpdate(tester);
@@ -2059,7 +1878,7 @@ void main() {
         ),
       ),
     );
-    await check(tester);
+    await tester.pumpAndSettle();
     await openConfirmation(tester);
 
     replace(() => current = second);
@@ -2123,7 +1942,7 @@ void main() {
         ),
       ),
     );
-    await check(tester);
+    await tester.pumpAndSettle();
     await openConfirmation(tester);
 
     replace(() {
@@ -2220,7 +2039,7 @@ void main() {
   ) async {
     final host = _UpdateHost();
     await showCard(tester, host, size: const Size(320, 640), textScale: 2);
-    await check(tester);
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     await tester.ensureVisible(find.byTooltip('Update backend'));
     await tester.pumpAndSettle();
@@ -2234,7 +2053,7 @@ void main() {
     (tester) async {
       final host = _UpdateHost();
       await showCard(tester, host, brightness: Brightness.dark);
-      await check(tester);
+      await tester.pumpAndSettle();
       await openConfirmation(tester);
       final preflight = Completer<Map<String, dynamic>>();
       host.pendingCheck = preflight;
@@ -2333,7 +2152,7 @@ void main() {
     (tester) async {
       final host = _UpdateHost();
       await showCard(tester, host, brightness: Brightness.light);
-      await check(tester);
+      await tester.pumpAndSettle();
       await openConfirmation(tester);
       await tester.tap(find.byTooltip('Update backend').last);
       await settleTrackedUpdate(tester);
@@ -2420,7 +2239,7 @@ void main() {
           brightness: scenario.brightness,
           textScale: scenario.scale,
         );
-        await check(tester);
+        await tester.pumpAndSettle();
         await openConfirmation(tester);
         await tester.tap(find.byTooltip('Update backend').last);
         await settleTrackedUpdate(tester);

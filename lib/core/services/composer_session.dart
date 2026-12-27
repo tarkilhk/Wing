@@ -66,7 +66,6 @@ final class ComposerSteerCapture {
     required this.text,
     Iterable<ComposerReference> references = const [],
     Iterable<ComposerAttachmentObservation> attachments = const [],
-    this.consumesDraft = false,
   }) : references = List.unmodifiable(references),
        attachments = List.unmodifiable(attachments);
 
@@ -74,7 +73,6 @@ final class ComposerSteerCapture {
   final String text;
   final List<ComposerReference> references;
   final List<ComposerAttachmentObservation> attachments;
-  final bool consumesDraft;
 
   bool get hasAttachments => attachments.isNotEmpty;
 }
@@ -703,8 +701,6 @@ class ComposerSession {
       canEditQueue: _queueAvailable,
       canSaveQueueEdit:
           validEdit && !_saving && !_steering && !runtime.switching,
-      canSteerQueueEdit:
-          _editing != null && queueActions(_editing!.id).canSteer,
     );
   }
 
@@ -1442,18 +1438,10 @@ class ComposerSession {
     await cancelEdit();
   }
 
-  Future<void> updateQueued(
-    ComposerQueueId id,
-    String rawText, {
-    MessageReplyQuote? replyTo,
-    bool clearReplyTo = false,
-  }) => editQueued(id, rawText, replyTo: replyTo, clearReplyTo: clearReplyTo);
-
   Future<void> editQueued(
     ComposerQueueId id,
     String rawText, {
     MessageReplyQuote? replyTo,
-    bool clearReplyTo = false,
   }) async {
     _ensure();
     if (_draining || _saving) {
@@ -1483,7 +1471,7 @@ class ComposerSession {
       attachments: original.attachments,
       submissionUncertain:
           original.submissionUncertain && text == original.text.trim(),
-      replyTo: clearReplyTo ? null : (replyTo ?? original.replyTo),
+      replyTo: replyTo ?? original.replyTo,
     );
     _changed();
     try {
@@ -1885,14 +1873,11 @@ class ComposerSession {
   /// atomically under one composer revision before invoking [send].
   Future<bool> steer(
     String requestedText,
-    Future<bool> Function(ComposerSteerCapture capture) send, {
-    bool includeAttachments = true,
-  }) async {
+    Future<bool> Function(ComposerSteerCapture capture) send,
+  ) async {
     _ensure();
     final text = requestedText.trim();
-    final capturedFiles = includeAttachments
-        ? List<AttachmentDraft>.of(_files)
-        : const <AttachmentDraft>[];
+    final capturedFiles = List<AttachmentDraft>.of(_files);
     final hasAttachments = capturedFiles.isNotEmpty;
     if ((text.isEmpty && !hasAttachments) ||
         _isImmediateCommand(text) ||
@@ -1913,7 +1898,6 @@ class ComposerSession {
       text: text,
       references: capturedReferences,
       attachments: capturedFiles.map(_file),
-      consumesDraft: consumesDraft || hasAttachments,
     );
     _steering = true;
     _changed();
@@ -1950,11 +1934,6 @@ class ComposerSession {
       _changed();
     }
   }
-
-  Future<bool> steerText(
-    String requestedText,
-    Future<bool> Function(String) send,
-  ) => steer(requestedText, (capture) => send(capture.text));
 
   Future<bool> steerQueued(
     ComposerQueueId id,

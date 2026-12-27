@@ -95,7 +95,6 @@ class RoadmapEmulatorFixture extends ProfileHistoryFixture {
   final _refusalSequences = <(String, String), int>{};
   bool childTranscriptEnabled = false;
   Completer<void>? childTranscriptGate;
-  bool childTranscriptFails = false;
   String childResourceId = 'roadmap-child-session';
   final childTranscriptRequests = <Map<String, dynamic>>[];
   final childResourceRequests = <Map<String, String>>[];
@@ -368,9 +367,6 @@ class RoadmapEmulatorFixture extends ProfileHistoryFixture {
         if (method == 'session.transcript') {
           childTranscriptRequests.add(Map.of(params));
           await childTranscriptGate?.future;
-          if (childTranscriptFails) {
-            throw StateError('Child transcript unavailable');
-          }
           final nested = params['subagent_id'] == 'roadmap-nested';
           return {
             'session_id': params['session_id'],

@@ -12,7 +12,7 @@ const _adapters = {
   'lib/core/services/web_preview.dart',
 };
 
-/// Find renders issued matches; captured history and selection stay with owners.
+/// Outputs renders issued items; raw history, preview and delivery adapters stay with owners.
 List<Finding> check(Snapshot snapshot) => checkViewAdapterDependencies(
   snapshot,
   id: id,

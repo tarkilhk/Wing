@@ -39,15 +39,13 @@ class BackgroundMonitoringService : Service() {
         }
         try {
             val manager = getSystemService(NotificationManager::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                manager.createNotificationChannel(NotificationChannel(
-                    channelId, "Background monitoring", NotificationManager.IMPORTANCE_LOW,
-                ).apply {
-                    description = "Keeps connected Hermes chats available outside Wing"
-                    setShowBadge(false)
-                })
-                check(manager.getNotificationChannel(channelId).importance != NotificationManager.IMPORTANCE_NONE)
-            }
+            manager.createNotificationChannel(NotificationChannel(
+                channelId, "Background monitoring", NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "Keeps connected Hermes chats available outside Wing"
+                setShowBadge(false)
+            })
+            check(manager.getNotificationChannel(channelId).importance != NotificationManager.IMPORTANCE_NONE)
             val builder = NotificationCompat.Builder(this, channelId)
                 .setSmallIcon(R.drawable.ic_stat_monitoring)
                 .setContentTitle(MonitoringRuntime.summary["title"])

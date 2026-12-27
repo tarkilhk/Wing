@@ -76,14 +76,12 @@ final class ProviderCliAccount {
     required this.label,
     required this.state,
     required this.canSignIn,
-    this.resetAt,
   });
 
   final String id;
   final String label;
   final String state;
   final bool canSignIn;
-  final DateTime? resetAt;
 
   String get displayLabel => label.trim().isEmpty ? id : label.trim();
 
@@ -112,7 +110,6 @@ final class ProviderCliAccount {
       label: label,
       state: state,
       canSignIn: canSignIn,
-      resetAt: providerStatusDate(row['reset_at']),
     );
   }
 
@@ -168,8 +165,6 @@ class ProviderInventoryEntry {
   bool get needsAttention =>
       state == ProviderAccessState.expired ||
       state == ProviderAccessState.unknown;
-  bool get canSignInAgain =>
-      state == ProviderAccessState.expired && signIn != null;
   String get expiryPrefix =>
       state == ProviderAccessState.expired ? 'Expired' : 'Expires';
   bool matches(String query, ProviderInventoryFilter filter) =>

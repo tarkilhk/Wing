@@ -125,8 +125,6 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
     super.dispose();
   }
 
-  Future<void> _load() => session.load();
-
   Future<void> _close() async {
     if (_saving) {
       return;
@@ -681,15 +679,12 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                   padding: const EdgeInsets.all(16),
                   child: AdminNotice.error(
                     _error ?? 'Settings unavailable',
-                    retry: _load,
+                    retry: session.load,
                   ),
                 )
-              : Column(
-                  children: [
-                    Expanded(
-                      child: Form(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(WingSpacing.lg),
+              : Form(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(WingSpacing.lg),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -758,9 +753,6 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                           ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
         ),
       );
     },

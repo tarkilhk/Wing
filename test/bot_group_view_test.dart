@@ -38,6 +38,7 @@ import 'package:wing/core/services/bots_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/mention_suggestions.dart';
+import 'support/test_harness_helpers.dart';
 import 'support/bots_fixture.dart';
 import 'package:wing/core/widgets/conversation_activity_status.dart';
 import 'package:wing/core/widgets/composer_icon_button.dart';
@@ -121,14 +122,13 @@ void main() {
     if (!_capture) return;
     const directory = String.fromEnvironment('CAPTURE_FONT_DIR');
     for (final entry in {
-      WingTypography.sans: 'Roboto-Regular.ttf',
-      'monospace': 'RobotoMono-Regular.ttf',
-      'MaterialIcons': 'MaterialIcons-Regular.otf',
+      WingTypography.sans: '$directory/Roboto-Regular.ttf',
+      'monospace': '$directory/RobotoMono-Regular.ttf',
+      'MaterialIcons': '$directory/MaterialIcons-Regular.otf',
+      'WingIcons': 'assets/fonts/wing-icons.ttf',
     }.entries) {
       await (FontLoader(entry.key)..addFont(
-            File(
-              '$directory/${entry.value}',
-            ).readAsBytes().then(ByteData.sublistView),
+            File(entry.value).readAsBytes().then(ByteData.sublistView),
           ))
           .load();
     }
@@ -1071,30 +1071,22 @@ void main() {
             final frame = GlobalKey();
             late BotGroupSession session;
             await tester.pumpWidget(
-              RepaintBoundary(
-                key: frame,
-                child: MaterialApp(
-                  debugShowCheckedModeBanner: false,
-                  theme: wingTheme(brightness),
-                  builder: (context, child) => MediaQuery(
-                    data: MediaQuery.of(
-                      context,
-                    ).copyWith(textScaler: TextScaler.linear(scale)),
-                    child: child!,
-                  ),
-                  home: BotGroupScreen(
-                    onEdit: (_) async => null,
-                    stopVoicePlayback: () async {},
-                    voiceInputSettings: () =>
-                        const LocalVoiceInputSettings(language: ''),
-                    createSession: () => session = BotGroupSession(
-                      fixture.repository,
-                      group,
-                      reads: BotGroupReadState(),
-                      preferences: groupPreferences,
-                      groupMessages: null,
-                      appearances: FixedGroupAppearances(const []),
-                    ),
+              scaledWingTestApp(
+                brightness: brightness,
+                scale: scale,
+                boundaryKey: frame,
+                home: BotGroupScreen(
+                  onEdit: (_) async => null,
+                  stopVoicePlayback: () async {},
+                  voiceInputSettings: () =>
+                      const LocalVoiceInputSettings(language: ''),
+                  createSession: () => session = BotGroupSession(
+                    fixture.repository,
+                    group,
+                    reads: BotGroupReadState(),
+                    preferences: groupPreferences,
+                    groupMessages: null,
+                    appearances: FixedGroupAppearances(const []),
                   ),
                 ),
               ),
@@ -2474,20 +2466,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  setUpAll(() async {
-    if (!_capture) return;
-    for (final entry in {
-      'Roboto': 'build/studio-roboto.ttf',
-      'MaterialIcons': 'build/studio-icons.otf',
-      'WingIcons': 'assets/fonts/wing-icons.ttf',
-      'monospace': 'build/studio-mono.ttf',
-    }.entries) {
-      await (FontLoader(entry.key)..addFont(
-            File(entry.value).readAsBytes().then(ByteData.sublistView),
-          ))
-          .load();
-    }
-  });
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(

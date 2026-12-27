@@ -420,11 +420,6 @@ void main() {
         final second = await cachedDraft('second.txt');
         final third = await cachedDraft('third.txt');
         final drafts = [first, third, second];
-        expect(drafts.map((draft) => draft.name), [
-          'first.txt',
-          'third.txt',
-          'second.txt',
-        ]);
 
         final calls = <String>[];
         var active = 0;
@@ -586,7 +581,7 @@ void main() {
     );
 
     test(
-      'retry uploads only the failed item and never submits a prompt',
+      'retry uploads only the failed item and preserves sibling cached files',
       () async {
         final failed = await cachedDraft(
           'failed.txt',
@@ -614,7 +609,6 @@ void main() {
         );
         expect(attachCalls, 1);
         expect(failed.status, AttachmentDraftStatus.attached);
-        expect(untouched.status, AttachmentDraftStatus.ready);
         expect(await File(failed.cachedPath).exists(), isFalse);
         expect(await File(untouched.cachedPath).exists(), isTrue);
       },

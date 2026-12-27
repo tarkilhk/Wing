@@ -240,8 +240,7 @@ final class SubagentTimelineSession extends ChangeNotifier
     }
   }
 
-  void _reportReadOutcome(String source, bool? succeeded) {
-    if (succeeded == null) return;
+  void _reportReadOutcome(String source, bool succeeded) {
     onOperationalError?.call(
       OperationalErrorObservation(
         connectionIdentity: scope.connectionIdentity,
@@ -470,11 +469,7 @@ final class SubagentTimelineSession extends ChangeNotifier
     }
     final events = replay['events'];
     final latest = replay['latest_seq'];
-    if (events is! List ||
-        latest is! int ||
-        latest < _sequence ||
-        replay['replay_epoch'] is! String ||
-        replay['truncated'] is! bool) {
+    if (events is! List || latest is! int || latest < _sequence) {
       throw const FormatException('Invalid child replay');
     }
     final received = <Map<String, dynamic>>[];
@@ -496,7 +491,6 @@ final class SubagentTimelineSession extends ChangeNotifier
       received.add(event);
       last = seq;
     }
-    _partial |= replay['truncated'] == true;
     for (final event in received) {
       final type = event['type'] as String;
       final generation = event['execution_generation'];

@@ -165,6 +165,7 @@ final class ServerFilesBrowser extends ChangeNotifier {
     if (trimmed.isEmpty ||
         trimmed == '.' ||
         trimmed == '..' ||
+        trimmed.contains('/') ||
         ServerReferencePath.pathContext.basename(trimmed) != trimmed ||
         trimmed.contains('\\')) {
       _error = 'Enter a folder name without path separators.';

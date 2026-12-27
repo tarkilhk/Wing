@@ -65,14 +65,7 @@ final class ConfigBackupOperationHandle {
   ScaffoldState? _scaffold;
   StudioOperationController? _controller;
 
-  StudioOperationController? sync(
-    BuildContext context, {
-    StudioOperationController? explicit,
-  }) {
-    if (explicit != null) {
-      detach();
-      return explicit;
-    }
+  StudioOperationController? sync(BuildContext context) {
     final scaffold = Scaffold.maybeOf(context);
     if (identical(scaffold, _scaffold)) {
       return _controller;
@@ -102,21 +95,14 @@ class ConfigBackupActions extends StatefulWidget
     implements PreferredSizeWidget {
   const ConfigBackupActions({
     super.key,
-    this.onBackup,
-    this.onRestore,
-    this.onBackupWithOperation,
-    this.onRestoreWithOperation,
-    this.operationController,
-  }) : assert(onBackup != null || onBackupWithOperation != null),
-       assert(onRestore != null || onRestoreWithOperation != null);
+    required this.onBackupWithOperation,
+    required this.onRestoreWithOperation,
+  });
 
-  final Future<void> Function()? onBackup;
-  final Future<void> Function()? onRestore;
-  final Future<void> Function(StudioOperationController? operation)?
+  final Future<void> Function(StudioOperationController? operation)
   onBackupWithOperation;
-  final Future<void> Function(StudioOperationController? operation)?
+  final Future<void> Function(StudioOperationController? operation)
   onRestoreWithOperation;
-  final StudioOperationController? operationController;
 
   // Both settings routes pass this pair as one app-bar action. Publish its
   // full width so the shared header measures the space left for its title.
@@ -135,21 +121,7 @@ class _ConfigBackupActionsState extends State<ConfigBackupActions> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _operation = _operationHandle.sync(
-      context,
-      explicit: widget.operationController,
-    );
-  }
-
-  @override
-  void didUpdateWidget(ConfigBackupActions oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.operationController != widget.operationController) {
-      _operation = _operationHandle.sync(
-        context,
-        explicit: widget.operationController,
-      );
-    }
+    _operation = _operationHandle.sync(context);
   }
 
   @override
@@ -190,11 +162,7 @@ class _ConfigBackupActionsState extends State<ConfigBackupActions> {
             tooltip: 'Backup configuration',
             onPressed: _busy || running
                 ? null
-                : () => _run(
-                    () =>
-                        widget.onBackupWithOperation?.call(controller) ??
-                        widget.onBackup!(),
-                  ),
+                : () => _run(() => widget.onBackupWithOperation(controller)),
             icon: const Icon(Icons.upload_file),
           ),
         ),
@@ -204,11 +172,7 @@ class _ConfigBackupActionsState extends State<ConfigBackupActions> {
             tooltip: 'Restore configuration',
             onPressed: _busy || running
                 ? null
-                : () => _run(
-                    () =>
-                        widget.onRestoreWithOperation?.call(controller) ??
-                        widget.onRestore!(),
-                  ),
+                : () => _run(() => widget.onRestoreWithOperation(controller)),
             icon: const Icon(Icons.settings_backup_restore),
           ),
         ),
@@ -222,17 +186,14 @@ class _ConfigBackupActionsState extends State<ConfigBackupActions> {
     if (controller == null) {
       return _buildButtons(null, running: false);
     }
-    final hasScaffold = Scaffold.maybeOf(context) != null;
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
         final running = controller.isRunning;
-        final buttons = _buildButtons(controller, running: running);
-        if (!hasScaffold) return buttons;
         return StudioPageLoading(
           active: running,
           label: _headerLoadingLabel(controller.status),
-          child: buttons,
+          child: _buildButtons(controller, running: running),
         );
       },
     );

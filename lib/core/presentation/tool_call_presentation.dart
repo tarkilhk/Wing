@@ -517,24 +517,30 @@ String _humanize(String text) {
       : '${words[0].toUpperCase()}${words.substring(1)}';
 }
 
+// Matches `_webSource` 404 detection in `tool_activities/browser_web.dart`.
 bool _returned404(Map data) {
   if (data['status_code'] == 404) return true;
   final sources = data['results'];
   if (sources is! List) return false;
-  return sources.any(
-    (source) =>
-        source is Map &&
-        (source['status_code'] == 404 ||
-            RegExp(
-              r'(?:^|[-|:])\s*404(?:\s+error|\s+page\s+not\s+found|\s+not\s+found)?\s*(?:$|[-|:])',
-              caseSensitive: false,
-            ).hasMatch('${source['title'] ?? ''}') ||
-            RegExp(
-              r'^\s*(?:#{1,6}\s*)?404\s+page\s+not\s+found\s*$',
-              caseSensitive: false,
-              multiLine: true,
-            ).hasMatch('${source['content'] ?? ''}')),
-  );
+  return sources.any((source) {
+    if (source is! Map) return false;
+    if (source['status_code'] == 404) return true;
+    final title = source['title'];
+    if (title is String &&
+        RegExp(
+          r'^404(?:\s+error|\s+page\s+not\s+found|\s+not\s+found)?$',
+          caseSensitive: false,
+        ).hasMatch(title)) {
+      return true;
+    }
+    final content = source['content'];
+    return content is String &&
+        RegExp(
+          r'^\s*(?:#{1,6}\s*)?404\s+(?:page\s+)?not\s+found\s*$',
+          caseSensitive: false,
+          multiLine: true,
+        ).hasMatch(content);
+  });
 }
 
 String formatToolDuration(double seconds) {

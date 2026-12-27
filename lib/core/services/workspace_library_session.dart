@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -11,10 +10,8 @@ import 'android_file_delivery_service.dart';
 import 'chat_outputs_session.dart';
 import 'media_preview_service.dart';
 import 'owned_remote_files.dart';
-import 'pdf_preview_service.dart';
 import 'remote_file_saver.dart';
 import 'remote_files_client.dart';
-import 'web_preview.dart';
 
 /// Narrow source boundary for cross-chat library discovery and item actions.
 abstract class WorkspaceLibrarySource {
@@ -387,12 +384,7 @@ final class WorkspaceLibrarySession extends ChangeNotifier {
 
   Future<void> openLink(String target, WebLinkDestination? destination) async {
     _requireActive();
-    final uri = externalWebLink(target);
-    if (uri == null ||
-        destination == null ||
-        !await openWebLink(uri, destination)) {
-      throw StateError('Could not open link');
-    }
+    await openExternalOutputLink(target, destination);
   }
 
   Future<void> openSourceMessage(LibraryItem item) async {
@@ -402,81 +394,14 @@ final class WorkspaceLibrarySession extends ChangeNotifier {
 
   /// Prepares a native preview matching `ChatOutputsSession.prepare`, bound to
   /// [item]'s exact profile and session.
-  Future<OutputPreview> prepare(LibraryItem item, {ChatOutput? output}) async {
-    _requireActive();
-    final target = output ?? item.output;
-    final path = target.path;
-    if (target.kind == ChatOutputKind.image) {
-      RemoteFileDownload? file;
-      Uri? uri;
-      if (path == null &&
-          !target.url!.startsWith('data:image/') &&
-          (target.isSvg || isSvgFilename(target.label))) {
-        return const OutputPreview(kind: OutputPreviewKind.external);
-      }
-      if (path != null) {
-        file = await download(item, path: path);
-      } else if (target.url!.startsWith('data:image/')) {
-        final data = decodeEmbeddedImage(target.url!);
-        final extension =
-            const {
-              'image/png': 'png',
-              'image/jpeg': 'jpg',
-              'image/gif': 'gif',
-              'image/webp': 'webp',
-              'image/svg+xml': 'svg',
-            }[data.mimeType] ??
-            'img';
-        file = RemoteFileDownload(
-          filename: 'image.$extension',
-          bytes: data.bytes,
-        );
-      } else {
-        uri = externalWebLink(target.url!);
-        if (uri == null) throw StateError('Invalid image link');
-      }
-      _requireActive();
-      if (file != null && file.bytes.length > maxFilePreviewBytes) {
-        throw const FormatException('Image attachment too large');
-      }
-      if (file != null && (target.isSvg || isSvgFilename(file.filename))) {
-        return OutputPreview(
-          kind: OutputPreviewKind.svg,
-          file: file,
-          svgSource: utf8.decode(file.bytes),
-        );
-      }
-      return OutputPreview(kind: OutputPreviewKind.image, file: file, uri: uri);
-    }
-    if (path == null) {
-      return const OutputPreview(kind: OutputPreviewKind.external);
-    }
-    if (_hasHtmlExtension(path) || _hasHtmlExtension(target.label)) {
-      return const OutputPreview(kind: OutputPreviewKind.html);
-    }
-    if (isPdfResource(path: path, label: target.label)) {
-      return const OutputPreview(kind: OutputPreviewKind.pdf);
-    }
-    final text = await _readText(item, path);
-    _requireActive();
-    if (_isHtmlPreview(target, text)) {
-      return const OutputPreview(kind: OutputPreviewKind.html);
-    }
-    if (isPdfResource(
-      path: text.path,
-      label: target.label,
-      mimeType: text.mimeType,
-    )) {
-      return const OutputPreview(kind: OutputPreviewKind.pdf);
-    }
-    return OutputPreview(
-      kind: OutputPreviewKind.text,
-      text: text,
-      canOpen: true,
-      canPlay: _player.supportsType(target.label, mimeType: text.mimeType),
-      isMarkdown: _isMarkdownPreview(target, text),
-    );
-  }
+  Future<OutputPreview> prepare(LibraryItem item, {ChatOutput? output}) =>
+      prepareOutputPreview(
+        output: output ?? item.output,
+        download: (path) => download(item, path: path),
+        readText: (path) => _readText(item, path),
+        supportsPlay: _player.supportsType,
+        requireActive: _requireActive,
+      );
 
   /// Loads bounded raster thumbnail bytes for a library image tile.
   /// Returns `null` for SVG, external HTTP(S) URLs, oversized files, or failures.
@@ -553,36 +478,4 @@ final class WorkspaceLibrarySession extends ChangeNotifier {
     _inFlightThumbnails.clear();
     if (_notificationDepth == 0) super.dispose();
   }
-}
-
-bool _isMarkdownPreview(ChatOutput output, RemoteTextPreview preview) {
-  if (preview.binary) return false;
-  final language = preview.language.trim().toLowerCase();
-  final mimeType = preview.mimeType.split(';').first.trim().toLowerCase();
-  final label = output.label.toLowerCase();
-  final path = preview.path.toLowerCase();
-  return language == 'markdown' ||
-      language == 'md' ||
-      mimeType == 'text/markdown' ||
-      label.endsWith('.md') ||
-      label.endsWith('.markdown') ||
-      path.endsWith('.md') ||
-      path.endsWith('.markdown');
-}
-
-bool _isHtmlPreview(ChatOutput output, RemoteTextPreview preview) {
-  if (preview.binary) return false;
-  final mimeType = preview.mimeType.split(';').first.trim().toLowerCase();
-  final label = output.label.toLowerCase();
-  final path = preview.path.toLowerCase();
-  return mimeType == 'text/html' ||
-      label.endsWith('.html') ||
-      label.endsWith('.htm') ||
-      path.endsWith('.html') ||
-      path.endsWith('.htm');
-}
-
-bool _hasHtmlExtension(String name) {
-  final lower = name.toLowerCase();
-  return lower.endsWith('.html') || lower.endsWith('.htm');
 }

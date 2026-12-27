@@ -79,11 +79,7 @@ class _ProfileSelectorState extends State<ProfileSelector> {
                   if (fact.reloadVisible)
                     StudioButtonPress(
                       child: TextButton(
-                        onPressed: fact.reload == null
-                            ? null
-                            : () async {
-                                await fact.reload!();
-                              },
+                        onPressed: fact.reload,
                         child: Text(
                           fact.reloading
                               ? 'Reloading colors…'

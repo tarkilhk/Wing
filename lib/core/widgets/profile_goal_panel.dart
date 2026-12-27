@@ -79,23 +79,12 @@ class _ProfileGoalPanelState extends State<ProfileGoalPanel> {
   void _requestRefresh() {
     if (_requested) return;
     _requested = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      try {
-        await widget.session.refreshControl();
-      } catch (_) {
-        // The controller retains the error for the panel.
-      }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refresh();
     });
   }
 
-  Future<void> _refresh() async {
-    try {
-      await widget.session.refreshControl();
-    } catch (_) {
-      // The controller retains the error for the panel.
-    }
-  }
+  Future<void> _refresh() => widget.session.refreshControl();
 
   Future<void> _run(SessionControlAction action) async {
     try {
@@ -192,56 +181,46 @@ class _ProfileGoalPanelState extends State<ProfileGoalPanel> {
     }
   }
 
-  Future<void> _removeCriterion(int index, String text) async {
+  Future<void> _removeCriterion(int index, String text) {
     final session = widget.session;
-    final review = session.reviewCriteria(index: index);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => StudioDialog(
-        scrollable: true,
-        title: Text('Remove criterion ${index + 1}?'),
-        content: Text(text),
-        actions: [
-          StudioFormActions(
-            onCancel: () => Navigator.pop(context, false),
-            onConfirm: () => Navigator.pop(context, true),
-            confirmLabel: 'Remove criterion',
-            confirmIcon: Icons.delete_outline,
-            destructive: true,
-          ),
-        ],
-      ),
+    return _confirmCriteriaReview(
+      session: session,
+      review: session.reviewCriteria(index: index),
+      title: 'Remove criterion ${index + 1}?',
+      content: text,
+      confirmLabel: 'Remove criterion',
     );
-    if (confirmed != true || !mounted || !identical(widget.session, session)) {
-      return;
-    }
-    if (!review.current) {
-      await _showCriteriaChanged();
-      return;
-    }
-    final accepted = await session.applyCriteriaReview(review);
-    if (!accepted &&
-        mounted &&
-        identical(widget.session, session) &&
-        !review.current) {
-      await _showCriteriaChanged();
-    }
   }
 
-  Future<void> _clearCriteria() async {
+  Future<void> _clearCriteria() {
     final session = widget.session;
-    final review = session.reviewCriteria();
+    return _confirmCriteriaReview(
+      session: session,
+      review: session.reviewCriteria(),
+      title: 'Clear all criteria?',
+      content: 'This removes every criterion from this goal.',
+      confirmLabel: 'Clear criteria',
+    );
+  }
+
+  Future<void> _confirmCriteriaReview({
+    required ProfileSupervisionSession session,
+    required GoalCriteriaReview review,
+    required String title,
+    required String content,
+    required String confirmLabel,
+  }) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => StudioDialog(
         scrollable: true,
-        title: const Text('Clear all criteria?'),
-        content: const Text('This removes every criterion from this goal.'),
+        title: Text(title),
+        content: Text(content),
         actions: [
           StudioFormActions(
             onCancel: () => Navigator.pop(context, false),
             onConfirm: () => Navigator.pop(context, true),
-            confirmLabel: 'Clear criteria',
+            confirmLabel: confirmLabel,
             confirmIcon: Icons.delete_outline,
             destructive: true,
           ),
@@ -365,7 +344,6 @@ class _ProfileGoalPanelState extends State<ProfileGoalPanel> {
         summary: Text(_summary(goal, chat.sessionControlNotice, stale: stale)),
         trailing: collapsedTrailing,
         onExpansionChanged: (expanded) => setState(() => _expanded = expanded),
-        childrenPadding: EdgeInsets.zero,
         children: [
           if (error != null)
             StudioRetryNotice(
@@ -640,21 +618,19 @@ class _GoalDetails extends StatelessWidget {
   );
 
   String _barrierText(BuildContext context, SessionGoalWaitBarrier barrier) {
-    if (barrier.type == SessionGoalWaitType.until) {
-      final local = DateTime.fromMillisecondsSinceEpoch(
-        (barrier.untilAt! * 1000).round(),
-      ).toLocal();
-      final material = MaterialLocalizations.of(context);
-      final time = material.formatTimeOfDay(TimeOfDay.fromDateTime(local));
-      return '${barrier.reason} (until ${material.formatFullDate(local)} $time)';
+    switch (barrier.type) {
+      case SessionGoalWaitType.until:
+        final local = DateTime.fromMillisecondsSinceEpoch(
+          (barrier.untilAt! * 1000).round(),
+        ).toLocal();
+        final material = MaterialLocalizations.of(context);
+        final time = material.formatTimeOfDay(TimeOfDay.fromDateTime(local));
+        return '${barrier.reason} (until ${material.formatFullDate(local)} $time)';
+      case SessionGoalWaitType.session:
+        return '${barrier.reason} (session ${barrier.sessionTarget})';
+      case SessionGoalWaitType.pid:
+        return '${barrier.reason} (process ${barrier.processId})';
     }
-    return switch (barrier.type) {
-      SessionGoalWaitType.session =>
-        '${barrier.reason} (session ${barrier.sessionTarget})',
-      SessionGoalWaitType.pid =>
-        '${barrier.reason} (process ${barrier.processId})',
-      SessionGoalWaitType.until => barrier.reason,
-    };
   }
 
   static String _verdictText(SessionGoalVerdict verdict) => switch (verdict) {

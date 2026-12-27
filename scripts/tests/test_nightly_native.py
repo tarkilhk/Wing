@@ -713,6 +713,52 @@ class Catalog(unittest.TestCase):
                 original = root / 'backup' / receipt['emulator_recovery']['first_receipt']
                 self.assertFalse(json.loads(original.read_text())['passed'])
 
+    def test_run_interrupted_never_triggers_emulator_retry(self):
+        from scripts.test_vanilla_hermes import RunInterrupted
+        for phase in ('boot', 'family'):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                events = []
+
+                @contextlib.contextmanager
+                def emulator():
+                    events.append('boot')
+                    try:
+                        if phase == 'boot':
+                            raise RunInterrupted('Interrupted by signal 15')
+                        yield 'emulator-5562'
+                    finally:
+                        events.append('retire')
+                        lifecycle = nightly.android.OUTPUT / 'emulator-lifecycle.json'
+                        lifecycle.write_text(json.dumps({
+                            'pid': 123,
+                            'exit_before_cleanup': -signal.SIGSEGV,
+                            'retirement_confirmed': True,
+                        }))
+                        stamp = time.time() + 1
+                        os.utime(lifecycle, (stamp, stamp))
+
+                def family(runner, *_):
+                    runner.input_timeout_at = time.time()
+                    runner.adb_failure_at = time.time()
+                    raise RunInterrupted('Interrupted by signal 15')
+
+                with patch.dict(os.environ, {'GITHUB_ACTIONS': 'true'}), \
+                     patch.object(sys, 'argv', ['nightly', 'backup', '--output', directory]), \
+                     patch.object(nightly.android, 'owned_emulator', side_effect=emulator), \
+                     patch.object(nightly.android, 'require_emulator'), \
+                     patch.object(nightly.android, 'has_graphics_input_anr', return_value=True), \
+                     patch.object(nightly, 'fingerprint', return_value='stable'), \
+                     patch.object(nightly.Runner, 'family', family), \
+                     patch.object(nightly.Runner, 'capture_failure', return_value=root / 'report.zip'), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(nightly.main(), 1)
+                self.assertEqual(events, ['boot', 'retire'])
+                receipt = json.loads((root / 'backup/receipt.json').read_text())
+                self.assertNotIn('emulator_failure', receipt)
+                self.assertNotIn('emulator_recovery', receipt)
+
     def test_source_change_invalidates_successful_steps(self):
         def successful(runner, *args):
             runner.steps.append({'name': 'owned driver', 'passed': True})

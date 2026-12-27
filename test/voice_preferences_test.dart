@@ -10,9 +10,9 @@ import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/services/android_voice.dart';
 import 'package:wing/core/services/voice_preferences_session.dart';
-import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_select.dart';
 import 'package:wing/core/widgets/voice_preferences_card.dart';
+import 'support/profile_test_helpers.dart';
 import 'support/voice_fixture.dart';
 
 class _FailingStorage extends InMemorySharedPreferencesStore {
@@ -98,24 +98,16 @@ void main() {
     VoidCallback? link,
   }) async {
     await tester.pumpWidget(
-      RepaintBoundary(
-        key: frame,
-        child: MaterialApp(
-          debugShowCheckedModeBanner: false,
-          theme: wingTheme(brightness),
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(scale)),
-            child: child!,
-          ),
-          home: VoicePreferencesPage(
-            createSession: () => VoicePreferencesSession(
-              preferences: owner,
-              device: device,
-              hermesProfileLabel: 'Personal',
-              openHermesSettings: link,
-            ),
+      scaledWingApp(
+        captureKey: frame,
+        brightness: brightness,
+        scale: scale,
+        home: VoicePreferencesPage(
+          createSession: () => VoicePreferencesSession(
+            preferences: owner,
+            device: device,
+            hermesProfileLabel: 'Personal',
+            openHermesSettings: link,
           ),
         ),
       ),

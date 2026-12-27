@@ -206,11 +206,7 @@ class ModelSelectionPreferencesCodec {
       if (list is! List || list.length > limit) {
         throw const FormatException('Invalid model selection route list');
       }
-      final decoded = [for (final item in list) ModelRouteKey.fromJson(item)];
-      if (decoded.toSet().length != decoded.length) {
-        throw const FormatException('Duplicate model route in preferences');
-      }
-      return decoded;
+      return [for (final item in list) ModelRouteKey.fromJson(item)];
     }
 
     return ModelSelectionPreferences(
