@@ -46,7 +46,6 @@ class BackendUpdateChannelFixture {
     error: error,
     aheadOfRelease: aheadOfRelease,
     rollback: rollback,
-    fetchedAt: fetchedAt,
   );
 
   Map<String, dynamic>? read(

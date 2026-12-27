@@ -106,7 +106,6 @@ final class ProfileVoiceState {
     required this.fresh,
     required this.error,
     required this.catalogueError,
-    required this.voiceAcknowledged,
     required this.playing,
     required this.preparing,
     required this.playbackError,
@@ -119,7 +118,7 @@ final class ProfileVoiceState {
   final ToolSetupReadiness? readiness;
   final ProfileVoicePhase phase;
   final bool fresh, playing, preparing;
-  final String? error, catalogueError, playbackError, voiceAcknowledged;
+  final String? error, catalogueError, playbackError;
   bool get loading => phase == ProfileVoicePhase.loading;
   bool get saving => phase == ProfileVoicePhase.savingVoice;
   bool get busy => phase != ProfileVoicePhase.idle;

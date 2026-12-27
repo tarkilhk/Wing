@@ -324,10 +324,6 @@ final class CurrentPlanGauge {
   final String id, label;
   final int usedBasisPoints;
   final DateTime? resetsAt;
-  int get usedPercent => (usedBasisPoints.clamp(0, 10000) / 100).floor();
-  String get usedLabel => usedBasisPoints > 0 && usedBasisPoints < 100
-      ? '<1% used'
-      : '$usedPercent% used';
 
   static CurrentPlanGauge? parse(Object? value) {
     if (value is! Map ||

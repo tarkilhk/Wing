@@ -953,16 +953,19 @@ void main() {
 
       // 1. Attachment-only steering is enabled.
       expect(session.actions().unavailable[ComposerAction.steer], isNull);
-      expect(session.canSteer(''), isTrue);
 
       // 2. Non-empty text + reference + staged attachment is enabled.
       final steerPrompt = 'Explain ${reference.token} with this diagram';
       await session.editText(steerPrompt, reference: reference);
       expect(session.actions().unavailable[ComposerAction.steer], isNull);
-      expect(session.canSteer(steerPrompt), isTrue);
 
       // Slash command with staged attachment is still rejected for direct steer.
-      expect(session.canSteer('/help'), isFalse);
+      expect(
+        await session.steer('/help', (_) async {
+          fail('Slash commands must not be dispatched via steer.');
+        }),
+        isFalse,
+      );
 
       // 3. Rejected steer preserves text, references, and attachments.
       ComposerSteerCapture? rejectedCapture;

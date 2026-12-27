@@ -91,7 +91,6 @@ void main() {
       expect(compact.masterPaneWidth, 320);
       expect(compact.inspectorPaneWidth, 320);
       expect(compact.maxReadingWidth, 840);
-      expect(compact.readingColumnWidth, 760);
 
       final medium = WingWindowLayout.fromWidth(720);
       expect(medium.isCompact, isFalse);
@@ -120,8 +119,6 @@ void main() {
       expect(wide.masterPaneWidth, 340);
       expect(wide.inspectorPaneWidth, 320);
       expect(wide.maxReadingWidth, 840);
-      expect(wide.readingColumnWidth, 760);
-      expect(wide.readingColumnWidth, lessThanOrEqualTo(wide.maxReadingWidth));
     });
 
     testWidgets('WingWindowLayout.of reads current MediaQuery width', (
@@ -150,7 +147,7 @@ void main() {
 
   group('AdaptiveNavigationRail', () {
     testWidgets(
-      'renders icon-only 48dp buttons, 3 divider groups, badges, and scrolls at 480dp height',
+      'renders icon-only 48dp buttons, bottom-pinned utility divider, badges, and scrolls at 480dp height',
       (tester) async {
         tester.view.physicalSize = const Size(840, 480);
         tester.view.devicePixelRatio = 1;
@@ -176,8 +173,9 @@ void main() {
           tester.getSize(find.byType(AdaptiveNavigationRail)).width,
           72,
         );
-        // 3 groups separated by 2 dividers.
-        expect(find.byType(Divider), findsNWidgets(2));
+        // Primary group separated from bottom-pinned utility group by one divider.
+        expect(find.byType(Divider), findsOneWidget);
+        expect(find.byKey(const ValueKey('rail-utility-group')), findsOneWidget);
         // Icon-only: destination text labels are tooltips, never visible Text widgets.
         expect(find.text('Chats'), findsNothing);
         expect(find.text('Recents'), findsNothing);
@@ -225,7 +223,6 @@ void main() {
                 onSelected: (destination) => tapped = destination,
                 expanded: true,
                 showBrandHeader: true,
-                bottomPinUtilities: true,
                 onToggleExpanded: () => toggleCalls++,
                 onSearch: () => searchCalls++,
               ),
@@ -298,7 +295,6 @@ void main() {
                 onSelected: (_) {},
                 expanded: false,
                 showBrandHeader: true,
-                bottomPinUtilities: true,
                 onToggleExpanded: () => toggleCalls++,
               ),
             ),
@@ -351,7 +347,6 @@ void main() {
                     onSelected: (_) {},
                     expanded: true,
                     showBrandHeader: true,
-                    bottomPinUtilities: true,
                     onToggleExpanded: () {},
                     onSearch: () {},
                     showRightBorder: false,
@@ -420,7 +415,6 @@ void main() {
             tester.view.devicePixelRatio = 1;
             addTearDown(tester.view.reset);
 
-            var statusTaps = 0;
             await tester.pumpWidget(
               MaterialApp(
                 theme: wingTheme(brightness),
@@ -442,15 +436,13 @@ void main() {
                         onSelected: (_) {},
                         expanded: true,
                         showBrandHeader: true,
-                        bottomPinUtilities: true,
                         backgroundColor: Colors.transparent,
                         showRightBorder: false,
                       ),
-                      statusStrip: AdaptiveDesktopStatusStrip(
+                      statusStrip: const AdaptiveDesktopStatusStrip(
                         statusLabel: 'Connected',
                         scopeLabel: 'Home server',
-                        metadataTags: const ['Hermes 0.9.4', 'Cache fresh'],
-                        onTapStatus: () => statusTaps++,
+                        metadataTags: ['Hermes 0.9.4', 'Cache fresh'],
                       ),
                       child: const Scaffold(
                         body: Center(child: Text('Library canvas')),
@@ -484,10 +476,6 @@ void main() {
               ).dx,
               220,
             );
-
-            await tester.tap(find.text('Connected'));
-            await tester.pump();
-            expect(statusTaps, 1);
             expect(tester.takeException(), isNull);
           },
         );
@@ -518,11 +506,7 @@ void main() {
               ),
               masterPane: const Scaffold(body: Center(child: Text('Chat list'))),
               detailPane: detail,
-              inspectorPane: const Scaffold(
-                body: Center(child: Text('Inspector body')),
-              ),
               showingDetail: true,
-              showInspector: true,
             ),
           ),
         );
@@ -530,11 +514,10 @@ void main() {
         await tester.pumpWidget(buildApp());
         await tester.pumpAndSettle();
 
-        // Wide (1440dp): rail + master + detail + inspector all visible.
+        // Wide (1440dp): rail + master + detail all visible.
         expect(find.byType(AdaptiveNavigationRail), findsOneWidget);
         expect(find.text('Chat list'), findsOneWidget);
         expect(find.text('Active conversation'), findsOneWidget);
-        expect(find.text('Inspector body'), findsOneWidget);
 
         const draft = 'Keep this Samsung DeX draft across every resize!';
         await tester.enterText(
@@ -545,25 +528,23 @@ void main() {
         final originalController = tracker.controller;
         expect(originalController?.text, draft);
 
-        // Resize to expanded (900dp): rail + master + detail; inspector hidden.
+        // Resize to expanded (900dp): rail + master + detail.
         tester.view.physicalSize = const Size(900, 800);
         await tester.pumpAndSettle();
         expect(find.byType(AdaptiveNavigationRail), findsOneWidget);
         expect(find.text('Chat list'), findsOneWidget);
         expect(find.text('Active conversation'), findsOneWidget);
-        expect(find.text('Inspector body'), findsNothing);
         expect(tracker.initCount, 1);
         expect(tracker.disposeCount, 0);
         expect(identical(tracker.controller, originalController), isTrue);
         expect(tracker.controller?.text, draft);
 
-        // Resize to medium (650dp): rail + detail only; master & inspector hidden.
+        // Resize to medium (650dp): rail + detail only; master hidden.
         tester.view.physicalSize = const Size(650, 800);
         await tester.pumpAndSettle();
         expect(find.byType(AdaptiveNavigationRail), findsOneWidget);
         expect(find.text('Chat list'), findsNothing);
         expect(find.text('Active conversation'), findsOneWidget);
-        expect(find.text('Inspector body'), findsNothing);
         expect(tracker.initCount, 1);
         expect(tracker.disposeCount, 0);
         expect(identical(tracker.controller, originalController), isTrue);
@@ -575,7 +556,6 @@ void main() {
         expect(find.byType(AdaptiveNavigationRail), findsNothing);
         expect(find.text('Chat list'), findsNothing);
         expect(find.text('Active conversation'), findsOneWidget);
-        expect(find.text('Inspector body'), findsNothing);
         expect(tracker.initCount, 1);
         expect(tracker.disposeCount, 0);
         expect(identical(tracker.controller, originalController), isTrue);
@@ -587,7 +567,6 @@ void main() {
         expect(find.byType(AdaptiveNavigationRail), findsOneWidget);
         expect(find.text('Chat list'), findsOneWidget);
         expect(find.text('Active conversation'), findsOneWidget);
-        expect(find.text('Inspector body'), findsOneWidget);
         expect(tracker.initCount, 1);
         expect(tracker.disposeCount, 0);
         expect(identical(tracker.controller, originalController), isTrue);
@@ -630,7 +609,6 @@ void main() {
                     onSelected: (_) {},
                     expanded: expandedRail,
                     showBrandHeader: true,
-                    bottomPinUtilities: true,
                     backgroundColor: Colors.transparent,
                     showRightBorder: false,
                   ),
@@ -639,11 +617,7 @@ void main() {
                     body: Center(child: Text('Master chats')),
                   ),
                   detailPane: detail,
-                  inspectorPane: const Scaffold(
-                    body: Center(child: Text('Docked inspector')),
-                  ),
                   showingDetail: true,
-                  showInspector: true,
                 );
               },
             ),
@@ -687,12 +661,11 @@ void main() {
           expect(tracker.controller?.text, draft);
         }
 
-        // Back at 1280dp wide: rail + status strip + inspector are restored.
+        // Back at 1280dp wide: rail + status strip are restored.
         expect(
           tester.getSize(find.byKey(const ValueKey('adaptive-rail-slot'))).width,
           220,
         );
-        expect(find.text('Docked inspector'), findsOneWidget);
         expect(
           find.byKey(const ValueKey('adaptive-desktop-status-strip')),
           findsOneWidget,
@@ -785,13 +758,11 @@ void main() {
 
   group('WingWorkspaceShortcuts & isHardwareSendShortcut', () {
     testWidgets(
-      'dispatches Ctrl+K, Ctrl+N, Ctrl+., Ctrl+B/Cmd+B, Esc, and Ctrl+2 hardware shortcuts',
+      'dispatches Ctrl+K, Ctrl+N, Ctrl+B/Cmd+B, and Ctrl+2 hardware shortcuts',
       (tester) async {
         var searchCalls = 0;
         var newChatCalls = 0;
-        var inspectorCalls = 0;
         var railToggleCalls = 0;
-        var escapeCalls = 0;
         final selectedIndices = <int>[];
 
         await tester.pumpWidget(
@@ -801,9 +772,7 @@ void main() {
               autofocus: true,
               onSearch: () => searchCalls++,
               onNewChat: () => newChatCalls++,
-              onToggleInspector: () => inspectorCalls++,
               onToggleRail: () => railToggleCalls++,
-              onEscape: () => escapeCalls++,
               onSelectDestinationIndex: selectedIndices.add,
               child: const Scaffold(body: Center(child: Text('Workspace'))),
             ),
@@ -831,18 +800,12 @@ void main() {
         );
         await pressWithModifier(
           LogicalKeyboardKey.controlLeft,
-          LogicalKeyboardKey.period,
-        );
-        await pressWithModifier(
-          LogicalKeyboardKey.controlLeft,
           LogicalKeyboardKey.keyB,
         );
         await pressWithModifier(
           LogicalKeyboardKey.metaLeft,
           LogicalKeyboardKey.keyB,
         );
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pump();
         await pressWithModifier(
           LogicalKeyboardKey.controlLeft,
           LogicalKeyboardKey.digit2,
@@ -850,9 +813,7 @@ void main() {
 
         expect(searchCalls, 1);
         expect(newChatCalls, 1);
-        expect(inspectorCalls, 1);
         expect(railToggleCalls, 2);
-        expect(escapeCalls, 1);
         expect(selectedIndices, [1]);
       },
     );

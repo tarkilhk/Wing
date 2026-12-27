@@ -136,11 +136,6 @@ final class ServerFilesRepository {
     }
     ServerReferencePath.admit(path);
     if (parent is String) ServerReferencePath.admit(parent);
-    final rawLockedRoot = response['locked_root'];
-    final lockedRoot =
-        rawLockedRoot is String && rawLockedRoot.trim().isNotEmpty
-        ? rawLockedRoot
-        : null;
     final canChangePath = response['can_change_path'] is bool
         ? response['can_change_path'] as bool
         : true;
@@ -153,7 +148,6 @@ final class ServerFilesRepository {
       path,
       parent as String?,
       entries,
-      lockedRoot: lockedRoot,
       canChangePath: canChangePath,
     );
   }

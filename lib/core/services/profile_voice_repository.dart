@@ -116,7 +116,7 @@ class ProfileVoiceRepository {
   Future<ProfileVoiceSettings> save(
     ProfileVoiceSettings expected,
     ProfileVoiceSaveTarget target, {
-    required void Function(String voice) onAcknowledged,
+    required void Function() onAcknowledged,
   }) async {
     bool active() => _targets.contains(target) && !target._closed;
     void check() {
@@ -159,7 +159,7 @@ class ProfileVoiceRepository {
       throw const SettingsWriteRejected('The server rejected this change.');
     }
     if (result['ok'] != true) throw const SettingsSaveUnconfirmed();
-    onAcknowledged(target.voice);
+    onAcknowledged();
     await verify(saved);
     return saved;
   }

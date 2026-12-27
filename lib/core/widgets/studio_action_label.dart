@@ -199,17 +199,6 @@ class StudioActionLabel extends StatelessWidget {
        _compact = false,
        _swapLeadingWhenBusy = true;
 
-  /// Centers an unchanged icon and caption as a group.
-  const StudioActionLabel.compact(
-    this.label, {
-    required this.busy,
-    this.confirmed = false,
-    required IconData icon,
-    super.key,
-  }) : _leadingIcon = icon,
-       _compact = true,
-       _swapLeadingWhenBusy = false;
-
   /// A check action label whose leading slot transitions between an optional
   /// resting icon, a pending progress ring, and a brief green check cue.
   const StudioActionLabel.check(

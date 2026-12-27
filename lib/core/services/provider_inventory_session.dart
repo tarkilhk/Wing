@@ -61,14 +61,6 @@ class ProviderInventorySession extends ChangeNotifier {
     _changed();
   }
 
-  Future<bool> _selections() async {
-    try {
-      return (await profile.server.read('profiles'))['profiles'] is List;
-    } catch (_) {
-      return false;
-    }
-  }
-
   Future<void> refresh() async {
     if (_disposed) {
       return;
@@ -84,10 +76,7 @@ class ProviderInventorySession extends ChangeNotifier {
       final access = scope == ProviderInventoryScope.inventory
           ? profile.read('providers/oauth')
           : null;
-      final selections = scope == ProviderInventoryScope.inventory
-          ? _selections()
-          : null;
-      await Future.wait<Object>([environment, ?access, ?selections]);
+      await Future.wait<Object>([environment, ?access]);
       final fields = ProviderEnvironmentField.fromResponse(await environment);
       final providers = <ProviderInventoryEntry>[];
       Map<String, dynamic>? rawAccess;
@@ -111,9 +100,6 @@ class ProviderInventorySession extends ChangeNotifier {
           return order != 0 ? order : a.name.compareTo(b.name);
         });
       }
-      final selectionsAvailable =
-          scope != ProviderInventoryScope.inventory ||
-          (selections != null && await selections);
       if (_disposed || generation != _generation) {
         return;
       }
@@ -123,7 +109,6 @@ class ProviderInventorySession extends ChangeNotifier {
       _observation = ProviderInventory(
         providers: providers,
         keys: fields,
-        selectionsAvailable: selectionsAvailable,
         checkedAt: DateTime.now(),
       );
     } catch (failure) {

@@ -23,7 +23,6 @@ final class InstalledSkill {
   bool get editable =>
       !isRevoked && provenance == 'agent' && !name.startsWith('memory:');
   bool get lockable => !isRevoked;
-  bool get pickable => !isRevoked;
   bool get uninstallable => provenance == 'hub';
   bool matches(String query) =>
       '$name $description ${revoked ?? ''}'.toLowerCase().contains(
@@ -412,8 +411,6 @@ final class ProfileSkillsState {
   final String? error, notice;
   final HubUpdatesObservation hubUpdates;
   final bool explicitRead;
-  List<InstalledSkill> get pickableInstalled =>
-      List.unmodifiable(installed.where((skill) => skill.pickable));
   bool hasCollidingSkillName(String name) =>
       installed.where((skill) => skill.name == name).length > 1;
   bool get showingReadProgress =>

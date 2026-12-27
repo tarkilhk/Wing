@@ -175,18 +175,6 @@ class SessionGoal {
     'expected_title': title,
     if (createdAt != null) 'expected_created_at': createdAt,
   };
-
-  /// Builds wire arguments for `subgoal.add`, optionally guarded by this
-  /// goal's round identity (`expected_title` / `expected_created_at`).
-  Map<String, dynamic> addSubgoalArgs(
-    String text, {
-    bool includeRoundGuards = true,
-  }) => {
-    'text': text.trim(),
-    if (includeRoundGuards) 'expected_title': title,
-    if (includeRoundGuards && createdAt != null)
-      'expected_created_at': createdAt,
-  };
 }
 
 enum SessionLoopStatus { active, paused, done }

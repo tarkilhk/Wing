@@ -115,19 +115,6 @@ class GatewayToolActivity {
     return words[0].toUpperCase() + words.substring(1);
   }
 
-  String get statusLabel {
-    switch (phase) {
-      case GatewayToolActivityPhase.running:
-        return 'Running';
-      case GatewayToolActivityPhase.generating:
-        return 'Preparing';
-      case GatewayToolActivityPhase.completed:
-        return durationSeconds == null
-            ? 'Completed'
-            : 'Completed in ${_formatDuration(durationSeconds!)}';
-    }
-  }
-
   static GatewayToolActivity? fromGatewayEvent(
     String eventType,
     Map<String, dynamic> data, {
@@ -238,10 +225,5 @@ class GatewayToolActivity {
       text = value.toString();
     }
     return text.isEmpty ? null : text;
-  }
-
-  static String _formatDuration(double value) {
-    if (value < 1) return '${(value * 1000).round()} ms';
-    return '${value.toStringAsFixed(value < 10 ? 1 : 0)} s';
   }
 }

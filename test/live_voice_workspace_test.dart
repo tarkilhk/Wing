@@ -52,8 +52,6 @@ class _UiConversation implements LiveVoiceConversation {
   @override
   String get title => owner.title;
   @override
-  String get context => owner.context;
-  @override
   String get workStatus => owner.workStatus;
   @override
   bool get available => owner.available;

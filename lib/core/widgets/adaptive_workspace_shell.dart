@@ -82,7 +82,6 @@ class AdaptiveNavigationRail extends StatelessWidget {
     this.onToggleExpanded,
     this.onSearch,
     this.showBrandHeader = false,
-    this.bottomPinUtilities = false,
     this.backgroundColor,
     this.showRightBorder = true,
   });
@@ -115,7 +114,6 @@ class AdaptiveNavigationRail extends StatelessWidget {
   final VoidCallback? onToggleExpanded;
   final VoidCallback? onSearch;
   final bool showBrandHeader;
-  final bool bottomPinUtilities;
   final Color? backgroundColor;
   final bool showRightBorder;
 
@@ -294,55 +292,6 @@ class AdaptiveNavigationRail extends StatelessWidget {
     );
   }
 
-  Widget _buildGroupedBody(
-    BuildContext context,
-    BoxConstraints constraints,
-    Color surfaceColor,
-  ) {
-    final minHeight = constraints.maxHeight.isFinite
-        ? (constraints.maxHeight - WingSpacing.md * 2).clamp(
-            0.0,
-            double.infinity,
-          )
-        : 0.0;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(vertical: WingSpacing.md),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: minHeight),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          crossAxisAlignment: expanded
-              ? CrossAxisAlignment.stretch
-              : CrossAxisAlignment.center,
-          children: [
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: expanded
-                  ? CrossAxisAlignment.stretch
-                  : CrossAxisAlignment.center,
-              children: [
-                if (_hasHeader) _buildHeader(context),
-                for (var index = 0; index < items.length; index++) ...[
-                  if (index > 0 &&
-                      _destinationGroup(items[index].destination) !=
-                          _destinationGroup(items[index - 1].destination))
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: expanded ? WingSpacing.sm : WingSpacing.md,
-                        vertical: WingSpacing.sm,
-                      ),
-                      child: const Divider(height: 1),
-                    ),
-                  _buildItem(items[index], surfaceColor),
-                ],
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final tokens = WingTokens.of(context);
@@ -361,13 +310,11 @@ class AdaptiveNavigationRail extends StatelessWidget {
         child: SafeArea(
           right: false,
           child: LayoutBuilder(
-            builder: (context, constraints) => bottomPinUtilities
-                ? _buildBottomPinnedBody(
-                    context,
-                    constraints,
-                    effectiveBackground,
-                  )
-                : _buildGroupedBody(context, constraints, effectiveBackground),
+            builder: (context, constraints) => _buildBottomPinnedBody(
+              context,
+              constraints,
+              effectiveBackground,
+            ),
           ),
         ),
       ),
@@ -661,14 +608,12 @@ class AdaptiveDesktopStatusStrip extends StatelessWidget {
     this.statusColor,
     this.scopeLabel,
     this.metadataTags = const [],
-    this.onTapStatus,
   });
 
   final String statusLabel;
   final Color? statusColor;
   final String? scopeLabel;
   final List<String> metadataTags;
-  final VoidCallback? onTapStatus;
 
   @override
   Widget build(BuildContext context) {
@@ -733,26 +678,12 @@ class AdaptiveDesktopStatusStrip extends StatelessWidget {
             children: [
               Flexible(
                 flex: 3,
-                child: onTapStatus != null
-                    ? StudioButtonPress(
-                        child: InkWell(
-                          onTap: onTapStatus,
-                          borderRadius: WingRadius.control,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: WingSpacing.xs,
-                              vertical: 4,
-                            ),
-                            child: leadingContent,
-                          ),
-                        ),
-                      )
-                    : Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: WingSpacing.xs,
-                        ),
-                        child: leadingContent,
-                      ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: WingSpacing.xs,
+                  ),
+                  child: leadingContent,
+                ),
               ),
               if (visibleTags.isNotEmpty) ...[
                 const SizedBox(width: WingSpacing.sm),
@@ -795,9 +726,7 @@ class AdaptiveSplitWorkspace extends StatelessWidget {
     required this.masterPane,
     this.detailPane,
     this.emptyDetailPane,
-    this.inspectorPane,
     this.showingDetail = false,
-    this.showInspector = false,
     this.framed = false,
     this.statusStrip,
   });
@@ -808,9 +737,7 @@ class AdaptiveSplitWorkspace extends StatelessWidget {
   final Widget masterPane;
   final Widget? detailPane;
   final Widget? emptyDetailPane;
-  final Widget? inspectorPane;
   final bool showingDetail;
-  final bool showInspector;
   final bool framed;
   final Widget? statusStrip;
 
@@ -825,11 +752,6 @@ class AdaptiveSplitWorkspace extends StatelessWidget {
     final showMaster = twoPane || !showingDetail || !hasDetail;
     final showDetail = hasDetail && (twoPane || showingDetail);
     final showEmptyDetail = twoPane && !hasDetail;
-    final visibleInspector =
-        layout.supportsInspector &&
-        showInspector &&
-        hasDetail &&
-        inspectorPane != null;
 
     final chassisColor = _desktopChassisColor(tokens);
     final canvasMargin = isFramedDesktop
@@ -898,12 +820,6 @@ class AdaptiveSplitWorkspace extends StatelessWidget {
                                           ? constraints.maxWidth
                                           : (totalWidth - effectiveRailWidth)
                                                 .clamp(0.0, totalWidth);
-                                      final inspectorWidth = visibleInspector
-                                          ? layout.inspectorPaneWidth.clamp(
-                                              0.0,
-                                              canvasWidth,
-                                            )
-                                          : 0.0;
                                       final masterWidth = twoPane
                                           ? layout.masterPaneWidth.clamp(
                                               0.0,
@@ -914,10 +830,10 @@ class AdaptiveSplitWorkspace extends StatelessWidget {
                                           ? masterWidth
                                           : 0.0;
                                       final detailWidth = twoPane
-                                          ? (canvasWidth -
-                                                    masterWidth -
-                                                    inspectorWidth)
-                                                .clamp(0.0, canvasWidth)
+                                          ? (canvasWidth - masterWidth).clamp(
+                                              0.0,
+                                              canvasWidth,
+                                            )
                                           : canvasWidth;
 
                                       return Stack(
@@ -995,26 +911,6 @@ class AdaptiveSplitWorkspace extends StatelessWidget {
                                                   emptyDetailPane ??
                                                   const SizedBox.shrink(),
                                             ),
-                                          if (visibleInspector)
-                                            PositionedDirectional(
-                                              key: const ValueKey(
-                                                'adaptive-inspector-slot',
-                                              ),
-                                              end: 0,
-                                              top: 0,
-                                              bottom: 0,
-                                              width: inspectorWidth,
-                                              child: Container(
-                                                decoration: BoxDecoration(
-                                                  border: BorderDirectional(
-                                                    start: BorderSide(
-                                                      color: tokens.border,
-                                                    ),
-                                                  ),
-                                                ),
-                                                child: inspectorPane!,
-                                              ),
-                                            ),
                                         ],
                                       );
                                     },
@@ -1069,16 +965,8 @@ class _NewChatWorkspaceIntent extends Intent {
   const _NewChatWorkspaceIntent();
 }
 
-class _ToggleInspectorWorkspaceIntent extends Intent {
-  const _ToggleInspectorWorkspaceIntent();
-}
-
 class _ToggleRailWorkspaceIntent extends Intent {
   const _ToggleRailWorkspaceIntent();
-}
-
-class _EscapeWorkspaceIntent extends Intent {
-  const _EscapeWorkspaceIntent();
 }
 
 class _SelectDestinationWorkspaceIntent extends Intent {
@@ -1107,9 +995,7 @@ class _GuardedCallbackAction<T extends Intent> extends Action<T> {
 /// Bindings:
 /// - `Ctrl+K` / `Cmd+K`: [onSearch]
 /// - `Ctrl+N` / `Cmd+N`: [onNewChat]
-/// - `Ctrl+.` / `Cmd+.`: [onToggleInspector]
 /// - `Ctrl+B` / `Cmd+B`: [onToggleRail]
-/// - `Escape`: [onEscape]
 /// - `Ctrl+1..9` / `Cmd+1..9`: [onSelectDestinationIndex] (0-based index `0..8`)
 class WingWorkspaceShortcuts extends StatelessWidget {
   const WingWorkspaceShortcuts({
@@ -1117,9 +1003,7 @@ class WingWorkspaceShortcuts extends StatelessWidget {
     required this.child,
     this.onSearch,
     this.onNewChat,
-    this.onToggleInspector,
     this.onToggleRail,
-    this.onEscape,
     this.onSelectDestinationIndex,
     this.autofocus = false,
   });
@@ -1127,9 +1011,7 @@ class WingWorkspaceShortcuts extends StatelessWidget {
   final Widget child;
   final VoidCallback? onSearch;
   final VoidCallback? onNewChat;
-  final VoidCallback? onToggleInspector;
   final VoidCallback? onToggleRail;
-  final VoidCallback? onEscape;
 
   /// Called with a 0-based destination index (`0` for `Ctrl/Cmd+1` through `8`
   /// for `Ctrl/Cmd+9`).
@@ -1159,16 +1041,6 @@ class WingWorkspaceShortcuts extends StatelessWidget {
       includeRepeats: false,
     ): const _NewChatWorkspaceIntent(),
     const SingleActivator(
-      LogicalKeyboardKey.period,
-      control: true,
-      includeRepeats: false,
-    ): const _ToggleInspectorWorkspaceIntent(),
-    const SingleActivator(
-      LogicalKeyboardKey.period,
-      meta: true,
-      includeRepeats: false,
-    ): const _ToggleInspectorWorkspaceIntent(),
-    const SingleActivator(
       LogicalKeyboardKey.keyB,
       control: true,
       includeRepeats: false,
@@ -1178,10 +1050,6 @@ class WingWorkspaceShortcuts extends StatelessWidget {
       meta: true,
       includeRepeats: false,
     ): const _ToggleRailWorkspaceIntent(),
-    const SingleActivator(
-      LogicalKeyboardKey.escape,
-      includeRepeats: false,
-    ): const _EscapeWorkspaceIntent(),
     for (var i = 0; i < _digitKeys.length; i++) ...{
       SingleActivator(
         _digitKeys[i],
@@ -1222,17 +1090,10 @@ class WingWorkspaceShortcuts extends StatelessWidget {
               _GuardedCallbackAction<_NewChatWorkspaceIntent>(
                 onNewChat == null ? null : (_) => onNewChat!(),
               ),
-          _ToggleInspectorWorkspaceIntent:
-              _GuardedCallbackAction<_ToggleInspectorWorkspaceIntent>(
-                onToggleInspector == null ? null : (_) => onToggleInspector!(),
-              ),
           _ToggleRailWorkspaceIntent:
               _GuardedCallbackAction<_ToggleRailWorkspaceIntent>(
                 onToggleRail == null ? null : (_) => onToggleRail!(),
               ),
-          _EscapeWorkspaceIntent: _GuardedCallbackAction<_EscapeWorkspaceIntent>(
-            onEscape == null ? null : (_) => onEscape!(),
-          ),
           _SelectDestinationWorkspaceIntent:
               _GuardedCallbackAction<_SelectDestinationWorkspaceIntent>(
                 onSelectDestinationIndex == null

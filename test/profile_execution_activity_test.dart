@@ -1115,7 +1115,7 @@ void main() {
       expect(completed.phase, GatewayToolActivityPhase.completed);
       expect(completed.arguments, '{"query":"gateway"}');
       expect(completed.result, '{"matches":2}');
-      expect(completed.statusLabel, 'Completed in 1.5 s');
+      expect(completed.durationSeconds, 1.5);
 
       host.historyMessages = [
         {
@@ -1948,15 +1948,6 @@ void main() {
       'expected_title': 'Verify rollout',
       'expected_created_at': 1700000000,
     });
-    expect(budgetPaused.addSubgoalArgs('  Check logs '), {
-      'text': 'Check logs',
-      'expected_title': 'Verify rollout',
-      'expected_created_at': 1700000000,
-    });
-    expect(
-      budgetPaused.addSubgoalArgs('Check logs', includeRoundGuards: false),
-      {'text': 'Check logs'},
-    );
 
     final manualPaused = SessionGoal(
       title: 'Verify rollout',

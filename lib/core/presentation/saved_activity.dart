@@ -103,7 +103,6 @@ final class SavedAgentResult {
     Map? task,
     String? unitGroup,
   }) : status = result['status'] as String,
-       taskIndex = _nonNegativeInt(result['task_index']),
        group =
            _nonemptyString(result['group']) ??
            _nonemptyString(task?['group']) ??
@@ -150,7 +149,6 @@ final class SavedAgentResult {
   final bool goalSupplied;
   final String rawDetails;
   final String status;
-  final int? taskIndex;
   final String? group;
   final String? exitReason;
   final bool? truncated;

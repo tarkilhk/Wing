@@ -482,10 +482,14 @@ void main() {
         rootPath: '/srv/project',
       );
 
-      final doc = await session.readTextForEdit('/srv/project/README.md');
-      expect(doc.preview.text, '# Hello Project');
+      final baselineCheck = await session.checkFileChanged(
+        '/srv/project/README.md',
+        null,
+      );
+      final preview = await session.readText('/srv/project/README.md');
+      expect(preview.text, '# Hello Project');
       expect(
-        doc.baseline,
+        baselineCheck.fingerprint,
         const RemoteFileFingerprint(
           size: 15,
           mtime: 100.0,
@@ -505,18 +509,21 @@ void main() {
         session.saveTextEdit(
           '/srv/project/README.md',
           '# Local Edit',
-          doc.baseline,
+          baselineCheck.fingerprint,
         ),
         throwsA(isA<RemoteFileConflictException>()),
       );
       expect(host.fileContents['/srv/project/README.md'], '# Server Edit');
 
       // Re-read fresh baseline and save -> succeeds.
-      final fresh = await session.readTextForEdit('/srv/project/README.md');
+      final fresh = await session.checkFileChanged(
+        '/srv/project/README.md',
+        null,
+      );
       final updated = await session.saveTextEdit(
         '/srv/project/README.md',
         '# Merged Edit',
-        fresh.baseline,
+        fresh.fingerprint,
       );
       expect(host.fileContents['/srv/project/README.md'], '# Merged Edit');
       expect(updated?.size, utf8.encode('# Merged Edit').length);
@@ -1352,11 +1359,7 @@ void main() {
         findsOneWidget,
       );
 
-      // Open a tracked handle BEFORE rename so we can verify open-handle reconciliation.
-      final openReadmeHandle = session.openDocument('/srv/project/README.md');
-      addTearDown(openReadmeHandle.close);
-
-      // Retry succeeds -> closes dialog, refreshes directory, and updates open handle.
+      // Retry succeeds -> closes dialog and refreshes directory.
       host.renameGate = null;
       host.renameError = null;
       await tester.tap(find.byKey(const ValueKey('server-files-rename-confirm')));
@@ -1367,8 +1370,7 @@ void main() {
       );
       expect(find.text('OVERVIEW.md'), findsOneWidget);
       expect(find.text('README.md'), findsNothing);
-      expect(openReadmeHandle.path, '/srv/project/OVERVIEW.md');
-      final preview = await openReadmeHandle.readText();
+      final preview = await session.readText('/srv/project/OVERVIEW.md');
       expect(preview.path, '/srv/project/OVERVIEW.md');
       expect(preview.text, '# Hello Project');
       // Fresh literal lookup of the old path is NOT redirected to OVERVIEW.md.
@@ -1399,15 +1401,11 @@ void main() {
       addTearDown(session.dispose);
       await session.open('/srv/project');
 
-      // An already-open handle tracks a.txt across the rename.
-      final openHandle = session.openDocument('/srv/project/a.txt');
-      addTearDown(openHandle.close);
       final originalEntry = session.entries.firstWhere(
         (e) => e.path == '/srv/project/a.txt',
       );
       final renamed = await session.renameEntry(originalEntry, 'b.txt');
       expect(renamed, '/srv/project/b.txt');
-      expect(openHandle.path, '/srv/project/b.txt');
 
       // Another client creates a brand new a.txt at the old path.
       host.createFileExternally('/srv/project/a.txt', 'brand-new-A', 200.0);
@@ -1425,26 +1423,27 @@ void main() {
       expect(downloadNewA.filename, 'a.txt');
       expect(utf8.decode(downloadNewA.bytes), 'brand-new-A');
 
-      final editDocNewA = await session.readTextForEdit('/srv/project/a.txt');
-      expect(editDocNewA.preview.path, '/srv/project/a.txt');
-      expect(editDocNewA.preview.text, 'brand-new-A');
+      final baselineNewA = await session.checkFileChanged(
+        '/srv/project/a.txt',
+        null,
+      );
       await session.saveTextEdit(
         '/srv/project/a.txt',
         'edited-new-A',
-        editDocNewA.baseline,
+        baselineNewA.fingerprint,
       );
       expect(host.fileContents['/srv/project/a.txt'], 'edited-new-A');
       expect(host.fileContents['/srv/project/b.txt'], 'original-A');
 
-      // Meanwhile, the pre-rename open handle still operates on b.txt.
-      final openRead = await openHandle.readText();
-      expect(openRead.path, '/srv/project/b.txt');
-      expect(openRead.text, 'original-A');
+      // Meanwhile, b.txt still holds the renamed file's original content.
+      final renamedRead = await session.readText('/srv/project/b.txt');
+      expect(renamedRead.path, '/srv/project/b.txt');
+      expect(renamedRead.text, 'original-A');
     },
   );
 
   test(
-    'H7: directory rename and rename chains reconcile only already-open handles while recreated paths remain literal',
+    'H7: directory rename and rename chains keep recreated paths literal',
     () async {
       final host = _FakeServerFilesHost()..fsRenameSupported = true;
       final session = ServerFilesWorkspaceSession(
@@ -1461,14 +1460,10 @@ void main() {
       addTearDown(session.dispose);
       await session.open('/srv/project');
 
-      // Open handle to descendant before renaming parent directory docs -> guides.
-      final guideHandle = session.openDocument('/srv/project/docs/guide.md');
-      addTearDown(guideHandle.close);
       final docsEntry = session.entries.firstWhere(
         (e) => e.path == '/srv/project/docs',
       );
       expect(await session.renameEntry(docsEntry, 'guides'), '/srv/project/guides');
-      expect(guideHandle.path, '/srv/project/guides/guide.md');
 
       // Another client recreates /srv/project/docs/guide.md.
       host.createDirectoryExternally('/srv/project/docs');
@@ -1480,15 +1475,19 @@ void main() {
       );
 
       // Fresh read/edit on recreated /srv/project/docs/guide.md targets docs, NOT guides.
-      final recreatedDoc = await session.readTextForEdit(
+      final recreatedPreview = await session.readText(
         '/srv/project/docs/guide.md',
       );
-      expect(recreatedDoc.preview.path, '/srv/project/docs/guide.md');
-      expect(recreatedDoc.preview.text, '# Recreated Docs Guide');
+      expect(recreatedPreview.path, '/srv/project/docs/guide.md');
+      expect(recreatedPreview.text, '# Recreated Docs Guide');
+      final recreatedBaseline = await session.checkFileChanged(
+        '/srv/project/docs/guide.md',
+        null,
+      );
       await session.saveTextEdit(
         '/srv/project/docs/guide.md',
         '# Edited Recreated Docs',
-        recreatedDoc.baseline,
+        recreatedBaseline.fingerprint,
       );
       expect(
         host.fileContents['/srv/project/docs/guide.md'],
@@ -1505,7 +1504,6 @@ void main() {
         await session.renameEntry(movedGuideEntry, 'handbook.md'),
         '/srv/project/guides/handbook.md',
       );
-      expect(guideHandle.path, '/srv/project/guides/handbook.md');
 
       final handbookEntry = session.entries.firstWhere(
         (e) => e.path == '/srv/project/guides/handbook.md',
@@ -1514,7 +1512,6 @@ void main() {
         await session.renameEntry(handbookEntry, 'manual.md'),
         '/srv/project/guides/manual.md',
       );
-      expect(guideHandle.path, '/srv/project/guides/manual.md');
 
       // Recreated intermediate path handbook.md stays completely independent.
       host.createFileExternally(
@@ -1527,8 +1524,11 @@ void main() {
         (await session.readText('/srv/project/guides/handbook.md')).text,
         '# New Handbook',
       );
-      expect((await guideHandle.readText()).path, '/srv/project/guides/manual.md');
-      expect((await guideHandle.readText()).text, '# Guide');
+      final manualPreview = await session.readText(
+        '/srv/project/guides/manual.md',
+      );
+      expect(manualPreview.path, '/srv/project/guides/manual.md');
+      expect(manualPreview.text, '# Guide');
     },
   );
 }

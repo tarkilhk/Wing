@@ -8,6 +8,7 @@ import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/model_catalog.dart';
 import 'package:wing/core/models/models_dev_prices.dart';
 import 'package:wing/core/models/model_catalog_details.dart';
+import 'package:wing/core/models/subscription_quota.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_manager.dart';
@@ -97,13 +98,19 @@ void main() {
       ],
     })!;
     expect(plan.gauges.single.resetsAt, isNull);
+    final gauge85 = CurrentPlanGauge.parse({
+      'id': 'day',
+      'label': 'Daily',
+      'used_bp': 8500,
+    })!;
+    expect(gauge85.usedBasisPoints, 8500);
     expect(
-      CurrentPlanGauge.parse({
-        'id': 'day',
-        'label': 'Daily',
-        'used_bp': 8500,
-      })!.usedPercent,
-      85,
+      ProviderQuotaSnapshot.fromCurrentPlanGauge(
+        gauge85,
+        providerSlug: 'nous',
+        providerName: 'Nous',
+      ).meters.single.usedPercent,
+      85.0,
     );
     expect(
       CurrentPlanGauge.parse({
@@ -113,20 +120,32 @@ void main() {
       }),
       isNull,
     );
+    final gaugeNearFull = CurrentPlanGauge.parse({
+      'id': 'day',
+      'label': 'Daily',
+      'used_bp': 9999,
+    })!;
+    expect(gaugeNearFull.usedBasisPoints, 9999);
     expect(
-      CurrentPlanGauge.parse({
-        'id': 'day',
-        'label': 'Daily',
-        'used_bp': 9999,
-      })!.usedLabel,
-      '99% used',
+      ProviderQuotaSnapshot.fromCurrentPlanGauge(
+        gaugeNearFull,
+        providerSlug: 'nous',
+        providerName: 'Nous',
+      ).meters.single.valueLabel,
+      '100% used',
     );
+    final gaugeTiny = CurrentPlanGauge.parse({
+      'id': 'day',
+      'label': 'Daily',
+      'used_bp': 1,
+    })!;
+    expect(gaugeTiny.usedBasisPoints, 1);
     expect(
-      CurrentPlanGauge.parse({
-        'id': 'day',
-        'label': 'Daily',
-        'used_bp': 1,
-      })!.usedLabel,
+      ProviderQuotaSnapshot.fromCurrentPlanGauge(
+        gaugeTiny,
+        providerSlug: 'nous',
+        providerName: 'Nous',
+      ).meters.single.valueLabel,
       '<1% used',
     );
   });

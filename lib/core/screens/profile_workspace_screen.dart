@@ -1682,7 +1682,6 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       expanded: expanded,
       expandedWidth: windowLayout.expandedRailWidth,
       showBrandHeader: true,
-      bottomPinUtilities: true,
       backgroundColor: Colors.transparent,
       showRightBorder: false,
       onToggleExpanded: windowLayout.supportsExpandedRail
@@ -3965,7 +3964,6 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     agentsBuilder: () => ProfileSubagentPanel(
       session: _supervisionFor(chat),
       createResources: controller.traceResources,
-      embedded: true,
     ),
     live: _liveAnswering(chat),
     taskCount: chat.todoRevision == null ? null : chat.currentTodos.length,

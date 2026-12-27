@@ -42,14 +42,13 @@ final class SkillReaderObservation {
     this.category,
     Iterable<SkillReference> references = const [],
     Iterable<SkillProfileActivity> activity = const [],
-    this.discoveredProfiles = 0,
     this.readPeriodDays = 90,
   }) : references = List.unmodifiable(references),
        activity = List.unmodifiable(activity);
   final String? category;
   final List<SkillReference> references;
   final List<SkillProfileActivity> activity;
-  final int discoveredProfiles, readPeriodDays;
+  final int readPeriodDays;
   int? total(int? Function(SkillProfileActivity) value) {
     final observed = activity.map(value).whereType<int>().toList();
     return observed.isEmpty ? null : observed.fold<int>(0, (a, b) => a + b);

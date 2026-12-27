@@ -375,14 +375,6 @@ voice:
   ),
 ];
 
-const Map<String, String> _guideAliases = {
-  'connections': 'access',
-  'mcp': 'connectors',
-  'personalities': 'styles',
-  'approvals': 'approval',
-  'reach-and-recovery': 'reach',
-};
-
 final Map<String, AdminHermesGuideEntry> adminHermesGuideById =
     Map<String, AdminHermesGuideEntry>.unmodifiable({
       for (final entry in adminHermesGuideCatalog) entry.id: entry,
@@ -395,6 +387,5 @@ AdminHermesGuideEntry adminHermesGuideFor(String? sectionKey) {
   if (normalized == null || normalized.isEmpty) {
     return adminHermesGuideById['models']!;
   }
-  final canonical = _guideAliases[normalized] ?? normalized;
-  return adminHermesGuideById[canonical] ?? adminHermesGuideById['models']!;
+  return adminHermesGuideById[normalized] ?? adminHermesGuideById['models']!;
 }

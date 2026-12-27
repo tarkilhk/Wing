@@ -80,6 +80,4 @@ final class WingWindowLayout {
   double get inspectorPaneWidth => 320;
 
   double get maxReadingWidth => 840;
-
-  double get readingColumnWidth => 760;
 }

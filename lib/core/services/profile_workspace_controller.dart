@@ -13880,7 +13880,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
     chat._runtime.closeQuestion(requestId);
     _changed();
     await reconnect(resource.scope);
-    chat._runtime.reportQuestionExpiry(capture);
   }
 
   Future<bool> _clarify(

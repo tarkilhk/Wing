@@ -224,13 +224,11 @@ class ProviderInventory {
   ProviderInventory({
     required Iterable<ProviderInventoryEntry> providers,
     required Iterable<ProviderEnvironmentField> keys,
-    required this.selectionsAvailable,
     required this.checkedAt,
   }) : providers = List.unmodifiable(providers),
        keys = List.unmodifiable(keys);
   final List<ProviderInventoryEntry> providers;
   final List<ProviderEnvironmentField> keys;
-  final bool selectionsAvailable;
   final DateTime checkedAt;
   int count(ProviderInventoryFilter filter) => switch (filter) {
     ProviderInventoryFilter.all => providers.length,

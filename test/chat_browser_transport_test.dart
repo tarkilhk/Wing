@@ -17,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/chat_browser_preferences.dart';
+import 'package:wing/core/models/chat_list_view.dart';
 import 'package:wing/core/services/bots_repository.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/chat_browser_data.dart';
@@ -1906,7 +1907,14 @@ void main() {
       );
       expect(browser.entries.single.id, 'gui-1');
       expect(browser.entries.single.clientName, isNull);
-      expect(browser.entries.single.effectiveSource, 'gui');
+      expect(browser.entries.single.source, 'gui');
+      expect(
+        effectiveSessionOrigin(
+          browser.entries.single.source,
+          clientName: browser.entries.single.clientName,
+        ),
+        'gui',
+      );
       expect(controller.recentChats().single.key.sessionId, 'gui-1');
       expect(controller.recentChats().single.clientName, isNull);
     },

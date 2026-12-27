@@ -83,17 +83,10 @@ class ChatRuntimeCommandPrompt {
 }
 
 class ChatRuntimeAnswer {
-  ChatRuntimeAnswer._(
-    this._owner,
-    this.runtimeId,
-    this._request,
-    this._turn,
-    this._events,
-  );
+  ChatRuntimeAnswer._(this._owner, this.runtimeId, this._request);
   final ChatRuntime _owner;
   final String runtimeId;
   final Object _request;
-  final int _turn, _events;
   String? _approvalChoice, _questionHistoryId;
   bool get current => _owner._ownsAnswer(this);
 }
@@ -1333,13 +1326,7 @@ class ChatRuntime {
     _approvalResponding = true;
     _answeringApproval = request.correlation;
     _decisionError = null;
-    return ChatRuntimeAnswer._(
-        this,
-        _runtimeId,
-        request.correlation,
-        _turn,
-        _events,
-      )
+    return ChatRuntimeAnswer._(this, _runtimeId, request.correlation)
       .._approvalChoice = choice
       .._questionHistoryId = _approvalHistoryId(
         _approvals.requests.firstWhere((r) => r['request_id'] == id),
@@ -1474,13 +1461,7 @@ class ChatRuntime {
       );
     }
     if (_questions?.pending == null) return null;
-    return ChatRuntimeAnswer._(
-        this,
-        _runtimeId,
-        _questions!.correlation,
-        _turn,
-        _events,
-      )
+    return ChatRuntimeAnswer._(this, _runtimeId, _questions!.correlation)
       .._questionHistoryId = _clarifyHistoryId(
         _questions!.pending!,
         _questions!.nativeGeneration,
@@ -1529,16 +1510,6 @@ class ChatRuntime {
     }
   }
 
-  void reportQuestionExpiry(ChatRuntimeAnswer capture) {
-    if (!_answerCurrent(capture) ||
-        capture._turn != _turn ||
-        capture._events != _events ||
-        (!capture.current && observation.needsInput)) {
-      return;
-    }
-    // The anchored history entry owns expiry feedback.
-  }
-
   void receiveSecure(GatewaySensitivePromptRequest request) {
     if (_closed) return;
     _rememberSecure(request);
@@ -1565,7 +1536,7 @@ class ChatRuntime {
       throw StateError('A response is already being submitted.');
     }
     _secureResponding = true;
-    return ChatRuntimeAnswer._(this, _runtimeId, expected, _turn, _events);
+    return ChatRuntimeAnswer._(this, _runtimeId, expected);
   }
 
   void finishSecureAnswer(ChatRuntimeAnswer capture, {required bool accepted}) {

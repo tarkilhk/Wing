@@ -529,7 +529,6 @@ void main() {
                       session: session,
                       createResources: (_) =>
                           throw UnimplementedError('Unused in test'),
-                      initiallyExpanded: true,
                     ),
                   ],
                 ),

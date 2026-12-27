@@ -26,11 +26,8 @@ class SessionSourceCue extends StatelessWidget {
   final Color? color;
   final double size;
 
-  static String? effectiveSource(String? source, {String? clientName}) =>
-      effectiveSessionOrigin(source, clientName: clientName);
-
   static bool isVisible(String? source, {String? clientName}) {
-    final resolved = effectiveSource(source, clientName: clientName);
+    final resolved = effectiveSessionOrigin(source, clientName: clientName);
     return resolved != null && resolved.trim().isNotEmpty;
   }
 
@@ -38,7 +35,10 @@ class SessionSourceCue extends StatelessWidget {
     String? source, {
     String? clientName,
   }) {
-    final trimmed = effectiveSource(source, clientName: clientName)?.trim();
+    final trimmed = effectiveSessionOrigin(
+      source,
+      clientName: clientName,
+    )?.trim();
     if (trimmed == null || trimmed.isEmpty) return null;
     return switch (trimmed.toLowerCase()) {
       'wing' => (icon: null, label: 'Source: Wing', isWingMark: true),
@@ -195,16 +195,14 @@ class SessionForkCue extends StatelessWidget {
   static bool isVisible(String? parentSessionId) =>
       parentSessionId != null && parentSessionId.trim().isNotEmpty;
 
-  static int? parseForkAfterRowId(Object? raw) =>
-      raw is int && raw > 0 ? raw : null;
-
-  int? get effectiveForkAfterRowId => parseForkAfterRowId(forkAfterRowId);
-
   @override
   Widget build(BuildContext context) {
     if (!isVisible(parentSessionId)) return const SizedBox.shrink();
     final resolvedParent = parentSessionId!.trim();
-    final rowId = effectiveForkAfterRowId;
+    final rowId = switch (forkAfterRowId) {
+      final id? when id > 0 => id,
+      _ => null,
+    };
     final resolvedColor = color ?? WingTokens.of(context).muted;
     final icon = Icon(WingIcons.fork, size: size, color: resolvedColor);
     if (onTap == null) {

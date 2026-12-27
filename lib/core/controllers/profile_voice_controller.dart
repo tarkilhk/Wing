@@ -29,7 +29,7 @@ class ProfileVoiceController extends ChangeNotifier {
   List<ProfileVoiceChoice> _choices = const [];
   List<AdminField> _defaults = const [];
   ToolSetupReadiness? _readiness;
-  String? _selected, _error, _catalogueError, _voiceAcknowledged;
+  String? _selected, _error, _catalogueError;
   ProfileVoicePhase _phase = ProfileVoicePhase.idle;
   bool _fresh = false, _disposed = false, _retryable = false;
   bool get canRecoverRead => !_disposed && !state.busy && _retryable;
@@ -49,7 +49,6 @@ class ProfileVoiceController extends ChangeNotifier {
     fresh: _fresh,
     error: _error,
     catalogueError: _catalogueError,
-    voiceAcknowledged: _voiceAcknowledged,
     playing: _player.owner != null,
     preparing: _player.preparing,
     playbackError: _player.error,
@@ -197,10 +196,7 @@ class ProfileVoiceController extends ChangeNotifier {
             final saved = await _repository.save(
               _settings!,
               target,
-              onAcknowledged: (voice) {
-                acknowledged = true;
-                _voiceAcknowledged = voice;
-              },
+              onAcknowledged: () => acknowledged = true,
             );
             _settings = saved;
           }

@@ -96,31 +96,31 @@ void main() {
     },
   );
   test(
-    'missing profile selections are independent from valid inventory',
+    'inventory refresh reads only env and providers/oauth without probing profiles',
     () async {
-      final f = ProviderEditFixture()..failSelections = true;
+      final f = ProviderEditFixture();
       final owner = ProviderInventorySession(
         f.server.profile('personal'),
         scope: ProviderInventoryScope.inventory,
       );
       addTearDown(owner.dispose);
       await owner.refresh();
-      expect(owner.observation!.selectionsAvailable, false);
+      expect(f.requests.map((r) => r.$2).toSet(), {'env', 'providers/oauth'});
       expect(owner.providers, hasLength(1));
     },
   );
   test(
     'late observation cannot publish and retired owner never rereads',
     () async {
-      final f = ProviderEditFixture();
+      final f = _GatedProviderEditFixture();
       final gate = Completer<void>();
-      f.membershipGate = gate;
+      f.providersGate = gate;
       final owner = ProviderInventorySession(
         f.server.profile('personal'),
         scope: ProviderInventoryScope.inventory,
       );
       final work = owner.refresh();
-      await f.membershipEntered.future;
+      await f.providersEntered.future;
       owner.dispose();
       gate.complete();
       await work;
@@ -130,4 +130,25 @@ void main() {
       expect(f.requests.length, count);
     },
   );
+}
+
+class _GatedProviderEditFixture extends ProviderEditFixture {
+  Completer<void>? providersGate;
+  final providersEntered = Completer<void>();
+
+  @override
+  Future<Map<String, dynamic>> send(
+    String method,
+    String path,
+    Map<String, String> query,
+    Map<String, dynamic>? body,
+  ) async {
+    if (path == 'providers/oauth' && providersGate != null) {
+      if (!providersEntered.isCompleted) {
+        providersEntered.complete();
+      }
+      await providersGate!.future;
+    }
+    return super.send(method, path, query, body);
+  }
 }

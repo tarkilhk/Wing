@@ -3930,11 +3930,6 @@ void main() {
   testWidgets('SessionForkCue passes parentSessionId and forkAfterRowId on tap', (
     tester,
   ) async {
-    expect(SessionForkCue.parseForkAfterRowId(42), 42);
-    expect(SessionForkCue.parseForkAfterRowId(0), isNull);
-    expect(SessionForkCue.parseForkAfterRowId(-3), isNull);
-    expect(SessionForkCue.parseForkAfterRowId('42'), isNull);
-
     String? tappedParent;
     int? tappedRow;
 
@@ -3961,29 +3956,31 @@ void main() {
     expect(tappedParent, 'parent-chat-7');
     expect(tappedRow, 42);
 
-    tappedParent = null;
-    tappedRow = -1;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: wingTheme(Brightness.dark),
-        home: Scaffold(
-          body: Center(
-            child: SessionForkCue(
-              parentSessionId: 'parent-chat-8',
-              forkAfterRowId: null,
-              onTap: (parentId, rowId) {
-                tappedParent = parentId;
-                tappedRow = rowId;
-              },
+    for (final nonPositiveRowId in const [0, -3, null]) {
+      tappedParent = null;
+      tappedRow = -1;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: Center(
+              child: SessionForkCue(
+                parentSessionId: 'parent-chat-8',
+                forkAfterRowId: nonPositiveRowId,
+                onTap: (parentId, rowId) {
+                  tappedParent = parentId;
+                  tappedRow = rowId;
+                },
+              ),
             ),
           ),
         ),
-      ),
-    );
-    expect(find.byTooltip('Open parent chat'), findsOneWidget);
-    await tester.tap(find.byType(SessionForkCue));
-    await tester.pump();
-    expect(tappedParent, 'parent-chat-8');
-    expect(tappedRow, isNull);
+      );
+      expect(find.byTooltip('Open parent chat'), findsOneWidget);
+      await tester.tap(find.byType(SessionForkCue));
+      await tester.pump();
+      expect(tappedParent, 'parent-chat-8');
+      expect(tappedRow, isNull);
+    }
   });
 }

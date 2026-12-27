@@ -1638,9 +1638,16 @@ void main() {
       ProfileSessionKey(controller.current!.scope, 'same'),
     ))!;
     final voice = controller.liveVoiceConversation(chat);
-    expect(voice.context.length, lessThanOrEqualTo(8000));
-    expect(voice.context, startsWith('Current chat:'));
-    expect(voice.context, endsWith('Latest result'));
+    await voice.negotiate('offer');
+    final body = host.calls.singleWhere((c) => c.$2 == 'voice.negotiate').$3;
+    final history = (body['history'] as List).cast<Map<String, dynamic>>();
+    final texts = [
+      for (final item in history)
+        ((item['content'] as List).single as Map)['text'] as String,
+    ];
+    expect(texts.first, contains('Current chat:'));
+    expect(texts.last.length, lessThanOrEqualTo(8000));
+    expect(texts.last, endsWith('Latest result'));
     voice.release();
   });
 
@@ -1695,19 +1702,26 @@ void main() {
         ProfileSessionKey(controller.current!.scope, 'tool-heavy'),
       ))!;
       final voice = controller.liveVoiceConversation(chat);
-      final ctx = voice.context;
-      expect(ctx.length, lessThanOrEqualTo(8000));
-      expect(ctx, contains('SAPPHIRE-42'));
+      await voice.negotiate('offer');
+      final body = host.calls.singleWhere((c) => c.$2 == 'voice.negotiate').$3;
+      final history = (body['history'] as List).cast<Map<String, dynamic>>();
+      final turnTexts = [
+        for (final item in history.where((item) => item['role'] != 'developer'))
+          ((item['content'] as List).single as Map)['text'] as String,
+      ];
+      final combined = turnTexts.join('\n');
+      expect(combined.length, lessThanOrEqualTo(8000));
+      expect(combined, contains('SAPPHIRE-42'));
       expect(
-        ctx,
+        combined,
         contains('Confirmed, working on SAPPHIRE-42 walnut cabinet.'),
       );
-      expect(ctx, contains('Here is the measurement photo.'));
-      expect(ctx, contains('[image]'));
-      expect(ctx, isNot(contains('data:image/jpeg;base64')));
-      expect(ctx, isNot(contains('Hidden synthetic prompt')));
-      expect(ctx, contains('END-OF-PASTE'));
-      expect(ctx, isNot(contains('\nassistant: \n')));
+      expect(combined, contains('Here is the measurement photo.'));
+      expect(combined, contains('[image]'));
+      expect(combined, isNot(contains('data:image/jpeg;base64')));
+      expect(combined, isNot(contains('Hidden synthetic prompt')));
+      expect(combined, contains('END-OF-PASTE'));
+      expect(turnTexts.where((text) => text.trim().isEmpty), isEmpty);
       voice.release();
     },
   );

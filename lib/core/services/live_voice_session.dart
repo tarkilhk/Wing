@@ -12,7 +12,6 @@ import 'live_voice_protocol.dart';
 abstract interface class LiveVoiceConversation implements Listenable {
   ProfileSessionKey get key;
   String get title;
-  String get context;
   Map<String, String> get completedReplies;
   String get workStatus;
   bool get available;

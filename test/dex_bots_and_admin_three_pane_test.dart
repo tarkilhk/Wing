@@ -39,14 +39,12 @@ Widget _appShell(Widget child, {Brightness brightness = Brightness.dark}) =>
 void main() {
   group('Bundled Hermes guide catalog', () {
     test(
-      'covers every Administration destination, Behavior sub-section, and alias',
+      'covers every Administration destination and Behavior sub-section',
       () {
         const requiredKeys = [
           'access',
-          'connections',
           'providers',
           'connectors',
-          'mcp',
           'messaging',
           'behavior',
           'execution',
@@ -62,11 +60,11 @@ void main() {
           'scheduled-tasks',
           'identity',
           'styles',
-          'personalities',
           'profiles',
         ];
         for (final key in requiredKeys) {
           final entry = adminHermesGuideFor(key);
+          expect(entry.id, key, reason: 'id for $key');
           expect(entry.title, isNotEmpty, reason: 'title for $key');
           expect(entry.configKey, isNotEmpty, reason: 'configKey for $key');
           expect(entry.fileScope, isNotEmpty, reason: 'fileScope for $key');
@@ -74,9 +72,8 @@ void main() {
           expect(entry.gotchas, isNotEmpty, reason: 'gotchas for $key');
           expect(entry.yamlSnippet, isNotEmpty, reason: 'yamlSnippet for $key');
         }
-        expect(adminHermesGuideFor('connections').id, 'access');
-        expect(adminHermesGuideFor('mcp').id, 'connectors');
-        expect(adminHermesGuideFor('personalities').id, 'styles');
+        expect(adminHermesGuideFor(null).id, 'models');
+        expect(adminHermesGuideFor('unknown-section').id, 'models');
       },
     );
   });

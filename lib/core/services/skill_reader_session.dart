@@ -58,7 +58,6 @@ class SkillReaderRepository {
     String? category;
     List<SkillReference> references = [];
     List<SkillProfileActivity> activity = [];
-    var discovered = 0;
     await Future.wait([
       (() async {
         try {
@@ -133,7 +132,6 @@ class SkillReaderRepository {
               .whereType<Map>()
               .where((p) => p['name'] is String && p['path'] is String)
               .toList();
-          discovered = rows.length;
           // Three profiles at a time, and cached endpoint reads once per connection.
           for (var i = 0; i < rows.length; i += 3) {
             if (isActive?.call() == false) break;
@@ -152,7 +150,6 @@ class SkillReaderRepository {
       category: category,
       references: references,
       activity: activity,
-      discoveredProfiles: discovered,
     );
   }
 

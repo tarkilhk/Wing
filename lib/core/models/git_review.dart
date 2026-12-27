@@ -179,23 +179,6 @@ final class GitPullRequestInfo {
     if (response['ghReady'] == false) return null;
     return fromJson(response['pr'], fallbackBranch: fallbackBranch);
   }
-
-  static Map<String, GitPullRequestInfo> decodePrList(
-    Map<String, dynamic> response,
-  ) {
-    if (response['ghReady'] == false) return const {};
-    final rows = response['prs'];
-    if (rows is! List) return const {};
-    final result = <String, GitPullRequestInfo>{};
-    for (final row in rows) {
-      final pr = fromJson(row);
-      final branch = pr?.branch;
-      if (pr != null && branch != null && branch.isNotEmpty) {
-        result[branch] = pr;
-      }
-    }
-    return Map.unmodifiable(result);
-  }
 }
 
 /// Immutable read-only snapshot of the active Git review session.

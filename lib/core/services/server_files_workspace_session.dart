@@ -107,14 +107,6 @@ final class RemoteFileStatCheck {
   final RemoteFileFingerprint? fingerprint;
 }
 
-@immutable
-final class EditableTextDocument {
-  const EditableTextDocument({required this.preview, required this.baseline});
-
-  final RemoteTextPreview preview;
-  final RemoteFileFingerprint? baseline;
-}
-
 final class RemoteFileConflictException implements Exception {
   const RemoteFileConflictException(this.message);
 
@@ -122,64 +114,6 @@ final class RemoteFileConflictException implements Exception {
 
   @override
   String toString() => message;
-}
-
-/// Tracks an already-open document or preview identity across workspace renames
-/// without redirecting unrelated future lookups for recreated paths.
-final class ServerFileDocumentHandle extends ChangeNotifier {
-  ServerFileDocumentHandle._(this._session, this._path);
-
-  final ServerFilesWorkspaceSession _session;
-  String _path;
-  bool _closed = false;
-
-  String get path => _path;
-
-  void _applyRename(String oldPath, String newPath) {
-    if (_closed) return;
-    final updated = _remapRenamedPath(_path, oldPath, newPath);
-    if (updated != null && updated != _path) {
-      _path = updated;
-      notifyListeners();
-    }
-  }
-
-  Future<RemoteTextPreview> readText() {
-    _requireOpen();
-    return _session.readText(_path);
-  }
-
-  void close() => dispose();
-
-  @override
-  void dispose() {
-    if (_closed) return;
-    _closed = true;
-    _session._releaseDocumentHandle(this);
-    super.dispose();
-  }
-
-  void _requireOpen() {
-    if (_closed) {
-      throw StateError('This open file handle is closed.');
-    }
-  }
-
-  static String? _remapRenamedPath(
-    String currentPath,
-    String oldPath,
-    String newPath,
-  ) {
-    if (currentPath == oldPath) return newPath;
-    final prefix = oldPath.endsWith('/') ? oldPath : '$oldPath/';
-    if (currentPath.startsWith(prefix)) {
-      final normalizedNew = newPath.endsWith('/')
-          ? newPath.substring(0, newPath.length - 1)
-          : newPath;
-      return '$normalizedNew/${currentPath.substring(prefix.length)}';
-    }
-    return null;
-  }
 }
 
 /// Coordinates stock server directory browsing, uploads, deletion, preview
@@ -227,8 +161,6 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
   int _operationToken = 0;
   String? _operationLabel;
   String? _actionError;
-  final Set<ServerFileDocumentHandle> _documentHandles =
-      <ServerFileDocumentHandle>{};
 
   bool get _active => !_disposed && _isCurrent();
 
@@ -270,27 +202,6 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
   bool get canDelete => _repository.canDelete;
 
   bool get canWriteText => _repository.canWriteText;
-
-  /// Opens a tracked document/preview handle for [path] so already-open views
-  /// or editors follow subsequent renames in this workspace session, while
-  /// fresh path operations always target their literal server path.
-  ServerFileDocumentHandle openDocument(String path) {
-    _requireActive();
-    final handle = ServerFileDocumentHandle._(this, path);
-    _documentHandles.add(handle);
-    return handle;
-  }
-
-  void _releaseDocumentHandle(ServerFileDocumentHandle handle) {
-    _documentHandles.remove(handle);
-  }
-
-  void _reconcileOpenDocuments(String oldPath, String newPath) {
-    if (oldPath == newPath || _documentHandles.isEmpty) return;
-    for (final handle in _documentHandles.toList(growable: false)) {
-      handle._applyRename(oldPath, newPath);
-    }
-  }
 
   Future<void> _loadRenameCapability() async {
     if (!_active || !_repository.canRename) return;
@@ -407,7 +318,6 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
         canDispatch: () => _active,
       );
       if (!_active) return null;
-      _reconcileOpenDocuments(entry.path, renamedPath);
       _browser.clearChangedPath(entry.path);
       _mutating = false;
       _operationLabel = 'Refreshing files';
@@ -574,32 +484,6 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     );
   }
 
-  Future<EditableTextDocument> readTextForEdit(String path) async {
-    _requireActive();
-    ServerFileStat? metadata;
-    try {
-      metadata = await _repository.statMetadata(
-        path,
-        sessionId: storedSessionId,
-      );
-    } catch (_) {
-      metadata = null;
-    }
-    _requireActive();
-    final preview = await _remoteFiles.readText(path);
-    _requireActive();
-    if (preview.binary) {
-      throw StateError('Binary files cannot be edited as text.');
-    }
-    if (preview.truncated) {
-      throw StateError('This file is too large to edit in place.');
-    }
-    final baseline = metadata == null
-        ? null
-        : RemoteFileFingerprint.fromStat(metadata);
-    return EditableTextDocument(preview: preview, baseline: baseline);
-  }
-
   /// Writes updated text back to Hermes after verifying via `stat` that the
   /// file has not been modified or removed on the server since [baseline].
   Future<ServerReferenceEntry?> saveTextEdit(
@@ -706,9 +590,6 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    for (final handle in _documentHandles.toList(growable: false)) {
-      handle.close();
-    }
     _browser.removeListener(_browserChanged);
     _browser.dispose();
     _remoteFiles.dispose();

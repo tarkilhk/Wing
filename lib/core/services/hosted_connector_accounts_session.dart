@@ -15,8 +15,6 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
   final ProfileAdministration profile;
   List<HostedConnector> _catalog = const [];
   List<HostedConnectorAccount> _accounts = const [];
-  Map<String, HostedConnectorStatus> _connectorStatuses = const {};
-  HostedConnectorPolicy? _policy;
   HostedConnectionOperation? _operation;
   bool _disposed = false,
       _loading = false,
@@ -30,9 +28,7 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
 
   List<HostedConnector> get catalog => _catalog;
   List<HostedConnectorAccount> get accounts => _accounts;
-  HostedConnectorPolicy? get policy => _policy;
   HostedConnectionOperation? get operation => _operation;
-  bool? isEnabledForAgent(String slug) => _connectorStatuses[slug]?.enabled;
   bool get loading => _loading;
   bool get busy => _busy;
   bool get hasObservation => _observed;
@@ -68,82 +64,6 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
     } finally {
       if (_owns(generation)) {
         _loading = false;
-        _emit();
-        _schedulePoll();
-      }
-    }
-  }
-
-  /// Reads per-agent connector enablement (`connectors.list`) and member policy
-  /// revision (`connectors.policy.get`) for this profile.
-  Future<void> refreshConnectorPolicy() async {
-    if (_disposed || _busy || _loading) return;
-    final generation = ++_generation;
-    _loading = true;
-    _error = null;
-    _poll?.cancel();
-    _emit();
-    try {
-      final results = await Future.wait<Object>([
-        profile.readHostedConnectorList(),
-        profile.readHostedConnectorPolicy(),
-      ]);
-      if (!_owns(generation)) return;
-      _connectorStatuses = (results[0] as HostedConnectorList).bySlug;
-      _policy = results[1] as HostedConnectorPolicy;
-      _verified = true;
-    } catch (failure) {
-      if (_owns(generation)) {
-        _verified = false;
-        _error = administrationError(failure);
-      }
-    } finally {
-      if (_owns(generation)) {
-        _loading = false;
-        _emit();
-        _schedulePoll();
-      }
-    }
-  }
-
-  /// Toggles whether [connector] is enabled for this profile (agent) using
-  /// optimistic `expected_revision` fencing via the shared profile-scoped
-  /// policy owner.
-  Future<bool> setConnectorEnabled(
-    String connector, {
-    required bool enabled,
-  }) async {
-    if (_disposed || _loading || _busy) return false;
-    final generation = ++_generation;
-    _busy = true;
-    _error = null;
-    _poll?.cancel();
-    _emit();
-    try {
-      final outcome = await profile.toggleHostedConnectorWithReconcile(
-        connector,
-        enabled: enabled,
-        currentPolicy: _policy,
-        canDispatch: () => _owns(generation),
-      );
-      if (!_owns(generation) || outcome.retired) return false;
-      if (outcome.policy != null) _policy = outcome.policy;
-      if (outcome.connectorStatuses != null) {
-        _connectorStatuses = outcome.connectorStatuses!;
-      }
-      if (outcome.succeeded || outcome.reconciled) {
-        _verified = true;
-      } else if (!outcome.verified) {
-        _verified = false;
-      }
-      _error = outcome.error;
-      if (outcome.succeeded) {
-        profile.inventory.hosted.invalidate();
-      }
-      return outcome.succeeded;
-    } finally {
-      if (_owns(generation)) {
-        _busy = false;
         _emit();
         _schedulePoll();
       }

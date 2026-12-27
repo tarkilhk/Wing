@@ -457,11 +457,9 @@ void main() {
       expect(rows, hasLength(2));
       expect(rows[0].isRevoked, isFalse);
       expect(rows[0].identityKey, '/profiles/work/skills/clean/research');
-      expect(rows[0].pickable, isTrue);
       expect(rows[1].isRevoked, isTrue);
       expect(rows[1].revoked, revokedNotice);
       expect(rows[1].identityKey, '/profiles/work/skills/revoked/research');
-      expect(rows[1].pickable, isFalse);
 
       // Genuine duplicate sharing exact path is still rejected.
       expect(
@@ -566,8 +564,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(session.state.rows, hasLength(2));
-      expect(session.state.selectableSkills, hasLength(1));
-      expect(session.state.selectableSkills.single.path, cleanPath);
+      final cleanRows = session.state.rows
+          .where((row) => !row.isRevoked)
+          .toList();
+      expect(cleanRows, hasLength(1));
+      expect(cleanRows.single.path, cleanPath);
 
       // Full unclipped revocation notice renders without ellipsis or maxLines.
       final noticeFinder = find.text(revokedNotice);

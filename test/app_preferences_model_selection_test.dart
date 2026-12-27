@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+import 'package:wing/core/models/model_choice.dart';
 import 'package:wing/core/models/model_selection_preferences.dart';
 import 'package:wing/core/services/app_preferences.dart';
 
@@ -51,8 +52,12 @@ void main() {
       ModelSelectionPreferencesSaveOutcome.unchanged,
     );
 
+    const targetChoice = ModelChoice(
+      provider: 'openai-codex',
+      model: 'gpt-6-astra',
+    );
     final confirmed = channel.value.confirmed!;
-    expect(confirmed.isFavorite('openai-codex', 'gpt-6-astra'), isTrue);
+    expect(confirmed.favorites.any((r) => r.matches(targetChoice)), isTrue);
     expect(confirmed.recents, [
       const ModelRouteKey(provider: 'openrouter', model: 'claude-sonnet'),
     ]);
@@ -66,7 +71,7 @@ void main() {
       ModelSelectionPreferencesSaveOutcome.saved,
     );
     expect(
-      channel.value.confirmed!.isFavorite('openai-codex', 'gpt-6-astra'),
+      channel.value.confirmed!.favorites.any((r) => r.matches(targetChoice)),
       isFalse,
     );
 

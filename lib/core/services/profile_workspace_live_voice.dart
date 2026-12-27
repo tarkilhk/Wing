@@ -177,16 +177,6 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
       _safePrefix('Current chat: $title. $workStatus', 512);
 
   @override
-  String get context {
-    final prefix = '$_chatDescription\nConversation history (context only):\n';
-    final turns = _recentVisibleTurns();
-    final body = [
-      for (final turn in turns) '${turn.role}: ${turn.text}',
-    ].join('\n');
-    return '$prefix$body';
-  }
-
-  @override
   Map<String, String> get completedReplies => Map.unmodifiable(_completed);
 
   @override

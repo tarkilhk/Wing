@@ -36,8 +36,6 @@ class VoiceChatFixture extends ChangeNotifier implements LiveVoiceConversation {
   @override
   String get title => 'Voice task';
   @override
-  String get context => 'Earlier chat history';
-  @override
   Map<String, String> get completedReplies => replies;
   @override
   String get workStatus => 'Hermes is working.';

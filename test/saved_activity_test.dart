@@ -504,7 +504,7 @@ void main() {
   );
 
   test(
-    'saved agent parses stock taskIndex, group, tokens, failureReason, missedSteer, and summaryFullPath without fabricating absent values',
+    'saved agent correlates stock task_index and parses group, tokens, failureReason, missedSteer, and summaryFullPath without fabricating absent values',
     () {
       final saved = SavedActivity([
         call(
@@ -559,7 +559,8 @@ void main() {
       ]);
       expect(saved.agents, hasLength(4));
       final first = saved.agents[0];
-      expect(first.taskIndex, 0);
+      expect(first.goal, 'Audit logs');
+      expect(first.status, 'failed');
       expect(first.group, 'review');
       expect(first.inputTokens, 1420);
       expect(first.outputTokens, 350);
@@ -568,7 +569,8 @@ void main() {
       expect(first.summaryFullPath, '/tmp/hermes/summary-0.md');
 
       final second = saved.agents[1];
-      expect(second.taskIndex, 1);
+      expect(second.goal, 'Summarize diff');
+      expect(second.status, 'completed');
       expect(second.group, isNull);
       expect(second.apiCalls, isNull);
       expect(second.inputTokens, isNull);
@@ -578,12 +580,14 @@ void main() {
       expect(second.summaryFullPath, isNull);
 
       final dispatched = saved.agents[2];
-      expect(dispatched.taskIndex, isNull);
+      expect(dispatched.goal, 'Check A');
+      expect(dispatched.status, 'dispatched');
       expect(dispatched.group, 'unit-review');
       expect(dispatched.inputTokens, isNull);
 
       final inline = saved.agents[3];
-      expect(inline.taskIndex, 1);
+      expect(inline.goal, 'Check B');
+      expect(inline.status, 'completed');
       expect(inline.group, isNull);
       expect(inline.inputTokens, 80);
       expect(inline.outputTokens, isNull);

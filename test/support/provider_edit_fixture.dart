@@ -85,8 +85,7 @@ class ProviderEditFixture extends AdministrationFixture {
   bool timeoutMutation = false,
       acknowledge = true,
       apply = true,
-      wrongKey = false,
-      failSelections = false;
+      wrongKey = false;
   int envWrites = 0, starts = 0, polls = 0;
   final submits = <(String, Map<String, String>, Map<String, dynamic>?)>[];
   final cancelled = <String>[];
@@ -103,9 +102,6 @@ class ProviderEditFixture extends AdministrationFixture {
         membershipEntered.complete();
       }
       await membershipGate!.future;
-    }
-    if (path == 'profiles' && failSelections) {
-      throw StateError('Unavailable');
     }
     if (path == 'env' || path.startsWith('providers/oauth')) {
       requests.add((method, path, {...query}, body));

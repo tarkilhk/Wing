@@ -255,9 +255,6 @@ class AdministrationHealth extends ChangeNotifier {
     _changed();
   }
 
-  bool isStale(DateTime? at) =>
-      at == null || _now().isBefore(at) || !_now().isBefore(at.add(maxAge));
-
   /// Attach a session-managed profile overview so cross-profile fixes can
   /// publish fresh alert recovery without changing the selected profile.
   void attachOverview(AdministrationOverview overview) {

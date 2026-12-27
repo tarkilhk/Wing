@@ -22,13 +22,11 @@ final class ServerReferenceDirectory {
     this.path,
     this.parent,
     Iterable<ServerReferenceEntry> entries, {
-    this.lockedRoot,
     this.canChangePath = true,
   }) : entries = List.unmodifiable(entries);
   final String path;
   final String? parent;
   final List<ServerReferenceEntry> entries;
-  final String? lockedRoot;
   final bool canChangePath;
 }
 

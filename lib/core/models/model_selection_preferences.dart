@@ -119,10 +119,6 @@ class ModelSelectionPreferences {
   final List<ModelRouteKey> favorites;
   final List<ModelRouteKey> recents;
 
-  bool isFavorite(String provider, String model) => favorites.any(
-    (route) => route.provider == provider && route.model == model,
-  );
-
   ModelSelectionPreferences apply(ModelSelectionPreferenceIntent intent) {
     switch (intent.operation) {
       case ModelSelectionPreferenceOperation.reset:

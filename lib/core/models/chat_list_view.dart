@@ -240,8 +240,6 @@ final class ChatListEntry {
   String get key => '${scope.storageNamespace}/$id';
   String get projectKey => '$profile/${project?.id ?? 'home'}';
   ProfileSessionKey get sessionKey => ProfileSessionKey(scope, id);
-  String? get effectiveSource =>
-      effectiveSessionOrigin(source, clientName: clientName);
   ChatListEntry withRuntime(ChatListStatus status, String? runtimeLabel) =>
       ChatListEntry(
         scope: scope,

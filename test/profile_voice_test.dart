@@ -98,10 +98,11 @@ void main() {
         await c.select('en-US-JennyNeural');
         expect(c.state.selected, 'en-US-AriaNeural');
         expect(c.state.fresh, isFalse);
-        expect(c.state.error, isNotNull);
         expect(
-          c.state.voiceAcknowledged,
-          reject ? isNull : 'en-US-JennyNeural',
+          c.state.error,
+          reject
+              ? 'Save not confirmed. Refresh before trying again.'
+              : 'Voice saved. Current settings could not be confirmed. Refresh before trying again.',
         );
         final count = f.requests.length;
         await c.select('en-US-GuyNeural');

@@ -512,7 +512,7 @@ void main() {
   );
 
   test(
-    'U02: InstalledSkill.decode allows colliding names with distinct paths, rejects exact duplicates, and marks revoked non-editable/non-pickable',
+    'U02: InstalledSkill.decode allows colliding names with distinct paths, rejects exact duplicates, and marks revoked non-editable/non-lockable',
     () {
       const revokedNotice =
           'Revoked by security advisory #42: credential exfiltration detected. Uninstall immediately.';
@@ -544,14 +544,12 @@ void main() {
       expect(rows[0].isRevoked, isFalse);
       expect(rows[0].editable, isTrue);
       expect(rows[0].lockable, isTrue);
-      expect(rows[0].pickable, isTrue);
       expect(rows[0].identityKey, '/profiles/personal/skills/clean/research');
 
       expect(rows[1].isRevoked, isTrue);
       expect(rows[1].revoked, revokedNotice);
       expect(rows[1].editable, isFalse);
       expect(rows[1].lockable, isFalse);
-      expect(rows[1].pickable, isFalse);
       expect(rows[1].identityKey, '/profiles/personal/skills/revoked/research');
 
       // Duplicate exact path still rejected.
@@ -698,8 +696,11 @@ void main() {
       addTearDown(session.dispose);
       await session.refresh();
       expect(session.state.installed, hasLength(2));
-      expect(session.state.pickableInstalled, hasLength(1));
-      expect(session.state.pickableInstalled.single.path, cleanPath);
+      final nonRevoked = session.state.installed
+          .where((skill) => !skill.isRevoked)
+          .toList();
+      expect(nonRevoked, hasLength(1));
+      expect(nonRevoked.single.path, cleanPath);
 
       // Select clean skill -> content, lock, and save all forward cleanPath.
       final cleanSkill = session.state.installed.firstWhere(

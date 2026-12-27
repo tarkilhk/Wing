@@ -114,7 +114,7 @@ void main() {
 
       expect(activity!.phase, GatewayToolActivityPhase.completed);
       expect(activity.detail, 'Found the official activity contract');
-      expect(activity.statusLabel, 'Completed in 420 ms');
+      expect(activity.durationSeconds, 0.42);
       expect(activity.result, 'Large result is intentionally not surfaced');
     });
 
@@ -142,7 +142,7 @@ void main() {
       expect(activity!.phase, GatewayToolActivityPhase.completed);
       expect(activity.detail, 'Call finished');
       expect(activity.result, '{"error":"Synthetic command failed"}');
-      expect(activity.statusLabel, 'Completed');
+      expect(activity.durationSeconds, isNull);
     });
 
     test('preserves boolean error markers inside canonical results', () {

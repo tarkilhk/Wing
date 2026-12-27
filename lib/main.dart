@@ -1819,7 +1819,6 @@ class HomeScreenState extends State<HomeScreen> {
                   expanded: expandedRail,
                   expandedWidth: windowLayout.expandedRailWidth,
                   showBrandHeader: true,
-                  bottomPinUtilities: true,
                   backgroundColor: Colors.transparent,
                   showRightBorder: false,
                   onToggleExpanded: windowLayout.supportsExpandedRail

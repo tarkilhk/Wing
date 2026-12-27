@@ -325,13 +325,13 @@ void main() {
               ProfileSubagentPanel(
                 session: supervision,
                 createResources: resources ?? controller.traceResources,
-                initiallyExpanded: true,
               ),
             ],
           ),
         ),
       ),
     );
+    await supervision.refreshSubagents();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     if (!motion) await tester.pumpAndSettle();

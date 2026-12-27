@@ -11,15 +11,6 @@ enum BackendUpdatePhase {
   unknown,
 }
 
-enum BackendUpdateComparisonSource { hermes, github }
-
-class BackendUpdateComparison {
-  final int behind;
-  final List<BackendUpdateCommit> commits;
-
-  const BackendUpdateComparison({required this.behind, required this.commits});
-}
-
 class BackendUpdateCheck {
   final String? currentVersion;
   final String? installMethod;
@@ -30,7 +21,6 @@ class BackendUpdateCheck {
   final String? rollbackTo;
   final bool failed;
   final List<BackendUpdateCommit> commits;
-  final BackendUpdateComparisonSource comparisonSource;
   final String? channel;
   final String? branch;
   final String? sourceVersion;
@@ -47,7 +37,6 @@ class BackendUpdateCheck {
     required this.rollbackTo,
     required this.failed,
     required this.commits,
-    this.comparisonSource = BackendUpdateComparisonSource.hermes,
     this.channel,
     this.branch,
     this.sourceVersion,
@@ -106,7 +95,6 @@ class BackendUpdateChannel {
     required this.error,
     required this.aheadOfRelease,
     required this.rollback,
-    required this.fetchedAt,
     this.selectable,
   });
 
@@ -125,7 +113,6 @@ class BackendUpdateChannel {
       error: null,
       aheadOfRelease: check.aheadOfRelease,
       rollback: check.rollbackTo != null,
-      fetchedAt: 0,
       selectable: check.channelSelectable,
     );
   }
@@ -133,7 +120,6 @@ class BackendUpdateChannel {
   final String installId, installPath, home, name, currentSha;
   final String? branch, targetSha, targetVersion, error;
   final bool aheadOfRelease, rollback;
-  final int fetchedAt;
   final bool? selectable;
 
   String get label => name == 'main' && branch != null && branch != 'main'

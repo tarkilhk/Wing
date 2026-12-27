@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/model_choice.dart';
 import 'package:wing/core/models/model_selection_preferences.dart';
 
 void main() {
@@ -34,8 +35,16 @@ void main() {
     test('toggleFavorite adds, removes, preserves route identity, and caps at 50', () {
       var prefs = ModelSelectionPreferences.empty();
       prefs = prefs.apply(ModelSelectionPreferenceIntent.toggleFavorite(routeA));
-      expect(prefs.isFavorite(routeA.provider, routeA.model), isTrue);
-      expect(prefs.isFavorite(routeB.provider, routeB.model), isFalse);
+      final choiceA = ModelChoice(
+        provider: routeA.provider,
+        model: routeA.model,
+      );
+      final choiceB = ModelChoice(
+        provider: routeB.provider,
+        model: routeB.model,
+      );
+      expect(prefs.favorites.any((r) => r.matches(choiceA)), isTrue);
+      expect(prefs.favorites.any((r) => r.matches(choiceB)), isFalse);
 
       prefs = prefs.apply(ModelSelectionPreferenceIntent.toggleFavorite(routeB));
       expect(prefs.favorites, [routeA, routeB]);

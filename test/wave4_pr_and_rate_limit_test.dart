@@ -143,39 +143,37 @@ void main() {
         isNull,
       );
 
-      final byBranch = GitPullRequestInfo.decodePrList({
-        'ghReady': true,
-        'prs': [
-          {
-            'branch': 'feat/draft',
-            'draft': true,
-            'number': 413,
-            'state': 'open',
-            'title': 'WIP draft',
-            'url': 'https://github.com/org/repo/pull/413',
-          },
-          {
-            'branch': 'feat/merged',
-            'draft': false,
-            'number': 414,
-            'state': 'merged',
-            'title': 'Shipped',
-            'url': 'https://github.com/org/repo/pull/414',
-          },
-          {
-            'branch': 'feat/closed',
-            'draft': false,
-            'number': 415,
-            'state': 'closed',
-            'title': 'Closed',
-            'url': 'javascript:alert(1)',
-          },
-        ],
+      final draftPr = GitPullRequestInfo.fromJson({
+        'branch': 'feat/draft',
+        'draft': true,
+        'number': 413,
+        'state': 'open',
+        'title': 'WIP draft',
+        'url': 'https://github.com/org/repo/pull/413',
       });
-      expect(byBranch['feat/draft']?.pillLabel, 'PR #413 · Draft');
-      expect(byBranch['feat/merged']?.pillLabel, 'PR #414 · Merged');
-      expect(byBranch['feat/closed']?.pillLabel, 'PR #415 · Closed');
-      expect(byBranch['feat/closed']?.uri, isNull);
+      final mergedPr = GitPullRequestInfo.fromJson({
+        'branch': 'feat/merged',
+        'draft': false,
+        'number': 414,
+        'state': 'merged',
+        'title': 'Shipped',
+        'url': 'https://github.com/org/repo/pull/414',
+      });
+      final closedPr = GitPullRequestInfo.fromJson({
+        'branch': 'feat/closed',
+        'draft': false,
+        'number': 415,
+        'state': 'closed',
+        'title': 'Closed',
+        'url': 'javascript:alert(1)',
+      });
+      expect(draftPr?.branch, 'feat/draft');
+      expect(draftPr?.pillLabel, 'PR #413 · Draft');
+      expect(mergedPr?.branch, 'feat/merged');
+      expect(mergedPr?.pillLabel, 'PR #414 · Merged');
+      expect(closedPr?.branch, 'feat/closed');
+      expect(closedPr?.pillLabel, 'PR #415 · Closed');
+      expect(closedPr?.uri, isNull);
     });
 
     test(

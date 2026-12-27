@@ -368,6 +368,7 @@ void main() {
             controller: controller,
             chat: chat,
           );
+          if (specimenName == 'agents') await session.refreshSubagents();
           if (specimenName == 'processes') await session.refreshProcesses();
           addTearDown(() {
             session.dispose();
@@ -467,7 +468,6 @@ void main() {
             'agents': ProfileSubagentPanel(
               session: session,
               createResources: controller.traceResources,
-              initiallyExpanded: true,
             ),
             'work': ProfileBackgroundWorkPanel(
               session: session,

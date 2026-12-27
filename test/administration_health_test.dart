@@ -324,6 +324,8 @@ void main() {
         AdministrationHealthStatus.failure,
       );
       expect(finding('Tool setup').status, AdministrationHealthStatus.warning);
+      final accessCheckedAt = finding('Provider access').checkedAt;
+      expect(accessCheckedAt, isNotNull);
       overviewRead = (_) async => throw StateError('Offline');
       await source.refresh(keys: {'access'});
       now = observedAt.add(const Duration(minutes: 6));
@@ -331,14 +333,11 @@ void main() {
         finding('Provider access').status,
         AdministrationHealthStatus.failure,
       );
+      expect(finding('Provider access').checkedAt, accessCheckedAt);
+      expect(finding('Provider access').readFailed, isTrue);
       expect(
-        health.isStale(
-          health.profileFindings
-              .where((f) => f.title == 'Provider access')
-              .single
-              .checkedAt,
-        ),
-        isTrue,
+        finding('Provider access').detail,
+        contains('Refresh unavailable'),
       );
     },
   );
@@ -354,7 +353,11 @@ void main() {
         AdministrationHealthStatus.healthy,
       );
       expect(
-        health.profileFindings.every((f) => health.isStale(f.checkedAt)),
+        health.profileFindings.every(
+          (f) =>
+              f.checkedAt != null &&
+              now.difference(f.checkedAt!) >= health.maxAge,
+        ),
         isTrue,
       );
       now = observedAt;
@@ -552,7 +555,10 @@ void main() {
       finding('Provider credential check').status,
       AdministrationHealthStatus.unknown,
     );
-    expect(health.isStale(health.profileFindings.last.checkedAt), isFalse);
+    final checkedAt = health.profileFindings.last.checkedAt;
+    expect(checkedAt, isNotNull);
+    expect(now.isBefore(checkedAt!), isFalse);
+    expect(now.difference(checkedAt), lessThan(health.maxAge));
     expect(health.profileFindings.last.detail, 'Check incomplete');
   });
 

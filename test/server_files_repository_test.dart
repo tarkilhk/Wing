@@ -209,7 +209,7 @@ void main() {
     await expectLater(files.bytes(entry, maxBytes: 4), throwsFormatException);
   });
 
-  test('directory parses mtime, locked_root and can_change_path', () async {
+  test('directory parses mtime and can_change_path', () async {
     final files = ServerFilesRepository(
       read: (endpoint, query) async {
         expect(endpoint, 'files');
@@ -233,7 +233,6 @@ void main() {
       write: null,
     );
     final listing = await files.directory('/srv/project');
-    expect(listing.lockedRoot, '/srv/project');
     expect(listing.canChangePath, isFalse);
     expect(listing.entries.single.mtime, 1730000123.5);
   });

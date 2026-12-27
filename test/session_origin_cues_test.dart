@@ -104,18 +104,18 @@ void main() {
       'clientName "wing" overrides source "gui" to WingMarkIcon while plain "gui" stays Desktop',
       (tester) async {
         expect(
-          SessionSourceCue.effectiveSource('gui', clientName: 'wing'),
+          effectiveSessionOrigin('gui', clientName: 'wing'),
           'wing',
         );
         expect(
-          SessionSourceCue.effectiveSource('gui', clientName: '  WING  '),
+          effectiveSessionOrigin('gui', clientName: '  WING  '),
           'wing',
         );
         expect(
           SessionSourceCue.isVisible(null, clientName: 'wing'),
           isTrue,
         );
-        expect(SessionSourceCue.effectiveSource('gui'), 'gui');
+        expect(effectiveSessionOrigin('gui'), 'gui');
 
         await pumpCue(
           tester,
@@ -307,7 +307,7 @@ void main() {
       profileName: 'personal',
     );
 
-    test('parses server client map and client_name and computes effectiveSource', () {
+    test('parses server client map and client_name for effectiveSessionOrigin', () {
       final fromMap = ChatListEntry.fromWire(
         scope: scope,
         row: const {
@@ -319,7 +319,10 @@ void main() {
         status: ChatListStatus.idle,
       );
       expect(fromMap.clientName, 'wing');
-      expect(fromMap.effectiveSource, 'wing');
+      expect(
+        effectiveSessionOrigin(fromMap.source, clientName: fromMap.clientName),
+        'wing',
+      );
       expect(fromMap.withRuntime(ChatListStatus.working, 'Live').clientName, 'wing');
 
       final fromFlat = ChatListEntry.fromWire(
@@ -333,7 +336,13 @@ void main() {
         status: ChatListStatus.idle,
       );
       expect(fromFlat.clientName, 'wing');
-      expect(fromFlat.effectiveSource, 'wing');
+      expect(
+        effectiveSessionOrigin(
+          fromFlat.source,
+          clientName: fromFlat.clientName,
+        ),
+        'wing',
+      );
 
       final plainGui = ChatListEntry.fromWire(
         scope: scope,
@@ -341,7 +350,13 @@ void main() {
         status: ChatListStatus.idle,
       );
       expect(plainGui.clientName, isNull);
-      expect(plainGui.effectiveSource, 'gui');
+      expect(
+        effectiveSessionOrigin(
+          plainGui.source,
+          clientName: plainGui.clientName,
+        ),
+        'gui',
+      );
     });
 
     test('participates in equality and hashCode', () {

@@ -75,7 +75,8 @@ void main() {
       expect(first.readRequests, 11);
       expect(first.lastPatched, DateTime.utc(2026, 10, 8, 19, 4, 53));
       expect(first.activity.length, 1);
-      expect(first.discoveredProfiles, 2);
+      expect(calls['fs/list:one:/one'], 1);
+      expect(calls['fs/list:two:/two'], 1);
       await repository.load(
         const SkillReaderTarget(name: 'review-extra'),
         'one',

@@ -1839,33 +1839,6 @@ class ComposerSession {
     if (accepted) await _attachments.removeAll(work.value.attachments);
   }
 
-  /// Whether steering [requestedText] (together with any staged attachments when
-  /// [includeAttachments] is true) is currently admissible.
-  bool canSteer(String requestedText, {bool includeAttachments = true}) {
-    if (_closed || _transferring) return false;
-    final runtime = _runtime();
-    if (runtime.switching ||
-        runtime.changingAnswer ||
-        runtime.changingIntelligence ||
-        !runtime.connected ||
-        runtime.attachmentBlocked ||
-        !runtime.canSteer) {
-      return false;
-    }
-    final text = requestedText.trim();
-    final hasAttachments = includeAttachments && _files.isNotEmpty;
-    if ((text.isEmpty && !hasAttachments) ||
-        _isImmediateCommand(text) ||
-        _steering ||
-        _saving ||
-        _preparing != 0 ||
-        _editing != null ||
-        (hasAttachments && _submissions.isNotEmpty)) {
-      return false;
-    }
-    return true;
-  }
-
   /// Unified attachment-aware steering admission for both composer Steer and
   /// `/steer <text>` (with or without staged attachments).
   ///

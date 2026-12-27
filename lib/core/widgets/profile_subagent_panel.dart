@@ -22,15 +22,11 @@ import '../services/transcript_resource_session.dart';
 class ProfileSubagentPanel extends StatefulWidget {
   final SubagentInspectionSession session;
   final TranscriptResourceSession Function(ProfileSessionKey) createResources;
-  final bool initiallyExpanded;
-  final bool embedded;
 
   const ProfileSubagentPanel({
     super.key,
     required this.session,
     required this.createResources,
-    this.initiallyExpanded = false,
-    this.embedded = false,
   });
 
   @override
@@ -54,23 +50,9 @@ class _ProfileSubagentPanelState extends State<ProfileSubagentPanel> {
   }
 
   @override
-  void initState() {
-    super.initState();
-    if (!widget.embedded &&
-        (widget.initiallyExpanded || widget.session.state.subagents.isEmpty)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
-    }
-  }
-
-  @override
   void didUpdateWidget(ProfileSubagentPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.session, widget.session)) _retrying = false;
-    if (!widget.embedded &&
-        !identical(oldWidget.session, widget.session) &&
-        (widget.initiallyExpanded || widget.session.state.subagents.isEmpty)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
-    }
   }
 
   Future<void> _refresh() async {
@@ -139,39 +121,15 @@ class _ProfileSubagentPanelState extends State<ProfileSubagentPanel> {
             worktree: _matchingWorktree(chat.worktrees, activity.id),
             onTap: () => _openSubagent(activity.id),
           ),
-        if (!widget.embedded && chat.subagentsError == null)
-          Align(
-            alignment: Alignment.centerRight,
-            child: ActivityDetailAction(
-              onPressed: chat.subagentsLoading ? null : _refresh,
-              icon: Icons.refresh,
-              label: 'Refresh',
-              busy: chat.subagentsLoading,
-            ),
-          ),
       ];
-      if (widget.embedded) {
-        return StudioLoadingRegion(
-          available: chat.subagentsAvailable,
-          busy: chat.subagentsLoading,
-          label: 'Loading agents',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
-          ),
-        );
-      }
-      return ProfileTranscriptDisclosure(
-        key: ValueKey(('subagents', chat.key)),
-        initiallyExpanded: widget.initiallyExpanded,
-        maintainState: false,
-        onExpansionChanged: (expanded) {
-          if (expanded) _refresh();
-        },
-        icon: Icons.account_tree_outlined,
-        label: 'Subagents',
-        summary: Text(chat.subagentSummary),
-        children: children,
+      return StudioLoadingRegion(
+        available: chat.subagentsAvailable,
+        busy: chat.subagentsLoading,
+        label: 'Loading agents',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
       );
     },
   );
@@ -368,7 +326,6 @@ class _SubagentDetailSheetState extends State<_SubagentDetailSheet>
                         agentsBuilder: (inspection) => ProfileSubagentPanel(
                           session: inspection,
                           createResources: widget.createResources,
-                          embedded: true,
                         ),
                       ),
                     ),

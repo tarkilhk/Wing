@@ -346,11 +346,12 @@ void main() {
                       padding: const EdgeInsets.all(16),
                       children: [
                         TextButton(
-                          key: const Key('compact-action'),
+                          key: const Key('check-action'),
                           onPressed: busy ? null : () => taps++,
-                          child: StudioActionLabel.compact(
+                          child: StudioActionLabel.check(
                             'Open',
                             busy: busy,
+                            confirmed: false,
                             icon: Icons.open_in_new,
                           ),
                         ),
@@ -388,19 +389,36 @@ void main() {
             ])
               icon: tester.getRect(find.byIcon(icon)),
           };
+          final checkButtonRect = tester.getRect(
+            find.byKey(const Key('check-action')),
+          );
           final buttonRect = tester.getRect(find.byTooltip('Preview file'));
           for (final phase in ['pending', 'ready']) {
             change(() => busy = phase == 'pending');
-            await tester.pump(const Duration(milliseconds: 350));
+            if (busy) {
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 350));
+            } else {
+              await tester.pumpAndSettle();
+            }
             for (final icon in iconRects.keys) {
-              if (busy && icon == Icons.visibility_outlined) {
+              if (busy &&
+                  (icon == Icons.open_in_new ||
+                      icon == Icons.visibility_outlined)) {
                 expect(find.byIcon(icon), findsNothing);
-                expect(find.byType(CircularProgressIndicator), findsOneWidget);
               } else {
                 expect(find.byIcon(icon), findsOneWidget);
                 expect(tester.getRect(find.byIcon(icon)), iconRects[icon]);
               }
             }
+            expect(
+              find.byType(CircularProgressIndicator),
+              busy ? findsNWidgets(2) : findsNothing,
+            );
+            expect(
+              tester.getRect(find.byKey(const Key('check-action'))),
+              checkButtonRect,
+            );
             expect(tester.getRect(find.byTooltip('Preview file')), buttonRect);
             if (busy) {
               await tester.tap(find.byTooltip('Preview file'));

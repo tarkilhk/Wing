@@ -42,8 +42,6 @@ class ProfileCapability {
 
   String get identityKey => path ?? name;
 
-  bool get pickable => !isRevoked;
-
   ProfileCapabilityGroup get group => !enabled
       ? ProfileCapabilityGroup.disabled
       : configured == false
@@ -194,6 +192,4 @@ class ProfileCapabilitiesState {
   bool get busy => operation != ProfileCapabilitiesOperation.idle;
   bool get saving => operation == ProfileCapabilitiesOperation.saving;
   bool get canToggle => verified && !loading && !busy;
-  List<ProfileCapability> get selectableSkills =>
-      List.unmodifiable(rows.where((row) => row.pickable));
 }
