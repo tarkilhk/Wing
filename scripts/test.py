@@ -143,9 +143,17 @@ def main():
     parser.add_argument('--changed-since', help='Also require full verification when checking-tool inputs changed')
     parser.add_argument('--skip-linters', action='store_true',
                         help='Run host tests with source linters enforced in separate CI steps')
+    parser.add_argument('--shard', help='Run one deterministic shard formatted as INDEX/TOTAL (1-indexed)')
     args = parser.parse_args()
     if args.concurrency < 1:
         parser.error('concurrency must be positive')
+    if args.shard is not None:
+        parts = args.shard.split('/')
+        if len(parts) != 2 or not all(p.isdigit() for p in parts):
+            parser.error('shard must be formatted as INDEX/TOTAL')
+        shard_index, shard_total = int(parts[0]), int(parts[1])
+        if shard_total < 1 or shard_index < 1 or shard_index > shard_total:
+            parser.error('shard must satisfy 1 <= INDEX <= TOTAL')
     flutter = shutil.which('flutter')
     dart = shutil.which('dart')
     if not flutter or not dart:
@@ -183,9 +191,15 @@ def main():
                                     start_new_session=True)
             print('Checking current-source linters alongside host tests.', flush=True)
         with tempfile.TemporaryDirectory(prefix='host-test-batches-', dir=ROOT / 'build') as directory:
+            plan_command = [
+                dart, '--packages=.dart_tool/package_config.json',
+                'tools/testing/test_batches.dart', directory, str(args.concurrency),
+                'full' if full else 'routine',
+            ]
+            if args.shard is not None:
+                plan_command.append(args.shard)
             planning = subprocess.run(
-                [dart, '--packages=.dart_tool/package_config.json',
-                 'tools/testing/test_batches.dart', directory, str(args.concurrency), 'full' if full else 'routine'],
+                plan_command,
                 cwd=ROOT, capture_output=True, text=True,
             )
             (archive / 'planning.stdout').write_text(planning.stdout)
@@ -198,7 +212,10 @@ def main():
             discovered = sorted(str(path.relative_to(ROOT)).replace(os.sep, '/')
                                 for path in (ROOT / 'test').rglob('*_test.dart'))
             represented = plan['isolated'] + [name for batch in plan['batches'] for name in batch]
-            if (Counter(represented + plan['scheduled']) != Counter(discovered)
+            other_shards = plan.get('other_shards', [])
+            if args.shard is None and other_shards:
+                raise ValueError('unsharded test run cannot omit suites to other shards')
+            if (Counter(represented + plan['scheduled'] + other_shards) != Counter(discovered)
                     or plan['files'] != discovered or (full and plan['scheduled'])):
                 raise ValueError('every original main must be selected or scheduled exactly once')
             (archive / 'plan.json').write_text(json.dumps(plan, indent=2) + '\n')
@@ -206,7 +223,8 @@ def main():
                 plan['dart_executable'], directory, plan['proof_commands'], archive,
             ) if full else dict(os.environ)
             grouped = sum(map(len, plan['batches']))
-            print(f'Running {len(represented)} {"full" if full else "routine"} host suites: {grouped} grouped, '
+            shard_note = f' (shard {args.shard})' if args.shard is not None else ''
+            print(f'Running {len(represented)} {"full" if full else "routine"} host suites{shard_note}: {grouped} grouped, '
                   f'{len(plan["isolated"])} isolated; concurrency {args.concurrency}.', flush=True)
             if plan['scheduled']:
                 print(f'{len(plan["scheduled"])} checker proof suites run nightly, on tool changes, and before release.', flush=True)
@@ -283,6 +301,8 @@ def main():
                    'source_after': after, 'concurrency': args.concurrency}
         summary['suite'] = 'full' if full else 'routine'
         summary['linters'] = 'external' if args.skip_linters else 'local'
+        if args.shard is not None:
+            summary['shard'] = args.shard
         summary['scheduled_suites'] = plan['scheduled']
         summary['skipped_tests'] = skipped_tests
         summary['reported_errors'] = reported_errors

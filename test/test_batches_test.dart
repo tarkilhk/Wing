@@ -255,4 +255,49 @@ void main() {
       expect(generated, isNot(contains('live_test.dart')));
     },
   );
+
+  test(
+    'sharding partitions every active suite exactly once across shards',
+    () {
+      final root = Directory.systemTemp.createTempSync('wing-shard-plan-test-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      Directory('${root.path}/test').createSync();
+      final names = [
+        for (var i = 0; i < 10; i++) 'test/suite_${i}_test.dart',
+      ];
+      for (var i = 0; i < names.length; i++) {
+        File('${root.path}/${names[i]}').writeAsStringSync(
+          "void main() { ${List.filled(i + 1, "test('c', () {});").join(' ')} }",
+        );
+      }
+      final seen = <String>[];
+      for (var shard = 1; shard <= 4; shard++) {
+        final plan = createTestPlan(
+          root,
+          Directory('${root.path}/build_$shard'),
+          count: 2,
+          full: true,
+          shardIndex: shard,
+          shardCount: 4,
+        );
+        final own = [
+          ...plan.isolated,
+          ...plan.batches.expand((batch) => batch),
+        ];
+        expect(own, isNotEmpty);
+        expect([...own, ...plan.otherShards]..sort(), names);
+        seen.addAll(own);
+      }
+      expect(seen..sort(), names);
+      expect(
+        () => createTestPlan(
+          root,
+          Directory('${root.path}/bad'),
+          shardIndex: 5,
+          shardCount: 4,
+        ),
+        throwsFormatException,
+      );
+    },
+  );
 }

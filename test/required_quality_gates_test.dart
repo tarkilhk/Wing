@@ -831,6 +831,54 @@ void main() {
       }
     },
   );
+
+  test(
+    'sharded host tests require complete contiguous shards and fail-fast false',
+    () {
+      _writeWorkflows(root);
+      final file = File('${root.path}/.github/workflows/nightly-tests.yml');
+      final base = file.readAsStringSync().replaceFirst(
+        '      - name: Exhaustive tests\n'
+        '        run: python3 scripts/test.py --full --skip-linters\n',
+        '',
+      );
+      final sharded =
+          '''
+$base
+  exhaustive-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/4', '2/4', '3/4', '4/4']
+    steps:
+      - name: Dependencies
+        run: flutter pub get
+      - name: Exhaustive tests
+        run: python3 scripts/test.py --full --skip-linters --shard "\${{ matrix.shard }}"
+''';
+      file.writeAsStringSync(sharded);
+      expect(checkRequiredQualityGates(root), isEmpty);
+
+      file.writeAsStringSync(
+        sharded.replaceFirst("['1/4', '2/4', '3/4', '4/4']", "['1/4', '2/4', '4/4']"),
+      );
+      expect(
+        checkRequiredQualityGates(root),
+        contains(contains('nightly-tests.yml:exhaustive')),
+      );
+
+      file.writeAsStringSync(
+        sharded.replaceFirst(
+          '  exhaustive-tests:\n    strategy:\n      fail-fast: false',
+          '  exhaustive-tests:\n    strategy:\n      fail-fast: true',
+        ),
+      );
+      expect(
+        checkRequiredQualityGates(root),
+        contains(contains('nightly-tests.yml:exhaustive')),
+      );
+    },
+  );
 }
 
 const gradleCacheReadOnly =
