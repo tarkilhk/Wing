@@ -11,7 +11,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: quality-${{ github.event.pull_request.number || github.ref }}
+  # Share one group across `push` and `pull_request` events for the same head
+  # branch so pushing to an open PR cancels the duplicate branch-push run
+  # instead of running two full pipelines in parallel.
+  group: quality-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -368,7 +371,7 @@ jobs:
   quality:
     # This check name must match the required status in the main ruleset.
     name: Analyze & Test
-    if: always()
+    if: ${{ !cancelled() }}
     needs:
       - host-tooling
       - host-quality
