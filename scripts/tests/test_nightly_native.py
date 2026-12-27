@@ -214,9 +214,7 @@ class NativeExecution(unittest.TestCase):
             }],
         }
         (prebuilt / 'manifest.json').write_text(json.dumps(manifest))
-        android_home = self.output / 'android-user-home'
         runner = nightly.Runner(self.output, prebuilt_dir=prebuilt, source_fingerprint='abc123')
-        runner.environment['ANDROID_USER_HOME'] = str(android_home)
         runner.device = 'emulator-5562'
         with patch.object(runner, 'build') as build, \
              patch.object(runner, 'run') as run, \
@@ -225,13 +223,13 @@ class NativeExecution(unittest.TestCase):
         build.assert_not_called()
         run.assert_called_once()
         self.assertEqual(run.call_args.args[1][-1], str(apk))
-        restored_keystore = android_home / 'debug.keystore'
-        self.assertTrue(restored_keystore.is_file())
-        self.assertEqual(restored_keystore.read_bytes(), b'JKS-fake-debug-keystore')
+        self.assertEqual(
+            runner.environment['ORG_GRADLE_PROJECT_wingDebugKeystore'],
+            str(keystore.resolve()),
+        )
 
         # Stale source fingerprint must fail closed, never install silently.
         stale = nightly.Runner(self.output, prebuilt_dir=prebuilt, source_fingerprint='different')
-        stale.environment['ANDROID_USER_HOME'] = str(android_home)
         stale.device = 'emulator-5562'
         with self.assertRaisesRegex(ValueError, 'fingerprint'):
             stale.install('integration_test/file_transfer_native_test.dart')
@@ -260,22 +258,29 @@ class NativeExecution(unittest.TestCase):
         )
 
     def test_build_shared_apks_bundles_debug_keystore_with_checksum(self):
-        android_home = self.output / 'android-home'
-        android_home.mkdir()
-        keystore = android_home / 'debug.keystore'
-        keystore.write_bytes(b'JKS-built-debug-keystore')
         fake_root = self.output / 'fake-root'
         built_apk = fake_root / 'build/app/outputs/flutter-apk/app-debug.apk'
         built_apk.parent.mkdir(parents=True)
         built_apk.write_bytes(b'PK-built-apk')
         out_dir = self.output / 'shared-out'
-        with patch.dict(nightly.os.environ, {'ANDROID_USER_HOME': str(android_home)}), \
-             patch.object(nightly, 'ROOT', fake_root), \
+        seen_keystore_env = []
+
+        def fake_create(path, env=None):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'JKS-built-debug-keystore')
+            return path
+
+        def fake_build(runner_self, target, *, qa=False, defines=()):
+            seen_keystore_env.append(runner_self.environment.get('ORG_GRADLE_PROJECT_wingDebugKeystore'))
+
+        with patch.object(nightly, 'ROOT', fake_root), \
              patch.object(nightly, 'fingerprint', return_value='fp-123'), \
-             patch.object(nightly.Runner, 'build'):
+             patch.object(nightly, 'create_debug_keystore', side_effect=fake_create), \
+             patch.object(nightly.Runner, 'build', autospec=True, side_effect=fake_build):
             manifest = nightly.build_shared_apks(out_dir, ['backup', 'bots'])
         self.assertEqual(manifest['source_fingerprint'], 'fp-123')
         self.assertEqual([a['name'] for a in manifest['apks']], ['dev-bootstrap.apk'])
+        self.assertEqual(seen_keystore_env, [str((out_dir / 'debug.keystore').resolve())])
         self.assertEqual(manifest['debug_keystore']['name'], 'debug.keystore')
         self.assertEqual(
             manifest['debug_keystore']['sha256'],

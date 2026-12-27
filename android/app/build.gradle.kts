@@ -89,6 +89,11 @@ android {
    }
 
    signingConfigs {
+       getByName("debug") {
+           providers.gradleProperty("wingDebugKeystore").orNull
+               ?.takeIf { it.isNotBlank() }
+               ?.let { storeFile = file(it) }
+       }
        create("release") {
            if (keystoreProperties.containsKey("storeFile")) {
                storeFile = file(keystoreProperties["storeFile"] as String)
