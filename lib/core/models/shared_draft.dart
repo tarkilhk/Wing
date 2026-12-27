@@ -1,13 +1,17 @@
 /// Copied disclosure facts; no native path or destination authority.
 class SharedDraftFile {
   const SharedDraftFile({
+    this.index = 0,
     required this.name,
     required this.byteLength,
     required this.isImage,
+    this.mediaType = 'application/octet-stream',
   });
+  final int index;
   final String name;
   final int byteLength;
   final bool isImage;
+  final String mediaType;
 }
 
 class SharedDraftProfile {
@@ -65,6 +69,10 @@ class SharedDraftReviewState {
     required this.recovery,
     required this.destinationNotice,
     required this.working,
+    this.preparing = false,
+    this.discarding = false,
+    this.prepareError,
+    this.pendingCount = 1,
     required this.canLoadMore,
     required this.loadingMore,
     required this.loadMoreLabel,
@@ -80,7 +88,10 @@ class SharedDraftReviewState {
   final List<SharedDraftProfile> profiles;
   final List<SharedDraftDestination> destinations;
   final SharedDraftRecovery? recovery;
-  final String? destinationNotice, error, pageError;
-  final bool working, canLoadMore, loadingMore;
+  final String? destinationNotice, error, pageError, prepareError;
+  final bool working, preparing, discarding, canLoadMore, loadingMore;
+  final int pendingCount;
   final String loadMoreLabel, addLabel;
+
+  bool get busy => working || preparing || discarding;
 }

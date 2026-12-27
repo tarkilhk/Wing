@@ -1173,4 +1173,97 @@ void main() {
       expect(find.byType(ProfileWorkspaceScreen), findsNothing);
     },
   );
+
+  testWidgets(
+    'dismissing Add shared content and re-sharing from Android reopens review immediately',
+    (tester) async {
+      final fixture = await _homeFixture();
+      final manager = fixture.manager;
+      final appPreferences = fixture.appPreferences;
+      await manager.saveConnection('Work', 'work.local', 8642, 'work-key');
+      final shares = AndroidShareIntentService();
+      addTearDown(shares.dispose);
+      await shares.initialize();
+
+      await _pumpHome(tester, manager, shares, appPreferences: appPreferences);
+      final rawPayload = {
+        'id': 'share-reopen-1',
+        'text': 'Wine batch',
+        'pendingCount': 1,
+        'files': const [],
+      };
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall('sharePayload', rawPayload)),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Add shared content'), findsOneWidget);
+
+      // Dismiss with Back (leaving the share pending).
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Add shared content'), findsNothing);
+      expect(shares.pendingShare.value?.id, 'share-reopen-1');
+
+      // User shares again from Android Gallery (same fingerprint or new item queued behind).
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          MethodCall('sharePayload', {...rawPayload, 'pendingCount': 2}),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Add shared content'), findsOneWidget);
+      expect(find.text('1 of 2 pending shares'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'untargeted external share enters Add shared content on Frame 0 while destination loads',
+    (tester) async {
+      final fixture = await _homeFixture();
+      final manager = fixture.manager;
+      final appPreferences = fixture.appPreferences;
+      await manager.saveConnection('Work', 'work.local', 8642, 'work-key');
+      final connection = manager.getConnections().single;
+      final listRelease = Completer<void>();
+      addTearDown(() {
+        if (!listRelease.isCompleted) listRelease.complete();
+      });
+      final controller = _controller(
+        connection,
+        manager.prefs,
+        appPreferences,
+        beforeSessionRead: () => listRelease.future,
+      );
+      final shares = AndroidShareIntentService();
+      addTearDown(shares.dispose);
+      await _pumpHome(
+        tester,
+        manager,
+        shares,
+        appPreferences: appPreferences,
+        controller: controller,
+      );
+
+      shares.pendingShare.value = const AndroidSharePayload(
+        id: 'frame-zero-share',
+        text: 'Visible on frame zero',
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      // Add shared content appears immediately before sessions finish loading!
+      expect(find.text('Add shared content'), findsOneWidget);
+      expect(find.text('Visible on frame zero'), findsOneWidget);
+      expect(find.byKey(const Key('share-destination-skeleton')), findsOneWidget);
+
+      listRelease.complete();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('share-destination-skeleton')), findsNothing);
+      expect(find.byKey(const Key('share-destination-new')), findsOneWidget);
+    },
+  );
 }

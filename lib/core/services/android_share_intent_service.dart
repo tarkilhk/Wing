@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -37,12 +39,14 @@ class AndroidSharePayload {
   final String? text;
   final List<AndroidSharedFile> files;
   final Map<String, String>? target;
+  final int pendingCount;
 
   const AndroidSharePayload({
     this.id,
     this.text,
     this.files = const [],
     this.target,
+    this.pendingCount = 1,
   });
 
   bool get isEmpty => (text == null || text!.isEmpty) && files.isEmpty;
@@ -78,11 +82,16 @@ class AndroidSharePayload {
       }
       files.add(file);
     }
+    final rawPendingCount = raw['pendingCount'];
+    final pendingCount = rawPendingCount is int && rawPendingCount > 0
+        ? rawPendingCount
+        : 1;
     final payload = AndroidSharePayload(
       id: id,
       text: textValue == null || textValue.isEmpty ? null : textValue,
       files: files,
       target: _validatedTarget(raw['target']),
+      pendingCount: pendingCount,
     );
     return payload.isEmpty ? null : payload;
   }
@@ -93,6 +102,7 @@ class AndroidShareIntentService {
   static const channelName = 'com.tarkilhk.wing/share';
   static const _channel = MethodChannel(channelName);
   static const _genericIntakeError = 'Shared content could not be imported.';
+  static const _maxPreviewFileBytes = 32 * 1024 * 1024;
 
   final ValueNotifier<AndroidSharePayload?> pendingShare =
       ValueNotifier<AndroidSharePayload?>(null);
@@ -101,6 +111,12 @@ class AndroidShareIntentService {
   final ValueNotifier<AndroidSharePayload?> pendingCapture = ValueNotifier(
     null,
   );
+  // Monotonic arrival signal for live external share intents so a previously
+  // dismissed pending share reopens when the user shares again from Android.
+  final ValueNotifier<int> shareArrival = ValueNotifier<int>(0);
+  final ValueNotifier<int> pendingCount = ValueNotifier<int>(0);
+  final ValueNotifier<({bool active, int count})> importing =
+      ValueNotifier<({bool active, int count})>((active: false, count: 0));
   final ValueNotifier<String?> intakeError = ValueNotifier<String?>(null);
 
   bool _initialized = false;
@@ -140,6 +156,7 @@ class AndroidShareIntentService {
       }
       if (raw == null) {
         slot.value = null;
+        if (!capture) pendingCount.value = 0;
         return true;
       }
       final next = AndroidSharePayload.fromPlatform(raw);
@@ -149,8 +166,10 @@ class AndroidShareIntentService {
       if (capture) {
         pendingCapture.value = null;
         if (pendingShare.value?.id != next.id) pendingShare.value = next;
+        pendingCount.value = next.pendingCount;
       } else {
         pendingShare.value = pendingCapture.value?.id == next.id ? null : next;
+        pendingCount.value = pendingShare.value == null ? 0 : next.pendingCount;
       }
       return true;
     } on PlatformException {
@@ -176,12 +195,42 @@ class AndroidShareIntentService {
     }
   }
 
+  /// Bounded read of one staged native intake file for thumbnail/full preview.
+  Future<Uint8List?> readSharedFileBytes(AndroidSharedFile file) async {
+    final path = file.path.trim();
+    if (path.isEmpty ||
+        file.byteLength <= 0 ||
+        file.byteLength > _maxPreviewFileBytes) {
+      return null;
+    }
+    try {
+      final ioFile = File(path);
+      if (!ioFile.existsSync()) return null;
+      final length = await ioFile.length();
+      if (length <= 0 || length > _maxPreviewFileBytes) return null;
+      return await ioFile.readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _handleMethodCall(MethodCall call) async {
     switch (call.method) {
+      case 'shareImportState':
+        final args = call.arguments;
+        if (args is Map) {
+          final active = args['importing'] == true;
+          final rawCount = args['count'];
+          final count = rawCount is int && rawCount > 0 ? rawCount : 0;
+          importing.value = (active: active, count: active ? count : 0);
+        }
+        return;
       case 'sharePayload':
-        _publish(call.arguments);
+        importing.value = (active: false, count: 0);
+        _publish(call.arguments, fromLiveIntent: true);
         return;
       case 'shareError':
+        importing.value = (active: false, count: 0);
         final message = call.arguments is String
             ? (call.arguments as String).trim()
             : '';
@@ -190,7 +239,7 @@ class AndroidShareIntentService {
     }
   }
 
-  void _publish(Object? raw) {
+  void _publish(Object? raw, {bool fromLiveIntent = false}) {
     final payload = AndroidSharePayload.fromPlatform(raw);
     if (payload == null) {
       intakeError.value = _genericIntakeError;
@@ -198,12 +247,21 @@ class AndroidShareIntentService {
     }
     final current = pendingShare.value;
     if (current?.id == payload.id || pendingCapture.value?.id == payload.id) {
+      if (payload.target == null) {
+        pendingCount.value = payload.pendingCount;
+        if (fromLiveIntent) shareArrival.value++;
+      }
       return;
     }
     if (current == null) {
+      pendingCount.value = payload.pendingCount;
       pendingShare.value = payload;
+      if (fromLiveIntent && payload.target == null) shareArrival.value++;
     } else if (payload.target != null) {
       pendingCapture.value = payload;
+    } else if (fromLiveIntent) {
+      pendingCount.value = payload.pendingCount;
+      shareArrival.value++;
     }
   }
 
@@ -213,6 +271,9 @@ class AndroidShareIntentService {
     _channel.setMethodCallHandler(null);
     pendingShare.dispose();
     pendingCapture.dispose();
+    shareArrival.dispose();
+    pendingCount.dispose();
+    importing.dispose();
     intakeError.dispose();
   }
 }

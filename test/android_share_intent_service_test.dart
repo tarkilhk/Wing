@@ -286,6 +286,77 @@ void main() {
       expect(untargeted?.target, isNull);
     },
   );
+
+  test(
+    'live re-share increments shareArrival and pendingCount without replacing active item',
+    () async {
+      final first = {
+        'id': 'share-1',
+        'text': 'First',
+        'pendingCount': 1,
+        'files': const [],
+      };
+      final secondArrival = {
+        'id': 'share-1',
+        'text': 'First',
+        'pendingCount': 2,
+        'files': const [],
+      };
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'getPendingShare') return first;
+            return null;
+          });
+      final service = AndroidShareIntentService();
+      addTearDown(service.dispose);
+      await service.initialize();
+      final original = service.pendingShare.value!;
+      expect(service.shareArrival.value, 0);
+      expect(service.pendingCount.value, 1);
+
+      await _sendPlatformCall(channel, MethodCall('sharePayload', secondArrival));
+      expect(service.pendingShare.value, same(original));
+      expect(service.shareArrival.value, 1);
+      expect(service.pendingCount.value, 2);
+    },
+  );
+
+  test('shareImportState tracks native copying and clears on settlement', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (_) async => null);
+    final service = AndroidShareIntentService();
+    addTearDown(service.dispose);
+    await service.initialize();
+    expect(service.importing.value, (active: false, count: 0));
+
+    await _sendPlatformCall(
+      channel,
+      const MethodCall('shareImportState', {'importing': true, 'count': 32}),
+    );
+    expect(service.importing.value, (active: true, count: 32));
+
+    await _sendPlatformCall(
+      channel,
+      const MethodCall('sharePayload', {
+        'id': 'share-32',
+        'text': 'Batch',
+        'files': [],
+      }),
+    );
+    expect(service.importing.value, (active: false, count: 0));
+
+    await _sendPlatformCall(
+      channel,
+      const MethodCall('shareImportState', {'importing': true, 'count': 4}),
+    );
+    expect(service.importing.value, (active: true, count: 4));
+
+    await _sendPlatformCall(
+      channel,
+      const MethodCall('shareError', 'Import failed'),
+    );
+    expect(service.importing.value, (active: false, count: 0));
+  });
 }
 
 Future<void> _sendPlatformCall(MethodChannel channel, MethodCall call) {

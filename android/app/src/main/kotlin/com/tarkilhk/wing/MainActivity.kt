@@ -486,8 +486,6 @@ class MainActivity : FlutterActivity() {
             }
             startActivityForResult(capture, cameraRequestCode)
             result.success(null)
-        } catch (_: ActivityNotFoundException) {
-            abandonCameraLaunch(descriptor, outputUri, result)
         } catch (_: Exception) {
             abandonCameraLaunch(descriptor, outputUri, result)
         }
@@ -676,6 +674,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         val fallbackType = intent.type
+        postShareImportState(importing = true, count = uris.size)
         val accepted = providerWork.submit(
             authority = authority,
             releaseStage = { !stage.exists() || stage.deleteRecursively() },
@@ -696,12 +695,16 @@ class MainActivity : FlutterActivity() {
                 enqueueIntake(onRejected = {
                     lease.retire()
                     lease.finish()
-                    if (active()) postShareError(queueFullError)
+                    if (active()) {
+                        postShareImportState(importing = false)
+                        postShareError(queueFullError)
+                    }
                     completed()
                 }) {
                     try {
                         if (!active()) return@enqueueIntake
-                        if (error != null || record == null) throw ShareImportException(genericImportError)
+                        if (error != null) throw error
+                        if (record == null) throw ShareImportException(genericImportError)
                         lease.publish {
                             if (!active()) throw ShareImportException(genericImportError)
                             commitShareRecord(record, stage)
@@ -712,12 +715,16 @@ class MainActivity : FlutterActivity() {
                         }
                     } finally {
                         lease.finish()
+                        if (active()) postShareImportState(importing = false)
                         completed()
                     }
                 }
             },
         )
-        if (!accepted) throw ShareImportException(queueFullError)
+        if (!accepted) {
+            postShareImportState(importing = false)
+            throw ShareImportException(queueFullError)
+        }
     }
 
     private fun providerStageRoot(): File {
@@ -825,7 +832,7 @@ class MainActivity : FlutterActivity() {
         var total = 0L
         lease.publish { if (!directory.exists() && !directory.mkdirs()) throw ShareImportException(genericImportError) }
         lease.publish { FileOutputStream(destination) }.use { output ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            val buffer = ByteArray(shareCopyBufferBytes)
             while (true) {
                 lease.check()
                 val read = input.read(buffer)
@@ -958,13 +965,14 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun oldestPayload(queue: JSONArray): Map<String, Any?>? =
-        if (queue.length() == 0) null else payloadMap(queue.getJSONObject(0))
+        if (queue.length() == 0) null else payloadMap(queue.getJSONObject(0), queue.length())
 
-    private fun payloadMap(record: JSONObject): Map<String, Any?> {
+    private fun payloadMap(record: JSONObject, pendingCount: Int = 1): Map<String, Any?> {
         val files = record.getJSONArray("files")
         val payload = mutableMapOf<String, Any?>(
             "id" to record.getString("id"),
             "text" to if (record.isNull("text")) null else record.getString("text"),
+            "pendingCount" to pendingCount,
             "files" to List(files.length()) { index ->
                 val file = files.getJSONObject(index)
                 mapOf(
@@ -1097,6 +1105,18 @@ class MainActivity : FlutterActivity() {
         override fun notImplemented() = reply.complete { result.notImplemented() }
     }
 
+    private fun postShareImportState(importing: Boolean, count: Int = 0) {
+        val channel = shareChannel
+        runOnUiThread {
+            if (shareAuthorityActive && shareChannel === channel) {
+                channel?.invokeMethod(
+                    "shareImportState",
+                    mapOf("importing" to importing, "count" to count),
+                )
+            }
+        }
+    }
+
     private fun postSharePayload(payload: Map<String, Any?>?) {
         val channel = shareChannel
         if (payload != null) runOnUiThread {
@@ -1152,7 +1172,8 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private val intakeExecutor = BoundedIntakeQueue()
-        private val providerWork = BoundedProviderWork()
+        private val providerWork = BoundedProviderWork(deadlineMillis = 60_000)
+        private const val shareCopyBufferBytes = 64 * 1024
         private var providerStagingInitialized = false
         private const val maxDeliveredBytes = 32 * 1024 * 1024
         private const val maxDeliveredFiles = 12

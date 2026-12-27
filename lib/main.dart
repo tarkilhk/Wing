@@ -728,6 +728,80 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
                     navigatorKey: _navigatorKey,
                     child: Column(
                       children: [
+                        if (widget.shareIntents case final shareIntents?)
+                          ValueListenableBuilder<({bool active, int count})>(
+                            valueListenable: shareIntents.importing,
+                            builder: (context, importing, _) {
+                              if (!importing.active) {
+                                return const SizedBox.shrink();
+                              }
+                              final tokens = WingTokens.of(context);
+                              final reducedMotion =
+                                  MediaQuery.disableAnimationsOf(context);
+                              final label = importing.count > 1
+                                  ? 'Importing ${importing.count} shared items…'
+                                  : importing.count == 1
+                                  ? 'Importing shared item…'
+                                  : 'Importing shared content…';
+                              return Material(
+                                key: const ValueKey('share-importing-banner'),
+                                color: tokens.raised,
+                                child: SafeArea(
+                                  bottom: false,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      border: Border(
+                                        bottom: BorderSide(
+                                          color: tokens.border.withValues(
+                                            alpha: 0.6,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: WingSpacing.lg,
+                                        vertical: WingSpacing.sm,
+                                      ),
+                                      child: Semantics(
+                                        liveRegion: true,
+                                        label: label,
+                                        child: Row(
+                                          children: [
+                                            SizedBox.square(
+                                              dimension: 16,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: tokens.accent,
+                                                value: reducedMotion
+                                                    ? 0.75
+                                                    : null,
+                                              ),
+                                            ),
+                                            const SizedBox(
+                                              width: WingSpacing.md,
+                                            ),
+                                            Expanded(
+                                              child: Text(
+                                                label,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: tokens.typography.label
+                                                    .copyWith(
+                                                      fontSize: 13,
+                                                      color: tokens.onSurface,
+                                                    ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                         if (preferences.needsAppearanceRepair)
                           Material(
                             child: SafeArea(
@@ -1228,19 +1302,39 @@ class HomeScreenState extends State<HomeScreen> {
             ),
           );
       if (connection == null || !mounted) return;
-      final needsReview = await _sharedDraft.prepare(
-        offer,
-        connection,
-        reviewDestination: null,
-      );
-      if (!mounted) return;
-      if (needsReview &&
-          !await reviewSharedDraft(
-            context,
-            session: _sharedDraft,
-            offer: offer,
-          )) {
-        return;
+      if (_sharedDraft.needsImmediateReview(offer)) {
+        unawaited(
+          _sharedDraft
+              .prepare(
+                offer,
+                connection,
+                reviewDestination: null,
+                inlineFailure: true,
+              )
+              .catchError((_) => true),
+        );
+        if (!await reviewSharedDraft(
+          context,
+          session: _sharedDraft,
+          offer: offer,
+        )) {
+          return;
+        }
+      } else {
+        final needsReview = await _sharedDraft.prepare(
+          offer,
+          connection,
+          reviewDestination: null,
+        );
+        if (!mounted) return;
+        if (needsReview &&
+            !await reviewSharedDraft(
+              context,
+              session: _sharedDraft,
+              offer: offer,
+            )) {
+          return;
+        }
       }
       if (!mounted) return;
       final navigation = _sharedDraft.navigation(offer);

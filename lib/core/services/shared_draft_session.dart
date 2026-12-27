@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import '../models/shared_draft.dart';
 import '../models/profile_session_key.dart';
@@ -28,12 +29,14 @@ class SharedDraftOffer {
         target: _native.target == null
             ? null
             : Map.unmodifiable(_native.target!),
+        pendingCount: _native.pendingCount,
       );
   final SharedDraftSession _owner;
   final AndroidSharePayload _native;
   final bool _explicitReview;
   final List<SavedConnection> connections;
   final SavedConnection? preferredConnection;
+  SavedConnection? _selectedConnection;
   WorkspaceEntryPlan? _entry;
   ProfileWorkspaceController? _controller;
   ProfileWorkspaceData? _resource;
@@ -45,10 +48,14 @@ class SharedDraftOffer {
   BotGroup? _stagedGroup;
   BotGroupSession? _groupDraft;
   ({ProfileSessionKey key, ComposerSavedWork draft})? _recovery;
-  String? _notice, _error;
+  String? _notice, _error, _prepareError;
   SharedDraftReviewState? _lastReview;
   String _destination = SharedDraftSession._newChat;
-  bool _working = false, _recoveryApplied = false, _staged = false;
+  bool _working = false,
+      _preparing = false,
+      _discardingOffer = false,
+      _recoveryApplied = false,
+      _staged = false;
   bool _retainWorkspace = false;
 }
 
@@ -67,15 +74,19 @@ class SharedDraftSession extends ChangeNotifier {
     required WorkspaceEntrySession entrySession,
     required AndroidShareIntentService? shareIntents,
     this.createBotsSession,
+    this.readFilePreview,
   }) : _manager = connectionManager,
        _entry = entrySession,
        _shares = shareIntents {
-    _shares?.pendingShare.addListener(_intakeChanged);
-    _shares?.pendingCapture.addListener(_intakeChanged);
+    _shares?.pendingShare.addListener(_changed);
+    _shares?.pendingCapture.addListener(_changed);
+    _shares?.shareArrival.addListener(_onShareArrival);
+    _shares?.pendingCount.addListener(_changed);
     _shares?.intakeError.addListener(_intakeError);
   }
   static const _newChat = '__new_chat__', _recoverDraft = '__recover_draft__';
   final BotsSession Function()? createBotsSession;
+  final Future<Uint8List?> Function(AndroidSharedFile)? readFilePreview;
   final ConnectionManager _manager;
   final WorkspaceEntrySession _entry;
   final AndroidShareIntentService? _shares;
@@ -131,7 +142,22 @@ class SharedDraftSession extends ChangeNotifier {
   }
 
   void deferAutoReview(String id) => _deferredId = id;
-  void _intakeChanged() => _changed();
+
+  void _onShareArrival() {
+    if (_closed) return;
+    final pending = _shares?.pendingShare.value;
+    if (pending != null && _active == null) {
+      _presented[pending] = false;
+      if (_deferredId == pending.id) _deferredId = null;
+      _changed();
+    }
+  }
+
+  /// Whether this share always opens the destination chooser and can enter
+  /// `Add shared content` on Frame 0 before awaiting network preparation.
+  bool needsImmediateReview(SharedDraftOffer offer) =>
+      offer._payload.target == null || offer._explicitReview;
+
   void _intakeError() {
     final message = _shares?.intakeError.value;
     if (_closed || message == null) return;
@@ -204,17 +230,20 @@ class SharedDraftSession extends ChangeNotifier {
     return _owns(offer) ? offer : null;
   }
 
-  void _controllerChanged() => _changed();
   Future<bool> prepare(
     SharedDraftOffer offer,
     SavedConnection connection, {
     required ProfileSessionKey? reviewDestination,
+    bool inlineFailure = false,
   }) async {
     _requireIntake(offer);
-    if (offer._entry != null || offer._working) {
+    if (offer._entry != null || offer._working || offer._preparing) {
       throw StateError('Wait for this shared draft to open.');
     }
-    offer._working = true;
+    offer._selectedConnection = connection;
+    offer._preparing = true;
+    offer._working = !inlineFailure;
+    offer._prepareError = null;
     _changed();
     try {
       _requireIntake(offer);
@@ -225,7 +254,7 @@ class SharedDraftSession extends ChangeNotifier {
       }
       offer._entry = entry;
       final controller = offer._controller = entry.controller;
-      controller.addListener(_controllerChanged);
+      controller.addListener(_changed);
       if (controller.discovery == null) await controller.initialize();
       _requireEntry(offer);
       ProfileSessionKey? verified;
@@ -277,16 +306,21 @@ class SharedDraftSession extends ChangeNotifier {
       }
       final bots = offer._bots = createBotsSession?.call();
       if (bots != null) {
-        await bots.refresh();
-        _requireEntry(offer);
-        offer._groups = bots.state.groups
-            .where(
-              (group) =>
-                  group.scope.connectionId == controller.connection.id &&
-                  group.scope.connectionIdentity ==
-                      controller.connectionIdentity,
-            )
-            .toList();
+        try {
+          await bots.refresh();
+          _requireEntry(offer);
+          offer._groups = bots.state.groups
+              .where(
+                (group) =>
+                    group.scope.connectionId == controller.connection.id &&
+                    group.scope.connectionIdentity ==
+                        controller.connectionIdentity,
+              )
+              .toList();
+        } catch (_) {
+          _requireEntry(offer);
+          offer._groups = const [];
+        }
       }
       if (target?['room'] case final roomId?) {
         final group = offer._groups
@@ -324,19 +358,90 @@ class SharedDraftSession extends ChangeNotifier {
       return true;
     } catch (error) {
       if (_owns(offer)) {
-        _notice = SharedDraftNotice(
-          offer._staged
-              ? 'Content was added to the draft, but opening it could not be completed. Review the destination before adding this content again.'
-              : error is AttachmentDraftException
-              ? '${error.message} The item is still available to review.'
-              : 'The shared draft could not be opened. It is still available to review.',
-          error: true,
-        );
+        final message = offer._staged
+            ? 'Content was added to the draft, but opening it could not be completed. Review the destination before adding this content again.'
+            : error is AttachmentDraftException
+            ? '${error.message} The item is still available to review.'
+            : 'The shared draft could not be opened. It is still available to review.';
+        if (inlineFailure && !offer._staged) {
+          offer._controller?.removeListener(_changed);
+          offer._controller = null;
+          offer._entry = null;
+          offer._resource = null;
+          offer._prepareError = message;
+        } else {
+          _notice = SharedDraftNotice(message, error: true);
+        }
       }
       rethrow;
     } finally {
       if (_owns(offer)) {
+        offer._preparing = false;
         offer._working = false;
+        _changed();
+      }
+    }
+  }
+
+  Future<void> retryPrepare(SharedDraftOffer offer) async {
+    if (!_owns(offer) ||
+        offer._preparing ||
+        offer._working ||
+        offer._discardingOffer) {
+      return;
+    }
+    final connection = offer._selectedConnection;
+    if (connection == null) return;
+    try {
+      await prepare(
+        offer,
+        connection,
+        reviewDestination: null,
+        inlineFailure: true,
+      );
+    } catch (_) {
+      // Inline error is published on the offer state for retry.
+    }
+  }
+
+  /// Bounded preview read for one staged image in the active review offer.
+  Future<Uint8List?> readImagePreview(
+    SharedDraftOffer offer,
+    SharedDraftFile file,
+  ) async {
+    if (!identical(offer._owner, this) || !file.isImage) return null;
+    if (file.index < 0 || file.index >= offer._payload.files.length) {
+      return null;
+    }
+    final nativeFile = offer._payload.files[file.index];
+    if (readFilePreview case final custom?) {
+      return custom(nativeFile);
+    }
+    return _shares?.readSharedFileBytes(nativeFile);
+  }
+
+  Future<bool> discardActive(SharedDraftOffer offer) async {
+    if (!_owns(offer) ||
+        offer._working ||
+        offer._discardingOffer ||
+        offer._staged) {
+      return false;
+    }
+    offer._discardingOffer = true;
+    offer._error = null;
+    _changed();
+    try {
+      final cleared = await _shares!.acknowledgeShare(offer._native);
+      if (!_owns(offer)) return false;
+      if (!cleared) {
+        offer._error =
+            'The shared content could not be discarded. Please try again.';
+        return false;
+      }
+      return true;
+    } finally {
+      if (_owns(offer)) {
+        offer._discardingOffer = false;
         _changed();
       }
     }
@@ -382,8 +487,49 @@ class SharedDraftSession extends ChangeNotifier {
       }
       return retained;
     }
-    final resource = offer._resource!;
-    final controller = offer._controller!;
+    final pendingCount = math.max(
+      1,
+      math.max(offer._payload.pendingCount, _shares?.pendingCount.value ?? 1),
+    );
+    final files = [
+      for (var i = 0; i < offer._payload.files.length; i++)
+        SharedDraftFile(
+          index: i,
+          name: offer._payload.files[i].name,
+          byteLength: offer._payload.files[i].byteLength,
+          isImage: offer._payload.files[i].isImage,
+          mediaType: offer._payload.files[i].mediaType,
+        ),
+    ];
+    final resource = offer._resource;
+    final controller = offer._controller;
+    if (resource == null || controller == null) {
+      return offer._lastReview = SharedDraftReviewState(
+        text: offer._payload.text,
+        files: files,
+        connectionLabel:
+            offer._selectedConnection?.label ??
+            offer.preferredConnection?.label ??
+            '',
+        profileName: '',
+        profiles: const [],
+        destination: offer._destination,
+        destinations: const [],
+        recovery: null,
+        destinationNotice: offer._notice,
+        working: offer._working,
+        preparing: offer._preparing,
+        discarding: offer._discardingOffer,
+        prepareError: offer._prepareError,
+        pendingCount: pendingCount,
+        canLoadMore: false,
+        loadingMore: false,
+        loadMoreLabel: 'Load more chats',
+        addLabel: 'Add to draft',
+        pageError: null,
+        error: offer._error,
+      );
+    }
     final profile = resource.scope.profileName;
     final rows = controller.current == resource
         ? resource.sessions
@@ -435,13 +581,7 @@ class SharedDraftSession extends ChangeNotifier {
     ];
     return offer._lastReview = SharedDraftReviewState(
       text: offer._payload.text,
-      files: offer._payload.files.map(
-        (f) => SharedDraftFile(
-          name: f.name,
-          byteLength: f.byteLength,
-          isImage: f.isImage,
-        ),
-      ),
+      files: files,
       connectionLabel: controller.connection.label,
       profileName: profile,
       profiles: (controller.discovery?.profiles ?? const []).map(
@@ -459,6 +599,10 @@ class SharedDraftSession extends ChangeNotifier {
             ),
       destinationNotice: offer._notice,
       working: offer._working,
+      preparing: offer._preparing,
+      discarding: offer._discardingOffer,
+      prepareError: offer._prepareError,
+      pendingCount: pendingCount,
       canLoadMore: resource.nextSessionOffset != null,
       loadingMore: resource.sessionsLoadingMore,
       loadMoreLabel: resource.sessionsPageError == null
@@ -725,7 +869,7 @@ class SharedDraftSession extends ChangeNotifier {
       : null;
   void finish(SharedDraftOffer offer) {
     if (!_owns(offer)) return;
-    offer._controller?.removeListener(_controllerChanged);
+    offer._controller?.removeListener(_changed);
     offer._groupDraft?.dispose();
     offer._bots?.dispose();
     _active = null;
@@ -763,11 +907,13 @@ class SharedDraftSession extends ChangeNotifier {
   void dispose() {
     if (_closed) return;
     _closed = true;
-    _active?._controller?.removeListener(_controllerChanged);
+    _active?._controller?.removeListener(_changed);
     _active?._groupDraft?.dispose();
     _active?._bots?.dispose();
-    _shares?.pendingShare.removeListener(_intakeChanged);
-    _shares?.pendingCapture.removeListener(_intakeChanged);
+    _shares?.pendingShare.removeListener(_changed);
+    _shares?.pendingCapture.removeListener(_changed);
+    _shares?.shareArrival.removeListener(_onShareArrival);
+    _shares?.pendingCount.removeListener(_changed);
     _shares?.intakeError.removeListener(_intakeError);
     if (_notificationDepth == 0) super.dispose();
   }

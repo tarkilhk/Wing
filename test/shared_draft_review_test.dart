@@ -151,6 +151,7 @@ Future<Future<bool>> _openReview(
   ProfileChat? initialChat,
   BotsSession Function()? createBotsSession,
   AndroidShareIntentService? shareIntents,
+  Future<Uint8List?> Function(AndroidSharedFile)? readFilePreview,
   void Function(SharedDraftSession, SharedDraftOffer)? onPrepared,
   ({ProfileSessionKey key, ComposerSavedWork draft})? recoverableDraft,
 }) async {
@@ -184,6 +185,7 @@ Future<Future<bool>> _openReview(
       text: payload.text,
       files: payload.files,
       target: recoverableDraft?.key.toJson() ?? payload.target,
+      pendingCount: payload.pendingCount,
     );
   }
   final session = SharedDraftSession(
@@ -191,6 +193,7 @@ Future<Future<bool>> _openReview(
     entrySession: entry,
     shareIntents: shares,
     createBotsSession: createBotsSession,
+    readFilePreview: readFilePreview,
   );
   session.start(startupReady: null, deferredShareId: null);
   final offer = session.claim(explicit: true, presentationBlocked: false)!;
@@ -969,6 +972,133 @@ void main() {
     expect(find.byKey(const ValueKey('share-destination-new')), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
+    expect(await result, isFalse);
+  });
+
+  testWidgets(
+    '32 shared photos use a compact mosaic so Destination stays above the fold',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      // Minimal valid 1x1 PNG bytes for thumbnail and gallery decoding.
+      final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      );
+      final controller = await _controller(
+        ProfileBrowserFixture(),
+        appPreferences: appPreferences,
+      );
+      final files = [
+        for (var i = 1; i <= 32; i++)
+          AndroidSharedFile(
+            path: '/shared/IMG_${8200 + i}.jpg',
+            name: 'IMG_${8200 + i}.jpg',
+            mediaType: 'image/jpeg',
+            byteLength: 750 * 1024,
+          ),
+      ];
+      final result = await _openReview(
+        tester,
+        controller,
+        AndroidSharePayload(id: 'batch-32', files: files, pendingCount: 2),
+        readFilePreview: (_) async => png,
+      );
+
+      expect(find.byKey(const Key('share-queue-count')), findsOneWidget);
+      expect(find.text('1 of 2 pending shares'), findsOneWidget);
+      expect(find.text('32 photos · 23.4 MiB'), findsOneWidget);
+      expect(find.byKey(const Key('share-photo-mosaic')), findsOneWidget);
+      expect(find.byKey(const Key('share-photos-expand')), findsOneWidget);
+      expect(find.text('+24'), findsOneWidget);
+      // Destination and New chat must be visible without scrolling!
+      expect(find.text('Destination'), findsOneWidget);
+      expect(find.byKey(const Key('share-destination-new')), findsOneWidget);
+      final newChatRect = tester.getRect(
+        find.byKey(const Key('share-destination-new')),
+      );
+      expect(newChatRect.bottom, lessThan(844));
+
+      // Expand into bounded scrollable grid.
+      await tester.tap(find.byKey(const Key('share-photos-expand')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('share-photo-mosaic-expanded')),
+        findsOneWidget,
+      );
+
+      // Tap first thumbnail to open full-screen swipeable gallery.
+      await tester.tap(find.byType(Image).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('1 / 32 · IMG_8201.jpg'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back').last);
+      await tester.pumpAndSettle();
+
+      // Collapse back.
+      await tester.tap(find.byKey(const Key('share-photos-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('share-photo-mosaic')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(await result, isFalse);
+    },
+  );
+
+  testWidgets('discard action inside Add shared content acknowledges and pops', (
+    tester,
+  ) async {
+    final ackRelease = Completer<void>();
+    var failAck = true;
+    const channel = MethodChannel(AndroidShareIntentService.channelName);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'acknowledgeShare') {
+            if (failAck) {
+              await ackRelease.future;
+              throw PlatformException(code: 'ack-failed');
+            }
+            return null;
+          }
+          return null;
+        });
+    addTearDown(() {
+      if (!ackRelease.isCompleted) ackRelease.complete();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+    final controller = await _controller(
+      ProfileBrowserFixture(),
+      appPreferences: appPreferences,
+    );
+    final shares = AndroidShareIntentService();
+    shares.pendingShare.value = const AndroidSharePayload(
+      id: 'discard-me',
+      text: 'Unwanted share',
+    );
+    final result = await _openReview(
+      tester,
+      controller,
+      shares.pendingShare.value!,
+      shareIntents: shares,
+    );
+
+    await tester.tap(find.byKey(const Key('share-discard')));
+    await tester.pump();
+    // Immediate pending cue while discard ACK is held.
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    ackRelease.complete();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('share-review-error')), findsOneWidget);
+    expect(find.text('Add shared content'), findsOneWidget);
+
+    failAck = false;
+    await tester.tap(find.byKey(const Key('share-discard')));
+    await tester.pumpAndSettle();
+    expect(find.text('Add shared content'), findsNothing);
+    expect(shares.pendingShare.value, isNull);
     expect(await result, isFalse);
   });
 }
