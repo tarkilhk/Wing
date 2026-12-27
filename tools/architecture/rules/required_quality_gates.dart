@@ -223,11 +223,15 @@ List<_GateJob> _collectGateJobs(Map jobs, String targetName, Map targetJob) {
     if (rawNeeds is List) ...rawNeeds.whereType<String>(),
   ];
   if (needed.isEmpty) return result;
-  // When `quality` uses `if: always()` to summarize parallel jobs, it must
-  // explicitly enforce `toJSON(needs)` in a mandatory hard-failing step.
+  // When `quality` runs even on upstream failures (`always()` or
+  // `!cancelled()`) to summarize parallel jobs, it must explicitly enforce
+  // `toJSON(needs)` in a mandatory hard-failing step.
   final normalizedIf = targetJob['if']?.toString().replaceAll(RegExp(r'\s+'), '');
   final usesAlways =
-      normalizedIf == 'always()' || normalizedIf == r'${{always()}}';
+      normalizedIf == 'always()' ||
+      normalizedIf == r'${{always()}}' ||
+      normalizedIf == '!cancelled()' ||
+      normalizedIf == r'${{!cancelled()}}';
   if (usesAlways) {
     final enforcesNeeds = targetSteps.any(
       (step) =>
@@ -509,6 +513,12 @@ bool _nativeToolingReady(Map step) =>
 
 bool _mandatoryJob(Object? condition, String job) {
   if (_mandatory(condition)) return true;
+  if (job == 'quality' && condition is String) {
+    final normalized = condition.replaceAll(RegExp(r'\s+'), '');
+    if (normalized == '!cancelled()' || normalized == r'${{!cancelled()}}') {
+      return true;
+    }
+  }
   // The release workflow intentionally accepts pushes and manual releases from
   // main only. Quality checks still have to run on every accepted release.
   return job == 'build' &&

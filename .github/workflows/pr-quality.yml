@@ -371,7 +371,7 @@ jobs:
   quality:
     # This check name must match the required status in the main ruleset.
     name: Analyze & Test
-    if: always()
+    if: ${{ !cancelled() }}
     needs:
       - host-tooling
       - host-quality
