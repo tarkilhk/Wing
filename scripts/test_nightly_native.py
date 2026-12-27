@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,6 +31,102 @@ from scripts.native_impact import FAMILIES, plan as impact_plan, resolve_base_re
 
 DEV = 'com.tarkilhk.wing.dev'
 QA = 'com.tarkilhk.wing.notificationqa'
+SHARED_APK_SPECS = (
+    {
+        'name': 'dev-bootstrap.apk',
+        'target': 'integration_test/file_transfer_native_test.dart',
+        'qa': False,
+        'defines': (),
+        'native_share_qa': 'false',
+        'families': frozenset({
+            'backup', 'bots', 'file-transfer', 'voice',
+            'recents', 'recents-code', 'recents-events', 'recents-momentum',
+            'platform-plugins', 'scheduled-tasks', 'administration',
+            'health-entry', 'transcript-expansion',
+        }),
+    },
+    {
+        'name': 'notification-revamp-qa.apk',
+        'target': 'integration_test/notification_revamp_device.dart',
+        'qa': True,
+        'defines': (),
+        'native_share_qa': 'false',
+        'families': frozenset({
+            'notification-actions', 'notification-restore', 'notification-counts',
+        }),
+    },
+)
+
+
+def needed_shared_apks(families) -> list[dict]:
+    """Select shared APKs reused by at least two selected native families."""
+    selected = set(families)
+    return [spec for spec in SHARED_APK_SPECS if len(selected & spec['families']) >= 2]
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def build_shared_apks(output_dir: Path, families) -> dict:
+    """Build shared x64 debug APKs once and write a source-bound manifest."""
+    specs = needed_shared_apks(families)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    source_before = fingerprint()
+    manifest = {'schema': 1, 'source_fingerprint': source_before, 'apks': []}
+    if not specs:
+        (output_dir / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+        return manifest
+    runner = Runner(output_dir / 'build-logs')
+    (output_dir / 'build-logs').mkdir(parents=True, exist_ok=True)
+    built_apk = ROOT / 'build/app/outputs/flutter-apk/app-debug.apk'
+    for spec in specs:
+        runner.environment['ORG_GRADLE_PROJECT_nativeShareQa'] = spec['native_share_qa']
+        runner.build(spec['target'], qa=spec['qa'], defines=spec['defines'])
+        destination = output_dir / spec['name']
+        shutil.copyfile(built_apk, destination)
+        manifest['apks'].append({
+            'name': spec['name'],
+            'target': spec['target'],
+            'qa': spec['qa'],
+            'defines': list(spec['defines']),
+            'native_share_qa': spec['native_share_qa'],
+            'sha256': sha256_file(destination),
+        })
+    if fingerprint() != source_before:
+        raise RuntimeError('Sources changed while building shared native APKs')
+    (output_dir / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    return manifest
+
+
+def resolve_prebuilt_apk(prebuilt_dir: Path | None, source_fingerprint: str,
+                         target: str, *, qa: bool, defines: tuple[str, ...],
+                         native_share_qa: str) -> Path | None:
+    """Return a verified prebuilt APK matching exact build inputs and source."""
+    if prebuilt_dir is None:
+        return None
+    manifest_path = prebuilt_dir / 'manifest.json'
+    if not manifest_path.is_file():
+        return None
+    manifest = json.loads(manifest_path.read_text())
+    if manifest.get('schema') != 1 or manifest.get('source_fingerprint') != source_fingerprint:
+        raise ValueError('Prebuilt native APK manifest does not match current source fingerprint')
+    for entry in manifest.get('apks', ()):
+        if (entry.get('target') == target
+                and entry.get('qa') is qa
+                and tuple(entry.get('defines', ())) == tuple(defines)
+                and entry.get('native_share_qa') == native_share_qa):
+            apk = prebuilt_dir / entry['name']
+            if not apk.is_file():
+                raise FileNotFoundError(f'Missing prebuilt APK declared in manifest: {apk}')
+            if sha256_file(apk) != entry.get('sha256'):
+                raise ValueError(f'Prebuilt APK checksum mismatch: {apk}')
+            return apk
+    return None
 ADB_INPUT_TIMEOUT_EXIT = 75
 ADB_COMMAND_TIMEOUT_EXIT = 76
 ADB_COMMAND_FAILURE_EXIT = 77
@@ -82,10 +180,13 @@ def registered_names(lines):
 
 
 class Runner:
-    def __init__(self, output: Path):
+    def __init__(self, output: Path, *, prebuilt_dir: Path | None = None,
+                 source_fingerprint: str | None = None):
         self.output = output
         self.device = None
         self.prepared = None
+        self.prebuilt_dir = prebuilt_dir
+        self.source_fingerprint = source_fingerprint
         self.steps = []
         self.input_timeout_at = None
         self.adb_failure_at = None
@@ -153,10 +254,26 @@ class Runner:
         self.prepared = key
 
     def install(self, target, *, qa=False, defines=()):
-        self.build(target, qa=qa, defines=defines)
+        prebuilt = None
+        if self.prebuilt_dir is not None and self.source_fingerprint is not None:
+            prebuilt = resolve_prebuilt_apk(
+                self.prebuilt_dir,
+                self.source_fingerprint,
+                target,
+                qa=qa,
+                defines=tuple(defines),
+                native_share_qa=self.environment['ORG_GRADLE_PROJECT_nativeShareQa'],
+            )
+        if prebuilt is not None:
+            self.environment['ORG_GRADLE_PROJECT_notificationQa'] = str(qa).lower()
+            self.prepared = (target, qa, tuple(defines), self.environment['ORG_GRADLE_PROJECT_nativeShareQa'])
+            apk_path = prebuilt
+        else:
+            self.build(target, qa=qa, defines=defines)
+            apk_path = ROOT / 'build/app/outputs/flutter-apk/app-debug.apk'
         self.run('install-' + Path(target).stem, [
             android.adb_path(), '-s', self.device, 'install', '--no-incremental',
-            '-r', '-g', str(ROOT / 'build/app/outputs/flutter-apk/app-debug.apk'),
+            '-r', '-g', str(apk_path),
         ], timeout=180)
 
     def launch(self, package):
@@ -527,11 +644,35 @@ def main():
                         help='With --changed-since on main push events, diff from the last successful main push run')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/nightly-native')
     parser.add_argument('--hermes-source', type=Path)
+    parser.add_argument('--build-shared-apks', type=Path,
+                        help='Build shared x64 debug APKs reused across native families into this directory')
+    parser.add_argument('--check-shared-apks', action='store_true',
+                        help='Check whether --for-families benefits from building shared APKs')
+    parser.add_argument('--for-families',
+                        help='JSON array of selected native families for --build-shared-apks / --check-shared-apks')
     args = parser.parse_args()
     if args.changed_since is not None and not args.matrix:
         parser.error('--changed-since requires --matrix')
     if args.resolve_push_base and args.changed_since is None:
         parser.error('--resolve-push-base requires --changed-since')
+    if args.check_shared_apks:
+        families = json.loads(args.for_families) if args.for_families else list(FAMILIES)
+        needed = needed_shared_apks(families)
+        flag = 'true' if needed else 'false'
+        if 'GITHUB_OUTPUT' in os.environ:
+            with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
+                output.write(f'needed={flag}\n')
+        print(json.dumps([spec['name'] for spec in needed]))
+        return 0
+    if args.build_shared_apks is not None:
+        os.chdir(ROOT)
+        families = json.loads(args.for_families) if args.for_families else list(FAMILIES)
+        manifest = build_shared_apks(args.build_shared_apks.resolve(), families)
+        if 'GITHUB_OUTPUT' in os.environ:
+            with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
+                output.write(f'uploaded={"true" if manifest["apks"] else "false"}\n')
+        print(json.dumps(manifest, indent=2))
+        return 0
     if args.matrix:
         if not FAMILIES or len(set(FAMILIES)) != len(FAMILIES):
             raise ValueError('Nightly native catalog must be nonempty with unique families')
@@ -605,10 +746,13 @@ def run_family_attempt(args, output, *, detect_emulator_failure=False):
     output.mkdir(parents=True, exist_ok=True)
     previous_output = android.OUTPUT
     android.OUTPUT = output
-    runner = Runner(output)
+    source_before = fingerprint()
+    prebuilt_env = os.environ.get('WING_PREBUILT_APKS_DIR', '').strip()
+    prebuilt_dir = Path(prebuilt_env) if prebuilt_env and Path(prebuilt_env).is_dir() else None
+    runner = Runner(output, prebuilt_dir=prebuilt_dir, source_fingerprint=source_before)
     attempt_started_at = time.time()
     boot_started = False
-    receipt = {'family': args.family, 'passed': False, 'source_before': fingerprint(),
+    receipt = {'family': args.family, 'passed': False, 'source_before': source_before,
                'steps': runner.steps}
     try:
         with cleanup_signals():

@@ -190,6 +190,57 @@ class NativeExecution(unittest.TestCase):
         self.assertFalse(self.runner.steps[-1]['passed'])
         self.assertEqual(self.runner.steps[-1]['capture_errors'], ['export unavailable'])
 
+    def test_prebuilt_shared_apk_skips_gradle_build_and_verifies_integrity(self):
+        prebuilt = self.output / 'prebuilt'
+        prebuilt.mkdir()
+        apk = prebuilt / 'dev-bootstrap.apk'
+        apk.write_bytes(b'PK-fake-apk')
+        manifest = {
+            'schema': 1,
+            'source_fingerprint': 'abc123',
+            'apks': [{
+                'name': 'dev-bootstrap.apk',
+                'target': 'integration_test/file_transfer_native_test.dart',
+                'qa': False,
+                'defines': [],
+                'native_share_qa': 'false',
+                'sha256': nightly.sha256_file(apk),
+            }],
+        }
+        (prebuilt / 'manifest.json').write_text(json.dumps(manifest))
+        runner = nightly.Runner(self.output, prebuilt_dir=prebuilt, source_fingerprint='abc123')
+        runner.device = 'emulator-5562'
+        with patch.object(runner, 'build') as build, \
+             patch.object(runner, 'run') as run, \
+             patch.object(nightly.android, 'adb_path', return_value='/owned/sdk/adb'):
+            runner.install('integration_test/file_transfer_native_test.dart')
+        build.assert_not_called()
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[1][-1], str(apk))
+
+        # Stale source fingerprint must fail closed, never install silently.
+        stale = nightly.Runner(self.output, prebuilt_dir=prebuilt, source_fingerprint='different')
+        stale.device = 'emulator-5562'
+        with self.assertRaisesRegex(ValueError, 'fingerprint'):
+            stale.install('integration_test/file_transfer_native_test.dart')
+
+        # Checksum mismatch must fail closed.
+        apk.write_bytes(b'PK-tampered')
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            runner.install('integration_test/file_transfer_native_test.dart')
+
+    def test_needed_shared_apks_skips_single_consumer_runs(self):
+        self.assertEqual(nightly.needed_shared_apks(['html']), [])
+        self.assertEqual(nightly.needed_shared_apks(['backup']), [])
+        self.assertEqual(
+            [s['name'] for s in nightly.needed_shared_apks(['backup', 'bots'])],
+            ['dev-bootstrap.apk'],
+        )
+        self.assertEqual(
+            [s['name'] for s in nightly.needed_shared_apks(nightly.FAMILIES)],
+            ['dev-bootstrap.apk', 'notification-revamp-qa.apk'],
+        )
+
     def test_skipped_failed_missing_empty_and_nonzero_cannot_pass(self):
         cases = [(events(skipped=True), 0), (events(failed=True), 0),
                  (events(omitted=True), 0), ('{"type":"done","success":true}', 0),

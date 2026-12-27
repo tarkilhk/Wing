@@ -610,7 +610,7 @@ List<String> _checkNightly(Directory root) {
           r'echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"',
         ) ||
         native is! Map ||
-        native['needs'] != 'catalog' ||
+        !_needsIncludes(native['needs'], 'catalog') ||
         strategy is! Map ||
         strategy['fail-fast'] != false ||
         matrix is! Map ||
@@ -667,6 +667,9 @@ List<String> _checkNightly(Directory root) {
 }
 
 bool _hardFailure(Object? value) => value == null || value == false;
+
+bool _needsIncludes(Object? needs, String required) =>
+    needs == required || (needs is List && needs.contains(required));
 
 bool _allBranchPushes(Object? events) {
   if (events is! Map || !events.containsKey('push')) return false;
