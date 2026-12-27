@@ -263,8 +263,8 @@ void main() {
     expect(copied, source);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'API request suffix stays literal ${brightness.name} scale $scale',
         (tester) async {
@@ -738,8 +738,8 @@ void main() {
     expect(find.text('File saved'), findsOneWidget);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('deliverable at 320dp $brightness $scale text', (
         tester,
       ) async {

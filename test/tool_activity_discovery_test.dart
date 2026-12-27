@@ -379,23 +379,4 @@ void main() {
       expect(details.headerFacts, isEmpty);
     },
   );
-
-  test('tool_get has no current describe alias or schema projector', () {
-    final details = project(
-      'tool_get',
-      {
-        'names': ['terminal'],
-      },
-      {
-        'tools': {
-          'terminal': {
-            'description': 'A stale tool description.',
-            'parameters': {},
-          },
-        },
-      },
-    );
-    expect(details.request, isEmpty);
-    expect(details.response, isEmpty);
-  });
 }

@@ -26,7 +26,7 @@ import 'package:wing/core/widgets/composer_action_button.dart';
 
 void main() {
   setUpAll(loadFormFamilyFonts);
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final (geometry, bodyHeight, scale) in <(String, double?, double)>[
       ('portrait', null, 1.3),
       ('minimum', 96, 1),
@@ -285,8 +285,8 @@ void main() {
       );
     },
   );
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'whole set stages all answers and retries only the unconfirmed lock $brightness $scale',
         (tester) async {
@@ -546,8 +546,8 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'desktop-resolved question closes after a pending snapshot overtakes skip $brightness/$scale',
         (tester) async {

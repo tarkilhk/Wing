@@ -780,7 +780,7 @@ void main() {
             } catch (_) {
               break;
             }
-            await Future<void>.delayed(const Duration(milliseconds: 25));
+            await Future<void>.delayed(const Duration(milliseconds: 110));
           }
           sub.resume();
         });
@@ -808,8 +808,11 @@ void main() {
       await client.helloReady;
 
       final rng = Random(7);
+      // 1 MiB (~1.33 MiB base64) still produces >20 RFC 6455 64 KiB fragments
+      // and spans >2s over the throttled proxy so a server ping fires mid-upload
+      // without triggering multi-second GC stalls under parallel test load.
       final rawBytes = Uint8List.fromList(
-        List<int>.generate(12 * 1024 * 1024, (_) => rng.nextInt(256)),
+        List<int>.generate(1024 * 1024, (_) => rng.nextInt(256)),
       );
       final dataUrl = 'data:video/mp4;base64,${base64Encode(rawBytes)}';
 

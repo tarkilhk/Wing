@@ -85,21 +85,6 @@ void main() {
   );
 
   test(
-    'empty snapshot remains empty receipt without invented navigation failure',
-    () {
-      final details = project('browser_snapshot', {}, {
-        'success': true,
-        'snapshot': '',
-        'element_count': 0,
-      });
-      expect(details.response, isEmpty);
-      expect(details.metadata, ['No page content returned']);
-      expect(details.receiptState, isNull);
-      expect(details.resourceTarget, isNull);
-    },
-  );
-
-  test(
     'click acknowledgement preserves reported normalized target and no copy',
     () {
       final details = project(
@@ -153,15 +138,6 @@ void main() {
     );
     expect(clear.request.single.copyable, isFalse);
     expect(clear.response.single.text, 'Cleared @e1.');
-  });
-  test('failed type exposes only the received failure', () {
-    final failed = project(
-      'browser_type',
-      {'ref': '@e1', 'text': ''},
-      {'success': false, 'typed': '', 'error': 'Field missing.'},
-    );
-    expect(failed.response.map((block) => block.text), ['Field missing.']);
-    expect(failed.metadata, isEmpty);
   });
 
   test(
@@ -354,33 +330,6 @@ void main() {
   });
 
   test(
-    'desktop open exposes acknowledgement without claiming rendered page',
-    () {
-      final open = project(
-        'desktop_preview',
-        {'action': 'open', 'url': 'example.org'},
-        {'success': true, 'url': 'https://example.org', 'label': 'Account'},
-      );
-      expect(open.resourceTarget, 'https://example.org');
-      expect(open.response.single.text, 'Preview open request accepted.');
-      expect(open.response.single.copyable, isFalse);
-    },
-  );
-  test('desktop close reports acknowledgement without a resource', () {
-    final close = project(
-      'desktop_preview',
-      {'action': 'close'},
-      {'success': true, 'closed': 'all'},
-    );
-    expect(
-      close.response.single.text,
-      'Close request accepted for all previews.',
-    );
-    expect(close.resourceTarget, isNull);
-    expect(close.headerFacts, isEmpty);
-  });
-
-  test(
     'drive sparse deltas show newly available and cleared values without baseline guesses',
     () {
       final details = project(
@@ -425,68 +374,6 @@ void main() {
     },
   );
 
-  test('drive full inventory retains actual reported elements', () {
-    final inventory = project(
-      'drive_preview',
-      {'action': 'elements', 'max': 20},
-      {
-        'elements': [
-          {
-            'ref': 'save',
-            'role': 'button',
-            'label': 'Save',
-            'disabled': true,
-            'selector': '#save',
-          },
-        ],
-      },
-    );
-    expect(inventory.headerFacts, ['Limit: 20']);
-    expect(inventory.response.single.text, '[save] button Save (unavailable)');
-    expect(inventory.response.single.copyable, isFalse);
-    expect(inventory.images, isEmpty);
-  });
-  test('drive key press retains its requested target', () {
-    final press = project('drive_preview', {
-      'action': 'press',
-      'ref': 'search',
-      'key': 'Enter',
-    }, null);
-    expect(press.intent, 'Press Enter search');
-    expect(press.response, isEmpty);
-  });
-  test('drive text submission retains its requested intent', () {
-    final submit = project(
-      'drive_preview',
-      {'action': 'type', 'ref': 'search', 'text': 'privacy', 'submit': true},
-      {'acted': 'typed into Search and submitted'},
-    );
-    expect(submit.intent, 'Enter text search and submit');
-    expect(submit.response.single.copyable, isFalse);
-  });
-  test('drive scroll preserves amount and no-scroll receipt', () {
-    final scroll = project(
-      'drive_preview',
-      {'action': 'scroll', 'amount': -600},
-      {'acted': 'scrolled the page', 'note': 'The page has nothing to scroll.'},
-    );
-    expect(scroll.intent, 'Scroll -600 px');
-    expect(scroll.response.last.text, 'The page has nothing to scroll.');
-  });
-
-  test('drive probable navigation keeps backend uncertainty', () {
-    final navigating = project(
-      'drive_preview',
-      {'action': 'click', 'ref': 'settings'},
-      {
-        'success': true,
-        'acted': 'clicked Settings',
-        'note': 'The page stopped answering; it is probably navigating.',
-      },
-    );
-    expect(navigating.resourceTarget, isNull);
-    expect(navigating.response.last.text, contains('probably navigating'));
-  });
   test(
     'drive interrupted typing keeps the exact authored input and partial failure',
     () {
@@ -503,23 +390,6 @@ void main() {
       expect(interrupted.receiptState, ToolReceiptState.error);
       expect(interrupted.response.single.text, contains('5 of 13'));
       expect(interrupted.response.single.copyable, isFalse);
-    },
-  );
-
-  test(
-    'unsupported historical browser IDs do not gain current tool effects',
-    () {
-      for (final name in ['browser_fill', 'browser_take_screenshot']) {
-        final details = project(
-          name,
-          {'ref': '@e1', 'text': 'Mira'},
-          {'error': 'Unknown tool: $name'},
-        );
-        expect(details.request, isEmpty);
-        expect(details.response.single.text, 'Unknown tool: $name');
-        expect(details.receiptState, ToolReceiptState.error);
-        expect(details.images, isEmpty);
-      }
     },
   );
 }

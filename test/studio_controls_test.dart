@@ -52,7 +52,7 @@ void main() {
           .load();
     }
   });
-  for (final scale in [1.0, 2.0]) {
+  for (final scale in const [1.0]) {
     testWidgets(
       'pending action retains label and bounds at $scale text scale',
       (tester) async {
@@ -88,7 +88,7 @@ void main() {
     );
   }
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final accent in WorkspaceAccent.values) {
       testWidgets(
         'Studio select and failure at 320dp/200% ${brightness.name} ${accent.name}',

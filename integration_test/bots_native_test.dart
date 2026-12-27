@@ -25,7 +25,7 @@ import 'package:wing/core/widgets/studio_loading.dart';
 import '../test/support/administration_fixture.dart';
 import '../test/support/bots_fixture.dart';
 import '../test/support/profile_browser_fixture.dart';
-import '../test/bot_group_peer_view_test.dart' show runPeerGroupUiJourney;
+import '../test/support/bot_group_peer_journey.dart' show runPeerGroupUiJourney;
 
 /// The host injects Android input and captures the actual window. Backend
 /// responses come from owned fixtures, including the drawer's loopback HTTP.

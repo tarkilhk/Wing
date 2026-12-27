@@ -8415,11 +8415,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/activity_density_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/activity_display_options_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -8461,11 +8456,6 @@
     },
     {
       "path": "test/administration_comparison_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/administration_connectivity_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -8560,11 +8550,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/administration_tool_setup_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/administration_transport_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -8580,42 +8565,7 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/android_file_delivery_service_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/android_launch_intent_service_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/android_launcher_shortcut_contract_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/android_share_intent_service_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/android_share_platform_contract_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/answer_branch_live_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/answer_notice_layout_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/answer_sync_acceptance_live_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -8635,11 +8585,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/app_notification_settings_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/app_preferences_backup_owner_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -8651,16 +8596,6 @@
     },
     {
       "path": "test/app_preferences_command_queue_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/app_preferences_composition_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/app_preferences_construction_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -8705,19 +8640,9 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/app_preferences_view_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/app_preferences_workspace_entry_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/app_settings_design_test.dart",
-      "area": "test",
-      "provenance": "tracked"
     },
     {
       "path": "test/app_shell_navigation_test.dart",
@@ -8728,26 +8653,6 @@
       "path": "test/approval_capability_transport_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/architecture_contract_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/architecture_fixture_contract_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/architecture_proof_process_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/architecture_source_parsing_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/attachment_draft_service_test.dart",
@@ -8835,11 +8740,6 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/backup_owner_boundary_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/backup_restore_outcomes_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -8860,19 +8760,9 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/bot_avatar_animation_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/bot_avatar_cache_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/bot_bubble_colors_test.dart",
-      "area": "test",
-      "provenance": "task-authored"
     },
     {
       "path": "test/bot_deliveries_test.dart",
@@ -8930,17 +8820,7 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/bot_group_peer_view_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/bot_group_recents_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/bot_group_view_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -8990,32 +8870,7 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/browser_prerequisite_live_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/browser_row_work_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/browser_values_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/browser_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/canonical_session_protocol_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/capabilities_view_dependency_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -9045,17 +8900,7 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/chat_browser_preferences_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/chat_browser_transport_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/chat_date_grouping_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -9135,16 +8980,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/chat_runtime_observation_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/chat_working_border_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/clarify_server_request_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -9160,32 +8995,7 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/compact_dialog_layout_guard_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/compact_switch_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/completed_model_view_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/completed_setup_view_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/composer_action_button_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/composer_action_settings_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -9216,21 +9026,6 @@
     },
     {
       "path": "test/composer_steering_delivery_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/config_backup_card_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/config_backup_exact_credentials_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/config_backup_required_fields_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -9325,19 +9120,9 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/connector_detail_mount_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/connector_runtime_test.dart",
       "area": "test",
       "provenance": "task-authored"
-    },
-    {
-      "path": "test/connectors_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/context_ring_test.dart",
@@ -9395,16 +9180,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/current_tool_events_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/dart_main_roots_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/dashboard_oauth_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -9421,16 +9196,6 @@
     },
     {
       "path": "test/delegation_model_session_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/deleted_chat_recovery_notice_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/deleted_draft_cleanup_boundary_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -9495,16 +9260,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/download_file_value_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/drawer_versions_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/email_draft_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -9513,21 +9268,6 @@
       "path": "test/event_read_recovery_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/existing_backend_readonly_live_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/file_open_error_message_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/find_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/fixtures/images/bounded-animation.webp",
@@ -9585,11 +9325,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/form_confirmation_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/gateway_activity_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -9621,16 +9356,6 @@
     },
     {
       "path": "test/gateway_headers_transport_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/gateway_insight_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/gateway_process_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -9680,11 +9405,6 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/health_details_design_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/helpers/journey_controls.dart",
       "area": "test",
       "provenance": "tracked"
@@ -9701,11 +9421,6 @@
     },
     {
       "path": "test/hermes_cloud_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/hermes_profile_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -9738,11 +9453,6 @@
       "path": "test/home_share_review_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/host_b_fixture_boundaries_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/host_health_view_test.dart",
@@ -9780,16 +9490,6 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/image_codec_confinement_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/image_codec_provenance_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/image_paste_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -9798,21 +9498,6 @@
       "path": "test/inbox_tabs_and_notifications_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/installed_app_version_card_failure_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/installed_app_version_card_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/intelligence_read_admission_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/intelligence_sheet_layout_test.dart",
@@ -9826,11 +9511,6 @@
     },
     {
       "path": "test/internal_message_visibility_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/journey_controls_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -9860,16 +9540,6 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/loading_family_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/logs_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/markdown_fence_scanner_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -9890,11 +9560,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/markdown_render_reuse_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/markdown_segment_correctness_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -9910,19 +9575,9 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/mcp_setup_layout_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/mcp_setup_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/mcp_setup_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/media_preview_service_test.dart",
@@ -9931,11 +9586,6 @@
     },
     {
       "path": "test/memory_layers_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/memory_view_protocol_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -9950,27 +9600,12 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/message_content_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/message_timestamp_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
     {
       "path": "test/messaging_platforms_and_connections_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/microphone_permission_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/model_catalog_fixture_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -10025,11 +9660,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/notification_journal_ack_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/notification_outage_recovery_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -10041,16 +9671,6 @@
     },
     {
       "path": "test/operator_tools_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/outputs_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/owned_model_mutation_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -10070,16 +9690,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/phone_luna_live_performance_cancellation_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/phone_luna_live_performance_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/phone_reading_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -10088,11 +9698,6 @@
       "path": "test/plugin_turn_notification_sink_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/plugins_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/privacy_policy_screen_test.dart",
@@ -10105,27 +9710,7 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/profile_actions_live_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/profile_activity_details_layout_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/profile_activity_status_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/profile_activity_tabs_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/profile_administration_live_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -10190,11 +9775,6 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/profile_colours_view_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/profile_combined_activity_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -10211,11 +9791,6 @@
     },
     {
       "path": "test/profile_connection_identity_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/profile_connection_identity_widget_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -10248,16 +9823,6 @@
       "path": "test/profile_diagnostics_panel_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/profile_disclosure_layout_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/profile_discovery_writer_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/profile_draft_recovery_test.dart",
@@ -10310,11 +9875,6 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/profile_identity_view_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/profile_identity_view_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -10330,11 +9890,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/profile_live_contract_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/profile_live_execution_test.dart",
       "area": "test",
       "provenance": "task-authored"
@@ -10343,11 +9898,6 @@
       "path": "test/profile_live_history_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/profile_live_work_dock_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/profile_live_work_route_test.dart",
@@ -10363,11 +9913,6 @@
       "path": "test/profile_management_view_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/profile_markdown_style_test.dart",
-      "area": "test",
-      "provenance": "tracked"
     },
     {
       "path": "test/profile_message_presentation_test.dart",
@@ -10405,11 +9950,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/profile_notification_live_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/profile_notification_recovery_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -10440,16 +9980,6 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/profile_overview_wire_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/profile_pagination_browser_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/profile_pagination_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -10461,11 +9991,6 @@
     },
     {
       "path": "test/profile_project_actions_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/profile_project_discovery_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -10570,11 +10095,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/profile_session_key_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/profile_shared_draft_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -10615,32 +10135,12 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/profile_todo_icons_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/profile_tool_call_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/profile_transcript_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
     {
-      "path": "test/profile_unread_filter_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/profile_vault_server_request_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/profile_voice_live_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -10680,19 +10180,9 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/profiles_management_view_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/profiles_repository_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/project_actions_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/project_folder_picker_test.dart",
@@ -10760,26 +10250,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/provider_recovery_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/provider_values_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/provider_view_protocol_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/public_owner_state_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/question_activity_projection_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -10796,16 +10266,6 @@
     },
     {
       "path": "test/reading_snapshot_message_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/reading_view_input_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/recent_capture_release_safe_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -10855,17 +10315,7 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/resource_filename_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/resource_preview_owner_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/resource_preview_view_dependencies_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -10875,37 +10325,12 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/resume_durable_identity_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/retained_memory_session_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/retained_memory_values_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/retained_memory_view_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/retired_answer_versions_namespace_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/retired_declarations_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/row_actions_view_dependency_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -10921,11 +10346,6 @@
     },
     {
       "path": "test/saved_prompt_edit_sheet_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/saved_prompt_journal_admission_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -10951,21 +10371,6 @@
     },
     {
       "path": "test/scheduled_tasks_edit_session_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/scheduled_tasks_intent_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/scheduled_tasks_live_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/scheduled_tasks_protocol_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -10998,11 +10403,6 @@
       "path": "test/secure_connection_storage_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/secure_reply_view_wire_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/security_audit_page_test.dart",
@@ -11055,11 +10455,6 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/session_control_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/session_origin_cues_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -11068,16 +10463,6 @@
       "path": "test/session_visibility_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/settings_edit_intent_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/settings_edit_lifetime_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/settings_edit_session_test.dart",
@@ -11090,27 +10475,7 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/settings_view_protocol_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/shared_draft_review_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/shared_draft_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/shared_fixture_boundaries_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/side_question_delivery_card_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -11130,32 +10495,12 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/skills_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/slash_commands_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
     {
-      "path": "test/slash_completion_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/slash_profile_live_contract_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/source_highlighting_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/speech_synthesis_view_dependency_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -11166,11 +10511,6 @@
     },
     {
       "path": "test/startup_notification_permission_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/streaming_markdown_host_benchmark_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -11195,24 +10535,9 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/studio_dialog_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/studio_error_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/studio_form_actions_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/studio_layout_regressions_test.dart",
-      "area": "test",
-      "provenance": "tracked"
     },
     {
       "path": "test/studio_layout_test.dart",
@@ -11250,11 +10575,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/supervision_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/support/administration_design_fixture.dart",
       "area": "test",
       "provenance": "tracked"
@@ -11278,6 +10598,10 @@
       "path": "test/support/bot_display_fixture.dart",
       "area": "test",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/support/bot_group_peer_journey.dart",
+      "origin": "tracked"
     },
     {
       "path": "test/support/bots_fixture.dart",
@@ -11485,11 +10809,6 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/text_size_preference_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/tool_activity_actions_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -11530,16 +10849,6 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/tool_setup_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/transcript_history_dispatch_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/transcript_preparation_work_budget_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -11558,11 +10867,6 @@
       "path": "test/turn_failure_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/turn_notification_service_test.dart",
-      "area": "test",
-      "provenance": "tracked"
     },
     {
       "path": "test/unread_runtime_repro_test.dart",
@@ -11585,39 +10889,14 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/usage_calendar_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/usage_cost_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
     {
-      "path": "test/usage_selection_color_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/usage_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/user_message_attachment_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/view_draft_write_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/visibility_key_owner_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/voice_arbitration_owner_test.dart",
@@ -11643,11 +10922,6 @@
       "path": "test/voice_processing_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/voice_view_dependency_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/voice_workspace_test.dart",
@@ -11685,29 +10959,9 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/wing_theme_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/wing_welcome_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/workspace_action_menu_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/workspace_activity_filters_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/workspace_canonical_state_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/workspace_connection_failure_test.dart",
@@ -11718,11 +10972,6 @@
       "path": "test/workspace_connection_status_test.dart",
       "area": "test",
       "provenance": "tracked"
-    },
-    {
-      "path": "test/workspace_entry_key_owner_guard_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
     },
     {
       "path": "test/workspace_entry_session_test.dart",
@@ -11736,11 +10985,6 @@
     },
     {
       "path": "test/workspace_library_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/workspace_options_menu_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -11781,11 +11025,6 @@
     },
     {
       "path": "test/workspace_voice_revision_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/workspace_voice_view_dependencies_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },

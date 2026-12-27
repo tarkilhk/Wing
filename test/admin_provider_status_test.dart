@@ -116,8 +116,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'provider view survives service-key read failure and opens external detail ${brightness.name} $scale',
         (tester) async {

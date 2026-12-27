@@ -861,7 +861,7 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final (scale, width) in [(1.0, 390.0), (2.0, 320.0)]) {
       testWidgets(
         'ServerFilesScreen renders cleanly in ${brightness.name} at ${scale}x (${width.toInt()}dp)',

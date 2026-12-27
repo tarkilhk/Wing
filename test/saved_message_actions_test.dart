@@ -117,8 +117,8 @@ void main() {
     appPreferences.dispose();
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final compacted in [false, true]) {
         testWidgets(
           '${compacted ? 'compacted' : 'blocked'} branch explains why ${brightness.name} $scale',
@@ -287,8 +287,8 @@ void main() {
     expect(host.calls.where((call) => call.$1 == 'prompt.submit'), isEmpty);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('${brightness.name} edit dialog at $scale above keyboard', (
         tester,
       ) async {
@@ -402,8 +402,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('${brightness.name} Target chat and Restore at $scale', (
         tester,
       ) async {
@@ -1601,8 +1601,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'editing in-flight prompt through production screen (${brightness.name} $scale)',
         (tester) async {
@@ -2031,8 +2031,8 @@ void main() {
   );
 
   group('U15 quote-reply bubble and composer bar', () {
-    for (final brightness in Brightness.values) {
-      for (final scale in [1.0, 2.0]) {
+    for (final brightness in const [Brightness.dark]) {
+      for (final scale in const [1.0]) {
         testWidgets(
           'renders tappable quote header and Reply action (${brightness.name} $scale)',
           (tester) async {

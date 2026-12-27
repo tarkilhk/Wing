@@ -259,8 +259,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final yearFirst in [false, true]) {
         testWidgets(
           'analytics sections stay in place ${brightness.name} $scale yearFirst=$yearFirst',
@@ -369,8 +369,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'analytics Refresh holds stable content through success and failure ${brightness.name} $scale',
         (tester) async {
@@ -753,8 +753,8 @@ void main() {
     expect(find.textContaining('Could not load'), findsNothing);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'stale visit is quiet and explicit refresh joins ${brightness.name} $scale',
         (tester) async {
@@ -813,8 +813,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'initial failure is distinct from empty history and retries ${brightness.name} $scale',
         (tester) async {
@@ -984,8 +984,8 @@ void main() {
     expect(find.text('Model details'), findsNothing);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'server date rollover ${brightness.name} at $scale text retains independent year data',
         (tester) async {

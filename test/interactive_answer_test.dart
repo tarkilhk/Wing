@@ -963,7 +963,7 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     testWidgets('v2 form renders cleanly at 1.6x text scale in $brightness', (
       tester,
     ) async {

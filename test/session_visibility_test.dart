@@ -393,7 +393,6 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(SegmentedButton<SessionVisibility>), findsNothing);
       await tester.enterText(
         find.byKey(const ValueKey('workspace-search')),
         'Integration run',

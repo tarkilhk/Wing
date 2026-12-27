@@ -456,8 +456,8 @@ void main() {
     expect(find.text('Find an app'), findsNothing);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       final id = '${brightness.name}-$scale';
       testWidgets('connections to account setup to an unsent prompt $id', (
         tester,

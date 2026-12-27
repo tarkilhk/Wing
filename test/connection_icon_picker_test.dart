@@ -59,7 +59,7 @@ void main() {
     () => loadCaptureFonts(enabled: _capture, multiWeightRoboto: true),
   );
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final width in [390.0, 320.0]) {
       testWidgets('connection appearance render ${brightness.name} at $width', (
         tester,
@@ -139,7 +139,7 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     testWidgets('icon choices fit narrow enlarged ${brightness.name}', (
       tester,
     ) async {

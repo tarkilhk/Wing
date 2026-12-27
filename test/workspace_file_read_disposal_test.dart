@@ -272,11 +272,13 @@ void main() {
       // Deliver both slow image responses and confirm both render cleanly.
       transport.pending['/output/photo.png']!.single.complete(_samplePng);
       transport.pending['/output/diagram.png']!.single.complete(_samplePng);
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 30)),
-      );
-      await tester.pump();
+      for (var attempt = 0; attempt < 200; attempt++) {
+        await tester.pump();
+        if (find.byType(Image).evaluate().length == 2) break;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
       await tester.pump(const Duration(milliseconds: 50));
 
       expect(find.text('Can’t load image'), findsNothing);

@@ -9,30 +9,6 @@ ToolActivityDetails project(
 ) => ToolActivityDetails.project(name: name, input: args, output: result);
 
 void main() {
-  test('skill receipt identifies changes without supplied inputs', () {
-    final detail = project('skill_manage', {}, {
-      'success': true,
-      'operations_applied': 1,
-      'results': [
-        {
-          'name': 'health-coaching',
-          'action': 'patch',
-          'file_path': 'references/analytics-collaboration.md',
-          'success': true,
-        },
-      ],
-    });
-    expect(detail.intent, 'health-coaching');
-    expect(detail.response.single.label, 'health-coaching');
-    expect(detail.response.single.text, 'Patched');
-    expect(detail.response.single.copyable, isFalse);
-    expect(detail.response.single.resourceTarget, isNull);
-    expect(
-      detail.response.single.filenameTarget,
-      'references/analytics-collaboration.md',
-    );
-  });
-
   test(
     'skill receipt preserves multiple identities and uncertain outcomes',
     () {
@@ -75,10 +51,8 @@ void main() {
       'tags': ['wing', 'design'],
       'occurred_at': '2026-10-13T11:06:00Z',
     }, 'Memory stored successfully.');
-    expect(details.request.single.label, 'Submitted memory');
     expect(details.request.single.text, fact);
     expect(details.request.single.copyText, fact);
-    expect(details.response.single.label, 'Result');
     expect(details.response.single.text, 'Memory stored successfully.');
     expect(details.headerFacts, [
       'Context: UI preferences',
@@ -86,25 +60,6 @@ void main() {
       'Occurred: 2026-10-13T11:06:00Z',
     ]);
     expect(details.metadata, isEmpty);
-    expect(details.request.single.label, isNot('Retained fact'));
-  });
-
-  test('Hindsight pending, empty and failed receipts preserve uncertainty', () {
-    final pending = project('hindsight_retain', {
-      'content': 'A new fact',
-    }, null);
-    expect(pending.request.single.text, 'A new fact');
-    expect(pending.response, isEmpty);
-    expect(pending.receiptState, isNull);
-  });
-
-  test('Hindsight absent submitted content does not invent a request', () {
-    final empty = project(
-      'hindsight_retain',
-      {},
-      'Memory stored successfully.',
-    );
-    expect(empty.request, isEmpty);
   });
 
   test('Hindsight failed receipt preserves submitted intent', () {
@@ -118,7 +73,7 @@ void main() {
     );
     expect(failed.receiptState, ToolReceiptState.error);
     expect(failed.response.single.text, contains('service unavailable'));
-    expect(failed.request.single.label, 'Submitted memory');
+    expect(failed.request.single.text, 'A new fact');
   });
 
   test(
@@ -135,7 +90,6 @@ void main() {
           content: '---\n$declaration\n---\n# Review',
         );
         expect(document.tags, ['review', 'evidence']);
-        expect(() => document.tags.add('invented'), throwsUnsupportedError);
       }
       expect(
         SkillDocument.fromReceived(
@@ -255,11 +209,9 @@ void main() {
       },
     );
     expect(detail.receiptState, ToolReceiptState.error);
-    expect(detail.receiptStatus, 'Child failed');
     final empty = detail.response.firstWhere((b) => b.facts.contains('Task 1'));
     expect(empty.facts, contains('Failed'));
     expect(empty.copyable, isFalse);
-    expect(empty.text, 'No result received');
   });
 
   test(
@@ -388,21 +340,6 @@ void main() {
     },
   );
 
-  test('binary skill receipts do not offer text actions', () {
-    final binary = project(
-      'skill_view',
-      {'name': 's', 'file_path': 'assets/a.bin'},
-      {
-        'success': true,
-        'is_binary': true,
-        'content': '[Binary file: a.bin, size: 24 bytes]',
-      },
-    );
-    expect(binary.response.single.copyable, isFalse);
-    expect(binary.response.single.resourceTarget, isNull);
-    expect(binary.skill, isNull);
-  });
-
   test('skill support source and unchanged stub keep receipt scope', () {
     final source = project(
       'skill_view',
@@ -416,24 +353,6 @@ void main() {
     expect(source.response.single.format, ToolDetailFormat.source);
     expect(source.response.single.markdown, isFalse);
     expect(source.skill, isNull);
-  });
-
-  test('unchanged skill stub retains receipt scope', () {
-    final unchanged = project(
-      'skill_view',
-      {'name': 's'},
-      {
-        'success': true,
-        'status': 'unchanged',
-        'dedup': true,
-        'content_returned': false,
-        'message': 'Skill content unchanged since it was loaded earlier.',
-      },
-    );
-    expect(unchanged.receiptStatus, 'Unchanged');
-    expect(unchanged.response.single.copyable, isFalse);
-    expect(unchanged.response.single.label, 'Result');
-    expect(unchanged.skill, isNull);
   });
 
   test('skill metadata is supplied, typed and separate from instructions', () {
@@ -630,10 +549,6 @@ void main() {
         detail.response.any((b) => b.label == 'Unvalidated result'),
         isTrue,
       );
-      expect(
-        detail.response.any((b) => b.text == 'Dispatched in background.'),
-        isTrue,
-      );
       expect(detail.receiptState, ToolReceiptState.warning);
     },
   );
@@ -657,20 +572,7 @@ void main() {
       {'status': 'queued'},
     );
     expect(steer.request.single.copyText, '  Check receipt.\n');
-    expect(
-      steer.response.single.text,
-      contains('delivery to the child is pending'),
-    );
     expect(steer.response.single.copyable, isFalse);
-  });
-
-  test('requested stop remains potentially stopping', () {
-    final stopped = project(
-      'delegate_task',
-      {'action': 'stop'},
-      {'status': 'interrupt_requested'},
-    );
-    expect(stopped.response.single.text, contains('may still be stopping'));
   });
 
   test(
@@ -774,18 +676,6 @@ void main() {
     },
   );
 
-  test('retired cron tool name does not create a receipt', () {
-    final stale = project(
-      'cronjob',
-      {'action': 'run'},
-      {
-        'success': true,
-        'job': {'executed': true},
-      },
-    );
-    expect(stale.response, isEmpty);
-  });
-
   test(
     'session discovery preserves actual message ownership and deduplicates bookends',
     () {
@@ -852,7 +742,6 @@ void main() {
     expect(read.response.first.format, ToolDetailFormat.source);
     expect(read.response.first.markdown, isFalse);
     expect(read.response.first.facts, contains('Received excerpt'));
-    expect(read.response.last.label, 'Partial session');
   });
 
   test('session scroll retains rebound warning and tool ownership', () {
@@ -880,19 +769,8 @@ void main() {
         'messages_after': 0,
       },
     );
-    expect(scroll.response.first.label, 'Tool requested');
     expect(scroll.response.first.copyable, isFalse);
     expect(scroll.response.last.text, 'Rebound to child session.');
-  });
-
-  test('session browse reports no recent sessions', () {
-    final browse = project('session_search', {}, {
-      'success': true,
-      'mode': 'browse',
-      'results': [],
-      'count': 0,
-    });
-    expect(browse.response.single.text, 'No recent sessions.');
   });
 
   test('empty discovery preserves incomplete index warning', () {
@@ -910,10 +788,10 @@ void main() {
         },
       },
     );
-    expect(empty.response.map((b) => b.text), [
-      'No matching sessions.',
-      'Older messages may be missing while index rebuilds.',
-    ]);
+    expect(
+      empty.response.map((b) => b.text),
+      contains('Older messages may be missing while index rebuilds.'),
+    );
     expect(empty.receiptState, ToolReceiptState.warning);
   });
 

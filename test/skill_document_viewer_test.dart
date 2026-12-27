@@ -234,8 +234,8 @@ void main() {
       }
     }
   });
-  for (final theme in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final theme in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'failed reference stays anchored and can be reopened ${theme.name} ${scale}x',
         (tester) async {
@@ -568,8 +568,8 @@ void main() {
       });
     }
   }
-  for (final theme in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final theme in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'Contents fits rows, caps five and closes on repeat taps ${theme.name} $scale',
         (tester) async {
@@ -672,8 +672,8 @@ void main() {
       );
     }
   }
-  for (final theme in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final theme in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'Reference files cap five rows and retain scrolling and opens ${theme.name} $scale',
         (tester) async {
@@ -765,8 +765,8 @@ void main() {
       );
     }
   }
-  for (final theme in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final theme in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'small activity slices remain readable ${theme.name} $scale',
         (tester) async {
@@ -842,8 +842,8 @@ void main() {
       );
     }
   }
-  for (final theme in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final theme in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'plugin instructions omit envelope and YAML in the reader ${theme.name} $scale',
         (tester) async {

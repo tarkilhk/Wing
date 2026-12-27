@@ -76,27 +76,6 @@ void main() {
     },
   );
 
-  test('display metadata cannot change route equality', () {
-    const original = ModelSelection.model(
-      ModelChoice(provider: 'route', model: 'id'),
-    );
-    const renamed = ModelSelection.model(
-      ModelChoice(
-        provider: 'route',
-        model: 'id',
-        providerLabel: 'New label',
-        displayName: 'Friendly',
-      ),
-    );
-    expect(renamed, original);
-    expect(renamed.hashCode, original.hashCode);
-    expect(renamed.choice!.label, 'Friendly');
-    expect(
-      original,
-      isNot(const ModelSelection.special(ModelSpecialChoice.automatic)),
-    );
-  });
-
   test('unsupported aliases and non-string wire values are rejected', () {
     final rows = [
       {

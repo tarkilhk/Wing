@@ -42,8 +42,7 @@ const allBranchPushTriggers = '''on:
     branches:
       - '**'
 ''';
-const nativeCommands = [
-  androidJourneyCommand,
+const nativeGuardCommands = [
   notificationBoundaryCommand,
   notificationFixtureCommand,
   declarationBoundaryCommand,
@@ -54,6 +53,7 @@ const nativeCommands = [
   voicePermissionCommand,
   voiceFixtureCommand,
 ];
+const nativeCommands = [androidJourneyCommand, ...nativeGuardCommands];
 
 const fixtureCommands = [
   'dart run tools/architecture/tests/workspace_search_owner_test.dart',
@@ -375,6 +375,7 @@ void main() {
       expect(sourceInvalid.exitCode, 1);
       expect(sourceInvalid.stderr, contains('source-contracts'));
     },
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 
   test('PR source checks require the preceding baseline and Dart-only scope', () {
@@ -477,7 +478,7 @@ void main() {
     _writeWorkflows(root, nativeSetup: false);
     expect(
       checkRequiredQualityGates(root),
-      hasLength(nativeCommands.length * 2),
+      hasLength(nativeGuardCommands.length * 2),
     );
     _writeWorkflows(root, nativeSetup: true);
     final file = File('${root.path}/.github/workflows/pr-quality.yml');
@@ -487,7 +488,10 @@ void main() {
         'if: false\n        run: ./android/gradlew -p android :app:testDebugUnitTest --no-daemon',
       ),
     );
-    expect(checkRequiredQualityGates(root), hasLength(nativeCommands.length));
+    expect(
+      checkRequiredQualityGates(root),
+      hasLength(nativeGuardCommands.length),
+    );
     _writeWorkflows(root);
     file.writeAsStringSync(
       file.readAsStringSync().replaceFirst(
@@ -495,14 +499,20 @@ void main() {
         'continue-on-error: true\n        run: ./android/gradlew -p android :app:testDebugUnitTest --no-daemon',
       ),
     );
-    expect(checkRequiredQualityGates(root), hasLength(nativeCommands.length));
+    expect(
+      checkRequiredQualityGates(root),
+      hasLength(nativeGuardCommands.length),
+    );
     _writeWorkflows(root);
     final contents = file.readAsStringSync();
     const setup =
         '      - name: Native dependency setup\n'
         '        run: ./android/gradlew -p android :app:testDebugUnitTest --no-daemon\n';
     file.writeAsStringSync(contents.replaceFirst(setup, '') + setup);
-    expect(checkRequiredQualityGates(root), hasLength(nativeCommands.length));
+    expect(
+      checkRequiredQualityGates(root),
+      hasLength(nativeGuardCommands.length),
+    );
   });
 
   test('PR test selection is hard-failing and bound to the event base', () {

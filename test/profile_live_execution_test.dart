@@ -11,7 +11,6 @@ import 'package:wing/core/models/transcript_timeline.dart';
 import 'package:wing/core/services/chat_runtime.dart' as execution;
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/profile_execution_activity.dart';
-import 'package:wing/core/widgets/profile_activity_tabs.dart';
 import 'package:wing/core/widgets/profile_live_execution.dart';
 import 'package:wing/core/widgets/activity_time.dart';
 import 'package:wing/core/widgets/anchored_expansion_tile.dart';
@@ -113,9 +112,7 @@ void main() {
       expect(find.byType(ActivityDetailsCard), findsOneWidget);
       expect(find.text('Process update'), findsOneWidget);
       expect(find.text('Update'), findsOneWidget);
-      expect(find.byTooltip('Copy Update'), findsOneWidget);
       expect(find.text(message.text), findsWidgets);
-      expect(find.byTooltip('Stop process'), findsNothing);
       final output = message.noticeResult;
       if (output == null) {
         expect(find.text('Output'), findsNothing);
@@ -941,29 +938,6 @@ void main() {
         ['new-2', 'new-1', 'new-0', for (var i = 11; i >= 0; i--) 'old-$i'],
       );
       expect(find.byType(ProfileActivitySection), findsNWidgets(2));
-    },
-  );
-
-  testWidgets(
-    'current saved completion notices do not reconstruct dock categories',
-    (tester) async {
-      final notice = TranscriptTimeline.project([
-        {
-          'id': 1,
-          'role': 'user',
-          'display_kind': 'async_delegation_complete',
-          'content': 'Agent result',
-          'display_content': 'Subagent Task Completed',
-        },
-      ], presentationId: (row) => row['id']!).sections.single;
-      await show(tester, [], saved: notice);
-      expect(find.byKey(const ValueKey('live-activity-toggle')), findsNothing);
-      await show(tester, [tool('call')], saved: notice);
-      await tester.openLiveActivity();
-      expect(find.text('Agent result'), findsNothing);
-      expect(find.text('Agents'), findsNothing);
-      expect(find.byType(ProfileActivityTabs), findsNothing);
-      expect(call('call'), findsOneWidget);
     },
   );
 

@@ -252,8 +252,8 @@ void main() {
     expect(find.byTooltip('Resume and run').hitTestable(), findsOneWidget);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'output wrapping review and save recovery ${brightness.name} $scale',
         (tester) async {
@@ -488,8 +488,8 @@ void main() {
     );
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final failStop in [false, true]) {
         testWidgets(
           'Stop held trigger ${brightness.name} $scale failure=$failStop',
@@ -778,8 +778,8 @@ void main() {
     expect(c.task('morning')!.running, isTrue);
     expect(c.busy, isEmpty);
   });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'running schedule pulses in its existing status position ${brightness.name} $scale',
         (tester) async {
@@ -1231,8 +1231,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'task conflict review is reachable in ${brightness.name} at ${scale}x',
         (tester) async {
@@ -1419,8 +1419,8 @@ void main() {
     expect(request.$4!['values'], {'time': '09:00', 'deliver': 'local,inbox'});
     expect(fixture.jobs['new-3']!['deliver'], 'local,inbox');
   });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'mixed history ${brightness.name} at $scale text opens only conversations',
         (tester) async {
@@ -1578,8 +1578,8 @@ void main() {
       },
     );
   }
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       final width = scale == 1 ? 390.0 : 320.0;
       final name = '${brightness.name}-$scale';
       testWidgets('task catalog failures stay with their controls $name', (

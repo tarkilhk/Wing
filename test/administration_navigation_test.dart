@@ -918,8 +918,8 @@ void main() {
     });
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('versions and updates ${brightness.name} at $scale text', (
         tester,
       ) async {
@@ -1017,7 +1017,7 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     testWidgets(
       'administration and Health entry fit ${brightness.name} and preserve ownership',
       (tester) async {
@@ -1304,8 +1304,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'profile management scrolls after the last profile ${brightness.name} $scale',
         (tester) async {
@@ -1384,7 +1384,7 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final accent in WorkspaceAccent.values) {
       testWidgets(
         'administration preserves the ${accent.name} accent in ${brightness.name}',

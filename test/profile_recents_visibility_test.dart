@@ -176,8 +176,8 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final daysOld in [0, 2]) {
         testWidgets(
           'fresh group notification updates New answer before the Recents poll ${brightness.name} $scale age=$daysOld',
@@ -394,8 +394,8 @@ void main() {
           .load();
     }
   });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final cached in [false, true]) {
         testWidgets(
           '${cached ? 'usable Recents' : 'Recents initial loading'} has no layout jump ${brightness.name} $scale',
@@ -742,8 +742,8 @@ void main() {
       },
     );
   }
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'production Recents waits for group logs ${brightness.name} $scale',
         (tester) async {

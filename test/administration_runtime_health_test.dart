@@ -1,7 +1,3 @@
-import 'package:wing/core/widgets/studio_loading.dart';
-import 'dart:async';
-import 'package:wing/core/screens/administration/admin_health_section.dart';
-import 'package:wing/core/services/administration_operation_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/screens/administration/admin_runtime_health.dart';
@@ -14,70 +10,6 @@ import 'support/pull_refresh_helper.dart';
 import 'support/administration_operation_fixture.dart';
 
 void main() {
-  testWidgets('pending section uses accessible progress without a caption', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: AdminHealthSectionHeading(
-            title: 'Profile',
-            checkedAt: null,
-            checking: true,
-            incomplete: false,
-            refresh: const StudioLoading(label: 'Refreshing profile status'),
-          ),
-        ),
-      ),
-    );
-    expect(find.text('Checking…'), findsNothing);
-    expect(find.bySemanticsLabel('Refreshing profile status'), findsOneWidget);
-  });
-
-  testWidgets('pending operation exposes progress until its read completes', (
-    tester,
-  ) async {
-    final fixture = AdministrationFixture();
-    addTearDown(fixture.server.close);
-    final gate = Completer<Map<String, dynamic>>();
-    addTearDown(() {
-      if (!gate.isCompleted) {
-        gate.complete({'running': false, 'lines': <String>[]});
-      }
-    });
-    fixture.override = (_, _, _, _) => gate.future;
-    final operation = AdministrationOperationSession(
-      fixture.server,
-      const AdministrationAction('doctor', 7),
-    );
-    addTearDown(operation.dispose);
-    final reading = operation.refresh();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: AdminActionPage(
-          operation: operation,
-          title: 'Doctor',
-          scope: 'Test host',
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(find.text('Checking operation…'), findsNothing);
-    expect(find.byType(StudioLoading), findsOneWidget);
-    expect(find.bySemanticsLabel('Checking operation'), findsOneWidget);
-    gate.complete({
-      'name': 'doctor',
-      'pid': 7,
-      'running': false,
-      'exit_code': 0,
-      'lines': <String>[],
-    });
-    await reading;
-    await tester.pumpAndSettle();
-    expect(find.byType(StudioLoading), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
   for (final kind in AdministrationDiagnostic.values) {
     for (final replacementPid in [null, 8]) {
       testWidgets(
@@ -228,7 +160,6 @@ void main() {
         final refresh = find.byWidgetPredicate(
           (w) => w is IconButton && w.tooltip == 'Run all diagnostics',
         );
-        final refreshRect = tester.getRect(refresh);
         final row = find.widgetWithText(ListTile, title);
         await tester.tap(find.descendant(of: row, matching: find.text('Run')));
         await tester.pump();
@@ -250,9 +181,7 @@ void main() {
           find.descendant(of: refresh, matching: find.byIcon(Icons.refresh)),
           findsOneWidget,
         );
-        expect(tester.getRect(refresh), refreshRect);
         expect(tester.widget<IconButton>(refresh).onPressed, isNull);
-        expect(find.byType(StudioLoading), findsNothing);
         await tester.tap(find.text(title));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));

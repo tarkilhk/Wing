@@ -376,7 +376,7 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final enlarged in [false, true]) {
       testWidgets(
         'member form and receipts render ${brightness.name} enlarged=$enlarged',

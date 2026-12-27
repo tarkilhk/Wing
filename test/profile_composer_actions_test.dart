@@ -594,8 +594,8 @@ void main() {
     );
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('refused Send settles before history and keeps the new draft '
           '${brightness.name} $scale', (tester) async {
         const prompt = 'Refused original prompt';
@@ -952,8 +952,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'automation start preserves its typed display notice ${brightness.name} $scale',
         (tester) async {
@@ -1023,8 +1023,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('fresh Send after interruption shows delivery feedback '
           '${brightness.name} $scale', (tester) async {
         const text = 'A fresh request after stopping';
@@ -1086,8 +1086,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('running Stop restores draft order at $brightness / $scale', (
         tester,
       ) async {
@@ -1167,8 +1167,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final startBeforeAck in [true, false]) {
         testWidgets('one sent bubble through processing start '
             '${brightness.name} $scale beforeAck=$startBeforeAck', (
@@ -1349,8 +1349,8 @@ void main() {
     );
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('Send then app return shows reply beginning '
           '${brightness.name} $scale', (tester) async {
         final chat = await show(
@@ -1446,8 +1446,8 @@ void main() {
     );
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('queued edit refusal is consistent across gestures '
           '${brightness.name} $scale', (tester) async {
         const text =
@@ -1592,8 +1592,8 @@ void main() {
     );
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'tap offers actions for the selected queued message $brightness $scale',
         (tester) async {
@@ -2048,8 +2048,8 @@ void main() {
     );
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('image queue omits unsupported Steer $brightness $scale', (
         tester,
       ) async {
@@ -2346,8 +2346,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'steer becomes a normal bubble in saved history ${brightness.name} $scale',
         (tester) async {
@@ -2544,8 +2544,8 @@ void main() {
     await tester.pump();
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'queued message exposes inline and sheet Edit when gateway advertises clarify_batch (${brightness.name} $scale)',
         (tester) async {

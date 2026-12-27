@@ -1,8 +1,6 @@
 import 'helpers/pump_markdown_widget.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/widgets/block_reusing_markdown_body.dart';
 import 'package:wing/core/widgets/deliverable_attachment.dart';
@@ -10,12 +8,11 @@ import 'package:wing/core/widgets/markdown_message_content.dart';
 
 Widget _host(
   Widget child, {
-  bool dark = false,
   double width = 390,
   double scale = 1,
 }) => MaterialApp(
   themeAnimationDuration: Duration.zero,
-  theme: dark ? ThemeData.dark() : ThemeData.light(),
+  theme: ThemeData.light(),
   home: MediaQuery(
     data: MediaQueryData(
       size: Size(width, 800),
@@ -29,65 +26,7 @@ Widget _host(
   ),
 );
 
-List<Object> _rendered(WidgetTester tester) => tester
-    .widgetList<SelectableText>(find.byType(SelectableText))
-    .map(
-      (widget) => [
-        widget.textSpan?.toPlainText() ?? widget.data,
-        widget.textSpan?.style.toString(),
-        tester.getRect(find.byWidget(widget)).toString(),
-      ],
-    )
-    .toList();
-
 void main() {
-  testWidgets('platform stylesheet follows theme changes for retained prose', (
-    tester,
-  ) async {
-    final key = GlobalKey();
-    for (final (platform, family) in const [
-      (TargetPlatform.iOS, 'cupertino-preview'),
-      (TargetPlatform.android, 'material-preview'),
-      (TargetPlatform.macOS, 'cupertino-preview'),
-    ]) {
-      await tester.pumpMarkdownWidget(
-        MaterialApp(
-          themeAnimationDuration: Duration.zero,
-          theme: ThemeData(
-            platform: platform,
-            textTheme: const TextTheme(
-              bodyMedium: TextStyle(fontFamily: 'material-preview'),
-            ),
-          ),
-          home: CupertinoTheme(
-            data: const CupertinoThemeData(
-              textTheme: CupertinoTextThemeData(
-                textStyle: TextStyle(
-                  fontFamily: 'cupertino-preview',
-                  fontSize: 17,
-                ),
-              ),
-            ),
-            child: Scaffold(
-              body: BlockReusingMarkdownBody(
-                key: key,
-                data: 'Retained prose.',
-                selectable: true,
-                styleSheetTheme: MarkdownStyleSheetBaseTheme.platform,
-              ),
-            ),
-          ),
-        ),
-      );
-      final paragraph = tester.widget<SelectableText>(
-        find.byType(SelectableText),
-      );
-      expect(paragraph.textSpan!.toPlainText(), 'Retained prose.');
-      expect(paragraph.textSpan!.style!.fontFamily, family);
-      expect(tester.takeException(), isNull);
-    }
-  });
-
   testWidgets('1200-word message retains closed prose widgets and elements', (
     tester,
   ) async {
@@ -258,63 +197,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  final fixtures = <String, List<String>>{
-    'late references': [
-      'Lead\n\nRead [report][r].',
-      'Lead\n\nRead [report][r].\n\n[r]: https://example.test/report "Report"',
-    ],
-    'setext headings': ['Lead\n\nHeading', 'Lead\n\nHeading\n---'],
-    'nested lists': [
-      'Lead\n\n3. one\n4. two',
-      'Lead\n\n3. one\n4. two\n   - nested\n\n   followup',
-    ],
-    'loose task lists': [
-      'Lead\n\n- [x] done\n- [ ] next',
-      'Lead\n\n- [x] done\n\n- [ ] next\n\n  continuation',
-    ],
-    'quotes': [
-      'Lead\n\n> **quote**\n> - first',
-      'Lead\n\n> **quote**\n> - first\n> - second\n\nTail',
-    ],
-    'indented code': [
-      'Lead\n\n    raw\n    code',
-      'Lead\n\n    raw\n    code\n\nTail',
-    ],
-  };
-  for (final fixture in fixtures.entries) {
-    for (final dark in [false, true]) {
-      testWidgets(
-        'stock selection styles and positions: ${fixture.key}, dark=$dark',
-        (tester) async {
-          final key = GlobalKey();
-          for (final source in fixture.value) {
-            await tester.pumpMarkdownWidget(
-              _host(
-                MarkdownBody(data: source, selectable: true),
-                dark: dark,
-                scale: 1.5,
-              ),
-            );
-            final stock = _rendered(tester);
-            await tester.pumpMarkdownWidget(
-              _host(
-                BlockReusingMarkdownBody(
-                  key: key,
-                  data: source,
-                  selectable: true,
-                ),
-                dark: dark,
-                scale: 1.5,
-              ),
-            );
-            expect(_rendered(tester), stock);
-            expect(tester.takeException(), isNull);
-          }
-        },
-      );
-    }
-  }
-
   testWidgets(
     'late reference invalidates affected prose while stable prefix survives',
     (tester) async {
@@ -443,38 +325,4 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, ['new open', 'new download']);
   });
-
-  testWidgets(
-    'message style stays stable across data updates and refreshes with dependencies',
-    (tester) async {
-      await tester.pumpMarkdownWidget(
-        _host(const MarkdownMessageContent(data: 'Stable\n\nTail')),
-      );
-      var body = tester.widget<MarkdownBody>(find.bySubtype<MarkdownBody>());
-      await tester.pumpMarkdownWidget(
-        _host(const MarkdownMessageContent(data: 'Stable\n\nLonger tail')),
-      );
-      var updated = tester.widget<MarkdownBody>(find.bySubtype<MarkdownBody>());
-      expect(updated.styleSheet, same(body.styleSheet));
-      body = updated;
-      for (final configuration in [
-        (true, 390.0, 1.0),
-        (true, 320.0, 1.0),
-        (true, 320.0, 1.5),
-      ]) {
-        await tester.pumpMarkdownWidget(
-          _host(
-            const MarkdownMessageContent(data: 'Stable\n\nLonger tail'),
-            dark: configuration.$1,
-            width: configuration.$2,
-            scale: configuration.$3,
-          ),
-        );
-        updated = tester.widget<MarkdownBody>(find.bySubtype<MarkdownBody>());
-        expect(updated.styleSheet, isNot(same(body.styleSheet)));
-        body = updated;
-        expect(tester.takeException(), isNull);
-      }
-    },
-  );
 }

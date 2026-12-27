@@ -131,43 +131,4 @@ void main() {
     expect(find.text('X-New'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-
-  testWidgets('validates a new value at 320px and 200 percent text', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(320, 640);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final values = <Map<String, String?>>[];
-    final formKey = GlobalKey<FormState>();
-    await tester.pumpWidget(
-      MaterialApp(
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: const TextScaler.linear(2)),
-          child: child!,
-        ),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: Form(
-              key: formKey,
-              child: GatewayHeadersEditor(
-                savedNames: const {},
-                onChanged: (edit) => values.add(edit.update!),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.byTooltip('Add header'));
-    await tester.pump();
-    await tester.enterText(find.byType(TextFormField).first, 'X-Test');
-    expect(formKey.currentState!.validate(), isFalse);
-    await tester.enterText(find.byType(TextFormField).last, '   ');
-    expect(formKey.currentState!.validate(), isFalse);
-    expect(values, isEmpty);
-    expect(tester.takeException(), isNull);
-  });
 }

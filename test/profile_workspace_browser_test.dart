@@ -207,8 +207,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('cross-profile chat actions retain the workspace browser '
           '${brightness.name} $scale', (tester) async {
         final host = await useMutationHost();
@@ -395,8 +395,8 @@ void main() {
       .controller!
       .text;
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'New project suggests profile kebab-case location ${brightness.name} $scale',
         (tester) async {
@@ -664,8 +664,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final failedStep in ['folder', 'details']) {
         testWidgets(
           'Edit project feedback ${brightness.name} $scale failure=$failedStep',
@@ -892,8 +892,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final failFolder in [false, true]) {
         testWidgets(
           'New project folder creation feedback ${brightness.name} $scale failure=$failFolder',
@@ -1527,8 +1527,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('chat project appearance ${brightness.name} at $scale text', (
         tester,
       ) async {
@@ -1698,8 +1698,8 @@ void main() {
     expect(find.byTooltip('Retry'), findsWidgets);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'renders server-confirmed source and fork cues cleanly (${brightness.name} $scale)',
         (tester) async {

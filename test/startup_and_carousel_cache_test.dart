@@ -191,6 +191,7 @@ void main() {
   test(
     'BotAvatarDiskCache serves persisted avatar PNG bytes across cold starts with 0 RPCs',
     () async {
+      SharedPreferences.setMockInitialValues({});
       final tempDir = await Directory.systemTemp.createTemp('wing_avatar_test');
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
@@ -219,18 +220,22 @@ void main() {
       addTearDown(first.dispose);
       first.setVisible(true);
       await first.refresh();
-      final atlasScope = first.state.bots
-          .firstWhere((bot) => bot.profile.name == 'atlas')
-          .scope;
+      final atlasBot = first.state.bots.firstWhere(
+        (bot) => bot.profile.name == 'atlas',
+      );
+      final atlasScope = atlasBot.scope;
       final borrower1 = first.createAvatarBorrower();
       addTearDown(borrower1.dispose);
       borrower1.replaceDemand({atlasScope});
-      for (var i = 0; i < 10 && borrower1.imageFor(atlasScope) == null; i++) {
+      for (var i = 0; i < 100 && borrower1.imageFor(atlasScope) == null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
       expect(assetRpcs, 1);
       expect(borrower1.imageFor(atlasScope), orderedEquals(base64Decode(png)));
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      for (var i = 0; i < 200; i++) {
+        if (await diskCache.read(atlasScope, atlasBot.revision) != null) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
 
       // Cold start #2: brand-new BotsSession loads from disk with 0 RPCs!
       final second = BotsSession(

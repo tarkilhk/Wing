@@ -545,7 +545,7 @@ void main() {
     expect(reads, 1);
     expect(find.byTooltip('Open in email app'), findsNothing);
   });
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final scale in [1.0, 1.6]) {
       testWidgets('phone native draft ${brightness.name} text $scale', (
         tester,

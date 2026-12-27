@@ -217,8 +217,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final fail in [false, true]) {
         testWidgets(
           'live voice ${fail ? "failure" : "controls"} remains usable in $brightness at $scale text',

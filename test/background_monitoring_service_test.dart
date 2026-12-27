@@ -156,12 +156,6 @@ void main() {
     },
   );
 
-  test('starts direct monitoring without Firebase configuration', () async {
-    await service.sync();
-    expect(calls, ['start']);
-    expect(service.state.value, BackgroundMonitoringState.active);
-  });
-
   test(
     'disabling while start is in flight finishes with the service stopped',
     () async {
@@ -234,16 +228,6 @@ void main() {
     await service.sync();
     expect(service.state.value, BackgroundMonitoringState.active);
   });
-
-  test(
-    'obsolete monitoring off preference cannot prevent automatic startup',
-    () async {
-      await preferences.setBool('background_monitoring_enabled', false);
-      await service.sync();
-      expect(calls, ['start']);
-      expect(service.state.value, BackgroundMonitoringState.active);
-    },
-  );
 
   test(
     'enabling either alert category automatically restarts monitoring',

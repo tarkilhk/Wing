@@ -34,8 +34,8 @@ void main() {
     outputPath: 'build/run-all-preview/$name.png',
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('run all ${brightness.name} at $scale', (tester) async {
         final fixture = AdministrationFixture();
         final health = AdministrationHealth(fixture.server);

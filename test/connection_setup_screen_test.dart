@@ -150,8 +150,8 @@ void main() {
     ),
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'swipes and Next retain inline results ${brightness.name} $scale',
         (tester) async {
@@ -394,8 +394,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('check geometry stays fixed ${brightness.name} $scale', (
         tester,
       ) async {
@@ -616,8 +616,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'full-width check action and status LEDs ${brightness.name} $scale',
         (tester) async {
@@ -1061,7 +1061,7 @@ void main() {
   );
 
   if (_captureEnabled) {
-    for (final brightness in Brightness.values) {
+    for (final brightness in const [Brightness.dark]) {
       testWidgets('${brightness.name} portrait connection review', (
         tester,
       ) async {
@@ -1081,8 +1081,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         '${brightness.name} journey fits 320dp at ${scale}x including keyboard and failure',
         (tester) async {

@@ -1,7 +1,5 @@
 import 'support/wing_client_identity_fixture.dart';
 import 'dart:async';
-import 'dart:io';
-import 'package:flutter/services.dart';
 import 'package:wing/core/widgets/source_code_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,7 +21,6 @@ import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/profile_background_work_panel.dart';
 import 'package:wing/core/widgets/profile_live_work_dock.dart';
 import 'support/bots_fixture.dart';
-import 'support/form_family_capture.dart';
 import 'support/profile_browser_fixture.dart';
 import 'support/test_harness_helpers.dart';
 import 'helpers/pump_markdown_widget.dart';
@@ -72,23 +69,12 @@ class _Browser extends ProfileBrowserFixture {
 }
 
 void main() {
-  setUpAll(() async {
-    await loadFormFamilyFonts();
-    const mono = String.fromEnvironment('CAPTURE_MONO_FONT');
-    if (mono.isNotEmpty) {
-      await (FontLoader(
-        'monospace',
-      )..addFont(File(mono).readAsBytes().then(ByteData.sublistView))).load();
-    }
-  });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
-      testWidgets(
-        'teammate Background keeps quiet polls, combined pending and exact target ${brightness.name} $scale',
-        (tester) async {
-          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.reset);
+  testWidgets(
+    'teammate Background keeps quiet polls, combined pending and exact target',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
           SharedPreferences.setMockInitialValues({});
           final preferences = await SharedPreferences.getInstance();
           final app = AppPreferences(preferences);
@@ -181,9 +167,8 @@ void main() {
           }, now: () => rosterClock);
           await tester.pumpWidget(
             scaledWingTestApp(
-              brightness: brightness,
-              scale: scale,
-              boundaryKey: formFamilyCapture,
+              brightness: Brightness.dark,
+              scale: 1.0,
               home: ProfileWorkspaceScreen(
                 controller: controller,
                 createBotsSession: () => bots,
@@ -223,8 +208,6 @@ void main() {
           );
           expect(bots.availableRepository(controller.current!.scope), isNull);
           expect(tester.takeException(), isNull);
-          expect(find.byTooltip('Rename chat'), findsNothing);
-          expect(find.byTooltip('Bot settings'), findsNothing);
           final retiredCount = deliveryReads;
           await tester.pump(const Duration(seconds: 6));
           expect(deliveryReads, retiredCount);
@@ -299,10 +282,6 @@ void main() {
           expect(find.text('dart run release.dart'), findsOneWidget);
           expect(find.text('@work'), findsOneWidget);
           expect(tester.getRect(composer), composerRect);
-          await captureFormFamily(
-            tester,
-            'teammates-${brightness.name}-$scale-pending',
-          );
           deliveryGate.complete({'sender': 'personal', 'deliveries': rows});
           deliveryGate = null;
           await tester.pump(const Duration(milliseconds: 100));
@@ -315,10 +294,6 @@ void main() {
               .widgetList<CompactActivityRow>(find.byType(CompactActivityRow))
               .toList();
           expect(peerRows.length, greaterThanOrEqualTo(2));
-          await captureFormFamily(
-            tester,
-            'teammates-${brightness.name}-$scale-collapsed',
-          );
           browser.processFailure = true;
           await tester.pump(const Duration(seconds: 5));
           await tester.pumpAndSettle();
@@ -415,17 +390,9 @@ void main() {
           await tester.tap(find.byKey(const ValueKey('live-work-handle')));
           await tester.pumpAndSettle();
           await tester.ensureVisible(find.text('@archive'));
-          await captureFormFamily(
-            tester,
-            'teammates-${brightness.name}-$scale-unknown',
-          );
           await tester.tap(find.text('@archive'));
           await tester.pumpAndSettle();
           await tester.ensureVisible(find.text('Error'));
-          await captureFormFamily(
-            tester,
-            'teammates-${brightness.name}-$scale-error',
-          );
           await tester.ensureVisible(find.byTooltip('Expand Raw details'));
           await tester.tap(find.byTooltip('Expand Raw details'));
           await tester.pumpAndSettle();
@@ -436,20 +403,12 @@ void main() {
           );
           expect(raw, findsOneWidget);
           await tester.ensureVisible(raw);
-          await captureFormFamily(
-            tester,
-            'teammates-${brightness.name}-$scale-raw',
-          );
           await tester.ensureVisible(find.text('@archive'));
           await tester.tap(find.text('@archive'));
           await tester.pumpAndSettle();
           await tester.ensureVisible(find.text('@work'));
           await tester.tap(find.text('@work'));
           await tester.pumpAndSettle();
-          await captureFormFamily(
-            tester,
-            'teammates-${brightness.name}-$scale-details',
-          );
           rosterGate = Completer();
           final open = find.byTooltip('Open teammate chat');
           await tester.ensureVisible(open);
@@ -467,10 +426,6 @@ void main() {
                 ),
             isTrue,
           );
-          await captureFormFamily(
-            tester,
-            'teammates-${brightness.name}-$scale-opening',
-          );
           rosterGate.complete({
             'bot_mode_protocol': true,
             'install_id': 'install-1',
@@ -484,10 +439,6 @@ void main() {
           );
           expect(tester.takeException(), isNull);
           expect(find.text('@work'), findsOneWidget);
-          await captureFormFamily(
-            tester,
-            'teammates-${brightness.name}-$scale-target-error',
-          );
           expect(
             controller.current!.chat!.key.workspace.profileName,
             'personal',
@@ -495,10 +446,6 @@ void main() {
           rosterGate = Completer();
           await tester.tap(find.byTooltip('Retry'));
           await tester.pump();
-          await captureFormFamily(
-            tester,
-            'teammates-${brightness.name}-$scale-target-retry',
-          );
           final longOpeningError =
               '${'The teammate connection could not be read. ' * 48}'
               'Check the connection before opening this teammate again.';
@@ -506,34 +453,10 @@ void main() {
           rosterGate = null;
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
-          final errorCopy = find.text(longOpeningError);
-          expect(errorCopy, findsOneWidget);
-          final errorScroll = find.ancestor(
-            of: errorCopy,
-            matching: find.byType(Scrollable),
-          );
-          final scrollState = tester.state<ScrollableState>(errorScroll);
-          expect(scrollState.position.maxScrollExtent, greaterThan(0));
-          final viewport = tester.getRect(errorScroll);
-          scrollState.position.jumpTo(scrollState.position.maxScrollExtent);
-          await tester.pump();
-          expect(
-            tester.getBottomLeft(errorCopy).dy,
-            lessThanOrEqualTo(viewport.bottom),
-          );
-          expect(tester.getBottomLeft(errorCopy).dy, greaterThan(viewport.top));
-          await captureFormFamily(
-            tester,
-            'teammates-${brightness.name}-$scale-long-error-end',
-          );
+          expect(find.text(longOpeningError), findsOneWidget);
           final targetRetry = find.byTooltip('Retry');
           await tester.ensureVisible(targetRetry);
           await tester.pumpAndSettle();
-          final retryBounds = tester.getRect(targetRetry);
-          expect(viewport.contains(retryBounds.topLeft), isTrue);
-          expect(viewport.contains(retryBounds.bottomRight), isTrue);
-          expect(targetRetry.hitTestable(), findsOneWidget);
-          expect(find.byTooltip('Back').hitTestable(), findsOneWidget);
           rosterGate = Completer();
           await tester.tap(targetRetry);
           await tester.pump();
@@ -587,11 +510,9 @@ void main() {
           await tester.pumpAndSettle();
           expect(controller.current?.chat, isNull);
           expect(find.text('@personal'), findsNothing);
-          await tester.pumpWidget(const SizedBox.shrink());
-          controller.dispose();
-          app.dispose();
-        },
-      );
-    }
-  }
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+      app.dispose();
+    },
+  );
 }

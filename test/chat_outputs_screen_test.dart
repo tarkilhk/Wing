@@ -271,8 +271,8 @@ void main() {
           .load();
     }
   });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'Chat Items groups and returns to the source at ${brightness.name} $scale',
         (tester) async {
@@ -495,8 +495,8 @@ void main() {
       );
     }
   }
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final intent in [
         'accessible header',
         'file path',
@@ -1054,8 +1054,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'DOCX handoff stays visible through download and Android ${brightness.name} $scale',
         (tester) async {

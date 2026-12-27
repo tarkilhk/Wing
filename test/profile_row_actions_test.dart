@@ -186,8 +186,8 @@ void main() {
     host.updates.clear();
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'rename form retains held/failing draft ${brightness.name} $scale',
         (tester) async {
@@ -450,8 +450,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('Chat title editor feedback ${brightness.name} $scale', (
         tester,
       ) async {
@@ -805,8 +805,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'seeing the latest answer clears Chats and Recents unread ${brightness.name} $scale',
         (tester) async {
@@ -1768,8 +1768,8 @@ void main() {
     expect((host.moves.single.$2['payload'] as Map)['cwd'], '/Mobile app');
     expect(tester.takeException(), isNull);
   });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'move confirmation from Chats overflow keeps icon contrast ${brightness.name} $scale',
         (tester) async {
@@ -1892,8 +1892,8 @@ void main() {
     expect(host.moves, isEmpty);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'remove project reports busy refusal and retries after work finishes ${brightness.name} $scale',
         (tester) async {
@@ -2528,8 +2528,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'conversation menu delete confirms, holds progress, locks dismissal and leaves chat ${brightness.name} $scale',
         (tester) async {

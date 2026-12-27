@@ -9,7 +9,6 @@ import '../test/phone_reading_test.dart' as phone_reading;
 
 import '../test/profile_transcript_test.dart' as transcript;
 import '../test/profile_streaming_scroll_test.dart' as streaming;
-import '../test/profile_activity_details_layout_test.dart' as activity;
 
 /// Runs the transcript scroll regressions on Android using only local fixtures.
 /// Run with --no-uninstall on a disposable emulator.
@@ -31,7 +30,6 @@ void main() {
 
   transcript.main(capture: capture);
   streaming.main(captureFrame: capture);
-  activity.main(capture: capture);
   phone_reading.main(
     capture: capture,
     rotate: (tester, landscape) async {

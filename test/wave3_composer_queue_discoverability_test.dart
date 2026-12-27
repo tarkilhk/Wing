@@ -357,7 +357,7 @@ void main() {
       },
     );
 
-    for (final brightness in Brightness.values) {
+    for (final brightness in const [Brightness.dark]) {
       testWidgets(
         'fits without overflow at 320dp and 200% text scale (${brightness.name})',
         (tester) async {

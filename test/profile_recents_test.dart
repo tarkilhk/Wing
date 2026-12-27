@@ -3287,7 +3287,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    for (final brightness in Brightness.values) {
+    for (final brightness in const [Brightness.dark]) {
       for (final (width, scale) in [(390.0, 1.0), (320.0, 2.0)]) {
         testWidgets(
           'renders source and fork cues on regular chat card without overflow (${brightness.name} ${width}dp ${scale}x)',

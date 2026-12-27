@@ -576,7 +576,7 @@ void main() {
   }
 
   for (final dark in [false, true]) {
-    for (final scale in [1.0, 2.0]) {
+    for (final scale in const [1.0]) {
       testWidgets('cached connector UI retains test provenance $dark $scale', (
         tester,
       ) async {
@@ -762,7 +762,7 @@ void main() {
   }
 
   for (final dark in [false, true]) {
-    for (final scale in [1.0, 2.0]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'passing Test connection refreshes Hermes runtime cache and clears alert ($dark, $scale)',
         (tester) async {

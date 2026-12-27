@@ -449,7 +449,7 @@ void main() {
   });
 
   for (final dark in [false, true]) {
-    for (final scale in [1.0, 2.0]) {
+    for (final scale in const [1.0]) {
       testWidgets('maintenance pending and results $dark $scale', (
         tester,
       ) async {

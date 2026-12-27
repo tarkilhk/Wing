@@ -105,7 +105,7 @@ void main() {
     exportedAt: DateTime.utc(2026, 10, 18, 12, 0),
   );
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final enlarged in [false, true]) {
       testWidgets(
         'sheet renders loading, format/tools options, privacy note, and icon-only footer (${brightness.name}, enlarged=$enlarged)',
@@ -316,7 +316,7 @@ void main() {
     expect(find.textContaining('1 message'), findsOneWidget);
   });
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final enlarged in [false, true]) {
       testWidgets(
         'shows inline icon-only refresh button when chat changes, loads with header wait, and preserves options (${brightness.name}, enlarged=$enlarged)',

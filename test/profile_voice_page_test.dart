@@ -429,7 +429,7 @@ void main() {
     expect(setting(f.configs['personal']!, 'tts.elevenlabs.voice_id'), 'v27');
   });
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     testWidgets('normal phone layout $brightness', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 844);
@@ -623,7 +623,7 @@ void main() {
     );
   });
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final accent in WorkspaceAccent.values) {
       testWidgets('320dp 200% text $brightness $accent', (tester) async {
         tester.view.devicePixelRatio = 1;

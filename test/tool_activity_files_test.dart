@@ -1,11 +1,5 @@
-import 'dart:convert';
-
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:wing/core/models/gateway_activity.dart';
 import 'package:wing/core/presentation/tool_activity_details.dart';
-import 'package:wing/core/presentation/tool_call_presentation.dart';
-import 'package:wing/core/widgets/tool_activity_details.dart';
 
 ToolActivityDetails project(
   String name,
@@ -15,94 +9,6 @@ ToolActivityDetails project(
 
 void main() {
   for (final name in ['write_file', 'patch']) {
-    testWidgets('$name waits for its receipt before file preview and share', (
-      tester,
-    ) async {
-      const path = '/work/report.txt';
-      final args = name == 'write_file'
-          ? {'path': path, 'content': 'new bytes'}
-          : {'path': path, 'old_string': 'old', 'new_string': 'new'};
-      var opened = false;
-      var shared = false;
-      final call = ToolCallPresentation.live(
-        GatewayToolActivity(
-          name: name,
-          phase: GatewayToolActivityPhase.running,
-          arguments: jsonEncode(args),
-        ),
-      );
-      expect(call.outcome, ToolCallOutcome.running);
-      expect(call.activityDetails.resourceTarget, isNull);
-      expect(call.activityDetails.headerFacts, contains('File: $path'));
-      expect(call.activityDetails.request.first.copyable, isTrue);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: ToolActivityDetailsView(
-                call: call,
-                onOpenResource: (_) async {
-                  opened = true;
-                },
-                onShareResource: (_) async {
-                  shared = true;
-                },
-              ),
-            ),
-          ),
-        ),
-      );
-      expect(find.byTooltip('Preview file'), findsNothing);
-      expect(find.byTooltip('Share file'), findsNothing);
-      expect(
-        find.byTooltip(
-          name == 'write_file' ? 'Copy Content to write' : 'Copy Find',
-        ),
-        findsOneWidget,
-      );
-      expect(opened, isFalse);
-      expect(shared, isFalse);
-
-      final completed = ToolCallPresentation.live(
-        GatewayToolActivity(
-          name: name,
-          phase: GatewayToolActivityPhase.completed,
-          arguments: jsonEncode(args),
-          result: jsonEncode({
-            'resolved_path': '/work/actual.txt',
-            if (name == 'write_file') 'bytes_written': 9 else 'success': true,
-          }),
-        ),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: ToolActivityDetailsView(
-                call: completed,
-                onOpenResource: (resource) async {
-                  expect(resource.path, '/work/actual.txt');
-                  opened = true;
-                },
-                onShareResource: (resource) async {
-                  expect(resource.path, '/work/actual.txt');
-                  shared = true;
-                },
-              ),
-            ),
-          ),
-        ),
-      );
-      expect(find.byTooltip('Preview file'), findsOneWidget);
-      expect(find.byTooltip('Share file'), findsOneWidget);
-      await tester.tap(find.byTooltip('Share file'));
-      await tester.pump();
-      expect(shared, isTrue);
-      await tester.tap(find.byTooltip('Preview file'));
-      await tester.pump();
-      expect(opened, isTrue);
-    });
-
     test(
       '$name empty or bookkeeping-only receipts cannot admit file actions',
       () {

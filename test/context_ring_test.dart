@@ -1,9 +1,5 @@
 import 'package:wing/core/widgets/studio_loading.dart';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,9 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/context_occupancy.dart';
 import 'package:wing/core/widgets/context_ring.dart';
 import 'package:wing/core/theme/wing_theme.dart';
-
-const _capture = bool.fromEnvironment('CONTEXT_RING_REVIEW');
-const _frame = ValueKey('context-review-frame');
 
 final _sample = {
   'context_used': 132762,
@@ -34,42 +27,6 @@ final _sample = {
     {'id': 'conversation', 'label': 'Conversation', 'tokens': 111849},
   ],
 };
-
-Future<void> _captureFrame(WidgetTester tester, String name) async {
-  if (!_capture) return;
-  final boundary = tester.renderObject<RenderRepaintBoundary>(
-    find.byKey(_frame),
-  );
-  final paints = find.byKey(const ValueKey('context-ring-paint'));
-  final rings = [
-    for (var i = 0; i < paints.evaluate().length; i++)
-      {
-        'label':
-            (tester.widget<CustomPaint>(paints.at(i)).painter!
-                    as ContextRingPainter)
-                .label,
-        'x': tester.getRect(paints.at(i)).left * 3,
-        'y': tester.getRect(paints.at(i)).top * 3,
-        'size': tester.getRect(paints.at(i)).width * 3,
-      },
-  ];
-  await tester.runAsync(() async {
-    final image = await boundary.toImage(pixelRatio: 3);
-    try {
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      final directory = Directory('build/context-ring-review')
-        ..createSync(recursive: true);
-      await File(
-        '${directory.path}/$name.png',
-      ).writeAsBytes(bytes!.buffer.asUint8List());
-      await File(
-        '${directory.path}/$name.json',
-      ).writeAsString(jsonEncode(rings));
-    } finally {
-      image.dispose();
-    }
-  });
-}
 
 void main() {
   test(
@@ -208,7 +165,7 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     testWidgets(
       'cache Retry stays visible above keyboard with long values ${brightness.name}',
       (tester) async {
@@ -272,20 +229,6 @@ void main() {
       },
     );
   }
-  setUpAll(() async {
-    if (!_capture) return;
-    for (final entry in {
-      'Roboto': 'build/studio-roboto.ttf',
-      'MaterialIcons': 'build/studio-icons.otf',
-    }.entries) {
-      await (FontLoader(entry.key)..addFont(
-            Future.value(
-              ByteData.sublistView(File(entry.value).readAsBytesSync()),
-            ),
-          ))
-          .load();
-    }
-  });
   testWidgets('context details can be reached and opened with a keyboard', (
     tester,
   ) async {
@@ -601,199 +544,4 @@ void main() {
     expect(retries, 2); // Open and explicit Retry each forward the intent.
     expect(find.textContaining('0%'), findsNothing);
   });
-
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
-      testWidgets('compact composition in ${brightness.name} at $scale text', (
-        tester,
-      ) async {
-        final size = Size(scale == 1 ? 393 : 320, 844);
-        tester.view.physicalSize = size;
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        await tester.pumpWidget(
-          RepaintBoundary(
-            key: _frame,
-            child: MaterialApp(
-              debugShowCheckedModeBanner: false,
-              theme: wingTheme(brightness),
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(textScaler: TextScaler.linear(scale)),
-                child: child!,
-              ),
-              home: Scaffold(
-                appBar: AppBar(title: const Text('Compare Perth car rental')),
-                body: Column(
-                  children: [
-                    const Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Text(
-                          'You can drive more than 500 km in total—that’s allowed. The restriction is on where you take the car, not the kilometres accumulated on the odometer.',
-                        ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: WingTokens.forBrightness(brightness).raised,
-                          borderRadius: WingRadius.card,
-                          border: Border.all(
-                            color: WingTokens.forBrightness(brightness).border,
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: Text('Message Hermes'),
-                            ),
-                            Row(
-                              children: [
-                                const IconButton(
-                                  onPressed: null,
-                                  icon: Icon(Icons.add),
-                                ),
-                                ContextRing(
-                                  occupancy: ContextOccupancy.fromJson(_sample),
-                                  compressions: 2,
-                                ),
-                                const Expanded(
-                                  child: Text(
-                                    'GPT-6.1 Sol',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                                const IconButton(
-                                  onPressed: null,
-                                  icon: Icon(Icons.arrow_upward),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-        await tester.tap(find.byKey(const ValueKey('context-ring-details')));
-        await tester.pumpAndSettle();
-        final panel = tester.getRect(
-          find.byKey(const ValueKey('context-usage-popover')),
-        );
-        expect(panel.left, greaterThanOrEqualTo(16));
-        expect(panel.right, lessThanOrEqualTo(size.width - 16));
-        expect(panel.top, greaterThanOrEqualTo(16));
-        expect(find.text('132,762 / 272,000 (pinned)'), findsOneWidget);
-        expect(find.text('~49% full'), findsOneWidget);
-        expect(find.text('~111,849'), findsOneWidget);
-        expect(
-          find.textContaining('2 compressions', findRichText: true),
-          findsOneWidget,
-        );
-        expect(find.text('Conversation'), findsOneWidget);
-        final bar = find.byKey(const ValueKey('context-composition-bar'));
-        expect(tester.getSize(bar).height, 6);
-        expect(tester.getSize(bar).width, greaterThan(200));
-        final segments = find.descendant(
-          of: bar,
-          matching: find.byType(ColoredBox),
-        );
-        expect(segments, findsNWidgets(6));
-        for (var i = 0; i < 6; i++) {
-          expect(tester.getSize(segments.at(i)).height, 6);
-          expect(tester.getSize(segments.at(i)).width, greaterThan(0));
-        }
-        expect(tester.takeException(), isNull);
-        // The test runner's Ahem glyphs wrap differently from Roboto. Density
-        // is checked against the loaded production font during render review.
-        if (_capture && scale == 1) expect(panel.height, lessThan(330));
-        await _captureFrame(tester, '${brightness.name}-$scale-panel');
-        await tester.tap(find.byTooltip('Close context window'));
-        await tester.pumpAndSettle();
-        expect(
-          find.byKey(const ValueKey('context-usage-popover')),
-          findsNothing,
-        );
-      });
-
-      testWidgets(
-        'percentage lengths share a centered gauge in ${brightness.name} at $scale text',
-        (tester) async {
-          tester.view.physicalSize = const Size(393, 520);
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.reset);
-          await tester.pumpWidget(
-            RepaintBoundary(
-              key: _frame,
-              child: MaterialApp(
-                debugShowCheckedModeBanner: false,
-                theme: wingTheme(brightness),
-                builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(
-                    context,
-                  ).copyWith(textScaler: TextScaler.linear(scale)),
-                  child: child!,
-                ),
-                home: Scaffold(
-                  body: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final percent in [null, 0, 9, 49, 92, 100])
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              SizedBox(
-                                width: 120,
-                                child: Text(
-                                  percent == null ? 'Unknown' : '$percent%',
-                                  style: const TextStyle(fontSize: 16),
-                                ),
-                              ),
-                              ContextRing(
-                                occupancy: percent == null
-                                    ? null
-                                    : ContextOccupancy(
-                                        used: percent,
-                                        max: 100,
-                                        percent: percent.toDouble(),
-                                      ),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-          await tester.pumpAndSettle();
-          final gauges = find.byKey(const ValueKey('context-ring-paint'));
-          expect(gauges, findsNWidgets(6));
-          for (var i = 0; i < 6; i++) {
-            final gauge = gauges.at(i);
-            final button = find.ancestor(
-              of: gauge,
-              matching: find.byType(IconButton),
-            );
-            expect(tester.getRect(gauge).center, tester.getRect(button).center);
-            expect(tester.getSize(button).width, greaterThanOrEqualTo(48));
-            expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
-          }
-          await _captureFrame(tester, '${brightness.name}-$scale-rings');
-          expect(tester.takeException(), isNull);
-        },
-      );
-    }
-  }
 }

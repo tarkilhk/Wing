@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/bots.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/screens/bots/bot_group_screen.dart';
@@ -17,13 +16,8 @@ import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/studio_form_actions.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
-import 'support/bots_fixture.dart';
-import 'support/form_family_capture.dart';
-
-class _PeerCaptureBinding extends AutomatedTestWidgetsFlutterBinding {
-  @override
-  bool get disableShadows => false;
-}
+import 'bots_fixture.dart';
+import 'form_family_capture.dart';
 
 const _keptFile = BotGroupAttachment(
   id: 'att_00000000000000000000000000000001',
@@ -775,158 +769,3 @@ Future<void> runPeerGroupUiJourney(
   await tester.pump();
 }
 
-void main() {
-  if (const bool.fromEnvironment('CAPTURE_FORM_FAMILY')) {
-    _PeerCaptureBinding();
-  }
-  setUpAll(loadFormFamilyFonts);
-  setUp(() => SharedPreferences.setMockInitialValues({}));
-  for (final brightness in [Brightness.light, Brightness.dark]) {
-    for (final large in [false, true]) {
-      testWidgets(
-        'mixed group creation, partial recovery and text-only controls ${brightness.name} ${large ? '320/200%' : '390/100%'}',
-        (tester) async {
-          await runPeerGroupUiJourney(
-            tester,
-            brightness: brightness,
-            large: large,
-          );
-        },
-      );
-    }
-  }
-  testWidgets('uncertain mixed-file intent retains reachable exact Retry', (
-    tester,
-  ) async {
-    final world = _PeerWorld()..created = true;
-    world.owner.room['members'] = [
-      {
-        'member_id': 'home',
-        'profile': 'default',
-        'handle': 'bot_home',
-        'display_name': 'Home default',
-        'target': {'kind': 'local', 'profile': 'default'},
-      },
-      {
-        'member_id': 'remote',
-        'profile': 'default',
-        'handle': 'bot_remote',
-        'display_name': 'Remote default',
-        'target': {
-          'kind': 'peer',
-          'profile': 'default',
-          'installation_id': 'install:lender-install',
-          'peer_id': 'install:lender-install',
-          'capability_digest': 'a' * 64,
-        },
-      },
-    ];
-    final preferences = await BotsPreferences.load();
-    final roster = BotsSession(
-      (_) async => [world.owner.repository, world.lenderRepository],
-      loadPreferences: () async => preferences,
-    );
-    await roster.refresh();
-    final room = roster.state.groups.single;
-    const eventId = '11111111-1111-4111-8111-111111111111';
-    await preferences.writeMessageDraft(
-      room.scope.connectionIdentity,
-      room.id,
-      'Keep these words',
-      const [],
-      attachments: const [_keptFile],
-      pendingEventId: eventId,
-      pendingText: 'Keep these words',
-      pendingWireText: 'Frozen wire words',
-    );
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    try {
-      await tester.pumpWidget(
-        RepaintBoundary(
-          key: formFamilyCapture,
-          child: MaterialApp(
-            debugShowCheckedModeBanner: false,
-            theme: wingTheme(Brightness.dark),
-            home: BotGroupScreen(
-              createSession: () => roster.openGroup(room),
-              stopVoicePlayback: () async {},
-              voiceInputSettings: () => null,
-            ),
-          ),
-        ),
-      );
-      Future<void> until(bool Function() ready) async {
-        for (var attempt = 0; attempt < 200; attempt++) {
-          await tester.pump(const Duration(milliseconds: 50));
-          expect(tester.takeException(), isNull);
-          if (ready()) return;
-        }
-        fail('Uncertain mixed-file UI did not settle');
-      }
-
-      Finder icon(String label) => find.byWidgetPredicate(
-        (widget) => widget is IconButton && widget.tooltip == label,
-      );
-      final retry = icon('Retry same message');
-      final composer = find.byKey(const ValueKey('group-message-composer'));
-      await until(() => retry.hitTestable().evaluate().isNotEmpty);
-      expect(tester.widget<IconButton>(retry).onPressed, isNotNull);
-      expect(tester.widget<TextField>(composer).readOnly, true);
-      expect(tester.widget<IconButton>(icon('Attach file')).onPressed, isNull);
-      expect(
-        tester
-            .widget<InputChip>(find.widgetWithText(InputChip, 'kept-notes.txt'))
-            .onDeleted,
-        isNull,
-      );
-      expect(
-        find.textContaining('Remove the files before sending.'),
-        findsNothing,
-      );
-      await captureFormFamily(tester, 'peer-uncertain-mixed-files');
-      world.sendHeld = Completer<void>();
-      await tester.tap(retry);
-      await until(
-        () => world.owner.commands.any((call) => call.$2 == 'groups.send'),
-      );
-      final sent = world.owner.commands.singleWhere(
-        (call) => call.$2 == 'groups.send',
-      );
-      expect(sent.$3['event_id'], eventId);
-      expect((sent.$3['payload'] as Map)['text'], 'Frozen wire words');
-      expect((sent.$3['payload'] as Map)['attachments'], [_keptFile.toJson()]);
-      world.sendHeld!.complete();
-      await until(
-        () =>
-            find.byTooltip('Retry same message').evaluate().isEmpty &&
-            !tester.widget<TextField>(composer).readOnly,
-      );
-      expect(world.owner.events, hasLength(1));
-      expect(
-        world.owner.commands.where((call) => call.$2 == 'groups.send'),
-        hasLength(1),
-      );
-      expect(
-        preferences.messageDraft(room.scope.connectionIdentity, room.id),
-        isNull,
-      );
-    } finally {
-      await tester.pumpWidget(const SizedBox());
-      roster.dispose();
-      await tester.pump();
-    }
-  });
-  testWidgets(
-    'mixed group controls keep visible progress with reduced motion',
-    (tester) async {
-      await runPeerGroupUiJourney(
-        tester,
-        brightness: Brightness.dark,
-        large: false,
-        reducedMotion: true,
-      );
-    },
-  );
-}

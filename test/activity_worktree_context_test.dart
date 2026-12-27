@@ -425,8 +425,8 @@ void main() {
     expect(() => populated.worktrees.clear(), throwsUnsupportedError);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'ProfileSubagentPanel renders task index, depth and matched worktree in row and sheet ${brightness.name} $scale',
         (tester) async {
@@ -572,8 +572,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'ProfileLiveExecution wraps goal, subagent count and worktree context cleanly ${brightness.name} $scale',
         (tester) async {

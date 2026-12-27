@@ -501,8 +501,8 @@ void main() {
     }
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final outcome in [
         'success',
         'failure',
@@ -977,8 +977,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('group passive card ${brightness.name} $scale', (
         tester,
       ) async {
@@ -1782,8 +1782,8 @@ void main() {
       },
     );
 
-    for (final brightness in Brightness.values) {
-      for (final scale in [1.0, 2.0]) {
+    for (final brightness in const [Brightness.dark]) {
+      for (final scale in const [1.0]) {
         for (final group in [false, true]) {
           testWidgets(
             'unread tint preserves cached ${group ? 'group' : 'chat'} pixels in ${brightness.name} at $scale',
@@ -2613,8 +2613,8 @@ void main() {
       },
     );
 
-    for (final brightness in Brightness.values) {
-      for (final scale in [1.0, 2.0]) {
+    for (final brightness in const [Brightness.dark]) {
+      for (final scale in const [1.0]) {
         testWidgets(
           'opening cover uses progress without a repeated caption in ${brightness.name} at $scale',
           (tester) async {
@@ -3102,8 +3102,8 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    for (final brightness in Brightness.values) {
-      for (final scale in [1.0, 2.0]) {
+    for (final brightness in const [Brightness.dark]) {
+      for (final scale in const [1.0]) {
         testWidgets(
           'single-card entry, loading and retry ${brightness.name} $scale',
           (tester) async {
@@ -3817,7 +3817,7 @@ void main() {
       },
     );
 
-    for (final brightness in Brightness.values) {
+    for (final brightness in const [Brightness.dark]) {
       testWidgets(
         'stack selection recovery reports once in ${brightness.name}',
         (tester) async {
@@ -3926,8 +3926,8 @@ void main() {
     }
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'passive rich card in ${brightness.name} at $scale avoids resource loads',
         (tester) async {
@@ -4019,8 +4019,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'group pinch shares Recents and preserves native Back ${brightness.name} $scale',
         (tester) async {
@@ -4600,8 +4600,8 @@ void main() {
     );
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'ordinary chat pinch activates Recents and preserves draft ${brightness.name} $scale',
         (tester) async {

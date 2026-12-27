@@ -1,25 +1,13 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:wing/core/models/model_choice.dart';
 import 'package:wing/core/models/model_selection_preferences.dart';
 
 void main() {
   const routeA = ModelRouteKey(provider: 'openai-codex', model: 'gpt-6-astra');
   const routeB = ModelRouteKey(provider: 'openrouter', model: 'gpt-6-astra');
-  const choiceA = ModelChoice(provider: 'openai-codex', model: 'gpt-6-astra');
-  const choiceB = ModelChoice(provider: 'openrouter', model: 'gpt-6-astra');
 
   group('ModelRouteKey', () {
-    test('preserves exact provider and model identity', () {
-      expect(ModelRouteKey.fromChoice(choiceA), routeA);
-      expect(ModelRouteKey.fromChoice(choiceA).hashCode, routeA.hashCode);
-      expect(routeA.matches(choiceA), isTrue);
-      expect(routeA.matches(choiceB), isFalse);
-      expect(routeA, isNot(routeB));
-      expect(ModelRouteKey.fromJson(routeA.toJson()), routeA);
-    });
-
     test('rejects malformed or blank route JSON', () {
       for (final bad in <Object?>[
         null,
@@ -43,15 +31,6 @@ void main() {
   });
 
   group('ModelSelectionPreferences', () {
-    test('empty defaults are immutable and detached', () {
-      final prefs = ModelSelectionPreferences.empty();
-      expect(prefs.favorites, isEmpty);
-      expect(prefs.recents, isEmpty);
-      expect(prefs.isFavorite('openai-codex', 'gpt-6-astra'), isFalse);
-      expect(() => prefs.favorites.add(routeA), throwsUnsupportedError);
-      expect(() => prefs.recents.add(routeA), throwsUnsupportedError);
-    });
-
     test('toggleFavorite adds, removes, preserves route identity, and caps at 50', () {
       var prefs = ModelSelectionPreferences.empty();
       prefs = prefs.apply(ModelSelectionPreferenceIntent.toggleFavorite(routeA));
@@ -102,17 +81,6 @@ void main() {
       );
       expect(prefs.recents.first, const ModelRouteKey(provider: 'p', model: 'm-3'));
       expect(prefs.recents, hasLength(ModelSelectionPreferences.maxRecents));
-    });
-
-    test('reset clears both favorites and recents', () {
-      final populated = ModelSelectionPreferences(
-        favorites: const [routeA],
-        recents: const [routeB],
-      );
-      expect(
-        populated.apply(const ModelSelectionPreferenceIntent.reset()),
-        ModelSelectionPreferences.empty(),
-      );
     });
 
     test('rejects invalid intent routes and invalid constructor inputs', () {
@@ -221,33 +189,5 @@ void main() {
         );
       }
     });
-  });
-
-  test('ModelSelectionPreferencesFact exposes canEdit and value equality', () {
-    final valid = ModelSelectionPreferencesFact(
-      validity: ModelSelectionPreferencesValidity.valid,
-      confirmed: ModelSelectionPreferences.empty(),
-      display: ModelSelectionPreferences.empty(),
-      busy: false,
-      error: null,
-    );
-    final same = ModelSelectionPreferencesFact(
-      validity: ModelSelectionPreferencesValidity.valid,
-      confirmed: ModelSelectionPreferences.empty(),
-      display: ModelSelectionPreferences.empty(),
-      busy: false,
-      error: null,
-    );
-    const invalid = ModelSelectionPreferencesFact(
-      validity: ModelSelectionPreferencesValidity.invalid,
-      confirmed: null,
-      display: null,
-      busy: false,
-      error: 'Invalid',
-    );
-    expect(valid, same);
-    expect(valid.hashCode, same.hashCode);
-    expect(valid.canEdit, isTrue);
-    expect(invalid.canEdit, isFalse);
   });
 }

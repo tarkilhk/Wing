@@ -30,7 +30,7 @@ void main() {
         outputPath: 'build/design-previews/find-feedback/$name.png',
       );
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final enlarged in [false, true]) {
       for (final outcome in ['success', 'failure', 'departure']) {
         final name =

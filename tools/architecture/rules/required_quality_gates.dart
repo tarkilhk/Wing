@@ -68,13 +68,18 @@ List<String> checkRequiredQualityGates(Directory root) {
           'Run quality checks on pushes to every branch without path filters.',
         );
       }
-      final job = (document['jobs'] as Map)[target.$2];
+      final jobsMap = document['jobs'] as Map;
+      final job = jobsMap[target.$2];
       if (job is! Map || job['steps'] is! List) {
         throw FormatException('Expected job ${target.$2} with steps.');
       }
-      final steps = (job['steps'] as List).whereType<Map>().toList();
+      final gateJobs = _collectGateJobs(jobsMap, target.$2, job);
       if (target.$2 == 'quality' &&
-          !steps.any((step) => _mainGradleCacheWriter(root, step))) {
+          !gateJobs.any(
+            (candidate) => candidate.steps.any(
+              (step) => _mainGradleCacheWriter(root, step),
+            ),
+          )) {
         failures.add(
           '${target.$1}:quality:gradle-cache-writer REQUIRED_QUALITY_GATE: '
           'Publish the basic Gradle cache on main pushes; keep other events read-only.',
@@ -131,8 +136,7 @@ List<String> checkRequiredQualityGates(Directory root) {
         ('native-voice-permission-lifecycle', _voicePermissionCommand),
         ('native-voice-fixtures', _voiceFixtureCommand),
       ]) {
-        final native =
-            gate.$2 == _androidJourneyCommand ||
+        final nativeGuard =
             gate.$2 == _nativeBoundaryCommand ||
             gate.$2 == _nativeFixtureCommand ||
             gate.$2 == _notificationBoundaryCommand ||
@@ -142,46 +146,46 @@ List<String> checkRequiredQualityGates(Directory root) {
             gate.$2 == _voiceBoundaryCommand ||
             gate.$2 == _voicePermissionCommand ||
             gate.$2 == _voiceFixtureCommand;
-        final protected =
-            _hardFailure(job['continue-on-error']) &&
-            _mandatoryJob(job['if'], target.$2) &&
-            steps.indexed.any(
-              (entry) =>
-                  _hardFailure(entry.$2['continue-on-error']) &&
-                  _mandatory(entry.$2['if']) &&
-                  _runsFinalCommand(entry.$2['run'], gate.$2) &&
-                  (gate.$2 != _fixtureTransportCommand ||
-                      steps
-                          .take(entry.$1)
-                          .any(
-                            (setup) =>
-                                _hardFailure(setup['continue-on-error']) &&
-                                _mandatory(setup['if']) &&
-                                _runsFinalCommand(
-                                  setup['run'],
-                                  _fixtureDependencyCommand,
-                                ),
-                          )) &&
-                  (gate.$2 != _changedTestsCommand ||
-                      (_boundTestBase(entry.$2['env']) &&
-                          steps
-                              .take(entry.$1)
-                              .any(
-                                (setup) =>
-                                    _hardFailure(setup['continue-on-error']) &&
-                                    _mandatory(setup['if']) &&
-                                    _runsFinalCommand(
-                                      setup['run'],
-                                      _boundSourceCommand,
-                                    ),
-                              ))) &&
-                  (!native || steps.take(entry.$1).any(_nativeToolingReady)),
-            );
+        final protected = gateJobs.any((candidate) {
+          final steps = candidate.steps;
+          return steps.indexed.any(
+            (entry) =>
+                _hardFailure(entry.$2['continue-on-error']) &&
+                _mandatory(entry.$2['if']) &&
+                _runsFinalCommand(entry.$2['run'], gate.$2) &&
+                (gate.$2 != _fixtureTransportCommand ||
+                    steps
+                        .take(entry.$1)
+                        .any(
+                          (setup) =>
+                              _hardFailure(setup['continue-on-error']) &&
+                              _mandatory(setup['if']) &&
+                              _runsFinalCommand(
+                                setup['run'],
+                                _fixtureDependencyCommand,
+                              ),
+                        )) &&
+                (gate.$2 != _changedTestsCommand ||
+                    (_boundTestBase(entry.$2['env']) &&
+                        steps
+                            .take(entry.$1)
+                            .any(
+                              (setup) =>
+                                  _hardFailure(setup['continue-on-error']) &&
+                                  _mandatory(setup['if']) &&
+                                  _runsFinalCommand(
+                                    setup['run'],
+                                    _boundSourceCommand,
+                                  ),
+                            ))) &&
+                (!nativeGuard || steps.take(entry.$1).any(_nativeToolingReady)),
+          );
+        });
         if (!protected) {
           failures.add(
             '${target.$1}:${target.$2}:${gate.$1} REQUIRED_QUALITY_GATE: '
             'Run ${gate.$2} as a mandatory hard-failing step'
-            '${native ? ' after native Gradle dependency setup' : ''}.',
+            '${nativeGuard ? ' after native Gradle dependency setup' : ''}.',
           );
         }
       }
@@ -195,6 +199,59 @@ List<String> checkRequiredQualityGates(Directory root) {
   }
   failures.addAll(_checkNightly(root));
   return failures..sort();
+}
+
+class _GateJob {
+  const _GateJob(this.name, this.steps);
+  final String name;
+  final List<Map> steps;
+}
+
+/// Collect the required status-check job and (for `quality`) any mandatory,
+/// hard-failing parallel upstream jobs enforced by `quality.needs`.
+List<_GateJob> _collectGateJobs(Map jobs, String targetName, Map targetJob) {
+  if (!_hardFailure(targetJob['continue-on-error']) ||
+      !_mandatoryJob(targetJob['if'], targetName)) {
+    return const [];
+  }
+  final targetSteps = (targetJob['steps'] as List).whereType<Map>().toList();
+  final result = <_GateJob>[_GateJob(targetName, targetSteps)];
+  if (targetName != 'quality') return result;
+  final rawNeeds = targetJob['needs'];
+  final needed = <String>[
+    if (rawNeeds is String) rawNeeds,
+    if (rawNeeds is List) ...rawNeeds.whereType<String>(),
+  ];
+  if (needed.isEmpty) return result;
+  // When `quality` uses `if: always()` to summarize parallel jobs, it must
+  // explicitly enforce `toJSON(needs)` in a mandatory hard-failing step.
+  final normalizedIf = targetJob['if']?.toString().replaceAll(RegExp(r'\s+'), '');
+  final usesAlways =
+      normalizedIf == 'always()' || normalizedIf == r'${{always()}}';
+  if (usesAlways) {
+    final enforcesNeeds = targetSteps.any(
+      (step) =>
+          _hardFailure(step['continue-on-error']) &&
+          _mandatory(step['if']) &&
+          step['env'] is Map &&
+          (step['env'] as Map).values.any(
+            (v) => v is String && v.contains('toJSON(needs)'),
+          ) &&
+          step['run'] is String &&
+          (step['run'] as String).contains('SystemExit'),
+    );
+    if (!enforcesNeeds) return const [];
+  }
+  for (final name in needed) {
+    final upstream = jobs[name];
+    if (upstream is! Map || upstream['steps'] is! List) continue;
+    if (!_hardFailure(upstream['continue-on-error']) ||
+        !_mandatory(upstream['if'])) {
+      continue;
+    }
+    result.add(_GateJob(name, (upstream['steps'] as List).whereType<Map>().toList()));
+  }
+  return result;
 }
 
 bool _boundTestBase(Object? environment) =>

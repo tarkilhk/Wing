@@ -162,7 +162,7 @@ void main() {
       addTearDown(() => root.deleteSync(recursive: true));
       Directory('${root.path}/test').createSync();
       final sources = {
-        'test/browser_row_work_guard_test.dart':
+        'test/required_quality_gates_test.dart':
             "void main() { test('proof', () { Process.run('dart', []); }); }",
         'test/ordinary_test.dart': "void main() { test('value', () {}); }",
         'test/widget_test.dart':
@@ -185,7 +185,7 @@ void main() {
       expect(plan.batches.where((batch) => batch.isNotEmpty), hasLength(3));
       expect(plan.batches[0], ['test/ordinary_test.dart']);
       expect(plan.batches[2], ['test/widget_test.dart']);
-      expect(plan.batches[4], ['test/browser_row_work_guard_test.dart']);
+      expect(plan.batches[4], ['test/required_quality_gates_test.dart']);
     },
   );
 
@@ -194,7 +194,6 @@ void main() {
     addTearDown(() => root.deleteSync(recursive: true));
     Directory('${root.path}/test').createSync();
     final names = [
-      'test/browser_row_work_guard_test.dart',
       'test/required_quality_gates_test.dart',
       'test/scheduled_tasks_blueprint_contract_test.dart',
       'test/scheduled_tasks_schedule_projection_test.dart',
@@ -206,12 +205,12 @@ void main() {
       ).writeAsStringSync("void main() { test('case', () {}); }");
     }
     final routine = createTestPlan(root, Directory('${root.path}/routine'));
-    expect(routine.scheduled, [names[0], names[1]]);
+    expect(routine.scheduled, [names[0]]);
     final selected = [
       ...routine.isolated,
       ...routine.batches.expand((batch) => batch),
     ];
-    expect(selected.toSet(), names.skip(2).toSet());
+    expect(selected.toSet(), names.skip(1).toSet());
     expect({...selected, ...routine.scheduled}, names.toSet());
     final full = createTestPlan(
       root,

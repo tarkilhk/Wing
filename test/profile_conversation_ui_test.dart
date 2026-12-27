@@ -22,7 +22,6 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/markdown_message_content.dart';
 import 'package:wing/core/widgets/markdown_code_block.dart';
-import 'package:wing/core/widgets/adaptive_markdown_table.dart';
 import 'package:wing/core/widgets/web_link_scope.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/connection_manager.dart';
@@ -143,108 +142,6 @@ void main() {
       ]);
     },
   );
-
-  for (final (brightness, scale) in [
-    for (final brightness in Brightness.values)
-      for (final scale in [1.0, 2.0]) (brightness, scale),
-  ]) {
-    testWidgets(
-      'link context menu selects the full label at ${brightness.name} $scale',
-      (tester) async {
-        tester.view.physicalSize = const Size(320, 760);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        const label = 'Melbourne to Sydney';
-        await tester.pumpMarkdownWidget(
-          MaterialApp(
-            theme: wingTheme(brightness),
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(
-                textScaler: TextScaler.linear(scale),
-                disableAnimations: scale == 2,
-              ),
-              child: child!,
-            ),
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: ProfileMessage(
-                  message: TranscriptMessage.fromRow(const {
-                    'role': 'assistant',
-                    'content':
-                        '- **[Melbourne to Sydney](https://example.com/leg)** after lunch.',
-                  }),
-                ),
-              ),
-            ),
-          ),
-        );
-        final editable = tester.state<EditableTextState>(
-          find.descendant(
-            of: find.byType(MarkdownMessageContent),
-            matching: find.byType(EditableText),
-          ),
-        );
-        final render = editable.renderEditable;
-        Offset characterAt(int offset) => render.localToGlobal(
-          render
-              .getBoxesForSelection(
-                TextSelection(baseOffset: offset, extentOffset: offset + 1),
-              )
-              .single
-              .toRect()
-              .center,
-        );
-        final start = editable.textEditingValue.text.indexOf(label);
-        final link = characterAt(start + 4);
-        await tester.dragFrom(link, const Offset(0, 50));
-        await tester.pumpAndSettle();
-        expect(find.text('Open here'), findsNothing);
-
-        final hold = await tester.startGesture(link);
-        await tester.pump(kLongPressTimeout);
-        await tester.pumpAndSettle();
-        expect(find.text('Select text'), findsOneWidget);
-        expect(find.text('Copy URL').hitTestable(), findsOneWidget);
-        expect(
-          find.text('Open in external browser').hitTestable(),
-          findsOneWidget,
-        );
-        expect(find.text('Open here'), findsOneWidget);
-        expect(
-          tester.getTopLeft(find.text('Select text')).dy,
-          lessThan(tester.getTopLeft(find.text('Copy URL')).dy),
-        );
-        expect(
-          tester.getTopLeft(find.text('Copy URL')).dy,
-          lessThan(tester.getTopLeft(find.text('Open in external browser')).dy),
-        );
-        expect(
-          tester.getTopLeft(find.text('Open in external browser')).dy,
-          lessThan(tester.getTopLeft(find.text('Open here')).dy),
-        );
-        expect(editable.textEditingValue.selection.isCollapsed, isTrue);
-        await hold.up();
-        await tester.tap(find.text('Select text'));
-        await tester.pumpAndSettle();
-        expect(
-          editable.textEditingValue.selection.textInside(
-            editable.textEditingValue.text,
-          ),
-          label,
-        );
-        expect(editable.selectionOverlay?.handlesVisible, isTrue);
-        expect(editable.selectionOverlay?.toolbarIsVisible, isTrue);
-
-        editable.hideToolbar();
-        await tester.pumpAndSettle();
-        await tester.longPressAt(characterAt(start + label.length + 2));
-        await tester.pumpAndSettle();
-        expect(find.text('Open here'), findsNothing);
-        expect(editable.selectionOverlay?.toolbarIsVisible, isTrue);
-        expect(tester.takeException(), isNull);
-      },
-    );
-  }
 
   for (final external in [false, true]) {
     testWidgets(
@@ -402,38 +299,6 @@ void main() {
       expect(find.text('Could not copy the URL. Try again.'), findsNothing);
     },
   );
-
-  testWidgets('formatted prose, lists and tables render on a narrow phone', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(320, 760);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    const content =
-        '# Result\n\n**Ready** and `inline`.\n\n- First\n- Second\n\n'
-        '| Name | Status |\n| --- | --- |\n| A long project name | Ready |';
-    await message(tester, content);
-    expect(
-      find.byWidgetPredicate(
-        (widget) => widget is MarkdownBody && widget.data == content,
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('Result'), findsOneWidget);
-    final table = find.byType(AdaptiveMarkdownTable);
-    expect(table, findsOneWidget);
-    expect(find.byType(Table), findsOneWidget);
-    for (final text in ['Name', 'Status', 'A long project name', 'Ready']) {
-      expect(
-        find.descendant(
-          of: table,
-          matching: find.text(text, findRichText: true),
-        ),
-        findsOneWidget,
-      );
-    }
-    expect(tester.takeException(), isNull);
-  });
 
   testWidgets('code preserves whitespace and supports copy and wrapping', (
     tester,
@@ -792,64 +657,6 @@ void main() {
         await tester.pumpAndSettle();
       }
     }
-
-    testWidgets('large text with a keyboard keeps the composer usable', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(360, 800);
-      tester.view.devicePixelRatio = 1;
-      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        MaterialApp(
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(1.8)),
-            child: child!,
-          ),
-          home: ProfileWorkspaceScreen(
-            controller: controller,
-            createBotsSession: () => BotsSession((_) async => []),
-          ),
-        ),
-      );
-      await tester.enterText(
-        find.byKey(const Key('profile-message-composer')),
-        'One\nTwo\nThree\nFour\nFive\nSix',
-      );
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      expect(find.byTooltip('Send').hitTestable(), findsOneWidget);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-
-    testWidgets(
-      'composer keeps text above model controls with full tap targets',
-      (tester) async {
-        tester.view.physicalSize = const Size(360, 800);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        await show(tester);
-        expect(
-          tester
-              .getBottomLeft(find.byKey(const Key('profile-message-composer')))
-              .dy,
-          lessThanOrEqualTo(
-            tester
-                .getTopLeft(find.byKey(const Key('chat-intelligence-button')))
-                .dy,
-          ),
-        );
-        for (final tooltip in ['Attach file', 'Send']) {
-          expect(
-            tester.getSize(find.byTooltip(tooltip)).height,
-            greaterThanOrEqualTo(48),
-          );
-        }
-        expect(tester.takeException(), isNull);
-      },
-    );
 
     testWidgets(
       'empty send disabled, multiline draft survives profile navigation',

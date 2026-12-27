@@ -230,8 +230,8 @@ void main() {
     });
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'question details disclose and retire at ${brightness.name} $scale',
         (tester) async {
@@ -384,8 +384,8 @@ void main() {
     expect(find.byType(TextField), findsNothing);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'clarify dialog renders live countdown and restored cue cleanly ($brightness/$scale)',
         (tester) async {

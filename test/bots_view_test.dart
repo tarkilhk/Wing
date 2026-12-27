@@ -194,8 +194,8 @@ void main() {
   setUpAll(loadFormFamilyFonts);
   if (_export) _ReviewBinding();
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final duplicate in [false, true]) {
         testWidgets(
           'bot draft footer stays above keyboard ${brightness.name} $scale clone=$duplicate',
@@ -259,8 +259,8 @@ void main() {
       }
     }
   }
-  for (final brightness in [Brightness.dark, Brightness.light]) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'transparent group pictures blend with their frame ${brightness.name} $scale',
         (tester) async {
@@ -561,8 +561,8 @@ void main() {
         .setMockMethodCallHandler(BotScreenWindow.channel, (_) async => null);
     await loadStudioReviewFonts(enabled: _export);
   });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'ready roster refresh stays quiet and fixed in ${brightness.name} at $scale',
         (tester) async {
@@ -668,8 +668,8 @@ void main() {
       );
     }
   }
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'group editing saved details, palette and keyboard ${brightness.name} $scale',
         (tester) async {
@@ -985,8 +985,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('group creation layout ${brightness.name} $scale', (
         tester,
       ) async {
@@ -1144,8 +1144,8 @@ void main() {
       });
     }
   }
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('group creation picture options ${brightness.name} $scale', (
         tester,
       ) async {
@@ -1461,8 +1461,8 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'group creation holds inputs and retries the same room ${brightness.name} $scale',
         (tester) async {
@@ -1648,7 +1648,7 @@ void main() {
       );
     }
   }
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     testWidgets(
       'color taps repaint the saved shape preview before autosave in ${brightness.name}',
       (tester) async {
@@ -2028,8 +2028,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'roster actions reach their selected bot and group ${brightness.name} $scale',
         (tester) async {
@@ -2516,8 +2516,8 @@ void main() {
       );
     }
   }
-  for (final brightness in [Brightness.dark, Brightness.light]) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('latest activity orders bots ${brightness.name} $scale', (
         tester,
       ) async {
@@ -2771,8 +2771,8 @@ void main() {
     );
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'Chats profile long press opens exact Bot chat and returns to Chats ${brightness.name} $scale',
         (tester) async {
@@ -3006,8 +3006,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'Bot chat enters immediately through held identity resume and history ${brightness.name} $scale',
         (tester) async {
@@ -3198,8 +3198,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final entry in [
         'fresh',
         'retained',
@@ -3627,8 +3627,8 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'canonical bot shares framed reply and footer design in ${brightness.name} at $scale',
         (tester) async {
@@ -3990,8 +3990,8 @@ void main() {
 
   for (final (retained, brightness, scale) in [
     for (final retained in ['cached', 'roster', 'first read'])
-      for (final brightness in Brightness.values)
-        for (final scale in [1.0, 2.0]) (retained, brightness, scale),
+      for (final brightness in const [Brightness.dark])
+        for (final scale in const [1.0]) (retained, brightness, scale),
   ]) {
     testWidgets(
       'bot header renders $retained identity during held reads ${brightness.name} $scale',
@@ -4145,8 +4145,8 @@ void main() {
   }
 
   for (final entry in ['roster', 'discussion']) {
-    for (final brightness in Brightness.values) {
-      for (final scale in [1.0, 2.0]) {
+    for (final brightness in const [Brightness.dark]) {
+      for (final scale in const [1.0]) {
         testWidgets(
           'group editor member opens Bot Chat from $entry ${brightness.name} $scale',
           (tester) async {
@@ -4369,8 +4369,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'group popup reaches captured bot settings and canonical private chat ${brightness.name} $scale',
         (tester) async {

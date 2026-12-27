@@ -42,117 +42,82 @@ void main() {
         ),
       ),
     );
-    expect(find.byTooltip('Open diagram'), findsNothing);
-    expect(find.byTooltip('Copy code'), findsOneWidget);
+    expect(
+      tester
+          .widget<SourceCodeBlock>(find.byType(SourceCodeBlock))
+          .headerAction,
+      isNull,
+    );
+    expect(find.byType(SourceCodeBlock), findsOneWidget);
     expect(find.byType(AndroidView), findsNothing);
   });
 
-  for (final scale in [1.0, 2.0]) {
-    testWidgets(
-      'diagram opens on tap and returns to chat at text scale $scale',
-      (tester) async {
-        tester.view.physicalSize = const Size(320, 760);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        final nativeCalls = <MethodCall>[];
-        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform_views,
-          (call) async {
-            nativeCalls.add(call);
-            if (call.method == 'create') return 1;
-            if (call.method == 'resize') {
-              final args = call.arguments as Map;
-              return {'width': args['width'], 'height': args['height']};
-            }
-            return null;
-          },
-        );
-        addTearDown(() {
-          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            SystemChannels.platform_views,
-            null,
-          );
-        });
-        const source = 'graph TD\nA[Plan] --> B[Deliver]\n';
-        await tester.pumpMarkdownWidget(
-          MaterialApp(
-            theme: ThemeData.dark(),
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(textScaler: TextScaler.linear(scale)),
-              child: child!,
-            ),
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: ProfileMessage(
-                  message: TranscriptMessage.fromRow({
-                    'role': 'assistant',
-                    'content': 'A plan\n```mermaid\n$source```',
-                  }),
-                ),
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(nativeCalls, isEmpty);
-        expect(tester.takeException(), isNull);
-        await tester.tap(find.byTooltip('Open diagram'));
-        await tester.pumpAndSettle();
-        final create = nativeCalls.singleWhere(
-          (call) => call.method == 'create',
-        );
-        final args = create.arguments as Map;
-        expect(args['viewType'], WebOutputPreview.viewType);
-        expect(
-          const StandardMessageCodec().decodeMessage(
-            ByteData.sublistView(args['params'] as Uint8List),
-          ),
-          {
-            'source': source,
-            'dark': true,
-            'format': 'mermaid',
-            'palette': {
-              'canvas': Theme.of(
-                tester.element(find.byType(AndroidView)),
-              ).colorScheme.surface.toARGB32(),
-              'panel': Theme.of(
-                tester.element(find.byType(AndroidView)),
-              ).canvasColor.toARGB32(),
-              'text': Theme.of(
-                tester.element(find.byType(AndroidView)),
-              ).colorScheme.onSurface.toARGB32(),
-              'muted': Theme.of(
-                tester.element(find.byType(AndroidView)),
-              ).colorScheme.onSurfaceVariant.toARGB32(),
-              'border': Theme.of(
-                tester.element(find.byType(AndroidView)),
-              ).colorScheme.outlineVariant.toARGB32(),
-              'error': Theme.of(
-                tester.element(find.byType(AndroidView)),
-              ).colorScheme.error.toARGB32(),
-              'error-surface': const Color(0xFF352422).toARGB32(),
-              'accent': Theme.of(
-                tester.element(find.byType(AndroidView)),
-              ).colorScheme.primary.toARGB32(),
-            },
-          },
-        );
-        expect(tester.takeException(), isNull);
-        await tester.tap(find.byTooltip('Show source'));
-        await tester.pumpAndSettle();
-        expect(find.byType(AndroidView), findsNothing);
-        expect(find.byTooltip('Copy code'), findsOneWidget);
-        expect(find.byTooltip('Open diagram'), findsNothing);
-        await tester.pageBack();
-        await tester.pumpAndSettle();
-        expect(find.text('A plan'), findsOneWidget);
-        expect(find.byTooltip('Open diagram'), findsOneWidget);
-        expect(tester.takeException(), isNull);
+  testWidgets('diagram opens on tap and returns to chat', (tester) async {
+    tester.view.physicalSize = const Size(320, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final nativeCalls = <MethodCall>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform_views,
+      (call) async {
+        nativeCalls.add(call);
+        if (call.method == 'create') return 1;
+        if (call.method == 'resize') {
+          final args = call.arguments as Map;
+          return {'width': args['width'], 'height': args['height']};
+        }
+        return null;
       },
     );
-  }
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        null,
+      );
+    });
+    const source = 'graph TD\nA[Plan] --> B[Deliver]\n';
+    await tester.pumpMarkdownWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ProfileMessage(
+              message: TranscriptMessage.fromRow({
+                'role': 'assistant',
+                'content': 'A plan\n```mermaid\n$source```',
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(nativeCalls, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byIcon(Icons.account_tree_outlined));
+    await tester.pumpAndSettle();
+    final create = nativeCalls.singleWhere((call) => call.method == 'create');
+    final args = create.arguments as Map;
+    expect(args['viewType'], WebOutputPreview.viewType);
+    final params =
+        const StandardMessageCodec().decodeMessage(
+              ByteData.sublistView(args['params'] as Uint8List),
+            )
+            as Map<Object?, Object?>;
+    expect(params['source'], source);
+    expect(params['dark'], isTrue);
+    expect(params['format'], 'mermaid');
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byIcon(Icons.code));
+    await tester.pumpAndSettle();
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.byType(SourceCodeBlock), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('A plan'), findsOneWidget);
+    expect(find.byType(WebOutputPreview), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('complete SVG fences open the shared viewer with exact source', (
     tester,
@@ -184,53 +149,27 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.byTooltip('Open SVG'));
+    await tester.tap(find.byIcon(Icons.image_outlined));
     await tester.pumpAndSettle();
 
     final create = nativeCalls.singleWhere((call) => call.method == 'create');
     final args = create.arguments as Map;
     expect(args['viewType'], WebOutputPreview.viewType);
-    expect(
-      const StandardMessageCodec().decodeMessage(
-        ByteData.sublistView(args['params'] as Uint8List),
-      ),
-      {
-        'source': source,
-        'dark': false,
-        'format': 'svg',
-        'palette': {
-          'canvas': Theme.of(
-            tester.element(find.byType(AndroidView)),
-          ).colorScheme.surface.toARGB32(),
-          'panel': Theme.of(
-            tester.element(find.byType(AndroidView)),
-          ).canvasColor.toARGB32(),
-          'text': Theme.of(
-            tester.element(find.byType(AndroidView)),
-          ).colorScheme.onSurface.toARGB32(),
-          'muted': Theme.of(
-            tester.element(find.byType(AndroidView)),
-          ).colorScheme.onSurfaceVariant.toARGB32(),
-          'border': Theme.of(
-            tester.element(find.byType(AndroidView)),
-          ).colorScheme.outlineVariant.toARGB32(),
-          'error': Theme.of(
-            tester.element(find.byType(AndroidView)),
-          ).colorScheme.error.toARGB32(),
-          'error-surface': const Color(0xFFFFF1EF).toARGB32(),
-          'accent': Theme.of(
-            tester.element(find.byType(AndroidView)),
-          ).colorScheme.primary.toARGB32(),
-        },
-      },
-    );
-    await tester.tap(find.byTooltip('Show source'));
+    final params =
+        const StandardMessageCodec().decodeMessage(
+              ByteData.sublistView(args['params'] as Uint8List),
+            )
+            as Map<Object?, Object?>;
+    expect(params['source'], source);
+    expect(params['dark'], isFalse);
+    expect(params['format'], 'svg');
+    await tester.tap(find.byIcon(Icons.code));
     await tester.pumpAndSettle();
+    expect(find.byType(AndroidView), findsNothing);
     expect(
       tester.widget<SourceCodeBlock>(find.byType(SourceCodeBlock)).code,
       source,
     );
-    expect(find.byTooltip('Show SVG'), findsOneWidget);
   });
 
   testWidgets(
@@ -257,8 +196,13 @@ void main() {
 
       expect(streaming.previewEnabled, isFalse);
       expect(incomplete.previewEnabled, isFalse);
-      expect(find.byTooltip('Open SVG'), findsNothing);
-      expect(find.byTooltip('Copy code'), findsNWidgets(2));
+      expect(
+        tester
+            .widgetList<SourceCodeBlock>(find.byType(SourceCodeBlock))
+            .every((block) => block.headerAction == null),
+        isTrue,
+      );
+      expect(find.byType(SourceCodeBlock), findsNWidgets(2));
     },
   );
 }

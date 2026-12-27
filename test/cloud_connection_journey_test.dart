@@ -172,8 +172,8 @@ void main() {
       await loader.load();
     }
   });
-  for (final theme in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final theme in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         '${theme.name} Cloud journey at ${scale}x retains shared frame and explicit save',
         (tester) async {

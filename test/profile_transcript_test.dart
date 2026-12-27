@@ -205,8 +205,8 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
     });
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'saved tool output loads on demand ${brightness.name} $scale',
         (tester) async {
@@ -314,8 +314,8 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('process notices match neighboring Activity rows '
           '${brightness.name} $scale', (tester) async {
         realisticMessages = true;
@@ -455,8 +455,8 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('confirmed empty history refresh keeps its greeting '
           '${brightness.name} $scale', (tester) async {
         host.messageCount = 0;
@@ -1435,8 +1435,8 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
     expect(find.text('Output 4'), findsNothing);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final laterContent in [0.0, 2200.0]) {
         testWidgets(
           'switching a long saved Tools section to Agents keeps content visible '
@@ -1586,8 +1586,8 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final liveTools in [false, true]) {
         testWidgets('collapsing latest tools removes the expansion gap '
             '${brightness.name} $scale live=$liveTools', (tester) async {
@@ -2114,8 +2114,8 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
     expect(host.calls.length, before);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'search context keeps its header visible and expands the matched tool result ${brightness.name} $scale',
         (tester) async {

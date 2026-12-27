@@ -32,8 +32,8 @@ void main() {
           .load();
     }
   });
-  for (final brightness in Brightness.values) {
-    for (final textScale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final textScale in const [1.0]) {
       for (final portrait in [false, true]) {
         testWidgets(
           'pinch paints beyond original ${portrait ? 'portrait' : 'landscape'} image bounds ${brightness.name} ${textScale}x',

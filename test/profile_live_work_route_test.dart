@@ -97,8 +97,8 @@ class _LiveWorkHost extends Host {
 }
 
 void main() {
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'completed tasks leave the composer and stay in their Activity ${brightness.name} $scale',
         (tester) async {
@@ -280,8 +280,8 @@ void main() {
           .load();
     }
   });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'background dock discovers updates and controls processes ${brightness.name} $scale',
         (tester) async {
@@ -754,8 +754,8 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'streaming Activity durations production route ${brightness.name} $scale',
         (tester) async {

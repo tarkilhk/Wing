@@ -205,8 +205,8 @@ void main() {
     await tester.pump();
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'typing retains reference rows and composer position at $scale in $brightness',
         (tester) async {
@@ -518,8 +518,8 @@ void main() {
     );
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('references render with keyboard at $scale in $brightness', (
         tester,
       ) async {

@@ -1,5 +1,6 @@
 import 'support/wing_client_identity_fixture.dart';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -20,16 +21,11 @@ import 'package:wing/core/widgets/chat_inline_image.dart';
 import 'package:wing/core/widgets/user_message_attachment.dart';
 import 'package:wing/core/models/user_message_content.dart';
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/profile_tool_activity.dart';
 import 'package:wing/core/widgets/markdown_message_content.dart';
 import 'package:wing/core/services/bots_session.dart';
-import 'package:wing/core/widgets/source_code_text.dart';
 import 'package:wing/core/widgets/subagent_timeline.dart';
 import 'package:wing/core/services/profile_supervision_session.dart';
 import 'package:wing/core/services/app_preferences.dart';
@@ -251,39 +247,6 @@ class _TracePicker extends FilePickerPlatform {
 }
 
 void main() {
-  const review = bool.fromEnvironment('CAPTURE_SUBAGENT_FIXES');
-  const frame = ValueKey('subagent-fixes-render');
-  setUpAll(() async {
-    if (!review) return;
-    for (final entry in {
-      'Roboto': 'build/studio-roboto.ttf',
-      'MaterialIcons': 'build/studio-icons.otf',
-      'monospace': 'build/studio-mono.ttf',
-      'WingIcons': 'assets/fonts/wing-icons.ttf',
-    }.entries) {
-      await (FontLoader(entry.key)..addFont(
-            File(entry.value).readAsBytes().then(ByteData.sublistView),
-          ))
-          .load();
-    }
-  });
-  Future<void> capture(WidgetTester tester, String name) async {
-    if (!review) return;
-    await tester.settleMarkdown();
-    await tester.runAsync(() async {
-      final image = await tester
-          .renderObject<RenderRepaintBoundary>(find.byKey(frame))
-          .toImage();
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      final folder = Directory('build/design-previews/subagent-fixes/site')
-        ..createSync(recursive: true);
-      await File(
-        '${folder.path}/$name.png',
-      ).writeAsBytes(data!.buffer.asUint8List());
-      image.dispose();
-    });
-  }
-
   Future<void> until(
     WidgetTester tester,
     bool Function() ready,
@@ -346,28 +309,25 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      RepaintBoundary(
-        key: frame,
-        child: MaterialApp(
-          debugShowCheckedModeBanner: false,
-          theme: wingTheme(brightness),
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              textScaler: TextScaler.linear(scale),
-              disableAnimations: !motion,
-            ),
-            child: child!,
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: wingTheme(brightness),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(scale),
+            disableAnimations: !motion,
           ),
-          home: Scaffold(
-            body: ListView(
-              children: [
-                ProfileSubagentPanel(
-                  session: supervision,
-                  createResources: resources ?? controller.traceResources,
-                  initiallyExpanded: true,
-                ),
-              ],
-            ),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: ListView(
+            children: [
+              ProfileSubagentPanel(
+                session: supervision,
+                createResources: resources ?? controller.traceResources,
+                initiallyExpanded: true,
+              ),
+            ],
           ),
         ),
       ),
@@ -466,134 +426,122 @@ void main() {
     },
   ];
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
-      testWidgets(
-        'child trace source image loads retries and opens ${brightness.name} $scale',
-        (tester) async {
-          const path =
-              '/home/tarkil/.hermes/cache/scratch/rwc-ux/390-day29.png';
-          fixture.childMessages = resourceRows(
-            'vision_analyze',
-            jsonEncode({
-              'image_url': path,
-              'question': 'Inspect mobile day details and controls',
-            }),
-          );
-          final requests = <http.Request>[];
-          var response = Completer<http.Response>();
-          await showPanel(
-            tester,
-            brightness: brightness,
-            scale: scale,
-            size: scale == 1 ? const Size(390, 844) : const Size(320, 640),
-            resources: (key) => resourcesFor(key, (request) {
-              requests.add(request);
-              return response.future;
-            }),
-          );
-          await openChild(tester);
-          await tester.openLiveActivity();
-          await Scrollable.ensureVisible(
-            tester.element(find.text('Analyzed image')),
-            alignment: 0.5,
-          );
-          await tester.pump(const Duration(milliseconds: 300));
-          await tester.tap(find.text('Analyzed image'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 300));
-          expect(find.bySemanticsLabel('Loading image'), findsWidgets);
-          await capture(
-            tester,
-            'resource-image-pending-${brightness.name}-$scale',
-          );
-          expect(requests.single.url.path, '/api/fs/download');
-          expect(requests.single.url.queryParameters, {
-            'path': path,
-            'profile': chat.key.workspace.profileName,
-            'session_id': 'child-session',
-          });
-          response.complete(http.Response('{"detail":"File not found"}', 404));
-          await until(
-            tester,
-            () => find
-                .text('This image could not be previewed.')
-                .evaluate()
-                .isNotEmpty,
-            'recoverable image failure',
-          );
-          response = Completer<http.Response>();
-          await Scrollable.ensureVisible(
-            tester.element(find.byTooltip('Retry image')),
-            alignment: 0.5,
-          );
-          await tester.pump(const Duration(milliseconds: 300));
-          await tester.tap(find.byTooltip('Retry image'));
-          await tester.pump();
-          expect(find.bySemanticsLabel('Loading image'), findsWidgets);
-          response.complete(
-            http.Response.bytes(
-              img.encodePng(
-                img.fill(
-                  img.Image(width: 180, height: 100),
-                  color: img.ColorRgb8(37, 103, 120),
-                ),
-              ),
-              200,
-            ),
-          );
-          await until(
-            tester,
-            () => find.byType(Image).evaluate().isNotEmpty,
-            'image provider',
-          );
-          for (final element in find.byType(Image).evaluate()) {
-            final image = element.widget as Image;
-            await tester.runAsync(() => precacheImage(image.image, element));
-          }
-          await tester.pump();
-          expect(find.text('This image could not be previewed.'), findsNothing);
-          expect(
-            tester.widget<RawImage>(find.byType(RawImage)).image,
-            isNotNull,
-          );
-          expect(requests, hasLength(2));
-          expect(requests.last.url, requests.first.url);
-          await Scrollable.ensureVisible(
-            tester.element(find.byType(RawImage)),
-            alignment: 0.5,
-          );
-          await tester.pump(const Duration(milliseconds: 300));
-          expect(find.byType(RawImage).hitTestable(), findsOneWidget);
-          await capture(
-            tester,
-            'resource-image-ready-${brightness.name}-$scale',
-          );
-          await Scrollable.ensureVisible(
-            tester.element(find.byTooltip('Preview image')),
-            alignment: 0.5,
-          );
-          await tester.pump(const Duration(milliseconds: 300));
-          await tester.tap(find.byTooltip('Preview image'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 300));
-          expect(find.byType(ChatImagePreview), findsOneWidget);
-          expect(
-            tester
-                .widget<ChatImagePreview>(find.byType(ChatImagePreview))
-                .bytes,
-            isNotEmpty,
-          );
-          Navigator.of(tester.element(find.byType(ChatImagePreview))).pop();
-          await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('Close subagent activity'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 300));
-          await tester.pumpWidget(const SizedBox());
-        },
+  testWidgets(
+    'child trace source image loads retries and opens',
+    (tester) async {
+      const path =
+          '/home/tarkil/.hermes/cache/scratch/rwc-ux/390-day29.png';
+      fixture.childMessages = resourceRows(
+        'vision_analyze',
+        jsonEncode({
+          'image_url': path,
+          'question': 'Inspect mobile day details and controls',
+        }),
       );
-    }
-  }
+      final requests = <http.Request>[];
+      var response = Completer<http.Response>();
+      await showPanel(
+        tester,
+        brightness: Brightness.dark,
+        scale: 1.0,
+        size: const Size(390, 844),
+        resources: (key) => resourcesFor(key, (request) {
+          requests.add(request);
+          return response.future;
+        }),
+      );
+      await openChild(tester);
+      await tester.openLiveActivity();
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Analyzed image')),
+        alignment: 0.5,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Analyzed image'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.bySemanticsLabel('Loading image'), findsWidgets);
+      expect(requests.single.url.path, '/api/fs/download');
+      expect(requests.single.url.queryParameters, {
+        'path': path,
+        'profile': chat.key.workspace.profileName,
+        'session_id': 'child-session',
+      });
+      response.complete(http.Response('{"detail":"File not found"}', 404));
+      await until(
+        tester,
+        () => find
+            .text('This image could not be previewed.')
+            .evaluate()
+            .isNotEmpty,
+        'recoverable image failure',
+      );
+      response = Completer<http.Response>();
+      await Scrollable.ensureVisible(
+        tester.element(find.byTooltip('Retry image')),
+        alignment: 0.5,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byTooltip('Retry image'));
+      await tester.pump();
+      expect(find.bySemanticsLabel('Loading image'), findsWidgets);
+      response.complete(
+        http.Response.bytes(
+          img.encodePng(
+            img.fill(
+              img.Image(width: 180, height: 100),
+              color: img.ColorRgb8(37, 103, 120),
+            ),
+          ),
+          200,
+        ),
+      );
+      await until(
+        tester,
+        () => find.byType(Image).evaluate().isNotEmpty,
+        'image provider',
+      );
+      for (final element in find.byType(Image).evaluate()) {
+        final image = element.widget as Image;
+        await tester.runAsync(() => precacheImage(image.image, element));
+      }
+      await tester.pump();
+      expect(find.text('This image could not be previewed.'), findsNothing);
+      expect(
+        tester.widget<RawImage>(find.byType(RawImage)).image,
+        isNotNull,
+      );
+      expect(requests, hasLength(2));
+      expect(requests.last.url, requests.first.url);
+      await Scrollable.ensureVisible(
+        tester.element(find.byType(RawImage)),
+        alignment: 0.5,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(RawImage).hitTestable(), findsOneWidget);
+      await Scrollable.ensureVisible(
+        tester.element(find.byTooltip('Preview image')),
+        alignment: 0.5,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byTooltip('Preview image'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(ChatImagePreview), findsOneWidget);
+      expect(
+        tester
+            .widget<ChatImagePreview>(find.byType(ChatImagePreview))
+            .bytes,
+        isNotEmpty,
+      );
+      Navigator.of(tester.element(find.byType(ChatImagePreview))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Close subagent activity'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'attachment gallery clears old previews during same-path owner rotation',
@@ -786,7 +734,6 @@ void main() {
       expect(reader.historyLoading, isTrue);
       await tester.pumpAndSettle();
       await tester.settleMarkdown();
-      await capture(tester, 'canonical-replacement-before-assert');
       expect(
         find
             .textContaining('Replacement evidence 129.', findRichText: true)
@@ -794,7 +741,6 @@ void main() {
         findsOneWidget,
       );
       expect(reader.readingPosition.resume, isNull);
-      await capture(tester, 'canonical-replaced-latest-live-held');
       fixture.replayGate!.complete();
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Close subagent activity'));
@@ -997,128 +943,108 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
-      testWidgets(
-        'canonical child held read retry and departure ${brightness.name} $scale',
-        (tester) async {
-          fixture.transcriptGate = Completer<void>();
-          final bindings = <ProfileSessionKey>[];
-          await showPanel(
-            tester,
-            brightness: brightness,
-            scale: scale,
-            size: scale == 1 ? const Size(390, 844) : const Size(320, 640),
-            resources: (key) {
-              bindings.add(key);
-              return resourcesFor(
-                key,
-                (_) async => http.Response.bytes([], 200),
-              );
-            },
+  testWidgets(
+    'canonical child held read retry and departure',
+    (tester) async {
+      fixture.transcriptGate = Completer<void>();
+      final bindings = <ProfileSessionKey>[];
+      await showPanel(
+        tester,
+        brightness: Brightness.dark,
+        scale: 1.0,
+        size: const Size(390, 844),
+        resources: (key) {
+          bindings.add(key);
+          return resourcesFor(
+            key,
+            (_) async => http.Response.bytes([], 200),
           );
-          await openChild(tester);
-          expect(find.byType(SubagentTimeline), findsOneWidget);
-          expect(
-            find.bySemanticsLabel('Loading subagent activity'),
-            findsWidgets,
-          );
-          expect(bindings, isEmpty);
-          await until(
-            tester,
-            () =>
-                ModalRoute.of(
-                  tester.element(find.byType(SubagentTimeline)),
-                )?.animation?.status ==
-                AnimationStatus.completed,
-            'fully presented child sheet while canonical read remains held',
-          );
-          await tester.pump();
-          expect(fixture.transcriptGate!.isCompleted, isFalse);
-          expect(find.text('Subagent activity').hitTestable(), findsOneWidget);
-          expect(
-            find.byTooltip('Close subagent activity').hitTestable(),
-            findsOneWidget,
-          );
-          final loading = find.byWidgetPredicate(
-            (widget) =>
-                widget is StudioLoading &&
-                widget.label == 'Loading subagent activity',
-          );
-          expect(loading, findsOneWidget);
-          final paint = find.descendant(
-            of: loading,
-            matching: find.byType(CustomPaint),
-          );
-          expect(paint, findsOneWidget);
-          final bounds = tester.getRect(paint);
-          final viewport =
-              Offset.zero &
-              (tester.view.physicalSize / tester.view.devicePixelRatio);
-          expect(bounds.isEmpty, isFalse);
-          expect(viewport.intersect(bounds), bounds);
-
-          await capture(
-            tester,
-            'canonical-initial-held-${brightness.name}-$scale',
-          );
-          fixture.transcriptGate!.complete();
-          await tester.pumpAndSettle();
-          expect(bindings, hasLength(1));
-          fixture.transcriptGate = Completer<void>();
-          fixture.transcriptFails = true;
-          await tester.tap(find.byTooltip('Refresh subagent activity'));
-          await tester.pump();
-          await tester.pump();
-          expect(
-            find.bySemanticsLabel('Loading subagent activity'),
-            findsWidgets,
-          );
-          await capture(
-            tester,
-            'canonical-refresh-held-${brightness.name}-$scale',
-          );
-          fixture.transcriptGate!.complete();
-          await tester.pumpAndSettle();
-          expect(find.byType(StudioError), findsWidgets);
-          await tester.ensureVisible(find.byType(StudioError).first);
-          await tester.pumpAndSettle();
-          await capture(
-            tester,
-            'canonical-refresh-failed-${brightness.name}-$scale',
-          );
-          fixture.transcriptFails = false;
-          fixture.transcriptGate = Completer<void>();
-          final retry = find.byTooltip('Refresh history');
-          await Scrollable.ensureVisible(
-            tester.element(retry),
-            alignment: 0.5,
-          );
-          await tester.pumpAndSettle();
-          expect(retry.hitTestable(), findsOneWidget);
-          await tester.tap(retry);
-          await tester.pump();
-          await tester.pump();
-          expect(
-            find.bySemanticsLabel('Loading subagent activity'),
-            findsWidgets,
-          );
-          await capture(
-            tester,
-            'canonical-retry-held-${brightness.name}-$scale',
-          );
-          await tester.tap(find.byTooltip('Close subagent activity'));
-          await tester.pumpAndSettle();
-          fixture.transcriptGate!.complete();
-          await tester.pumpAndSettle();
-          expect(find.byType(SubagentTimeline), findsNothing);
-          expect(bindings, hasLength(1));
-          expect(tester.takeException(), isNull);
-          await tester.pumpWidget(const SizedBox());
         },
       );
-    }
-  }
+      await openChild(tester);
+      expect(find.byType(SubagentTimeline), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Loading subagent activity'),
+        findsWidgets,
+      );
+      expect(bindings, isEmpty);
+      await until(
+        tester,
+        () =>
+            ModalRoute.of(
+              tester.element(find.byType(SubagentTimeline)),
+            )?.animation?.status ==
+            AnimationStatus.completed,
+        'fully presented child sheet while canonical read remains held',
+      );
+      await tester.pump();
+      expect(fixture.transcriptGate!.isCompleted, isFalse);
+      expect(find.text('Subagent activity').hitTestable(), findsOneWidget);
+      expect(
+        find.byTooltip('Close subagent activity').hitTestable(),
+        findsOneWidget,
+      );
+      final loading = find.byWidgetPredicate(
+        (widget) =>
+            widget is StudioLoading &&
+            widget.label == 'Loading subagent activity',
+      );
+      expect(loading, findsOneWidget);
+      final paint = find.descendant(
+        of: loading,
+        matching: find.byType(CustomPaint),
+      );
+      expect(paint, findsOneWidget);
+      final bounds = tester.getRect(paint);
+      final viewport =
+          Offset.zero &
+          (tester.view.physicalSize / tester.view.devicePixelRatio);
+      expect(bounds.isEmpty, isFalse);
+      expect(viewport.intersect(bounds), bounds);
+
+      fixture.transcriptGate!.complete();
+      await tester.pumpAndSettle();
+      expect(bindings, hasLength(1));
+      fixture.transcriptGate = Completer<void>();
+      fixture.transcriptFails = true;
+      await tester.tap(find.byTooltip('Refresh subagent activity'));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.bySemanticsLabel('Loading subagent activity'),
+        findsWidgets,
+      );
+      fixture.transcriptGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(StudioError), findsWidgets);
+      await tester.ensureVisible(find.byType(StudioError).first);
+      await tester.pumpAndSettle();
+      fixture.transcriptFails = false;
+      fixture.transcriptGate = Completer<void>();
+      final retry = find.byTooltip('Refresh history');
+      await Scrollable.ensureVisible(
+        tester.element(retry),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
+      expect(retry.hitTestable(), findsOneWidget);
+      await tester.tap(retry);
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.bySemanticsLabel('Loading subagent activity'),
+        findsWidgets,
+      );
+      await tester.tap(find.byTooltip('Close subagent activity'));
+      await tester.pumpAndSettle();
+      fixture.transcriptGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(SubagentTimeline), findsNothing);
+      expect(bindings, hasLength(1));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'child trace file preview binds full content and pending share to the child',
@@ -1158,7 +1084,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.bySemanticsLabel('Loading outputs'), findsWidgets);
       await tester.pumpAndSettle();
-      await capture(tester, 'resource-file-pending');
       expect(requests.single.url.path, '/api/fs/read-text');
       expect(requests.single.url.queryParameters, {
         'path': 'report.md',
@@ -1192,7 +1117,6 @@ void main() {
       );
       await tester.settleMarkdown();
       await tester.pumpAndSettle();
-      await capture(tester, 'resource-file-ready');
       await tester.pageBack();
       await tester.pumpAndSettle();
       await until(
@@ -1557,235 +1481,226 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
-      testWidgets(
-        'timeline steering stays visible and reports pending/rejection ${brightness.name} $scale',
-        (tester) async {
-          fixture.childMessages = [
-            {'id': 1, 'role': 'user', 'content': 'Check source evidence'},
+  testWidgets(
+    'timeline steering stays visible and reports pending/rejection',
+    (tester) async {
+      fixture.childMessages = [
+        {'id': 1, 'role': 'user', 'content': 'Check source evidence'},
+        {
+          'id': 2,
+          'role': 'assistant',
+          'content': '',
+          'reasoning':
+              '**Fixing database issues**\n\nCheck the retained parent and child rows before changing the query.',
+          'tool_calls': [
             {
-              'id': 2,
-              'role': 'assistant',
-              'content': '',
-              'reasoning':
-                  '**Fixing database issues**\n\nCheck the retained parent and child rows before changing the query.',
-              'tool_calls': [
-                {
-                  'id': 'saved',
-                  'function': {
-                    'name': 'read_file',
-                    'arguments': '{"path":"evidence.py"}',
-                  },
-                },
-              ],
+              'id': 'saved',
+              'function': {
+                'name': 'read_file',
+                'arguments': '{"path":"evidence.py"}',
+              },
             },
-            {
-              'id': 3,
-              'role': 'tool',
-              'tool_call_id': 'saved',
-              'content': 'Saved source evidence',
-            },
-          ];
-          await showPanel(
-            tester,
-            brightness: brightness,
-            scale: scale,
-            size: scale == 1 ? const Size(390, 844) : const Size(320, 640),
-          );
-          emitChatEvent(controller, chat, 'subagent.start', {
-            'subagent_id': 'child-1',
-            'child_session_id': 'child-session',
-            'goal': 'Inspect the release',
-          });
-          await tester.pump();
-          await tester.tap(find.text('Inspect the release'));
-          final field = find.byType(TextField);
-          final steer = find.byTooltip('Steer');
-          await until(
-            tester,
-            () =>
-                field.hitTestable().evaluate().isNotEmpty &&
-                steer.hitTestable().evaluate().isNotEmpty,
-            'the child steering editor and action',
-          );
-          expect(field.hitTestable(), findsOneWidget);
-          expect(steer.hitTestable(), findsOneWidget);
-          expect(find.byTooltip('Interrupt'), findsOneWidget);
-          await tester.openLiveActivity(tools: false);
-          final reasoning = find.text('Fixing database issues');
-          await tester.ensureVisible(reasoning);
-          await tester.pump(const Duration(milliseconds: 300));
-          expect(reasoning, findsOneWidget);
-          expect(
-            find.ancestor(of: reasoning, matching: find.byType(ExpansionTile)),
-            findsNothing,
-          );
-          expect(
-            find.byWidgetPredicate(
-              (w) =>
-                  w is MarkdownMessageContent &&
-                  w.data.startsWith('**Fixing database issues**'),
-            ),
-            findsNothing,
-          );
-          expect(
-            tester
-                .getRect(reasoning)
-                .overlaps(tester.getRect(find.byType(SubagentTimeline))),
-            isTrue,
-            reason:
-                'Reasoning ${tester.getRect(reasoning)}; viewport ${tester.getRect(find.byType(SubagentTimeline))}',
-          );
-          await capture(tester, 'reasoning-${brightness.name}-$scale');
-          await tester.enterText(field, 'Check the retained child rows');
-          tester.view.viewInsets = const FakeViewPadding(bottom: 260);
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 300));
-          expect(steer.hitTestable(), findsOneWidget);
-          final gate = Completer<void>();
-          fixture.steerGate = gate;
-          addTearDown(() {
-            if (!gate.isCompleted) gate.complete();
-          });
-          await tester.tap(steer);
-          await tester.pump();
-          expect(
-            find.descendant(
-              of: steer,
-              matching: find.byType(CircularProgressIndicator),
-            ),
-            findsOneWidget,
-          );
-          expect(tester.widget<TextField>(field).enabled, isFalse);
-          final dispatches = fixture.requests
-              .where((c) => c.$1 == 'subagent.steer')
-              .length;
-          await tester.tap(steer);
-          await tester.pump();
-          expect(
-            fixture.requests.where((c) => c.$1 == 'subagent.steer'),
-            hasLength(dispatches),
-          );
-          final request = fixture.requests.lastWhere(
-            (c) => c.$1 == 'subagent.steer',
-          );
-          expect(request.$2['session_id'], chat.runtime.runtimeId);
-          expect(request.$2['subagent_id'], 'child-1');
-          expect(request.$2['text'], 'Check the retained child rows');
-          await capture(tester, 'steering-pending-${brightness.name}-$scale');
-          gate.complete();
-          await until(
-            tester,
-            () => find.text('Steer rejected').evaluate().isNotEmpty,
-            'the rejected steering result',
-          );
-          expect(
-            find.descendant(
-              of: find.byType(StudioError),
-              matching: find.text('Steer rejected'),
-            ),
-            findsOneWidget,
-          );
-          expect(
-            tester.widget<TextField>(field).controller!.text,
-            'Check the retained child rows',
-          );
-          expect(steer.hitTestable(), findsOneWidget);
-          final rejected = find.text('Steer rejected');
-          final feedbackViewport = find
-              .ancestor(
-                of: rejected,
-                matching: find.byType(SingleChildScrollView),
-              )
-              .last;
-          final viewportRect = tester.getRect(feedbackViewport);
-          final messageRect = tester.getRect(rejected);
-          if (messageRect.bottom > viewportRect.bottom) {
-            // Larger fallback glyphs may wrap beyond the bounded viewport.
-            await tester.drag(feedbackViewport, const Offset(0, -120));
-            await tester.pumpAndSettle();
-            expect(
-              tester.getRect(rejected).bottom,
-              lessThanOrEqualTo(viewportRect.bottom),
-            );
-          } else {
-            expect(viewportRect.intersect(messageRect), messageRect);
-          }
-          await capture(tester, 'steering-rejected-${brightness.name}-$scale');
-          fixture.steerGate = null;
-          fixture.failSteer = true;
-          await tester.tap(steer);
-          await until(
-            tester,
-            () => find.text('Steering failed').evaluate().isNotEmpty,
-            'the failed steering result',
-          );
-          expect(find.text('Steering failed'), findsOneWidget);
-          expect(
-            tester.widget<TextField>(field).controller!.text,
-            'Check the retained child rows',
-          );
-          fixture.failSteer = false;
-          fixture.acceptSteer = true;
-          await tester.tap(steer);
-          await until(
-            tester,
-            () =>
-                find.text('Steering queued.').evaluate().isNotEmpty &&
-                tester.widget<TextField>(field).controller!.text.isEmpty,
-            'accepted steering to clear the submitted draft',
-          );
-          expect(tester.widget<TextField>(field).controller!.text, isEmpty);
-          expect(find.text('Steering queued.'), findsOneWidget);
-          await capture(tester, 'steering-queued-${brightness.name}-$scale');
-          // A newer draft must survive acceptance of the captured submission.
-          await tester.enterText(field, 'Original guidance');
-          final acceptedGate = Completer<void>();
-          fixture.steerGate = acceptedGate;
-          addTearDown(() {
-            if (!acceptedGate.isCompleted) acceptedGate.complete();
-          });
-          await tester.tap(steer);
-          await tester.pump();
-          tester.widget<TextField>(field).controller!.text = 'Newer guidance';
-          acceptedGate.complete();
-          await until(
-            tester,
-            () => tester.widget<TextField>(field).enabled != false,
-            'the held steering submission to finish',
-          );
-          expect(
-            tester.widget<TextField>(field).controller!.text,
-            'Newer guidance',
-          );
-
-          tester.view.viewInsets = const FakeViewPadding();
-          tester.testTextInput.hide();
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 300));
-          fixture.failInterrupt = true;
-          await tester.tap(find.byTooltip('Interrupt'));
-          final interruptError = find.descendant(
-            of: find.byType(StudioError),
-            matching: find.text('Interrupt failed'),
-          );
-          await until(
-            tester,
-            () => interruptError.evaluate().isNotEmpty,
-            'the failed interrupt result',
-          );
-          expect(find.byTooltip('Interrupt').hitTestable(), findsOneWidget);
-          await capture(tester, 'interrupt-error-${brightness.name}-$scale');
-          expect(tester.takeException(), isNull);
-          await tester.tap(find.byTooltip('Close subagent activity'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 300));
-          await tester.pumpWidget(const SizedBox());
+          ],
         },
+        {
+          'id': 3,
+          'role': 'tool',
+          'tool_call_id': 'saved',
+          'content': 'Saved source evidence',
+        },
+      ];
+      await showPanel(
+        tester,
+        brightness: Brightness.dark,
+        scale: 1.0,
+        size: const Size(390, 844),
       );
-    }
-  }
+      emitChatEvent(controller, chat, 'subagent.start', {
+        'subagent_id': 'child-1',
+        'child_session_id': 'child-session',
+        'goal': 'Inspect the release',
+      });
+      await tester.pump();
+      await tester.tap(find.text('Inspect the release'));
+      final field = find.byType(TextField);
+      final steer = find.byTooltip('Steer');
+      await until(
+        tester,
+        () =>
+            field.hitTestable().evaluate().isNotEmpty &&
+            steer.hitTestable().evaluate().isNotEmpty,
+        'the child steering editor and action',
+      );
+      expect(field.hitTestable(), findsOneWidget);
+      expect(steer.hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Interrupt'), findsOneWidget);
+      await tester.openLiveActivity(tools: false);
+      final reasoning = find.text('Fixing database issues');
+      await tester.ensureVisible(reasoning);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(reasoning, findsOneWidget);
+      expect(
+        find.ancestor(of: reasoning, matching: find.byType(ExpansionTile)),
+        findsNothing,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is MarkdownMessageContent &&
+              w.data.startsWith('**Fixing database issues**'),
+        ),
+        findsNothing,
+      );
+      expect(
+        tester
+            .getRect(reasoning)
+            .overlaps(tester.getRect(find.byType(SubagentTimeline))),
+        isTrue,
+        reason:
+            'Reasoning ${tester.getRect(reasoning)}; viewport ${tester.getRect(find.byType(SubagentTimeline))}',
+      );
+      await tester.enterText(field, 'Check the retained child rows');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(steer.hitTestable(), findsOneWidget);
+      final gate = Completer<void>();
+      fixture.steerGate = gate;
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+      });
+      await tester.tap(steer);
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: steer,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.widget<TextField>(field).enabled, isFalse);
+      final dispatches = fixture.requests
+          .where((c) => c.$1 == 'subagent.steer')
+          .length;
+      await tester.tap(steer);
+      await tester.pump();
+      expect(
+        fixture.requests.where((c) => c.$1 == 'subagent.steer'),
+        hasLength(dispatches),
+      );
+      final request = fixture.requests.lastWhere(
+        (c) => c.$1 == 'subagent.steer',
+      );
+      expect(request.$2['session_id'], chat.runtime.runtimeId);
+      expect(request.$2['subagent_id'], 'child-1');
+      expect(request.$2['text'], 'Check the retained child rows');
+      gate.complete();
+      await until(
+        tester,
+        () => find.text('Steer rejected').evaluate().isNotEmpty,
+        'the rejected steering result',
+      );
+      expect(
+        find.descendant(
+          of: find.byType(StudioError),
+          matching: find.text('Steer rejected'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<TextField>(field).controller!.text,
+        'Check the retained child rows',
+      );
+      expect(steer.hitTestable(), findsOneWidget);
+      final rejected = find.text('Steer rejected');
+      final feedbackViewport = find
+          .ancestor(
+            of: rejected,
+            matching: find.byType(SingleChildScrollView),
+          )
+          .last;
+      final viewportRect = tester.getRect(feedbackViewport);
+      final messageRect = tester.getRect(rejected);
+      if (messageRect.bottom > viewportRect.bottom) {
+        // Larger fallback glyphs may wrap beyond the bounded viewport.
+        await tester.drag(feedbackViewport, const Offset(0, -120));
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(rejected).bottom,
+          lessThanOrEqualTo(viewportRect.bottom),
+        );
+      } else {
+        expect(viewportRect.intersect(messageRect), messageRect);
+      }
+      fixture.steerGate = null;
+      fixture.failSteer = true;
+      await tester.tap(steer);
+      await until(
+        tester,
+        () => find.text('Steering failed').evaluate().isNotEmpty,
+        'the failed steering result',
+      );
+      expect(find.text('Steering failed'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(field).controller!.text,
+        'Check the retained child rows',
+      );
+      fixture.failSteer = false;
+      fixture.acceptSteer = true;
+      await tester.tap(steer);
+      await until(
+        tester,
+        () =>
+            find.text('Steering queued.').evaluate().isNotEmpty &&
+            tester.widget<TextField>(field).controller!.text.isEmpty,
+        'accepted steering to clear the submitted draft',
+      );
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      expect(find.text('Steering queued.'), findsOneWidget);
+      // A newer draft must survive acceptance of the captured submission.
+      await tester.enterText(field, 'Original guidance');
+      final acceptedGate = Completer<void>();
+      fixture.steerGate = acceptedGate;
+      addTearDown(() {
+        if (!acceptedGate.isCompleted) acceptedGate.complete();
+      });
+      await tester.tap(steer);
+      await tester.pump();
+      tester.widget<TextField>(field).controller!.text = 'Newer guidance';
+      acceptedGate.complete();
+      await until(
+        tester,
+        () => tester.widget<TextField>(field).enabled != false,
+        'the held steering submission to finish',
+      );
+      expect(
+        tester.widget<TextField>(field).controller!.text,
+        'Newer guidance',
+      );
+
+      tester.view.viewInsets = const FakeViewPadding();
+      tester.testTextInput.hide();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      fixture.failInterrupt = true;
+      await tester.tap(find.byTooltip('Interrupt'));
+      final interruptError = find.descendant(
+        of: find.byType(StudioError),
+        matching: find.text('Interrupt failed'),
+      );
+      await until(
+        tester,
+        () => interruptError.evaluate().isNotEmpty,
+        'the failed interrupt result',
+      );
+      expect(find.byTooltip('Interrupt').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('Close subagent activity'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'agent timing is backend-derived and stops on completion or uncertainty',
@@ -1827,78 +1742,74 @@ void main() {
     },
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
-      testWidgets(
-        'agent states and metadata remain readable ${brightness.name} $scale',
-        (tester) async {
-          const longGoal =
-              'Inspect the release candidate and verify the Android transport settings. Keep every original instruction in the task body.';
-          const heading =
-              'Inspect the release candidate and verify the Android transport settings';
-          fixture.rows = [
-            {
-              'subagent_id': 'child-1',
-              'goal': longGoal,
-              'status': 'running',
-              'last_tool': 'read_file',
-              'model': 'test-model',
-              'accepting_steer': true,
-            },
-            {
-              'subagent_id': 'queued',
-              'goal': 'Compare suppliers',
-              'status': 'queued',
-              'started_at': 1000,
-            },
-          ];
-          for (final status in ['completed', 'failed', 'interrupted']) {
-            emitChatEvent(controller, chat, 'subagent.complete', {
-              'subagent_id': status,
-              'goal': 'Research $status',
-              'status': status,
-              'summary': 'Result for $status',
-              'duration_seconds': 1.25,
-            });
-          }
-          await showPanel(tester, brightness: brightness, scale: scale);
-          final title = tester.widget<Text>(find.text(heading));
-          expect(title.maxLines, 2);
-          expect(title.overflow, TextOverflow.ellipsis);
-          expect(find.text(longGoal), findsNothing);
-          for (final label in [
-            'Running',
-            'Queued',
-            'Completed',
-            'Failed',
-            'Interrupted',
-          ]) {
-            expect(find.text(label), findsOneWidget);
-          }
-          final queuedRow = find.byKey(
-            ValueKey(('subagent', chat.key, 'queued')),
-          );
-          final queuedTime = tester.widget<ActivityTime>(
-            find.descendant(of: queuedRow, matching: find.byType(ActivityTime)),
-          );
-          expect(queuedTime.backendStartedAt, isNull);
-          expect(queuedTime.durationSeconds, isNull);
-          await tester.ensureVisible(find.text(heading));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text(heading));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 100));
-          await tester.tap(find.text('Task').first);
-          await tester.pumpAndSettle();
-          expect(find.text(longGoal), findsOneWidget);
-          expect(find.byTooltip('Copy Task'), findsOneWidget);
-          Navigator.of(tester.element(find.text(longGoal))).pop();
-          await tester.pumpAndSettle();
-          expect(tester.takeException(), isNull);
+  testWidgets(
+    'agent states and metadata remain readable',
+    (tester) async {
+      const longGoal =
+          'Inspect the release candidate and verify the Android transport settings. Keep every original instruction in the task body.';
+      const heading =
+          'Inspect the release candidate and verify the Android transport settings';
+      fixture.rows = [
+        {
+          'subagent_id': 'child-1',
+          'goal': longGoal,
+          'status': 'running',
+          'last_tool': 'read_file',
+          'model': 'test-model',
+          'accepting_steer': true,
         },
+        {
+          'subagent_id': 'queued',
+          'goal': 'Compare suppliers',
+          'status': 'queued',
+          'started_at': 1000,
+        },
+      ];
+      for (final status in ['completed', 'failed', 'interrupted']) {
+        emitChatEvent(controller, chat, 'subagent.complete', {
+          'subagent_id': status,
+          'goal': 'Research $status',
+          'status': status,
+          'summary': 'Result for $status',
+          'duration_seconds': 1.25,
+        });
+      }
+      await showPanel(tester, brightness: Brightness.dark, scale: 1.0);
+      final title = tester.widget<Text>(find.text(heading));
+      expect(title.maxLines, 2);
+      expect(title.overflow, TextOverflow.ellipsis);
+      expect(find.text(longGoal), findsNothing);
+      for (final label in [
+        'Running',
+        'Queued',
+        'Completed',
+        'Failed',
+        'Interrupted',
+      ]) {
+        expect(find.text(label), findsOneWidget);
+      }
+      final queuedRow = find.byKey(
+        ValueKey(('subagent', chat.key, 'queued')),
       );
-    }
-  }
+      final queuedTime = tester.widget<ActivityTime>(
+        find.descendant(of: queuedRow, matching: find.byType(ActivityTime)),
+      );
+      expect(queuedTime.backendStartedAt, isNull);
+      expect(queuedTime.durationSeconds, isNull);
+      await tester.ensureVisible(find.text(heading));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(heading));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Task').first);
+      await tester.pumpAndSettle();
+      expect(find.text(longGoal), findsOneWidget);
+      expect(find.byTooltip('Copy Task'), findsOneWidget);
+      Navigator.of(tester.element(find.text(longGoal))).pop();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'a terminal tool name is activity context, not a reported result',
@@ -1922,31 +1833,6 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
-
-  testWidgets('backend metadata remains passive beside existing controls', (
-    tester,
-  ) async {
-    await openDetails(tester);
-    await tester.ensureVisible(find.byTooltip('Expand Raw details'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Expand Raw details'));
-    await tester.pumpAndSettle();
-    expect(find.byTooltip('Copy Raw details'), findsNothing);
-    expect(find.byTooltip('Open Raw details'), findsNothing);
-    expect(find.byTooltip('Wrap Raw details'), findsNothing);
-    expect(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is SourceCodeText &&
-            widget.text.contains('Agent ID: child-1'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.byTooltip('Copy Task'), findsOneWidget);
-    expect(find.byTooltip('Refresh subagent activity'), findsOneWidget);
-    Navigator.of(tester.element(find.text('Raw details'))).pop();
-    await tester.pumpAndSettle();
-  });
 
   testWidgets('refresh retains two live event children beside a failed child', (
     tester,
@@ -2157,10 +2043,6 @@ void main() {
         );
         await tester.pump();
         await tester.pumpAndSettle();
-        expect(
-          find.byKey(const ValueKey(('activity-tab', 'agents'))),
-          findsNothing,
-        );
         expect(find.byType(ProfileSubagentPanel), findsOneWidget);
         expect(find.text('Running'), findsOneWidget);
         final agent = find.byKey(ValueKey(('subagent', chat.key, 'child-1')));

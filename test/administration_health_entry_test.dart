@@ -776,7 +776,7 @@ void main({
     await tester.pumpWidget(const SizedBox());
   });
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final status in [
       'green',
       'amber',

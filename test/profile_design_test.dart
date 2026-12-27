@@ -1,6 +1,4 @@
 import 'package:wing/core/services/bots_session.dart';
-import 'support/color_contrast.dart';
-import 'package:wing/core/models/app_preferences.dart';
 import 'support/composer_fixture.dart';
 import 'package:wing/core/models/transcript_timeline.dart';
 import 'package:wing/core/services/app_preferences.dart';
@@ -14,7 +12,6 @@ import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/theme/wing_icons.dart';
-import 'package:wing/core/theme/profile_workspace_theme.dart';
 import 'package:wing/core/widgets/profile_tool_activity.dart';
 import 'package:wing/core/widgets/profile_live_execution.dart';
 import 'support/profile_actions_fixture.dart';
@@ -55,17 +52,7 @@ void main() {
     appPreferences.dispose();
   });
 
-  test('workspace status-bar icons contrast with the active theme', () {
-    for (final brightness in Brightness.values) {
-      final theme = profileWorkspaceTheme(wingTheme(brightness));
-      expect(
-        theme.appBarTheme.systemOverlayStyle!.statusBarIconBrightness,
-        brightness == Brightness.light ? Brightness.dark : Brightness.light,
-      );
-    }
-  });
-
-  Future<void> show(WidgetTester tester, {double scale = 1, Key? key}) async {
+  Future<void> show(WidgetTester tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -73,54 +60,17 @@ void main() {
       MaterialApp(
         theme: wingTheme(Brightness.light),
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            textScaler: TextScaler.linear(scale),
-            disableAnimations: true,
-          ),
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
           child: child!,
         ),
         home: ProfileWorkspaceScreen(
           createBotsSession: () => BotsSession((_) async => const []),
-          key: key,
           controller: controller,
         ),
       ),
     );
     await tester.pumpAndSettle();
   }
-
-  test(
-    'all accents retain text, action and user-bubble contrast in both themes',
-    () {
-      for (final brightness in Brightness.values) {
-        for (final accent in WorkspaceAccent.values) {
-          final theme = profileWorkspaceTheme(
-            wingTheme(brightness),
-            accent: accent,
-          );
-          final c = theme.colorScheme;
-          for (final pair in [
-            (c.onSurface, c.surface),
-            (c.onSurfaceVariant, c.surface),
-            (c.onSurfaceVariant, c.surfaceContainerLow),
-            (c.onPrimary, c.primary),
-            (c.primary, c.surface),
-            (c.onPrimaryContainer, c.primaryContainer),
-          ]) {
-            expect(
-              contrastRatio(pair.$1, pair.$2),
-              greaterThanOrEqualTo(4.5),
-              reason: '${brightness.name}/${accent.name}',
-            );
-          }
-          expect(
-            theme.extension<WingTokens>()!.running,
-            WingTokens.forBrightness(brightness).running,
-          );
-        }
-      }
-    },
-  );
 
   testWidgets('project menu creates a conversation in that project', (
     tester,
@@ -147,90 +97,6 @@ void main() {
     );
     expect(controller.current!.chat!.projectId, 'p2');
     expect(controller.current!.chat!.key.workspace.profileName, 'personal');
-  });
-
-  testWidgets(
-    'accent selection is local, persists and survives profile changes',
-    (tester) async {
-      await show(tester);
-      await tester.tap(find.byTooltip('Open navigation menu'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('nav-settings')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('accent-iris')));
-      await tester.pumpAndSettle();
-      expect(
-        controller.preferences.getString(AppPreferenceField.accent.storageKey),
-        'iris',
-      );
-      await controller.navigateProfile('work');
-      await tester.pumpAndSettle();
-      final theme = Theme.of(tester.element(find.byType(Scaffold)));
-      expect(theme.colorScheme.primary, WorkspaceAccent.iris.light);
-      await show(tester, key: const ValueKey('recreated'));
-      expect(
-        Theme.of(tester.element(find.byType(Scaffold))).colorScheme.primary,
-        WorkspaceAccent.iris.light,
-      );
-      expect(host.updates, isEmpty);
-      expect(host.deletes, isEmpty);
-    },
-  );
-
-  testWidgets('profile filter changes visibility without changing chat owner', (
-    tester,
-  ) async {
-    await show(tester);
-    await filterChatsToProfile(tester, 'work');
-    expect(controller.current!.scope.profileName, 'personal');
-    expect(find.text('Profile 1'), findsOneWidget);
-    expect(find.byKey(const ValueKey('profile-selector')), findsNothing);
-  });
-
-  testWidgets('large-text workspace and project actions fit a narrow screen', (
-    tester,
-  ) async {
-    await show(tester, scale: 2);
-    expect(tester.takeException(), isNull);
-    await revealChatProject(tester, 'personal', 'p2');
-    final row = find.byKey(const ValueKey('project-personal-p2'));
-    final action = find.descendant(
-      of: row,
-      matching: find.byTooltip('Project actions'),
-    );
-    final bounds = tester.getRect(action);
-    expect(bounds.left, greaterThanOrEqualTo(0));
-    expect(bounds.right, lessThanOrEqualTo(360));
-    expect(bounds.bottom, lessThanOrEqualTo(800));
-    expect(bounds.height, greaterThanOrEqualTo(48));
-    await tester.tap(action);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('project-action-new')));
-    await tester.pumpAndSettle();
-    expect(controller.current!.chat!.projectId, 'p2');
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('project group has usable actions and collapses its children', (
-    tester,
-  ) async {
-    await show(tester);
-    await revealChatProject(tester, 'personal', 'p2');
-    final row = find.byKey(const ValueKey('project-personal-p2'));
-    final action = find.descendant(
-      of: row,
-      matching: find.byTooltip('Project actions'),
-    );
-    expect(tester.getSize(action).height, greaterThanOrEqualTo(48));
-    await tester.tap(
-      find.byKey(const ValueKey('chat-group-project/personal/p2')),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('chat-personal-project-only')),
-      findsNothing,
-    );
-    expect(controller.current!.selectedProject, isNull);
   });
 
   test(

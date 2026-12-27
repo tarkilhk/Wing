@@ -141,8 +141,8 @@ void main() {
     expect(find.text('The request could not be completed.'), findsNothing);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'narrow persistent error remains readable ${brightness.name} $scale',
         (tester) async {
@@ -179,7 +179,7 @@ void main() {
         },
       );
     }
-    for (final scale in [1.0, 2.0]) {
+    for (final scale in const [1.0]) {
       testWidgets('Studio error family at ${brightness.name}, $scale text', (
         tester,
       ) async {

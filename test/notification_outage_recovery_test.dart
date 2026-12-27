@@ -75,6 +75,20 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 1100));
       host.changed();
       await _drainObservations();
+      for (var i = 0;
+          i < 40 &&
+              (store.snapshots.isEmpty ||
+                  !store.snapshots.last.contains('retained history'));
+          i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      // Allow any in-flight startup snapshot write to settle before recording baseline count.
+      var stableCount = store.snapshots.length;
+      for (var i = 0; i < 6; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        if (store.snapshots.length == stableCount) break;
+        stableCount = store.snapshots.length;
+      }
       expect(store.snapshots.last, contains('retained history'));
       final writes = store.snapshots.length;
       final metadata = host.metadataReads.length;

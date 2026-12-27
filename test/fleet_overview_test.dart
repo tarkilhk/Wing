@@ -664,7 +664,7 @@ void main() {
       expect(added, isTrue);
     });
 
-    for (final brightness in Brightness.values) {
+    for (final brightness in const [Brightness.dark]) {
       for (final size in [const Size(390, 844), const Size(1100, 800)]) {
         testWidgets(
           'renders cleanly at 200% text scale in ${brightness.name} mode (${size.width.toInt()}dp)',

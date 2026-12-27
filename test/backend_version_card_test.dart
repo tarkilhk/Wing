@@ -109,8 +109,8 @@ void main() {
     expect(find.byTooltip(action).hitTestable(), findsOneWidget);
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'restored update retries and settles ${brightness.name} $scale',
         (tester) async {
@@ -225,7 +225,7 @@ void main() {
         },
       );
     }
-    for (final scale in [1.0, 2.0]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'changed-target warning expires after four seconds ${brightness.name} $scale',
         (tester) async {
@@ -1140,8 +1140,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('update wait and cancel ${brightness.name} $scale', (
         tester,
       ) async {
@@ -1223,8 +1223,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'channel editor opens during an availability refresh ${brightness.name} $scale',
         (tester) async {

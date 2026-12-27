@@ -221,6 +221,43 @@ void main() {
   });
 
   for (final brightness in Brightness.values) {
+    for (final accent in WorkspaceAccent.values) {
+      test(
+        'readable text and actions for ${brightness.name} ${accent.name}',
+        () {
+          final theme = profileWorkspaceTheme(
+            wingTheme(brightness),
+            accent: accent,
+          );
+          final colors = theme.colorScheme;
+          for (final surface in [
+            colors.surface,
+            colors.surfaceContainer,
+            colors.primaryContainer,
+          ]) {
+            expect(
+              contrastRatio(colors.onSurface, surface),
+              greaterThanOrEqualTo(4.5),
+            );
+            expect(
+              contrastRatio(colors.onSurfaceVariant, surface),
+              greaterThanOrEqualTo(4.5),
+            );
+          }
+          expect(
+            contrastRatio(colors.onPrimary, colors.primary),
+            greaterThanOrEqualTo(4.5),
+          );
+          expect(
+            contrastRatio(colors.primary, colors.surfaceContainer),
+            greaterThanOrEqualTo(4.5),
+          );
+        },
+      );
+    }
+  }
+
+  for (final brightness in const [Brightness.dark]) {
     testWidgets('${brightness.name} first connection keeps setup reachable', (
       tester,
     ) async {
@@ -300,40 +337,7 @@ void main() {
         expect(tester.takeException(), isNull);
       }
     });
-    for (final accent in WorkspaceAccent.values) {
-      test(
-        'readable text and actions for ${brightness.name} ${accent.name}',
-        () {
-          final theme = profileWorkspaceTheme(
-            wingTheme(brightness),
-            accent: accent,
-          );
-          final colors = theme.colorScheme;
-          for (final surface in [
-            colors.surface,
-            colors.surfaceContainer,
-            colors.primaryContainer,
-          ]) {
-            expect(
-              contrastRatio(colors.onSurface, surface),
-              greaterThanOrEqualTo(4.5),
-            );
-            expect(
-              contrastRatio(colors.onSurfaceVariant, surface),
-              greaterThanOrEqualTo(4.5),
-            );
-          }
-          expect(
-            contrastRatio(colors.onPrimary, colors.primary),
-            greaterThanOrEqualTo(4.5),
-          );
-          expect(
-            contrastRatio(colors.primary, colors.surfaceContainer),
-            greaterThanOrEqualTo(4.5),
-          );
-        },
-      );
-
+    for (final accent in [WorkspaceAccent.values.first]) {
       for (final viewport in [(360.0, 1.0), (320.0, 2.0), (840.0, 1.0)]) {
         final width = viewport.$1;
         final scale = viewport.$2;

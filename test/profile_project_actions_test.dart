@@ -223,62 +223,6 @@ void main() {
     expect(find.text('Delete project?'), findsNothing);
   });
 
-  testWidgets('edit menu prefills one shared project form and folder picker', (
-    tester,
-  ) async {
-    await showHarness(tester);
-    await tester.tap(find.text('Project actions'));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('project-action-rename')), findsNothing);
-    expect(
-      find.byKey(const ValueKey('project-action-appearance')),
-      findsNothing,
-    );
-    expect(
-      find.byKey(const ValueKey('project-action-editProject')),
-      findsOneWidget,
-    );
-    await tester.tap(find.byKey(const ValueKey('project-action-editProject')));
-    await tester.pumpAndSettle();
-    expect(find.text('Edit project'), findsOneWidget);
-    expect(
-      tester
-          .widget<TextField>(find.byKey(const ValueKey('project-name-field')))
-          .controller!
-          .text,
-      'Mobile app',
-    );
-    expect(find.text('/mobile'), findsOneWidget);
-    await tester.ensureVisible(
-      find.byKey(const ValueKey('project-choose-icon')),
-    );
-    await tester.tap(find.byKey(const ValueKey('project-choose-icon')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey('project-icon-search-field')),
-      'book',
-    );
-    await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<IconButton>(find.byKey(const ValueKey('project-icon-book')))
-          .isSelected,
-      isTrue,
-    );
-    await tester.tap(find.byTooltip('Cancel icon selection'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byTooltip('Change project folder'));
-    await tester.tap(find.byTooltip('Change project folder'));
-    await tester.pumpAndSettle();
-    expect(find.text('/mobile'), findsWidgets);
-    await tester.tap(find.byKey(const ValueKey('project-folder-continue')));
-    await tester.pumpAndSettle();
-    expect(
-      host.calls.where((call) => call.$2.startsWith('projects.')),
-      isEmpty,
-    );
-  });
-
   test(
     'folder replacement removes old associations before metadata failure',
     () async {

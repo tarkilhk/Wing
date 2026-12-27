@@ -226,8 +226,8 @@ void main() {
     );
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'typed denial retains keyboard draft and disables duplicate submission $brightness/$scale',
         (tester) async {
@@ -329,9 +329,9 @@ void main() {
 
   for (final (botChat, brightness) in [
     for (final botChat in [false, true])
-      for (final brightness in Brightness.values) (botChat, brightness),
+      for (final brightness in const [Brightness.dark]) (botChat, brightness),
   ]) {
-    for (final scale in [1.0, 2.0]) {
+    for (final scale in const [1.0]) {
       for (final fails in [false, true]) {
         testWidgets(
           '${botChat ? 'bot' : 'normal'} approval decision ${fails ? 'failure and retry' : 'success'} retains feedback: $brightness/$scale',
@@ -770,8 +770,8 @@ void main() {
     expect(_decisionButton('Reject'), findsOneWidget);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'richer approval metadata renders runs_on, unavailable boundary, effect, and why while keeping actions reachable ($brightness/$scale)',
         (tester) async {

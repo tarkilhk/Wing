@@ -87,7 +87,7 @@ Future<void> testConnection(WidgetTester tester) async {
 
 void main() {
   for (final pluginOwned in [false, true]) {
-    for (final brightness in Brightness.values) {
+    for (final brightness in const [Brightness.dark]) {
       for (final enlarged in [false, true]) {
         testWidgets(
           '${pluginOwned ? 'plugin' : 'config'} tool checklist keeps its draft after a connector change (${brightness.name}, ${enlarged ? 'large' : 'normal'})',
@@ -575,7 +575,7 @@ void main() {
     );
   });
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final enlarged in [false, true]) {
       testWidgets(
         'connector detail inventory failure ${brightness.name} enlarged=$enlarged',

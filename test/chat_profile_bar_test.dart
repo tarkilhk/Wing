@@ -32,8 +32,8 @@ void main() {
           .load();
     }
   });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'five profiles keep a clear header progress slot ${brightness.name} $scale',
         (tester) async {

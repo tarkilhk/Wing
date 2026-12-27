@@ -321,8 +321,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'opened chat metadata is local and survives return $brightness $scale',
         (tester) async {
@@ -589,8 +589,8 @@ void main() {
     expect(bar().selectedProfiles, isEmpty);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'project picker follows profile filter ${brightness.name} $scale',
         (tester) async {
@@ -695,8 +695,8 @@ void main() {
       expect(find.text('Status 2'), findsNothing);
     },
   );
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('startup sort is immediate in $brightness at $scale', (
         tester,
       ) async {
@@ -1462,8 +1462,8 @@ void main() {
     expect(find.textContaining('Could not refresh chats'), findsOneWidget);
     await screenshot(tester, 'dark-error');
   });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('working border ${brightness.name} $scale', (tester) async {
         fixture.exclusiveOwners['session-11'] = 'personal';
         await show(tester, brightness: brightness, scale: scale);

@@ -81,8 +81,8 @@ void main() {
           .load();
     }
   });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'watch, touch, keyboard and hand-back: $brightness / $scale',
         (tester) async {
@@ -784,7 +784,7 @@ void main() {
       await tester.pump();
     },
   );
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final landscape in [false, true]) {
       testWidgets(
         'small phone keyboard and overlays ${brightness.name} $landscape',

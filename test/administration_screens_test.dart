@@ -31,8 +31,8 @@ final _fields = [
 ];
 void main() {
   setUpAll(loadFormFamilyFonts);
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'unlimited execution saves through controls ${brightness.name} $scale',
         (tester) async {
@@ -332,8 +332,8 @@ void main() {
     expect(find.text('Updated preview copy.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'administration uses the shared skill viewer ${brightness.name} $scale',
         (tester) async {
@@ -766,7 +766,7 @@ void main() {
     );
   });
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     testWidgets(
       'settings fit 360dp, large text and open keyboard in ${brightness.name}',
       (tester) async {

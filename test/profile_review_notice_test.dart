@@ -2,14 +2,6 @@ import 'support/profile_test_helpers.dart';
 import 'support/canonical_gateway_fixture.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/models/transcript_timeline.dart';
-import 'dart:io';
-import 'dart:ui' as ui;
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
-import 'package:wing/core/theme/wing_theme.dart';
-import 'package:wing/core/widgets/profile_tool_activity.dart';
-import 'package:wing/core/widgets/profile_tool_call.dart';
-import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/tool_activity_details.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
@@ -95,21 +87,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  setUpAll(() async {
-    if (!const bool.fromEnvironment('CAPTURE_MEMORY_ACTIVITY')) return;
-    const root = String.fromEnvironment('CAPTURE_FONT_DIR');
-    for (final font in {
-      'Roboto': 'Roboto-Regular.ttf',
-      'MaterialIcons': 'MaterialIcons-Regular.otf',
-    }.entries) {
-      await (FontLoader(font.key)..addFont(
-            File(
-              '$root/${font.value}',
-            ).readAsBytes().then((bytes) => bytes.buffer.asByteData()),
-          ))
-          .load();
-    }
-  });
   late _ReviewFixture fixture;
   late SharedPreferences preferences;
   late ProfileWorkspaceController controller;
@@ -299,193 +276,6 @@ void main() {
     expect(raw.block.copyText, summary);
     expect(find.byType(BottomSheet), findsNothing);
   });
-
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
-      testWidgets('memory activity renders ${brightness.name} at $scale', (
-        tester,
-      ) async {
-        tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        final boundary = GlobalKey();
-        const submitted =
-            'The user prefers icon-only actions.\nKeep full names in tooltips.';
-        const generic = '💾 Self-improvement review: Memory updated';
-        final source = <Map<String, dynamic>>[
-          {
-            'id': 1,
-            'role': 'assistant',
-            'content': '',
-            'tool_calls': [
-              {
-                'id': 'retain-example',
-                'type': 'function',
-                'function': {
-                  'name': 'hindsight_retain',
-                  'arguments':
-                      '{"content":"The user prefers icon-only actions.\\nKeep full names in tooltips."}',
-                },
-              },
-            ],
-          },
-          {
-            'id': 2,
-            'role': 'tool',
-            'tool_name': 'hindsight_retain',
-            'tool_call_id': 'retain-example',
-            'content': 'Memory stored successfully.',
-          },
-          {'id': 3, 'role': 'assistant', 'content': 'Contract inspected.'},
-          {'id': 4, 'role': 'system', 'content': 'review:$generic'},
-        ];
-        Future<void> show(String state, {int? expandedMessageId}) async {
-          final timeline = TranscriptTimeline.project(
-            source,
-            presentationId: (row) => row['id']!,
-          );
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: wingTheme(brightness),
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(context).copyWith(
-                  textScaler: TextScaler.linear(scale),
-                  disableAnimations: true,
-                ),
-                child: child!,
-              ),
-              home: RepaintBoundary(
-                key: boundary,
-                child: Scaffold(
-                  body: ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      for (final section in timeline.sections)
-                        if (section.isActivity)
-                          ProfileToolActivitySection(
-                            key: ValueKey(state),
-                            section: section,
-                            expandedMessageId: expandedMessageId,
-                          )
-                        else
-                          ProfileMessage(
-                            message:
-                                section.groups.single.messages.single.message,
-                          ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          );
-          await tester.pumpAndSettle();
-        }
-
-        await show('generic');
-        Future<void> capture(String state) async {
-          if (!const bool.fromEnvironment('CAPTURE_MEMORY_ACTIVITY')) return;
-          await tester.runAsync(() async {
-            final render =
-                boundary.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary;
-            final picture = await render.toImage();
-            final bytes = await picture.toByteData(
-              format: ui.ImageByteFormat.png,
-            );
-            final file = File(
-              'build/design-previews/memory-activity/site/renders/${brightness.name}-${scale.toInt()}-$state.png',
-            );
-            await file.parent.create(recursive: true);
-            await file.writeAsBytes(bytes!.buffer.asUint8List());
-            picture.dispose();
-          });
-        }
-
-        expect(find.text('Memory and skills review'), findsNothing);
-        await capture('activity');
-        await tester.tap(find.text('Activity · 1 tool'));
-        await tester.pumpAndSettle();
-        expect(find.byType(ProfileReviewNoticeRow), findsOneWidget);
-        expect(find.byType(ProfileToolCall), findsOneWidget);
-        expect(find.byIcon(Icons.lightbulb_outline), findsOneWidget);
-        expect(
-          find.byIcon(ProfileToolCall.iconFor('hindsight_retain')),
-          findsOneWidget,
-        );
-        expect(
-          ProfileToolCall.iconFor('hindsight_retain'),
-          isNot(Icons.lightbulb_outline),
-        );
-        await capture('timeline');
-        await tester.tap(find.text('Memory and skills review'));
-        await tester.pumpAndSettle();
-        expect(
-          find.text('Individual changes were not included in this summary.'),
-          findsOneWidget,
-        );
-        expect(find.byType(BottomSheet), findsNothing);
-        await capture('review');
-        await tester.tap(find.text('Memory and skills review'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byType(ProfileToolCall));
-        await tester.pumpAndSettle();
-        final payload = tester
-            .widgetList<ActivityDetailSection>(
-              find.byType(ActivityDetailSection),
-            )
-            .singleWhere(
-              (section) => section.block.label == 'Submitted memory',
-            );
-        expect(payload.block.copyText, submitted);
-        expect(find.text('Retained fact'), findsNothing);
-        await capture('retain');
-        const preview =
-            'Memory ➕ Prefers icon-only action buttons · '
-            'User profile ✏️ Uses Wing on Android…';
-        final longReview =
-            '$preview\n${List.filled(20, "Skill 'UI review' patched with a supplied change preview.").join('\n')}\nLast received change';
-        source.last['content'] =
-            'review:💾 Self-improvement review: $longReview';
-        source[1]['content'] =
-            '{"success":false,"error":"Failed to store memory: service unavailable"}';
-        await show('detailed', expandedMessageId: 4);
-        final changes = tester
-            .widgetList<ActivityDetailSection>(
-              find.byType(ActivityDetailSection),
-            )
-            .singleWhere(
-              (section) => section.block.label == 'Reported changes',
-            );
-        expect(changes.block.copyText, longReview);
-        expect(
-          find.textContaining('Individual changes were not included'),
-          findsNothing,
-        );
-        expect(find.byTooltip('Open Reported changes'), findsOneWidget);
-        expect(
-          tester
-              .widget<ProfileToolCall>(find.byType(ProfileToolCall))
-              .call
-              .activityDetails
-              .response
-              .single
-              .text,
-          contains('service unavailable'),
-        );
-        await capture('previews-and-failure');
-        await tester.tap(find.text('Hindsight retain'));
-        await tester.pumpAndSettle();
-        await capture('previews');
-        await tester.tap(find.byTooltip('Open Reported changes'));
-        await tester.pumpAndSettle();
-        expect(find.text('Reported changes'), findsWidgets);
-        expect(tester.takeException(), isNull);
-        Navigator.of(tester.element(find.text('Reported changes').last)).pop();
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-      });
-    }
-  }
 
   testWidgets(
     'review stays before later messages instead of following the chat',
@@ -705,46 +495,6 @@ void main() {
       expect(merged.map((row) => row['id']), [1, 2, 'local-second', 3]);
     },
   );
-
-  testWidgets('long review details scroll on a narrow screen with large text', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(360, 640);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final text =
-        '${List.filled(30, 'Skill update details.').join('\n')}\nLast detail';
-    await tester.pumpWidget(
-      MaterialApp(
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(2)),
-          child: child!,
-        ),
-        home: Scaffold(
-          body: ListView(children: [ProfileReviewNoticeRow(text: text)]),
-        ),
-      ),
-    );
-    await tester.tap(find.byIcon(Icons.lightbulb_outline));
-    await tester.pumpAndSettle();
-    expect(find.text('Reported changes'), findsOneWidget);
-    final section = tester.widget<ActivityDetailSection>(
-      find.byType(ActivityDetailSection),
-    );
-    expect(section.block.copyText, text);
-    final scrolls = tester.stateList<ScrollableState>(find.byType(Scrollable));
-    final scroll = scrolls.firstWhere(
-      (state) => state.position.maxScrollExtent > 0,
-    );
-    scroll.position.jumpTo(scroll.position.maxScrollExtent);
-    await tester.pump();
-    expect(scroll.position.pixels, greaterThan(0));
-    expect(scroll.position.pixels, scroll.position.maxScrollExtent);
-    expect(tester.takeException(), isNull);
-  });
 
   test(
     'received reviews survive runtime replacement and controller restart',

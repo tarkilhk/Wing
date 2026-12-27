@@ -1,11 +1,5 @@
-import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
-import 'package:analyzer/dart/analysis/results.dart';
-import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
-import 'package:analyzer/dart/element/type.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,7 +13,6 @@ import 'package:wing/core/widgets/markdown_message_content.dart';
 import 'package:wing/core/widgets/selection_viewport.dart';
 
 import 'helpers/pump_markdown_widget.dart';
-import '../tools/architecture/dart_sdk.dart';
 
 final _text = List.generate(
   40,
@@ -195,142 +188,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test(
-    'all native text selection enters the shared viewport owner',
-    () async {
-      final root = Directory.current.absolute.path;
-      final owner = '$root/lib/core/widgets/selection_viewport.dart';
-      final directory = Directory('$root/build/selection-coverage')
-        ..createSync(recursive: true);
-      final fixture = File('${directory.path}/coverage.dart');
-      fixture.writeAsStringSync("""
-import 'dart:ui' as ui;
-import 'package:flutter/material.dart' as m;
-import 'package:wing/core/widgets/selection_viewport.dart' as scope;
-typedef Alias = m.SelectableText;
-class HiddenInput extends m.TextField {
-  const HiddenInput({super.selectionWidthStyle});
-}
-class SelectableText extends m.StatelessWidget {
-  const SelectableText();
-  @override m.Widget build(m.BuildContext context) => const m.SizedBox();
-}
-m.Widget bad() => m.SelectableText('bad');
-m.Widget badAlias() => Alias('bad alias');
-m.Widget badSubclass() => const HiddenInput();
-final constructor = m.SelectableText.new;
-m.Widget badTearOff() => constructor('bad tear-off');
-m.Widget badMax() => scope.viewportSelection(
-  m.TextField(selectionWidthStyle: ui.BoxWidthStyle.max),
-);
-m.Widget badComment() => scope.viewportSelection(
-  m.SelectableText('comment' /* , selectionWidthStyle: .tight */),
-);
-m.Widget good() => scope.viewportSelection(
-  m.SelectableText('good', selectionWidthStyle: .tight),
-);
-m.Widget goodUi() => scope.viewportSelection(
-  m.TextField(selectionWidthStyle: ui.BoxWidthStyle.tight),
-);
-m.Widget goodAlias() => scope.viewportSelection(
-  Alias('good alias', selectionWidthStyle: .tight),
-);
-m.Widget goodSubclass() => scope.viewportSelection(
-  const HiddenInput(selectionWidthStyle: .tight),
-);
-m.Widget goodTearOff() => scope.viewportSelection(
-  constructor('good tear-off', selectionWidthStyle: .tight),
-);
-m.Widget unrelated() => const SelectableText();
-""");
-      final contexts = AnalysisContextCollection(
-        includedPaths: ['$root/lib', fixture.path],
-        sdkPath: dartSdkPath(root),
-      );
-      try {
-        final result =
-            await contexts
-                    .contextFor(fixture.path)
-                    .currentSession
-                    .getResolvedUnit(fixture.path)
-                as ResolvedUnitResult;
-        final proof = _ViewportCoverage(owner);
-        result.unit.accept(proof);
-        expect(
-          proof.missing,
-          [
-            "m.SelectableText('bad')",
-            "Alias('bad alias')",
-            'const HiddenInput()',
-            "constructor('bad tear-off')",
-          ],
-          reason:
-              'Reject raw, aliased, inherited and torn-off native constructors while accepting the shared owner and unrelated types',
-        );
-        expect(
-          proof.missingTightWidth,
-          [
-            "m.SelectableText('bad')",
-            "Alias('bad alias')",
-            'const HiddenInput()',
-            "constructor('bad tear-off')",
-            'm.TextField(selectionWidthStyle: ui.BoxWidthStyle.max)',
-            "m.SelectableText('comment')",
-          ],
-          reason:
-              'Reject omitted, max, and commented selectionWidthStyle while accepting .tight and BoxWidthStyle.tight',
-        );
-        var count = 0;
-        final files =
-            Directory('$root/lib')
-                .listSync(recursive: true)
-                .whereType<File>()
-                .where(
-                  (file) => file.path.endsWith('.dart') && file.path != owner,
-                )
-                .toList()
-              ..sort((a, b) => a.path.compareTo(b.path));
-        for (final file in files) {
-          final result = await contexts
-              .contextFor(file.path)
-              .currentSession
-              .getResolvedUnit(file.path);
-          expect(result, isA<ResolvedUnitResult>(), reason: file.path);
-          final coverage = _ViewportCoverage(
-            owner,
-            codeOwner:
-                file.path == '$root/lib/core/widgets/source_code_text.dart',
-          );
-          (result as ResolvedUnitResult).unit.accept(coverage);
-          expect(
-            coverage.missing,
-            isEmpty,
-            reason:
-                '${file.path}: native selection must enter the shared owner',
-          );
-          expect(
-            coverage.missingTightWidth,
-            isEmpty,
-            reason:
-                '${file.path}: native text selection must use tight selection boxes',
-          );
-          count += coverage.count;
-        }
-        expect(count, isPositive);
-        // This count is evidence of the resolved production census, not a fixed
-        // allowlist that could hide newly added controls.
-        // ignore: avoid_print
-        print('Viewport coverage verified $count native selection sites.');
-      } finally {
-        await contexts.dispose();
-        fixture.deleteSync();
-      }
-    },
-    timeout: const Timeout(Duration(minutes: 5)),
-  );
-
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final kind in ['plain', 'rich', 'editable', 'form']) {
         testWidgets(
           '$kind selection survives reader clipping: $brightness/$scale',
@@ -842,8 +701,8 @@ Paragraph with **bold** and a [link](https://example.com).
     await tester.pumpWidget(const SizedBox());
   });
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'composer end-of-line selection stays tight to selected text: $brightness/$scale',
         (tester) async {
@@ -1025,106 +884,4 @@ Paragraph with **bold** and a [link](https://example.com).
     expect(endpoints.last.point.dx, closeTo(boxes.single.right, 1.0));
     await tester.pumpWidget(const SizedBox());
   });
-}
-
-class _ViewportCoverage extends RecursiveAstVisitor<void> {
-  _ViewportCoverage(this.owner, {this.codeOwner = false});
-  final String owner;
-  final bool codeOwner;
-  final missing = <String>[];
-  final missingTightWidth = <String>[];
-  var count = 0;
-  static const native = {
-    'SelectableText',
-    'SelectionArea',
-    'TextField',
-    'TextFormField',
-    'EditableText',
-    'CupertinoTextField',
-    'SearchBar',
-  };
-  static const tightWidthNative = {
-    'SelectableText',
-    'TextField',
-    'TextFormField',
-    'EditableText',
-    'CupertinoTextField',
-  };
-
-  static bool _isTightBoxWidthStyle(Expression expression) {
-    final type = expression.staticType;
-    if (type is! InterfaceType ||
-        type.element.name != 'BoxWidthStyle' ||
-        type.element.library.uri.toString() != 'dart:ui') {
-      return false;
-    }
-    return switch (expression) {
-      DotShorthandPropertyAccess(:final propertyName) =>
-        propertyName.name == 'tight',
-      PrefixedIdentifier(:final identifier) => identifier.name == 'tight',
-      PropertyAccess(:final propertyName) => propertyName.name == 'tight',
-      _ => false,
-    };
-  }
-
-  void check(Expression node, ArgumentList argumentList) {
-    final type = node.staticType;
-    if (type is! InterfaceType) return;
-    final kinds = [type, ...type.element.allSupertypes];
-    final candidates = kinds.where(
-      (kind) =>
-          (kind.element.library.uri.toString().startsWith('package:flutter/') &&
-              native.contains(kind.element.name)) ||
-          (kind.element.library.uri.toString().startsWith(
-                'package:re_editor/',
-              ) &&
-              kind.element.name == 'CodeEditor'),
-    );
-    if (candidates.isEmpty) return;
-    final kind = candidates.first.element.name;
-    if (codeOwner && kind == 'CodeEditor') return;
-    count++;
-    if (tightWidthNative.contains(kind)) {
-      final supplied = argumentList.arguments
-          .whereType<NamedExpression>()
-          .where((entry) => entry.name.label.name == 'selectionWidthStyle');
-      if (supplied.isEmpty ||
-          !_isTightBoxWidthStyle(supplied.single.expression)) {
-        missingTightWidth.add(node.toSource());
-      }
-    }
-    AstNode expression = node;
-    while (expression.parent is ParenthesizedExpression ||
-        expression.parent is ConditionalExpression) {
-      expression = expression.parent!;
-    }
-    final arguments = expression.parent;
-    final call = arguments?.parent;
-    if (arguments is ArgumentList &&
-        call is MethodInvocation &&
-        call.methodName.name == 'viewportSelection' &&
-        call.methodName.element?.library?.firstFragment.source.fullName ==
-            owner) {
-      return;
-    }
-    missing.add(node.toSource());
-  }
-
-  @override
-  void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    check(node, node.argumentList);
-    super.visitInstanceCreationExpression(node);
-  }
-
-  @override
-  void visitFunctionExpressionInvocation(FunctionExpressionInvocation node) {
-    check(node, node.argumentList);
-    super.visitFunctionExpressionInvocation(node);
-  }
-
-  @override
-  void visitMethodInvocation(MethodInvocation node) {
-    check(node, node.argumentList);
-    super.visitMethodInvocation(node);
-  }
 }

@@ -408,7 +408,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     testWidgets(
       'failed image keeps actions reachable at enlarged text: $brightness',
       (tester) async {
@@ -452,8 +452,8 @@ void main() {
     );
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('inline image at phone size: $brightness $scale', (
         tester,
       ) async {

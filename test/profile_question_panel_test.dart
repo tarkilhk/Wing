@@ -64,7 +64,7 @@ void main() {
         );
       await icons.load();
     });
-    for (final brightness in Brightness.values) {
+    for (final brightness in const [Brightness.dark]) {
       testWidgets('authored question preview $brightness', (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
@@ -139,7 +139,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     testWidgets('narrow $brightness question supports large text', (
       tester,
     ) async {

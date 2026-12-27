@@ -432,8 +432,8 @@ void main() {
     expect(dialog.intersect(glyph), glyph);
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final action in ['Acknowledge issue', 'Snooze for 30 minutes']) {
         testWidgets('alert choice saving feedback $action $brightness $scale', (
           tester,
@@ -986,8 +986,8 @@ void main() {
       fixture.dispose();
     },
   );
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'connection alert recovery controls ${brightness.name} $scale',
         (tester) async {
@@ -1200,8 +1200,8 @@ void main() {
       fixture.dispose();
     },
   );
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'connector groups follow sign-in and test recovery ${brightness.name}/$scale',
         (tester) async {

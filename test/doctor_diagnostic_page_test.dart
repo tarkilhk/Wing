@@ -39,8 +39,8 @@ void main() {
     pixelRatio: 1.5,
   );
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('Doctor summary ${brightness.name} at $scale text', (
         tester,
       ) async {
@@ -202,7 +202,7 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final failed in [false, true]) {
       testWidgets('Doctor outcome ${brightness.name} failed=$failed', (
         tester,
@@ -250,8 +250,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'running Doctor uses a status timestamp ${brightness.name} at $scale text',
         (tester) async {

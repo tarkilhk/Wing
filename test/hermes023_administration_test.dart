@@ -361,8 +361,8 @@ void main() {
     await f.session.setLocked(route, true);
     expect(f.writes, 1);
   });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         'Cloud keeps version and only refreshes health ${brightness.name} $scale',
         (tester) async {

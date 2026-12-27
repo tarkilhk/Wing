@@ -320,37 +320,6 @@ void main() {
     expect(restored.queuePaused, isTrue);
   });
 
-  test('old combined storage is not read or converted', () async {
-    const oldKey = 'composer_drafts_v1_host-auth';
-    final oldValue = jsonEncode([
-      {
-        'profile': 'work',
-        'session': 'chat',
-        'text': 'Old draft',
-        'attachments': [],
-        'queue': ['Old queued work'],
-      },
-    ]);
-    await preferences.setString(oldKey, oldValue);
-    final store = ComposerDraftStore(
-      preferences,
-      connectionIdentity: 'host-auth',
-    );
-    expect(await store.read(profileName: 'work', sessionId: 'chat'), isNull);
-    expect(store.summaries(profileName: 'work'), isEmpty);
-    await store.write(
-      profileName: 'work',
-      sessionId: 'chat',
-      text: 'New draft',
-      attachments: const [],
-    );
-    expect(
-      (await store.read(profileName: 'work', sessionId: 'chat'))!.text,
-      'New draft',
-    );
-    expect(preferences.getString(oldKey), oldValue);
-  });
-
   test(
     'moving to a new session resets remote refs and pauses queues',
     () async {

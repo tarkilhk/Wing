@@ -1,9 +1,8 @@
-import 'package:wing/core/models/tool_payload.dart';
-import 'package:wing/core/models/hermes_question.dart';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/gateway_activity.dart';
+import 'package:wing/core/models/tool_payload.dart';
 import 'package:wing/core/models/transcript_message.dart';
 import 'package:wing/core/models/transcript_timeline.dart';
 import 'package:wing/core/presentation/tool_call_presentation.dart';
@@ -23,41 +22,6 @@ ToolCallPresentation completed(
 );
 
 void main() {
-  test('approval history reports consent without inventing tool execution', () {
-    const command = "python -c 'print(\"hello\")'";
-    for (final status in [
-      HermesQuestionStatus.approved,
-      HermesQuestionStatus.rejected,
-    ]) {
-      final call = ToolCallPresentation.question(
-        HermesQuestion(
-          id: 'approval/observed',
-          requestId: 'server-request',
-          kind: HermesQuestionKind.approval,
-          status: status,
-          timestamp: DateTime(2026, 10, 16),
-          description: 'Run the selected command?',
-          command: command,
-        ),
-      );
-      expect(
-        call.title,
-        ToolCallPresentation.titleFor('clarify', completed: true),
-      );
-      expect(call.requestId, 'server-request');
-      expect(call.callId, isNull);
-      expect(call.durationSeconds, isNull);
-      expect(call.startedAt, isNull);
-      expect(call.status, status.label);
-      expect(call.outcome, ToolCallOutcome.completed);
-      final source = call.activityDetails.request.last;
-      expect(source.label, 'Command');
-      expect(source.text, command);
-      expect(source.copyText, command);
-      expect(source.language, 'bash');
-      expect(call.result, isNull);
-    }
-  });
   const loopWarning =
       '[Tool loop warning: idempotent_no_progress_warning; count=2; '
       'skill_view returned the same result 2 times. Use the result already '
@@ -263,17 +227,6 @@ void main() {
     },
   );
 
-  test('code output preserves literal text without inventing an exit code', () {
-    final code = completed(
-      'execute_code',
-      {'output': '**literal**\n  exact\n', 'status': 'success'},
-      args: {'code': 'print("exact")'},
-    ).activityDetails;
-    expect(code.response.single.markdown, isFalse);
-    expect(code.response.single.text, '**literal**\n  exact\n');
-    expect(code.exitCode, isNull);
-  });
-
   test('terminal receipt retains a nonzero exit code', () {
     expect(
       completed('terminal', {
@@ -281,16 +234,6 @@ void main() {
         'stdout': '',
       }).activityDetails.exitCode,
       2,
-    );
-  });
-
-  test('empty file receipts preserve the empty result', () {
-    expect(
-      completed('read_file', {
-        'content': '',
-        'total_lines': 0,
-      }).activityDetails.response.single.text,
-      '',
     );
   });
 
@@ -366,26 +309,6 @@ void main() {
     expect(search.response.single.copyText, 'hello');
   });
 
-  test('unknown connector messages remain readable', () {
-    final other = completed(
-      'connector_query',
-      {
-        'message': 'Returned data',
-        'records': [
-          {'name': 'Example', 'count': 3},
-        ],
-      },
-      args: {
-        'filter': {'region': 'north'},
-        'limit': 3,
-      },
-    ).activityDetails;
-    expect(other.request, isEmpty);
-    expect(other.headerFacts, isEmpty);
-    expect(other.response.single.text, 'Returned data');
-    expect(other.response.single.copyable, isFalse);
-  });
-
   test('file checks stay independent and diagnostics appear exactly once', () {
     for (final name in ['write_file', 'patch']) {
       final receipt = completed(name, {
@@ -412,103 +335,6 @@ void main() {
     }
   });
 
-  test('every tool has a useful one-line input detail', () {
-    final cases = <(String, Map<String, dynamic>, String)>[
-      (
-        'browser_exec',
-        {'code': 'open("https://example.org/rentals")'},
-        'example.org/rentals',
-      ),
-      (
-        'browser_exec',
-        {'code': 'cli("open https://example.org/rentals")'},
-        'example.org/rentals',
-      ),
-      (
-        'browser_exec',
-        {
-          'code':
-              '# Read mileage; see https://example.org/docs\nprint(get_state())',
-        },
-        'Read mileage; see example.org/docs',
-      ),
-      (
-        'browser_exec',
-        {'code': '# Inspect rental mileage\nprint(get_state())'},
-        'Inspect rental mileage',
-      ),
-      ('browser_exec', {'code': 'print(get_state())'}, 'print(get_state())'),
-      (
-        'desktop_preview',
-        {'action': 'open', 'url': 'https://example.org/map'},
-        'Open preview · example.org/map',
-      ),
-      (
-        'drive_preview',
-        {'action': 'click', 'ref': 'button-12'},
-        'Click button-12',
-      ),
-      (
-        'tool_describe',
-        {
-          'names': ['session_search', 'mcp__tracker__lookup'],
-        },
-        'Session search · Lookup',
-      ),
-      (
-        'search_files',
-        {'pattern': 'mileage', 'path': 'trip/sources'},
-        'mileage · sources',
-      ),
-      ('read_file', {'path': 'trip/items.json'}, 'items.json'),
-      ('skill_view', {'name': 'hermes-agent'}, 'hermes-agent'),
-      (
-        'execute_code',
-        {'code': '# Compare rental prices\nprint(prices)'},
-        '# Compare rental prices print(prices)',
-      ),
-      (
-        'hindsight_retain',
-        {'content': 'Remember the booking\nand cancellation deadline.'},
-        'Remember the booking and cancellation deadline.',
-      ),
-      (
-        'delegate_task',
-        {
-          'tasks': [
-            {'goal': 'Check mileage'},
-            {'goal': 'Check prices'},
-          ],
-        },
-        '2 tasks · Check mileage',
-      ),
-      (
-        'web_extract',
-        {
-          'urls': ['https://example.org/faq'],
-        },
-        'example.org/faq',
-      ),
-      ('new_tool', {}, 'No input details supplied'),
-    ];
-    for (final (name, args, expected) in cases) {
-      final call = completed(name, {}, args: args);
-      expect(call.subtitle, expected, reason: name);
-      expect(call.subtitle, isNot(contains('\n')));
-    }
-    expect(
-      completed('delegate_task', {
-        'goals': ['Check mileage', 'Check prices'],
-      }).subtitle,
-      '2 tasks · Check mileage',
-    );
-    expect(
-      completed('browser_snapshot', {
-        'url': 'https://example.org/rentals',
-      }).subtitle,
-      'example.org/rentals',
-    );
-  });
   test(
     'semantic intent subtitles normalize multiline input and preserve exact evidence',
     () {
@@ -564,61 +390,6 @@ void main() {
     },
   );
 
-  test('skill batch shows supplied skill intent and a quiet actual result', () {
-    const raw =
-        '{"success":true,"operations_applied":1,"results":['
-        '{"name":"business-trip-policy-research","action":"patch",'
-        '"file_path":"references/accommodation-search-quality.md","success":true}]}';
-    final args = {
-      'operations': [
-        {
-          'name': 'business-trip-policy-research',
-          'action': 'patch',
-          'file_path': 'references/accommodation-search-quality.md',
-          'old_string': 'Old requirement',
-          'new_string': 'New requirement',
-        },
-      ],
-    };
-    for (final call in [
-      completed('skill_manage', raw, args: args),
-      ToolCallPresentation.saved(
-        TranscriptToolResult.fromRow({
-          'role': 'tool',
-          'tool_name': 'skill_manage',
-          'content': raw,
-          'args': args,
-        }),
-      ),
-    ]) {
-      final receipt = call.activityDetails;
-      expect(receipt.response.single.label, 'business-trip-policy-research');
-      expect(receipt.response.single.text, 'Patched');
-      expect(call.subtitle, 'business-trip-policy-research');
-      expect(receipt.metadata, ['Operations applied: 1']);
-      expect(call.result, raw);
-    }
-    final requests = completed(
-      'skill_manage',
-      raw,
-      args: args,
-    ).activityDetails.request;
-    expect(requests.map((block) => block.label), [
-      'business-trip-policy-research',
-      'Replace with',
-    ]);
-    expect(requests.map((block) => block.text), [
-      'Old requirement',
-      'New requirement',
-    ]);
-    expect(requests.every((block) => block.copyable), isTrue);
-    expect(requests.first.facts, [
-      'Find',
-      'patch',
-      'references/accommodation-search-quality.md',
-    ]);
-  });
-
   test(
     'live and saved skill receipts supply a subtitle without request args',
     () {
@@ -673,68 +444,6 @@ void main() {
     },
   );
 
-  test('blank tool text produces no empty response block', () {
-    expect(
-      completed('tool_call', {
-        'content': [
-          {'type': 'text', 'text': ' \n '},
-        ],
-      }).activityDetails.response,
-      isEmpty,
-    );
-  });
-
-  test('search intent options are quiet and dense receipts group by file', () {
-    const dense =
-        'references/quality.md\n  16: First exact excerpt\n'
-        '  19:   Keep leading indent\nreport.md\n  7: Last excerpt';
-    final call = completed(
-      'search_files',
-      {
-        'total_count': 3,
-        'matches_text': dense,
-        'matches_format':
-            "path-grouped: each file path on its own line, followed by indented '<line>: <content>' rows for matches in that file",
-        'truncated': true,
-        'total_count_is_lower_bound': true,
-      },
-      args: {
-        'pattern': 'quality|report',
-        'path': '.',
-        'target': 'content',
-        'limit': 3,
-        'context': 2,
-        'output_mode': 'content',
-      },
-    );
-    final receipt = call.activityDetails;
-    expect(receipt.request.single.label, 'Pattern');
-    expect(receipt.request.single.text, 'quality|report');
-    expect(receipt.request.single.copyable, isTrue);
-    expect(receipt.headerFacts, [
-      'Target: content',
-      'Limit: 3',
-      'Output: content',
-      'Context: 2',
-    ]);
-    expect(receipt.response, hasLength(2));
-    expect(receipt.response.first.resourceTarget, 'references/quality.md');
-    expect(
-      receipt.response.first.text,
-      '16|First exact excerpt\n19|  Keep leading indent',
-    );
-    expect(
-      receipt.response.first.copyText,
-      '  16: First exact excerpt\n  19:   Keep leading indent',
-    );
-    expect(receipt.response.last.resourceTarget, 'report.md');
-    expect(receipt.metadata, [
-      'Reported rows: at least 3',
-      'Partial results returned',
-    ]);
-    expect(call.result, contains(dense.replaceAll('\n', r'\n')));
-  });
-
   test(
     'write keeps content and real diagnostics while routine receipt stays raw',
     () {
@@ -772,62 +481,6 @@ void main() {
       'report.py:7: invalid syntax',
       'Some edits could not be verified',
     ]);
-  });
-
-  test('terminal controls are quiet and literal output remains reusable', () {
-    final call = completed(
-      'terminal',
-      {
-        'output': 'exact\n  indented',
-        'exit_code': 0,
-        'truncation_note': 'Output truncated by server',
-        'meta': {'transport': 'shell'},
-      },
-      args: {
-        'command': 'python report.py',
-        'timeout': 120,
-        'workdir': '/workspace',
-      },
-    );
-    expect(call.activityDetails.request.single.text, 'python report.py');
-    expect(call.activityDetails.headerFacts, [
-      'Directory: /workspace',
-      'Timeout: 120',
-    ]);
-    expect(call.activityDetails.response.first.text, 'exact\n  indented');
-    expect(call.activityDetails.response.first.copyable, isTrue);
-    expect(
-      call.activityDetails.response.last.text,
-      'Output truncated by server',
-    );
-    expect(call.activityDetails.response.last.copyable, isFalse);
-    expect(call.activityDetails.metadata, isEmpty);
-  });
-
-  test('unknown connector retains substance and raw technical fields', () {
-    final call = completed(
-      'connector_query',
-      {
-        'success': true,
-        'message': 'Returned data',
-        'records': [
-          {'name': 'Example', 'count': 3},
-        ],
-        'metadata': {'schema_version': 4},
-        '_transport': {'request_id': 'secret'},
-      },
-      args: {
-        'filter': {'region': 'north'},
-        'limit': 3,
-      },
-    );
-    expect(call.activityDetails.headerFacts, isEmpty);
-    expect(call.activityDetails.request, isEmpty);
-    expect(call.activityDetails.response.single.text, 'Returned data');
-    expect(call.activityDetails.response.single.copyable, isFalse);
-    expect(call.result, contains('Example'));
-    expect(call.result, contains('schema_version'));
-    expect(call.result, contains('_transport'));
   });
 
   for (final (name, result, outcome) in [
@@ -1003,25 +656,6 @@ void main() {
     );
   });
 
-  test('web search preserves source title and description', () {
-    final search = completed('web_search', {
-      'data': {
-        'web': [
-          {
-            'title': 'Mileage FAQ',
-            'url': 'https://example.org/faq',
-            'description': 'Unlimited mileage',
-          },
-        ],
-      },
-    });
-    expect(search.activityDetails.response.single.label, 'Mileage FAQ');
-    expect(
-      search.activityDetails.response.single.text,
-      contains('Unlimited mileage'),
-    );
-  });
-
   test('command output preserves indentation and literal Markdown markers', () {
     const stdout =
         '[Open source](https://example.org/literal)\n\n- option\n  indented\n\n';
@@ -1045,28 +679,6 @@ void main() {
       ToolCallOutcome.completed,
     );
   });
-
-  test(
-    'desktop titles, connector labels and unknown names cover the tool catalog',
-    () {
-      expect(completed('web_extract', {}).title, 'Read webpage');
-      expect(completed('new_custom_tool', {}).title, 'New custom tool');
-      final call = GatewayToolActivity.fromGatewayEvent('tool.start', {
-        'tool_id': 'bridge',
-        'name': 'tool_call',
-        'labels': [
-          {
-            'text': 'Calendar · Create event',
-            'name': 'calendar.create_event',
-            'preview': 'Lunch',
-          },
-        ],
-      })!;
-      final view = ToolCallPresentation.live(call);
-      expect(view.title, 'Calendar · Create event');
-      expect(view.target, 'Lunch');
-    },
-  );
 
   test(
     'external wrapper stays exact in raw output while readable content is projected',

@@ -80,7 +80,7 @@ void main() {
       });
     }
 
-    for (final brightness in Brightness.values) {
+    for (final brightness in const [Brightness.dark]) {
       testWidgets(
         'maps "  WING  " to WingMarkIcon in ${brightness.name} theme',
         (tester) async {
@@ -187,7 +187,7 @@ void main() {
       },
     );
 
-    for (final brightness in Brightness.values) {
+    for (final brightness in const [Brightness.dark]) {
       testWidgets(
         'uses Studio muted token by default in ${brightness.name} theme',
         (tester) async {
@@ -216,7 +216,7 @@ void main() {
       });
     }
 
-    for (final brightness in Brightness.values) {
+    for (final brightness in const [Brightness.dark]) {
       testWidgets(
         'renders muted icon-only fork cue in ${brightness.name} theme',
         (tester) async {

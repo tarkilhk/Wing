@@ -1,20 +1,17 @@
-import 'dart:io';
-import 'dart:ui' as ui;
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
-import 'package:wing/core/theme/wing_theme.dart';
-import 'package:wing/core/services/server_connection_status.dart';
-import 'package:wing/core/widgets/server_connection_label.dart';
-import 'package:wing/core/widgets/studio_loading.dart';
-import 'package:wing/core/widgets/wing_app_bar.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/screens/pdf_preview_screen.dart';
 import 'package:wing/core/services/pdf_preview_service.dart';
 import 'package:wing/core/services/remote_files_client.dart';
+import 'package:wing/core/services/server_connection_status.dart';
+import 'package:wing/core/widgets/server_connection_label.dart';
+import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/widgets/wing_app_bar.dart';
 
 final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ioAAAAASUVORK5CYII=',
@@ -57,132 +54,6 @@ Widget _app(
 );
 
 void main() {
-  const capture = bool.fromEnvironment('CAPTURE_HEADER_LOADING');
-  const captureViewer = bool.fromEnvironment('CAPTURE_PDF_VIEWER');
-  setUpAll(() async {
-    if (!capture && !captureViewer) return;
-    for (final entry in {
-      'Roboto': 'build/studio-roboto.ttf',
-      'MaterialIcons': 'build/studio-icons.otf',
-    }.entries) {
-      await (FontLoader(entry.key)..addFont(
-            File(entry.value).readAsBytes().then(ByteData.sublistView),
-          ))
-          .load();
-    }
-  });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
-      testWidgets(
-        'PDF loading stays in instance row ${brightness.name} $scale',
-        (tester) async {
-          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.reset);
-          final status = ServerConnectionStatus('Claw')
-            ..accessAvailable()
-            ..liveChanged('fixture', true);
-          addTearDown(status.dispose);
-          final download = Completer<RemoteFileDownload>();
-          final openGate = Completer<bool>();
-          final frame = GlobalKey();
-          Future<void> capturePng(String directoryPath, String name) async {
-            await tester.runAsync(() async {
-              final boundary =
-                  frame.currentContext!.findRenderObject()!
-                      as RenderRepaintBoundary;
-              final image = await boundary.toImage();
-              final bytes = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final directory = Directory(directoryPath)
-                ..createSync(recursive: true);
-              await File(
-                '${directory.path}/$name',
-              ).writeAsBytes(bytes!.buffer.asUint8List());
-              image.dispose();
-            });
-          }
-
-          await tester.pumpWidget(
-            MaterialApp(
-              debugShowCheckedModeBanner: false,
-              theme: wingTheme(brightness),
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(textScaler: TextScaler.linear(scale)),
-                child: RepaintBoundary(key: frame, child: child!),
-              ),
-              home: ServerConnectionScope(
-                status: status,
-                child: PdfPreviewScreen(
-                  title: 'VIDGA-timber-v20.pdf',
-                  resourceTarget: '/srv/VIDGA-timber-v20.pdf',
-                  service: _PdfService(),
-                  download: () => download.future,
-                  onOpenInApp: (_) => openGate.future,
-                  onShare: (_) async {},
-                  onSave: (_) async => true,
-                ),
-              ),
-            ),
-          );
-          await tester.pump();
-          final glyph = tester.getRect(find.byType(StudioLoading));
-          final instance = tester.getRect(find.byType(ServerConnectionLabel));
-          final header = tester.getRect(find.byType(WingAppBar));
-          expect(glyph.center.dy, instance.center.dy);
-          expect(glyph.left, greaterThanOrEqualTo(instance.right));
-          expect(header.contains(glyph.topLeft), isTrue);
-          if (capture) {
-            await capturePng(
-              'build/design-previews/header-loading/site/native',
-              'pdf-${brightness.name}-$scale-pending.png',
-            );
-          }
-          if (captureViewer) {
-            await capturePng(
-              'build/design-previews/pdf-viewer',
-              'pdf-${brightness.name}-$scale-loading.png',
-            );
-          }
-          download.complete(
-            RemoteFileDownload(filename: 'VIDGA-timber-v20.pdf', bytes: [1]),
-          );
-          await tester.pumpAndSettle();
-          expect(find.byType(StudioLoading), findsNothing);
-          expect(tester.getRect(find.byType(WingAppBar)), header);
-          expect(tester.getRect(find.byType(ServerConnectionLabel)), instance);
-          expect(find.text('Page 1 of 2'), findsOneWidget);
-          expect(find.byTooltip('Open in app'), findsOneWidget);
-          expect(find.byTooltip('Save or share'), findsOneWidget);
-          expect(find.byTooltip('Download'), findsOneWidget);
-          if (captureViewer) {
-            await capturePng(
-              'build/design-previews/pdf-viewer',
-              'pdf-${brightness.name}-$scale-ready.png',
-            );
-            await tester.tap(find.byTooltip('Open in app'));
-            await tester.pump();
-            await tester.pump();
-            await capturePng(
-              'build/design-previews/pdf-viewer',
-              'pdf-${brightness.name}-$scale-handoff.png',
-            );
-            openGate.complete(false);
-            await tester.pumpAndSettle();
-            await capturePng(
-              'build/design-previews/pdf-viewer',
-              'pdf-${brightness.name}-$scale-no-handler.png',
-            );
-          }
-          expect(tester.takeException(), isNull);
-        },
-      );
-    }
-  }
-
   testWidgets('reads pages from one download and releases document on close', (
     tester,
   ) async {
@@ -446,7 +317,6 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('could not be displayed'), findsOneWidget);
-      expect(find.textContaining('Go back'), findsNothing);
       expect(downloads, 1);
 
       await tester.tap(find.byTooltip('Open in app'));

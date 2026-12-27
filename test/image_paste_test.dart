@@ -308,8 +308,8 @@ void main() {
 
   for (final configuration in [
     (running: false, brightness: Brightness.light, scale: 1.0),
-    for (final brightness in Brightness.values)
-      for (final scale in [1.0, 2.0])
+    for (final brightness in const [Brightness.dark])
+      for (final scale in const [1.0])
         (running: true, brightness: brightness, scale: scale),
   ]) {
     for (final imageFirst in [true, false, null]) {

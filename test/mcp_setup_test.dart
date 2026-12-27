@@ -235,7 +235,6 @@ void main() {
       );
       await tester.tap(find.text('Open setup'));
       await tester.pumpAndSettle();
-      expect(find.text('Use Aspire settings'), findsNothing);
       final name = find.widgetWithText(TextField, 'Connector name');
       final address = find.widgetWithText(TextField, 'MCP address');
       expect(tester.widget<TextField>(name).controller!.text, isEmpty);

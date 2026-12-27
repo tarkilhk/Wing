@@ -75,7 +75,7 @@ void main() {
     expect(find.textContaining('network returns'), findsNothing);
   });
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final enlarged in [false, true]) {
       testWidgets(
         'retry press and held recovery ${brightness.name} $enlarged',
@@ -292,7 +292,7 @@ void main() {
     expect(find.text('Connection details'), findsNothing);
   });
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     testWidgets(
       'server label and details fit narrow enlarged ${brightness.name}',
       (tester) async {

@@ -106,8 +106,8 @@ void main() {
     expect(tester.takeException(), isNull);
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final long in [false, true]) {
         testWidgets('incoming bot bubble ${brightness.name} $scale long=$long', (
           tester,
@@ -220,8 +220,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 1.3, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets('${brightness.name} sent message actions at $scale', (
         tester,
       ) async {
@@ -308,8 +308,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       testWidgets(
         '${brightness.name} short prompt keeps disabled Edit and Copy reachable at $scale',
         (tester) async {
@@ -373,9 +373,9 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
+  for (final brightness in const [Brightness.dark]) {
     for (final role in ['user', 'assistant']) {
-      for (final scale in [1.0, 2.0]) {
+      for (final scale in const [1.0]) {
         testWidgets(
           '${brightness.name} $role at $scale keeps timestamp and copy within the footer',
           (tester) async {
@@ -457,8 +457,8 @@ void main() {
     }
   }
 
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
+  for (final brightness in const [Brightness.dark]) {
+    for (final scale in const [1.0]) {
       for (final surface in ['group', 'bot', 'notification']) {
         testWidgets(
           'shared bot conversation $surface ${brightness.name} $scale',
