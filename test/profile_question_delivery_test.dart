@@ -600,7 +600,9 @@ void main() {
           final reply = Completer<void>();
           host.onClarifyResponse = () => reply.future;
           host.clarifyResult = {'status': 'expired'};
+          final resumeStarted = Completer<void>();
           final resume = Completer<void>();
+          host.resumeStarted = resumeStarted;
           host.resumeDelay = resume;
           addTearDown(() {
             if (!resume.isCompleted) resume.complete();
@@ -635,12 +637,13 @@ void main() {
           }
           expect(chat.runtime.pendingQuestion, isNull);
           expect(find.byKey(const Key('clarify-skip')), findsNothing);
+          expect(resumeStarted.isCompleted, isTrue);
           expect(
             find.byWidgetPredicate(
               (widget) =>
                   widget is StudioLoading && widget.label == 'Reconnecting',
             ),
-            findsOneWidget,
+            findsNothing,
           );
           expect(tester.takeException(), isNull);
           await captureFormFamily(

@@ -27,6 +27,7 @@ import 'package:wing/core/services/recent_conversation_snapshot_store.dart';
 import 'package:wing/core/services/recent_conversation_snapshots.dart';
 import 'package:wing/core/services/server_connection_status.dart';
 import 'package:wing/core/services/workspace_recents_session.dart';
+import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/widgets/recent_conversations/conversation_card_snapshots.dart';
 
 import 'profile_connection_identity_test.dart' show identityTestConnection;
@@ -732,7 +733,8 @@ void main() {
       expect(
         sessionsStartedWhileDiscovering,
         isTrue,
-        reason: 'Persisted profile sessions must start in parallel with discovery',
+        reason:
+            'Persisted profile sessions must start in parallel with discovery',
       );
       discoverGate.complete();
       await Future<void>.delayed(Duration.zero);
@@ -1221,41 +1223,73 @@ void main() {
       });
       var resuming = false;
       final startedDuringResume = <String>{};
+      final gateways = <String, ProfileGateway>{};
 
-      ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
-        loadClientIdentity: loadTestWingClientIdentity,
-        scope: scope,
-        discover: () async => const ProfileDiscovery(
-          profiles: [
-            HermesProfile(name: 'default', isDefault: true),
-            HermesProfile(name: 'client-work'),
-          ],
-          currentName: 'default',
-          activeName: 'default',
-        ),
-        connect: () async {
-          if (resuming) {
-            startedDuringResume.add(scope.profileName);
-            if (scope.profileName == 'client-work') {
-              await clientWorkGate.future;
+      ProfileGateway makeGateway(WorkspaceScope scope) {
+        final gateway = ProfileGateway(
+          loadClientIdentity: loadTestWingClientIdentity,
+          scope: scope,
+          discover: () async => const ProfileDiscovery(
+            profiles: [
+              HermesProfile(name: 'default', isDefault: true),
+              HermesProfile(name: 'client-work'),
+            ],
+            currentName: 'default',
+            activeName: 'default',
+          ),
+          connect: () async {
+            if (resuming) {
+              startedDuringResume.add(scope.profileName);
+              if (scope.profileName == 'client-work') {
+                await clientWorkGate.future;
+              }
             }
-          }
-        },
-        get: (path, query) async {
-          if (path == 'sessions') {
-            return {
-              'sessions': <Map<String, dynamic>>[],
-              'offset': int.parse(query['offset'] ?? '0'),
-              'limit': int.parse(query['limit'] ?? '50'),
-              'total': 0,
-            };
-          }
-          return {};
-        },
-        rpc: (method, params) async => method == 'projects.tree'
-            ? {'projects': <Map<String, dynamic>>[]}
-            : {'sessions': <Map<String, dynamic>>[]},
-      );
+          },
+          get: (path, query) async {
+            if (path == 'sessions') {
+              return {
+                'sessions': <Map<String, dynamic>>[],
+                'offset': int.parse(query['offset'] ?? '0'),
+                'limit': int.parse(query['limit'] ?? '50'),
+                'total': 0,
+              };
+            }
+            if (path.endsWith('/messages')) {
+              return {
+                'session_id': 'chat-${scope.profileName}',
+                'messages': <Map<String, dynamic>>[],
+                'pagination': {
+                  'offset': 0,
+                  'limit': 50,
+                  'returned': 0,
+                  'has_more': false,
+                  'next_cursor': null,
+                  'order': 'latest',
+                },
+              };
+            }
+            return {};
+          },
+          rpc: (method, params) async {
+            if (method == 'projects.tree') {
+              return {'projects': <Map<String, dynamic>>[]};
+            }
+            if (method == 'session.create' || method == 'session.resume') {
+              return {
+                ...canonicalSnapshotFields,
+                'session_id': 'runtime-${scope.profileName}',
+                'stored_session_id': 'chat-${scope.profileName}',
+                'session_key': 'chat-${scope.profileName}',
+                'running': scope.profileName == 'default',
+                'info': {'profile_name': scope.profileName},
+              };
+            }
+            return {'sessions': <Map<String, dynamic>>[]};
+          },
+        );
+        gateways[scope.profileName] = gateway;
+        return gateway;
+      }
 
       final controller = ProfileWorkspaceController(
         access: ConnectionAccess(
@@ -1269,6 +1303,15 @@ void main() {
       );
       addTearDown(controller.dispose);
       await controller.initialize();
+      final defaultChat = await controller.createChat(canDispatch: () => true);
+      gateways['default']!.onEvent?.call(
+        StreamEvent(
+          type: 'session.info',
+          sessionId: defaultChat.runtime.runtimeId,
+          data: {'session_id': defaultChat.runtime.runtimeId, 'running': true},
+        ),
+      );
+      expect(defaultChat.runtime.blocksTurnAdmission, isTrue);
       await controller.switchProfile('client-work');
       expect(controller.connectionStatus.liveAvailable('default'), isTrue);
       expect(controller.connectionStatus.liveAvailable('client-work'), isTrue);
@@ -1284,13 +1327,20 @@ void main() {
       expect(
         startedDuringResume,
         containsAll(['client-work', 'default']),
-        reason: 'Healthy live profiles must refresh in parallel on warm resume',
+        reason:
+            'Active healthy live profiles must refresh in parallel on warm resume',
       );
-      expect(controller.connectionStatus.phase, ServerConnectionPhase.connected);
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
       expect(controller.recovering, isFalse);
       clientWorkGate.complete();
       await resumeFuture;
-      expect(observedPhases, isNot(contains(ServerConnectionPhase.reconnecting)));
+      expect(
+        observedPhases,
+        isNot(contains(ServerConnectionPhase.reconnecting)),
+      );
     },
   );
 
@@ -2159,10 +2209,7 @@ void main() {
         reason:
             'Idle resident runtimes cannot change bot presence and must not trigger cross-profile ownership probes',
       );
-      expect(
-        observation.values.values,
-        everyElement(BotPresence.idle),
-      );
+      expect(observation.values.values, everyElement(BotPresence.idle));
     },
   );
 

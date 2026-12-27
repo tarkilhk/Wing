@@ -45,7 +45,7 @@ public final class ProbeProvider extends ContentProvider {
     private void stall(String operation, Uri uri) {
         if (!operation.equals(uri.getQueryParameter("fault"))) return;
         count("stalled", uri);
-        long deadline = android.os.SystemClock.elapsedRealtime() + 45_000;
+        long deadline = android.os.SystemClock.elapsedRealtime() + 70_000;
         while (android.os.SystemClock.elapsedRealtime() < deadline) {
             try { Thread.sleep(100); } catch (InterruptedException ignored) { }
         }

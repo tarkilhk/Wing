@@ -87,7 +87,7 @@ def provider_released(device, previous):
     # A manifest receiver wakes an Android cached/frozen helper. The receiver
     # ignores this action: it neither cancels I/O nor changes camera state.
     # Without the wakeup, a timed-out remote Binder caller may leave this helper
-    # frozen before its 45-second producer can actually return.
+    # frozen before its 70-second producer can actually return.
     device.shell('am', 'broadcast', '-n', HELPER + '/.CameraCommandReceiver',
                  '-a', HELPER + '.PROBE')
     return int(device.preferences(HELPER, 'probe').get('released', '0')) > previous
@@ -473,7 +473,7 @@ def run(serial, apk, output, provider_faults=False):
                       'Provider did not enter held ' + boundary)
                 # Start all local commands together: Android's type lookup may
                 # return null after its own short timeout while the remote
-                # provider continues. Other boundaries remain held for45s.
+                # provider continues. Other boundaries remain held for 70s.
                 query_before = int(device.preferences(HELPER, 'probe').get('query', '0'))
                 with ThreadPoolExecutor(max_workers=3) as local:
                     pending_request = local.submit(bridge, '/pending')
@@ -484,7 +484,7 @@ def run(serial, apk, output, provider_faults=False):
                     camera = camera_request.result()
                 assert camera.get('ok'), camera
                 cancel_camera(boundary)
-                time.sleep(16)  # Past production's absolute15s admission deadline.
+                time.sleep(61)  # Past production's absolute 60s admission deadline.
                 after_deadline = intake_snapshot(boundary, 'after-deadline')
                 accepted_type = False
                 if boundary == 'type' and after_deadline[0]:
@@ -497,7 +497,7 @@ def run(serial, apk, output, provider_faults=False):
                     uri = provider['type_uri']
                     expected = hashlib.sha256(('android.intent.action.SEND\0text/plain\0\0' + uri + '\0').encode()).hexdigest()
                     assert record['fingerprint'] == expected, 'Type completion belongs to another intent'
-                    assert int(provider['query_at_ms']) - int(provider['stalled_at_ms']) < 15_000, 'Type import was not completed within the Wing deadline'
+                    assert int(provider['query_at_ms']) - int(provider['stalled_at_ms']) < 60_000, 'Type import was not completed within the Wing deadline'
                     assert int(provider['type_caller_uid']) == int(device.shell('run-as', PACKAGE, 'id', '-u').strip()), 'Held type callback was not requested by Wing'
                     assert int(provider['query']) > query_before, 'No actual client type-to-query progression'
                     assert all(call['requested_at_boot_ms'] < int(provider['query_at_ms'])
@@ -510,7 +510,7 @@ def run(serial, apk, output, provider_faults=False):
                 else:
                     assert after_deadline == initial, 'Timed-out provider changed intake; inspect owned snapshot'
                 until(lambda: provider_released(device, released_before),
-                      'Owned provider failed to leave fault gate', timeout=55)
+                      'Owned provider failed to leave fault gate', timeout=85)
                 time.sleep(1)
                 assert intake_snapshot(boundary, 'after-release') == initial, 'Provider returned after timeout and changed intake; inspect owned snapshot'
                 stages = device.shell('run-as', PACKAGE, 'sh', '-c',
@@ -551,7 +551,7 @@ def run(serial, apk, output, provider_faults=False):
             assert device.host_pid() != old_pid
             assert intake_snapshot('old-host', 'after-recreation') == initial
             until(lambda: provider_released(device, released_before),
-                  'Old-host provider did not leave its fault gate', timeout=55)
+                  'Old-host provider did not leave its fault gate', timeout=85)
             time.sleep(1)
             assert intake_snapshot('old-host', 'after-release') == initial, 'Old host published into recreated intake'
             # New-process foreign admission clears abandoned private stages;
