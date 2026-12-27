@@ -11,10 +11,11 @@ class TestPlan {
     this.isolated,
     this.batches,
     this.targets,
-    this.scheduled,
-  );
+    this.scheduled, {
+    this.otherShards = const [],
+  });
 
-  final List<String> files, isolated, targets, scheduled;
+  final List<String> files, isolated, targets, scheduled, otherShards;
   final List<List<String>> batches;
 
   Map<String, Object> toJson() => {
@@ -23,6 +24,7 @@ class TestPlan {
     'batches': batches,
     'targets': targets,
     'scheduled': scheduled,
+    'other_shards': otherShards,
   };
 }
 
@@ -384,13 +386,21 @@ List<String> createProofDispatcher(Directory root, Directory output) {
 }
 
 /// Every discovered original main appears exactly once, grouped or isolated.
+/// When [shardCount] > 1, active suites are partitioned deterministically by
+/// estimated weight across shards [1..shardCount]; suites owned by other shards
+/// are returned in [TestPlan.otherShards] so callers still verify 100% coverage.
 TestPlan createTestPlan(
   Directory root,
   Directory output, {
   int count = 8,
   bool full = false,
+  int shardIndex = 1,
+  int shardCount = 1,
 }) {
   if (count < 1) throw const FormatException('Positive batch count required');
+  if (shardCount < 1 || shardIndex < 1 || shardIndex > shardCount) {
+    throw const FormatException('Shard must satisfy 1 <= shardIndex <= shardCount');
+  }
   final files = Directory('${root.path}/test')
       .listSync(recursive: true, followLinks: false)
       .whereType<File>()
@@ -409,7 +419,54 @@ TestPlan createTestPlan(
             ? <String>[]
             : sources.keys.where(architectureProofSuites.contains).toList()
         ..sort();
-  final active = sources.keys.where((name) => !scheduled.contains(name));
+  final allActive = sources.keys.where((name) => !scheduled.contains(name)).toList();
+  int weight(String name) {
+    final source = sources[name]!;
+    var value =
+        source.length +
+        RegExp(r'\btest(?:Widgets)?\s*\(').allMatches(source).length * 2000;
+    // Account for work hidden behind short wrappers, which otherwise run last.
+    for (final match in RegExp(
+      r"tools/architecture/(?:tests|rules)/[a-z_]+\.dart",
+    ).allMatches(source)) {
+      final proof = File('${root.path}/${match.group(0)}');
+      if (proof.existsSync()) value += proof.lengthSync() * 8;
+    }
+    if (name == 'test/studio_layout_test.dart' ||
+        name == 'test/administration_usage_test.dart') {
+      value += 150000;
+    }
+    return value;
+  }
+
+  final weights = {for (final name in sources.keys) name: weight(name)};
+  late final List<String> active;
+  late final List<String> otherShards;
+  if (shardCount == 1) {
+    active = allActive;
+    otherShards = const [];
+  } else {
+    final sortedActive = allActive.toList()
+      ..sort((a, b) {
+        final byWeight = weights[b]!.compareTo(weights[a]!);
+        return byWeight != 0 ? byWeight : a.compareTo(b);
+      });
+    final shardSuites = List.generate(shardCount, (_) => <String>[]);
+    final shardLoads = List.filled(shardCount, 0);
+    for (final name in sortedActive) {
+      var target = 0;
+      for (var index = 1; index < shardCount; index++) {
+        if (shardLoads[index] < shardLoads[target]) target = index;
+      }
+      shardSuites[target].add(name);
+      shardLoads[target] += weights[name]!;
+    }
+    active = shardSuites[shardIndex - 1];
+    otherShards = [
+      for (var index = 0; index < shardCount; index++)
+        if (index != shardIndex - 1) ...shardSuites[index],
+    ]..sort();
+  }
   final configured =
       File('${root.path}/dart_test.yaml').existsSync() ||
       Directory('${root.path}/test')
@@ -428,22 +485,6 @@ TestPlan createTestPlan(
             _reviewedWidgetFixtures.contains(name) &&
                 canBatch(name, sources[name]!, reviewedWidget: true)),
   );
-  int weight(String name) {
-    final source = sources[name]!;
-    var value =
-        source.length +
-        RegExp(r'\btest(?:Widgets)?\s*\(').allMatches(source).length * 2000;
-    // Account for work hidden behind short wrappers, which otherwise run last.
-    for (final match in RegExp(
-      r"tools/architecture/(?:tests|rules)/[a-z_]+\.dart",
-    ).allMatches(source)) {
-      final proof = File('${root.path}/${match.group(0)}');
-      if (proof.existsSync()) value += proof.lengthSync() * 8;
-    }
-    return value;
-  }
-
-  final weights = {for (final name in sources.keys) name: weight(name)};
   final candidates = eligible.toList()
     ..sort((a, b) => weights[b]!.compareTo(weights[a]!));
   final groups = List.generate(count * 3, (_) => <String>[]);
@@ -504,6 +545,7 @@ TestPlan createTestPlan(
     ...isolated,
     for (final group in groups) ...group,
     ...scheduled,
+    ...otherShards,
   ]..sort();
   if (jsonEncode(names) != jsonEncode(covered)) {
     throw StateError('Test discovery must have complete, unique coverage');
@@ -530,20 +572,40 @@ TestPlan createTestPlan(
       (name) => !heavy.contains(name) && !journeys.contains(name),
     ),
   ];
-  return TestPlan(names, isolated, groups, targets, scheduled);
+  return TestPlan(
+    names,
+    isolated,
+    groups,
+    targets,
+    scheduled,
+    otherShards: otherShards,
+  );
 }
 
 void main(List<String> arguments) {
-  if (arguments.length != 3 || !{'routine', 'full'}.contains(arguments[2])) {
+  if ((arguments.length != 3 && arguments.length != 4) ||
+      !{'routine', 'full'}.contains(arguments[2])) {
     throw const FormatException(
-      'Use OUTPUT_DIRECTORY BATCH_COUNT routine|full',
+      'Use OUTPUT_DIRECTORY BATCH_COUNT routine|full [SHARD_INDEX/SHARD_COUNT]',
     );
+  }
+  var shardIndex = 1;
+  var shardCount = 1;
+  if (arguments.length == 4) {
+    final parts = arguments[3].split('/');
+    if (parts.length != 2) {
+      throw const FormatException('Shard must be formatted as INDEX/TOTAL');
+    }
+    shardIndex = int.parse(parts[0]);
+    shardCount = int.parse(parts[1]);
   }
   final plan = createTestPlan(
     Directory.current,
     Directory(arguments[0]),
     count: int.parse(arguments[1]),
     full: arguments[2] == 'full',
+    shardIndex: shardIndex,
+    shardCount: shardCount,
   );
   final proofs = arguments[2] == 'full'
       ? createProofDispatcher(Directory.current, Directory(arguments[0]))

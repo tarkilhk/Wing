@@ -81,10 +81,67 @@ jobs:
       - name: Static analysis
         run: flutter analyze --no-pub --fatal-infos
 
-  host-quality:
-    name: Host Unit & Widget Tests
+  host-contracts:
+    name: Dart Source Contracts & Instrumentation
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Flutter
+        uses: ./.github/actions/setup-flutter
+        with:
+          flutter-version: '3.47.9'
+          channel: 'stable'
+          cache: true
+          pub-cache: false # The dedicated dependency cache below owns pub packages.
+
+      - name: Cache Flutter dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.pub-cache
+          key: flutter-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: flutter-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Load preceding architecture baseline
+        env:
+          BASELINE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mkdir -p build
+          if [ -n "$BASELINE_REF" ] && git cat-file -e "$BASELINE_REF:tools/architecture/baseline.json" 2>/dev/null; then
+            git show "$BASELINE_REF:tools/architecture/baseline.json" > build/architecture-baseline-reference.json
+          else
+            cp tools/architecture/baseline.json build/architecture-baseline-reference.json
+          fi
+
+      - name: Check all Dart source contracts
+        run: python3 scripts/check_commit_linters.py --dart-only --baseline-reference "build/architecture-baseline-reference.json"
+
+      - name: Test opt-in performance measurements
+        run: flutter test --no-pub --dart-define=WING_PERF_INSTRUMENTATION=true test/performance_instrumentation_test.dart test/markdown_inline_parser_test.dart test/markdown_parse_worker_test.dart test/background_markdown_content_test.dart test/background_markdown_message_test.dart
+
+      - name: Verify release disables performance instrumentation
+        run: |
+          mkdir -p build
+          dart compile exe -DWING_PERF_INSTRUMENTATION=true -DWING_QA_MARKDOWN_VARIANT=baseline tools/qa/check_release_instrumentation.dart -o build/release-instrumentation-probe
+          build/release-instrumentation-probe
+
+  host-quality:
+    name: Host Unit & Widget Tests (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/4', '2/4', '3/4', '4/4']
 
     steps:
       - name: Checkout
@@ -112,33 +169,10 @@ jobs:
         run: flutter pub get
         id: pub_get
 
-      - name: Load preceding architecture baseline
-        env:
-          BASELINE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          mkdir -p build
-          if [ -n "$BASELINE_REF" ] && git cat-file -e "$BASELINE_REF:tools/architecture/baseline.json" 2>/dev/null; then
-            git show "$BASELINE_REF:tools/architecture/baseline.json" > build/architecture-baseline-reference.json
-          else
-            cp tools/architecture/baseline.json build/architecture-baseline-reference.json
-          fi
-
-      - name: Check all Dart source contracts
-        run: python3 scripts/check_commit_linters.py --dart-only --baseline-reference "build/architecture-baseline-reference.json"
-
       - name: Run product tests and required checker proofs
         env:
           TEST_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python3 scripts/test.py --changed-since "$TEST_BASE_REF" --skip-linters
-
-      - name: Test opt-in performance measurements
-        run: flutter test --no-pub --dart-define=WING_PERF_INSTRUMENTATION=true test/performance_instrumentation_test.dart test/markdown_inline_parser_test.dart test/markdown_parse_worker_test.dart test/background_markdown_content_test.dart test/background_markdown_message_test.dart
-
-      - name: Verify release disables performance instrumentation
-        run: |
-          mkdir -p build
-          dart compile exe -DWING_PERF_INSTRUMENTATION=true -DWING_QA_MARKDOWN_VARIANT=baseline tools/qa/check_release_instrumentation.dart -o build/release-instrumentation-probe
-          build/release-instrumentation-probe
+        run: python3 scripts/test.py --changed-since "$TEST_BASE_REF" --skip-linters --shard "${{ matrix.shard }}"
 
   android-build:
     name: Android Build, JVM Tests & Native Guards
@@ -378,6 +412,7 @@ jobs:
     if: ${{ !cancelled() }}
     needs:
       - host-tooling
+      - host-contracts
       - host-quality
       - android-build
       - android-notification-gate

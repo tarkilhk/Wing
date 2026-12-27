@@ -12,7 +12,11 @@ const _boundSourceCommand =
     '$_sourceCommand --baseline-reference "build/architecture-baseline-reference.json"';
 const _changedTestsCommand =
     r'python3 scripts/test.py --changed-since "$TEST_BASE_REF" --skip-linters';
+const _shardedChangedTestsCommand =
+    r'python3 scripts/test.py --changed-since "$TEST_BASE_REF" --skip-linters --shard "${{ matrix.shard }}"';
 const _fullTestsCommand = 'python3 scripts/test.py --full --skip-linters';
+const _shardedFullTestsCommand =
+    r'python3 scripts/test.py --full --skip-linters --shard "${{ matrix.shard }}"';
 const _testBaseRef =
     r'${{ github.event.pull_request.base.sha || github.event.before }}';
 const _fixtureNames = [
@@ -149,36 +153,68 @@ List<String> checkRequiredQualityGates(Directory root) {
         final protected = gateJobs.any((candidate) {
           final steps = candidate.steps;
           return steps.indexed.any(
-            (entry) =>
-                _hardFailure(entry.$2['continue-on-error']) &&
-                _mandatory(entry.$2['if']) &&
-                _runsFinalCommand(entry.$2['run'], gate.$2) &&
-                (gate.$2 != _fixtureTransportCommand ||
-                    steps
-                        .take(entry.$1)
-                        .any(
-                          (setup) =>
-                              _hardFailure(setup['continue-on-error']) &&
-                              _mandatory(setup['if']) &&
-                              _runsFinalCommand(
-                                setup['run'],
-                                _fixtureDependencyCommand,
-                              ),
-                        )) &&
-                (gate.$2 != _changedTestsCommand ||
-                    (_boundTestBase(entry.$2['env']) &&
-                        steps
-                            .take(entry.$1)
-                            .any(
-                              (setup) =>
-                                  _hardFailure(setup['continue-on-error']) &&
-                                  _mandatory(setup['if']) &&
-                                  _runsFinalCommand(
-                                    setup['run'],
-                                    _boundSourceCommand,
-                                  ),
-                            ))) &&
-                (!nativeGuard || steps.take(entry.$1).any(_nativeToolingReady)),
+            (entry) {
+              final isChangedHostGate = gate.$2 == _changedTestsCommand;
+              final matchesCommand =
+                  _runsFinalCommand(entry.$2['run'], gate.$2) ||
+                  (isChangedHostGate &&
+                      _hasCompleteShardMatrix(candidate.job) &&
+                      _runsFinalCommand(
+                        entry.$2['run'],
+                        _shardedChangedTestsCommand,
+                      ));
+              if (!_hardFailure(entry.$2['continue-on-error']) ||
+                  !_mandatory(entry.$2['if']) ||
+                  !matchesCommand) {
+                return false;
+              }
+              if (gate.$2 == _fixtureTransportCommand &&
+                  !steps
+                      .take(entry.$1)
+                      .any(
+                        (setup) =>
+                            _hardFailure(setup['continue-on-error']) &&
+                            _mandatory(setup['if']) &&
+                            _runsFinalCommand(
+                              setup['run'],
+                              _fixtureDependencyCommand,
+                            ),
+                      )) {
+                return false;
+              }
+              if (isChangedHostGate) {
+                if (!_boundTestBase(entry.$2['env'])) return false;
+                final sameJobContract = steps
+                    .take(entry.$1)
+                    .any(
+                      (setup) =>
+                          _hardFailure(setup['continue-on-error']) &&
+                          _mandatory(setup['if']) &&
+                          _runsFinalCommand(setup['run'], _boundSourceCommand),
+                    );
+                final siblingJobContract =
+                    candidate.name != target.$2 &&
+                    gateJobs.any(
+                      (sibling) =>
+                          sibling.name != candidate.name &&
+                          sibling.steps.any(
+                            (setup) =>
+                                _hardFailure(setup['continue-on-error']) &&
+                                _mandatory(setup['if']) &&
+                                _runsFinalCommand(
+                                  setup['run'],
+                                  _boundSourceCommand,
+                                ),
+                          ),
+                    );
+                if (!sameJobContract && !siblingJobContract) return false;
+              }
+              if (nativeGuard &&
+                  !steps.take(entry.$1).any(_nativeToolingReady)) {
+                return false;
+              }
+              return true;
+            },
           );
         });
         if (!protected) {
@@ -202,9 +238,24 @@ List<String> checkRequiredQualityGates(Directory root) {
 }
 
 class _GateJob {
-  const _GateJob(this.name, this.steps);
+  const _GateJob(this.name, this.job, this.steps);
   final String name;
+  final Map job;
   final List<Map> steps;
+}
+
+bool _hasCompleteShardMatrix(Map job) {
+  final strategy = job['strategy'];
+  if (strategy is! Map || strategy['fail-fast'] != false) return false;
+  final matrix = strategy['matrix'];
+  if (matrix is! Map) return false;
+  final shards = matrix['shard'];
+  if (shards is! List || shards.length < 2) return false;
+  final total = shards.length;
+  final expected = [for (var i = 1; i <= total; i++) '$i/$total'];
+  final actual = shards.map((e) => e.toString()).toList();
+  return actual.length == expected.length &&
+      actual.indexed.every((e) => e.$2 == expected[e.$1]);
 }
 
 /// Collect the required status-check job and (for `quality`) any mandatory,
@@ -215,7 +266,7 @@ List<_GateJob> _collectGateJobs(Map jobs, String targetName, Map targetJob) {
     return const [];
   }
   final targetSteps = (targetJob['steps'] as List).whereType<Map>().toList();
-  final result = <_GateJob>[_GateJob(targetName, targetSteps)];
+  final result = <_GateJob>[_GateJob(targetName, targetJob, targetSteps)];
   if (targetName != 'quality') return result;
   final rawNeeds = targetJob['needs'];
   final needed = <String>[
@@ -253,7 +304,13 @@ List<_GateJob> _collectGateJobs(Map jobs, String targetName, Map targetJob) {
         !_mandatory(upstream['if'])) {
       continue;
     }
-    result.add(_GateJob(name, (upstream['steps'] as List).whereType<Map>().toList()));
+    result.add(
+      _GateJob(
+        name,
+        upstream,
+        (upstream['steps'] as List).whereType<Map>().toList(),
+      ),
+    );
   }
   return result;
 }
@@ -314,11 +371,65 @@ List<String> _checkNightly(Directory root) {
         'Run exhaustive proofs nightly and support manual verification.',
       );
     }
-    final job = (document['jobs'] as Map)['exhaustive'];
+    final jobs = document['jobs'] as Map;
+    final job = jobs['exhaustive'];
     if (job is! Map || job['steps'] is! List) {
       throw const FormatException('Expected exhaustive job with steps.');
     }
     final steps = (job['steps'] as List).whereType<Map>().toList();
+    final exhaustiveHasSource =
+        _hardFailure(job['continue-on-error']) &&
+        _mandatory(job['if']) &&
+        steps.indexed.any(
+          (entry) =>
+              _hardFailure(entry.$2['continue-on-error']) &&
+              _mandatory(entry.$2['if']) &&
+              _runsFinalCommand(entry.$2['run'], _sourceCommand) &&
+              steps
+                  .take(entry.$1)
+                  .any(
+                    (setup) =>
+                        _hardFailure(setup['continue-on-error']) &&
+                        _mandatory(setup['if']) &&
+                        _runsFinalCommand(setup['run'], 'flutter pub get'),
+                  ),
+        );
+    bool shardedNightlyFullTests() {
+      final testsJob = jobs['exhaustive-tests'];
+      if (testsJob is! Map ||
+          !_hardFailure(testsJob['continue-on-error']) ||
+          !_mandatory(testsJob['if']) ||
+          !_hasCompleteShardMatrix(testsJob) ||
+          testsJob['steps'] is! List ||
+          !exhaustiveHasSource) {
+        return false;
+      }
+      final complete = jobs['complete'];
+      if (complete is Map) {
+        final needs = complete['needs'];
+        final required = <String>[
+          if (needs is String) needs,
+          if (needs is List) ...needs.whereType<String>(),
+        ];
+        if (!required.contains('exhaustive-tests')) return false;
+      }
+      final testSteps = (testsJob['steps'] as List).whereType<Map>().toList();
+      return testSteps.indexed.any(
+        (entry) =>
+            _hardFailure(entry.$2['continue-on-error']) &&
+            _mandatory(entry.$2['if']) &&
+            _runsFinalCommand(entry.$2['run'], _shardedFullTestsCommand) &&
+            testSteps
+                .take(entry.$1)
+                .any(
+                  (setup) =>
+                      _hardFailure(setup['continue-on-error']) &&
+                      _mandatory(setup['if']) &&
+                      _runsFinalCommand(setup['run'], 'flutter pub get'),
+                ),
+      );
+    }
+
     for (final command in [
       _sourceCommand,
       _fullTestsCommand,
@@ -330,31 +441,38 @@ List<String> _checkNightly(Directory root) {
         'dart run tools/architecture/tests/${name}_test.dart',
     ]) {
       final protected =
-          _hardFailure(job['continue-on-error']) &&
-          _mandatory(job['if']) &&
-          steps.indexed.any(
-            (entry) =>
-                _hardFailure(entry.$2['continue-on-error']) &&
-                _mandatory(entry.$2['if']) &&
-                _runsFinalCommand(entry.$2['run'], command) &&
-                (command != _fullTestsCommand ||
+          (command == _fullTestsCommand && shardedNightlyFullTests()) ||
+          (_hardFailure(job['continue-on-error']) &&
+              _mandatory(job['if']) &&
+              steps.indexed.any(
+                (entry) =>
+                    _hardFailure(entry.$2['continue-on-error']) &&
+                    _mandatory(entry.$2['if']) &&
+                    _runsFinalCommand(entry.$2['run'], command) &&
+                    (command != _fullTestsCommand ||
+                        steps
+                            .take(entry.$1)
+                            .any(
+                              (setup) =>
+                                  _hardFailure(setup['continue-on-error']) &&
+                                  _mandatory(setup['if']) &&
+                                  _runsFinalCommand(
+                                    setup['run'],
+                                    _sourceCommand,
+                                  ),
+                            )) &&
                     steps
                         .take(entry.$1)
                         .any(
                           (setup) =>
                               _hardFailure(setup['continue-on-error']) &&
                               _mandatory(setup['if']) &&
-                              _runsFinalCommand(setup['run'], _sourceCommand),
-                        )) &&
-                steps
-                    .take(entry.$1)
-                    .any(
-                      (setup) =>
-                          _hardFailure(setup['continue-on-error']) &&
-                          _mandatory(setup['if']) &&
-                          _runsFinalCommand(setup['run'], 'flutter pub get'),
-                    ),
-          );
+                              _runsFinalCommand(
+                                setup['run'],
+                                'flutter pub get',
+                              ),
+                        ),
+              ));
       if (!protected) {
         failures.add(
           '$path:exhaustive REQUIRED_QUALITY_GATE: '
@@ -362,7 +480,6 @@ List<String> _checkNightly(Directory root) {
         );
       }
     }
-    final jobs = document['jobs'] as Map;
     bool hardCommand(String name, String command) {
       final value = jobs[name];
       return value is Map &&

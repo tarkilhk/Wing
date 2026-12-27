@@ -241,6 +241,54 @@ else:
         self.assertEqual(summary['exit_code'], result)
         self.assertNotEqual(summary['source_before'], summary['source_after'])
 
+    def test_shard_flag_validates_partition_and_records_shard(self):
+        self.write('.gitignore', 'build/\n')
+        self.write('test/first_test.dart', 'void main() {}')
+        self.write('test/second_test.dart', 'void main() {}')
+        self.write('bin/dart', '''#!/usr/bin/env python3
+import json, sys
+if '--version' in sys.argv:
+    print('Fixture Dart SDK')
+else:
+    assert sys.argv[-1] == '1/2', sys.argv
+    print(json.dumps(dict(
+        files=['test/first_test.dart', 'test/second_test.dart'],
+        isolated=['test/first_test.dart'], batches=[], scheduled=[],
+        other_shards=['test/second_test.dart'],
+        targets=['test/first_test.dart'], dart_executable=sys.argv[0], proof_commands=[])))
+''')
+        self.write('bin/flutter', '''#!/usr/bin/env python3
+import json, sys
+if '--version' in sys.argv:
+    print('{}')
+else:
+    print(json.dumps(dict(type='testStart', test=dict(id=1, name='first'))))
+    print(json.dumps(dict(type='testDone', testID=1, result='success')))
+    print(json.dumps(dict(type='done', success=True)))
+''')
+        for name in ('flutter', 'dart'):
+            (self.root / 'bin' / name).chmod(0o700)
+        output, error = io.StringIO(), io.StringIO()
+        with (mock.patch.object(runner, 'ROOT', self.root),
+              mock.patch('sys.argv', ['test.py', '--concurrency=2', '--skip-linters', '--shard', '1/2']),
+              mock.patch.dict(os.environ, {'PATH': str(self.root / 'bin') + os.pathsep + os.environ['PATH']}),
+              contextlib.redirect_stdout(output), contextlib.redirect_stderr(error)):
+            result = runner.main()
+        self.assertEqual(result, 0, error.getvalue())
+        archive = Path(output.getvalue().rsplit('evidence ', 1)[-1].strip())
+        self.addCleanup(shutil.rmtree, archive)
+        summary = json.loads((archive / 'summary.json').read_text())
+        self.assertEqual(summary['shard'], '1/2')
+
+    def test_invalid_shard_flag_is_rejected(self):
+        for bad in ('0/4', '5/4', '1', 'a/b'):
+            with self.subTest(bad=bad), \
+                 mock.patch('sys.argv', ['test.py', '--shard', bad]), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as ctx:
+                    runner.main()
+                self.assertEqual(ctx.exception.code, 2)
+
     def test_cleanup_terminates_descendant_that_ignores_term(self):
         pid_file = self.root / 'owned-child.pid'
         child = '''
