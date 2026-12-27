@@ -52,6 +52,8 @@ jobs:
 
       - name: Prepare Android runner storage
         uses: ./release-tools/.github/actions/prepare-native-runner
+        with:
+          async: 'true'
 
       - name: Set up Java
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
@@ -61,7 +63,7 @@ jobs:
 
       - name: Install pinned Android SDK and verification tools
         timeout-minutes: 15
-        run: python3 "$RELEASE_TOOLS/install_android_sdk.py" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "emulator" "system-images;android-36;google_apis;x86_64"
+        run: python3 "$RELEASE_TOOLS/install_android_sdk.py" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "system-images;android-36;google_apis;x86_64"
 
       - name: Pin the Android emulator
         timeout-minutes: 7
