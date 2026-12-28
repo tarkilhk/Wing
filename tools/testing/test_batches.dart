@@ -33,33 +33,66 @@ class TestPlan {
 // These reviewed fixtures reset preferences in each case or fixture.initialize,
 // rather than a main-level setUp. Other global-state safeguards still apply.
 const _reviewedPerCasePreferences = {
+  'test/activity_display_options_test.dart',
   'test/administration_comparison_test.dart',
+  'test/administration_connector_health_test.dart',
+  'test/administration_health_test.dart',
   'test/analytics_content_test.dart',
+  'test/app_connections_test.dart',
+  'test/app_preferences_notification_dispatch_test.dart',
+  'test/backup_safety_test.dart',
+  'test/backup_session_test.dart',
+  'test/bot_avatar_cache_test.dart',
+  'test/bot_group_peer_test.dart',
+  'test/canonical_session_protocol_test.dart',
+  'test/chat_browser_data_test.dart',
+  'test/chat_notification_test.dart',
   'test/chat_profile_bar_test.dart',
+  'test/connection_icon_storage_test.dart',
+  'test/connection_import_admission_test.dart',
+  'test/connection_persistence_widget_zone_test.dart',
+  'test/connection_suggestions_test.dart',
+  'test/connector_runtime_test.dart',
+  'test/dex_routines_and_library_three_pane_test.dart',
   'test/doctor_chat_test.dart',
   'test/home_group_navigation_test.dart',
+  'test/inbox_tabs_and_notifications_test.dart',
   'test/internal_message_visibility_test.dart',
   'test/large_chat_outputs_test.dart',
+  'test/notification_answer_visibility_test.dart',
   'test/notification_delivery_ledger_test.dart',
   'test/notification_outage_recovery_test.dart',
   'test/profile_clarification_screen_test.dart',
   'test/profile_combined_activity_test.dart',
   'test/profile_draft_recovery_test.dart',
+  'test/profile_empty_history_test.dart',
+  'test/profile_message_presentation_test.dart',
   'test/profile_overview_access_boundary_test.dart',
+  'test/profile_overview_widget_test.dart',
+  'test/profile_project_actions_test.dart',
   'test/profile_question_delivery_test.dart',
   'test/profile_recents_visibility_test.dart',
+  'test/profile_resume_freshness_test.dart',
   'test/profile_selector_test.dart',
+  'test/profile_sensitive_prompt_delivery_test.dart',
   'test/profile_workspace_route_lease_test.dart',
   'test/project_folder_picker_test.dart',
+  'test/scheduled_tasks_detail_session_test.dart',
+  'test/scheduled_tasks_edit_session_test.dart',
+  'test/transcript_timeline_rail_test.dart',
+  'test/wave5_drawer_and_dex_panes_test.dart',
   'test/workspace_file_read_disposal_test.dart',
   'test/workspace_reading_snapshot_test.dart',
 };
 
 const _reviewedPureFixtures = {
   'test/administration_connector_health_test.dart',
+  'test/administration_health_test.dart',
   'test/administration_repository_test.dart',
   'test/administration_transport_test.dart',
   'test/backend_update_controller_test.dart',
+  'test/bot_avatar_cache_test.dart',
+  'test/canonical_session_protocol_test.dart',
   'test/chat_browser_data_test.dart',
   'test/chat_output_test.dart',
   'test/composer_draft_record_work_test.dart',
@@ -101,32 +134,44 @@ const _reviewedPureFixtures = {
   'test/tool_call_presentation_test.dart',
 };
 
-const _reviewedProofFixtures = {
-  'test/required_quality_gates_test.dart',
-};
+const _reviewedProofFixtures = {'test/required_quality_gates_test.dart'};
 
 /// Checker fixtures run nightly, when checking tools change, and before release.
 /// Product/DTO tests in mixed scheduled-task suites stay in routine verification.
-const architectureProofSuites = {
-  ..._reviewedProofFixtures,
-};
+const architectureProofSuites = {..._reviewedProofFixtures};
 
 const _reviewedWidgetFixtures = {
-  'test/answer_versions_test.dart',
+  'test/activity_display_options_test.dart',
+  'test/admin_plugins_detail_and_market_test.dart',
   'test/admin_tool_models_test.dart',
   'test/administration_comparison_test.dart',
+  'test/administration_connector_health_test.dart',
   'test/administration_operation_session_test.dart',
   'test/administration_recovery_test.dart',
   'test/administration_retry_test.dart',
   'test/analytics_content_test.dart',
+  'test/answer_versions_test.dart',
+  'test/app_connections_test.dart',
+  'test/app_preferences_notification_dispatch_test.dart',
+  'test/backup_safety_test.dart',
+  'test/backup_session_test.dart',
   'test/block_reusing_markdown_body_test.dart',
+  'test/bot_group_peer_test.dart',
   'test/chat_image_preview_test.dart',
+  'test/chat_notification_test.dart',
   'test/chat_profile_bar_test.dart',
+  'test/connection_icon_storage_test.dart',
+  'test/connection_import_admission_test.dart',
+  'test/connection_persistence_widget_zone_test.dart',
+  'test/connection_suggestions_test.dart',
+  'test/connector_runtime_test.dart',
+  'test/dex_routines_and_library_three_pane_test.dart',
   'test/doctor_chat_test.dart',
   'test/event_read_recovery_test.dart',
   'test/gateway_sensitive_prompt_panel_test.dart',
   'test/home_group_navigation_test.dart',
   'test/host_resources_session_test.dart',
+  'test/inbox_tabs_and_notifications_test.dart',
   'test/internal_message_visibility_test.dart',
   'test/large_chat_outputs_test.dart',
   'test/mcp_editor_navigation_test.dart',
@@ -134,11 +179,11 @@ const _reviewedWidgetFixtures = {
   'test/model_chooser_test.dart',
   'test/notification_answer_visibility_test.dart',
   'test/profile_camera_action_test.dart',
+  'test/profile_capabilities_screen_test.dart',
   'test/profile_clarification_screen_test.dart',
   'test/profile_combined_activity_test.dart',
-  'test/profile_capabilities_screen_test.dart',
-  'test/profile_editor_sheet_test.dart',
   'test/profile_draft_recovery_test.dart',
+  'test/profile_editor_sheet_test.dart',
   'test/profile_empty_history_test.dart',
   'test/profile_execution_activity_test.dart',
   'test/profile_management_view_test.dart',
@@ -147,6 +192,7 @@ const _reviewedWidgetFixtures = {
   'test/profile_plugins_session_test.dart',
   'test/profile_project_actions_test.dart',
   'test/profile_question_delivery_test.dart',
+  'test/profile_resume_freshness_test.dart',
   'test/profile_row_actions_test.dart',
   'test/profile_selector_test.dart',
   'test/profile_workspace_route_lease_test.dart',
@@ -154,6 +200,9 @@ const _reviewedWidgetFixtures = {
   'test/provider_device_sign_in_session_test.dart',
   'test/scheduled_tasks_transport_test.dart',
   'test/slash_commands_test.dart',
+  'test/studio_operation_banner_test.dart',
+  'test/transcript_timeline_rail_test.dart',
+  'test/wave5_drawer_and_dex_panes_test.dart',
   'test/workspace_file_read_disposal_test.dart',
   'test/workspace_reading_snapshot_test.dart',
 };
@@ -203,12 +252,13 @@ bool canBatch(
       ).hasMatch(source)) {
     return false;
   }
+  if (!proof && RegExp(r'\bProcess\.').hasMatch(source)) return false;
   if ([
     'fontloader',
     '.ttf',
     '.otf',
     if (!pure && !proof && !reviewedWidget) ...['dart:io', 'socket'],
-    if (!proof) ...['process.', 'proof_process'],
+    if (!proof) 'proof_process',
     'worker',
     'httpoverrides',
     'binarymessenger',
@@ -399,7 +449,9 @@ TestPlan createTestPlan(
 }) {
   if (count < 1) throw const FormatException('Positive batch count required');
   if (shardCount < 1 || shardIndex < 1 || shardIndex > shardCount) {
-    throw const FormatException('Shard must satisfy 1 <= shardIndex <= shardCount');
+    throw const FormatException(
+      'Shard must satisfy 1 <= shardIndex <= shardCount',
+    );
   }
   final files = Directory('${root.path}/test')
       .listSync(recursive: true, followLinks: false)
@@ -419,7 +471,9 @@ TestPlan createTestPlan(
             ? <String>[]
             : sources.keys.where(architectureProofSuites.contains).toList()
         ..sort();
-  final allActive = sources.keys.where((name) => !scheduled.contains(name)).toList();
+  final allActive = sources.keys
+      .where((name) => !scheduled.contains(name))
+      .toList();
   int weight(String name) {
     final source = sources[name]!;
     var value =
@@ -439,6 +493,26 @@ TestPlan createTestPlan(
     return value;
   }
 
+  final configured =
+      File('${root.path}/dart_test.yaml').existsSync() ||
+      Directory('${root.path}/test')
+          .listSync(recursive: true)
+          .any(
+            (entry) => path.basename(entry.path) == 'flutter_test_config.dart',
+          );
+  bool isBatchEligible(String name) =>
+      !configured &&
+      (canBatch(name, sources[name]!) ||
+          _reviewedPureFixtures.contains(name) &&
+              canBatch(name, sources[name]!, pure: true) ||
+          _reviewedProofFixtures.contains(name) &&
+              canBatch(name, sources[name]!, proof: true) ||
+          _reviewedWidgetFixtures.contains(name) &&
+              canBatch(name, sources[name]!, reviewedWidget: true));
+  final batchEligible = {
+    for (final name in allActive)
+      if (isBatchEligible(name)) name,
+  };
   final weights = {for (final name in sources.keys) name: weight(name)};
   late final List<String> active;
   late final List<String> otherShards;
@@ -446,9 +520,15 @@ TestPlan createTestPlan(
     active = allActive;
     otherShards = const [];
   } else {
+    // Account for the fixed VM boot + kernel compile cost of isolated suites
+    // so shards receive balanced isolated target counts and total wall time.
+    const isolatedVmOverhead = 35000;
+    int shardWeight(String name) =>
+        weights[name]! +
+        (batchEligible.contains(name) ? 0 : isolatedVmOverhead);
     final sortedActive = allActive.toList()
       ..sort((a, b) {
-        final byWeight = weights[b]!.compareTo(weights[a]!);
+        final byWeight = shardWeight(b).compareTo(shardWeight(a));
         return byWeight != 0 ? byWeight : a.compareTo(b);
       });
     final shardSuites = List.generate(shardCount, (_) => <String>[]);
@@ -459,7 +539,7 @@ TestPlan createTestPlan(
         if (shardLoads[index] < shardLoads[target]) target = index;
       }
       shardSuites[target].add(name);
-      shardLoads[target] += weights[name]!;
+      shardLoads[target] += shardWeight(name);
     }
     active = shardSuites[shardIndex - 1];
     otherShards = [
@@ -467,24 +547,7 @@ TestPlan createTestPlan(
         if (index != shardIndex - 1) ...shardSuites[index],
     ]..sort();
   }
-  final configured =
-      File('${root.path}/dart_test.yaml').existsSync() ||
-      Directory('${root.path}/test')
-          .listSync(recursive: true)
-          .any(
-            (entry) => path.basename(entry.path) == 'flutter_test_config.dart',
-          );
-  final eligible = active.where(
-    (name) =>
-        !configured &&
-        (canBatch(name, sources[name]!) ||
-            _reviewedPureFixtures.contains(name) &&
-                canBatch(name, sources[name]!, pure: true) ||
-            _reviewedProofFixtures.contains(name) &&
-                canBatch(name, sources[name]!, proof: true) ||
-            _reviewedWidgetFixtures.contains(name) &&
-                canBatch(name, sources[name]!, reviewedWidget: true)),
-  );
+  final eligible = active.where(batchEligible.contains);
   final candidates = eligible.toList()
     ..sort((a, b) => weights[b]!.compareTo(weights[a]!));
   final groups = List.generate(count * 3, (_) => <String>[]);
