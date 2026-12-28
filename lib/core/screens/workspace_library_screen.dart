@@ -9,6 +9,7 @@ import '../models/chat_output.dart';
 import '../models/library_item.dart';
 import '../services/chat_outputs_session.dart';
 import '../services/file_open_error_message.dart';
+import '../services/owned_remote_files.dart';
 import '../services/server_connection_status.dart';
 import '../services/workspace_library_session.dart';
 import '../theme/profile_colors.dart';
@@ -1399,6 +1400,17 @@ class _LibraryAgentBadge extends StatelessWidget {
   }
 }
 
+ImageProvider? _libraryThumbnailProvider(ImageResource? resource) {
+  if (resource == null) return null;
+  if (resource.bytes case final bytes?) {
+    return bytes.isEmpty ? null : MemoryImage(bytes);
+  }
+  if (resource.uri case final uri?) {
+    return NetworkImage(uri.toString());
+  }
+  return null;
+}
+
 class _LibraryImageTile extends StatefulWidget {
   const _LibraryImageTile({
     required this.item,
@@ -1421,20 +1433,47 @@ class _LibraryImageTile extends StatefulWidget {
 }
 
 class _LibraryImageTileState extends State<_LibraryImageTile> {
-  late Future<Uint8List?> _thumbnailFuture;
+  late Future<ImageResource?> _thumbnailFuture;
+  int _thumbnailLoadGeneration = 0;
+  bool _resolvedNull = false;
+  late int _lastRefreshGeneration;
+
+  void _startThumbnailLoad() {
+    _resolvedNull = false;
+    final generation = ++_thumbnailLoadGeneration;
+    _thumbnailFuture = widget.session.loadThumbnail(widget.item).then((
+      resource,
+    ) {
+      if (mounted && _thumbnailLoadGeneration == generation) {
+        _resolvedNull = resource == null;
+      }
+      return resource;
+    });
+  }
 
   @override
   void initState() {
     super.initState();
-    _thumbnailFuture = widget.session.loadThumbnailBytes(widget.item);
+    _lastRefreshGeneration = widget.session.refreshGeneration;
+    _startThumbnailLoad();
   }
 
   @override
   void didUpdateWidget(_LibraryImageTile oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.item.identityKey != widget.item.identityKey ||
-        !identical(oldWidget.session, widget.session)) {
-      _thumbnailFuture = widget.session.loadThumbnailBytes(widget.item);
+    final currentRefreshGeneration = widget.session.refreshGeneration;
+    final refreshed = currentRefreshGeneration != _lastRefreshGeneration;
+    _lastRefreshGeneration = currentRefreshGeneration;
+    final identityChanged =
+        oldWidget.item.identityKey != widget.item.identityKey ||
+        !identical(oldWidget.session, widget.session);
+    final shouldRetryAfterRefresh =
+        refreshed &&
+        _resolvedNull &&
+        !widget.item.output.isSvg &&
+        !isSvgFilename(widget.item.output.label);
+    if (identityChanged || shouldRetryAfterRefresh) {
+      _startThumbnailLoad();
     }
   }
 
@@ -1492,22 +1531,28 @@ class _LibraryImageTileState extends State<_LibraryImageTile> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Expanded(
-                    child: FutureBuilder<Uint8List?>(
+                    child: FutureBuilder<ImageResource?>(
                       future: _thumbnailFuture,
                       builder: (context, snapshot) {
-                        final bytes = snapshot.data;
-                        if (bytes == null || bytes.isEmpty) {
+                        final provider = _libraryThumbnailProvider(
+                          snapshot.data,
+                        );
+                        if (provider == null) {
                           return placeholder();
                         }
                         return Image(
                           image: ResizeImage(
-                            MemoryImage(bytes),
+                            provider,
                             width: decodeSize,
                             height: decodeSize,
                             policy: ResizeImagePolicy.fit,
                           ),
                           fit: BoxFit.cover,
                           semanticLabel: item.output.label,
+                          frameBuilder: (_, child, frame, synchronouslyLoaded) =>
+                              frame != null || synchronouslyLoaded
+                              ? child
+                              : placeholder(),
                           errorBuilder: (_, _, _) => placeholder(),
                         );
                       },
@@ -2067,7 +2112,7 @@ class _LibraryInspectorBodyState extends State<_LibraryInspectorBody> {
   bool _loadingFilePreview = false;
   String? _filePreviewError;
 
-  Uint8List? _imageBytes;
+  ImageResource? _imageResource;
   bool _loadingImage = false;
   ({int width, int height})? _imageDimensions;
   ImageStream? _imageStream;
@@ -2112,9 +2157,9 @@ class _LibraryInspectorBodyState extends State<_LibraryInspectorBody> {
     _imageStreamListener = null;
   }
 
-  void _resolveImageDimensions(Uint8List bytes, int generation) {
+  void _resolveImageDimensions(ImageProvider provider, int generation) {
     _clearImageStream();
-    final stream = MemoryImage(bytes).resolve(ImageConfiguration.empty);
+    final stream = provider.resolve(ImageConfiguration.empty);
     final listener = ImageStreamListener(
       (info, _) {
         if (!mounted || generation != _loadGeneration) return;
@@ -2136,7 +2181,7 @@ class _LibraryInspectorBodyState extends State<_LibraryInspectorBody> {
     _filePreview = widget.cachedPreview;
     _loadingFilePreview = false;
     _filePreviewError = null;
-    _imageBytes = null;
+    _imageResource = null;
     _loadingImage = false;
     _imageDimensions = null;
 
@@ -2177,14 +2222,15 @@ class _LibraryInspectorBodyState extends State<_LibraryInspectorBody> {
     final generation = _loadGeneration;
     setState(() => _loadingImage = true);
     try {
-      final bytes = await widget.session.loadThumbnailBytes(widget.item);
+      final resource = await widget.session.loadThumbnail(widget.item);
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
-        _imageBytes = bytes;
+        _imageResource = resource;
         _loadingImage = false;
       });
-      if (bytes != null && bytes.isNotEmpty) {
-        _resolveImageDimensions(bytes, generation);
+      final provider = _libraryThumbnailProvider(resource);
+      if (provider != null) {
+        _resolveImageDimensions(provider, generation);
       }
     } catch (_) {
       if (!mounted || generation != _loadGeneration) return;
@@ -2492,10 +2538,11 @@ class _LibraryInspectorBodyState extends State<_LibraryInspectorBody> {
                         '${_imageDimensions!.width} × ${_imageDimensions!.height} px',
                     monospace: true,
                   ),
-                if (kind == ChatOutputKind.image && _imageBytes != null)
+                if (kind == ChatOutputKind.image &&
+                    _imageResource?.bytes != null)
                   AdaptiveInspectorKeyValue(
                     label: 'Size',
-                    value: formatByteSize(_imageBytes!.length),
+                    value: formatByteSize(_imageResource!.bytes!.length),
                     monospace: true,
                   ),
                 if (kind == ChatOutputKind.file && _filePreview?.text != null)
@@ -2595,41 +2642,49 @@ class _LibraryInspectorBodyState extends State<_LibraryInspectorBody> {
     WingTokens tokens,
     LibraryItem item,
   ) {
+    Widget loadingSpinner() => Center(
+      child: SizedBox.square(
+        dimension: 20,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          color: tokens.accent,
+          value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
+        ),
+      ),
+    );
+
+    Widget placeholder() => Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.image_outlined, size: 28, color: tokens.muted),
+          const SizedBox(height: 4),
+          Text(
+            item.extensionBadge,
+            style: tokens.typography.mono.copyWith(
+              fontSize: 11,
+              color: tokens.muted,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final provider = _libraryThumbnailProvider(_imageResource);
     Widget content;
     if (_loadingImage) {
-      content = Center(
-        child: SizedBox.square(
-          dimension: 20,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: tokens.accent,
-            value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
-          ),
-        ),
-      );
-    } else if (_imageBytes != null && _imageBytes!.isNotEmpty) {
-      content = Image.memory(
-        _imageBytes!,
+      content = loadingSpinner();
+    } else if (provider != null) {
+      content = Image(
+        image: provider,
         fit: BoxFit.contain,
         semanticLabel: item.output.label,
+        frameBuilder: (_, child, frame, synchronouslyLoaded) =>
+            frame != null || synchronouslyLoaded ? child : placeholder(),
+        errorBuilder: (_, _, _) => placeholder(),
       );
     } else {
-      content = Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.image_outlined, size: 28, color: tokens.muted),
-            const SizedBox(height: 4),
-            Text(
-              item.extensionBadge,
-              style: tokens.typography.mono.copyWith(
-                fontSize: 11,
-                color: tokens.muted,
-              ),
-            ),
-          ],
-        ),
-      );
+      content = placeholder();
     }
 
     return Material(

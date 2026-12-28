@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -443,6 +444,106 @@ void main() {
         '/srv/recovered.csv',
       ]);
     });
+
+    test(
+      'loadThumbnail resolves external HTTP(S) image URLs without Hermes downloads, rejects SVG/credentialed URLs, and handles data URIs and server files',
+      () async {
+        final pngDataUri = 'data:image/png;base64,${base64Encode(_samplePng)}';
+        const svgDataUri =
+            'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22/%3E';
+        final remoteFiles = _FakeRemoteFilesDataSource()
+          ..onDownload = (path, profile, sessionId) async {
+            if (path == '/srv/huge.png') {
+              return RemoteFileDownload(
+                filename: 'huge.png',
+                bytes: Uint8List(maxFilePreviewBytes + 1),
+              );
+            }
+            return RemoteFileDownload(
+              filename: path.split('/').last,
+              bytes: _samplePng,
+            );
+          };
+        final source = _FakeLibrarySource(
+          chats: [
+            chat(
+              'butler',
+              's-images',
+              'Clamp Search',
+              age: const Duration(minutes: 5),
+            ),
+          ],
+          cached: {
+            ('butler', 's-images'): [
+              {
+                'id': 1,
+                'role': 'assistant',
+                'content':
+                    '![Clamp](https://ae01.alicdn.com/kf/Sc9f913b683674f7d9d4.jpg)\n'
+                    '![Vector](https://cdn.example.test/logo.svg?v=2)\n'
+                    '![Creds](https://user:pass@cdn.example.test/secret.jpg)\n'
+                    '![Inline]($pngDataUri)\n'
+                    '![InlineSvg]($svgDataUri)\n'
+                    'MEDIA:/srv/upload_c6j9jleb.jpg\n'
+                    'MEDIA:/srv/huge.png',
+              },
+            ],
+          },
+          remoteFiles: remoteFiles,
+        );
+
+        final session = WorkspaceLibrarySession(source: source);
+        addTearDown(session.dispose);
+
+        LibraryItem itemFor(String target) => session.observation.items
+            .firstWhere((item) => item.output.target == target);
+
+        final external = await session.loadThumbnail(
+          itemFor('https://ae01.alicdn.com/kf/Sc9f913b683674f7d9d4.jpg'),
+        );
+        expect(external, isNotNull);
+        expect(external!.bytes, isNull);
+        expect(
+          external.uri,
+          Uri.parse('https://ae01.alicdn.com/kf/Sc9f913b683674f7d9d4.jpg'),
+        );
+        expect(remoteFiles.downloads, isEmpty);
+
+        expect(
+          await session.loadThumbnail(
+            itemFor('https://cdn.example.test/logo.svg?v=2'),
+          ),
+          isNull,
+        );
+        expect(
+          await session.loadThumbnail(
+            itemFor('https://user:pass@cdn.example.test/secret.jpg'),
+          ),
+          isNull,
+        );
+
+        final embedded = await session.loadThumbnail(itemFor(pngDataUri));
+        expect(embedded?.bytes, orderedEquals(_samplePng));
+        expect(embedded?.uri, isNull);
+        expect(await session.loadThumbnail(itemFor(svgDataUri)), isNull);
+
+        final serverFile = await session.loadThumbnail(
+          itemFor('/srv/upload_c6j9jleb.jpg'),
+        );
+        expect(serverFile?.bytes, orderedEquals(_samplePng));
+        expect(remoteFiles.downloads, [
+          ('butler', 's-images', '/srv/upload_c6j9jleb.jpg'),
+        ]);
+        // Second call serves from cache without another download.
+        final cachedAgain = await session.loadThumbnail(
+          itemFor('/srv/upload_c6j9jleb.jpg'),
+        );
+        expect(cachedAgain?.bytes, orderedEquals(_samplePng));
+        expect(remoteFiles.downloads, hasLength(1));
+
+        expect(await session.loadThumbnail(itemFor('/srv/huge.png')), isNull);
+      },
+    );
   });
 
   group('WorkspaceLibraryScreen', () {
@@ -1007,5 +1108,268 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'renders external HTTP(S) image miniatures via NetworkImage without Hermes auth and falls back cleanly on HTTP error',
+      (tester) async {
+        const okUrl = 'https://ae01.alicdn.com/kf/Sc9f913b683674f7d9d4.jpg';
+        const brokenUrl = 'https://ae01.alicdn.com/kf/missing.jpg';
+        final requestedUrls = <Uri>[];
+        await HttpOverrides.runZoned(() async {
+          final remoteFiles = _FakeRemoteFilesDataSource();
+          final source = _FakeLibrarySource(
+            chats: [
+              chat('butler', 's-ext', 'G Clamp', age: const Duration(hours: 6)),
+            ],
+            cached: {
+              ('butler', 's-ext'): [
+                {
+                  'id': 1,
+                  'role': 'assistant',
+                  'content':
+                      '![Clamp]($okUrl)\n'
+                      '![Missing]($brokenUrl)',
+                },
+              ],
+            },
+            remoteFiles: remoteFiles,
+          );
+          final session = WorkspaceLibrarySession(source: source);
+          addTearDown(session.dispose);
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(Brightness.dark),
+              home: WorkspaceLibraryScreen(
+                session: session,
+                now: () => fixedNow,
+                autoRefresh: false,
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.runAsync(() async {
+            for (final element in find.byType(Image).evaluate()) {
+              final image = element.widget as Image;
+              await precacheImage(image.image, element, onError: (_, _) {});
+            }
+          });
+          await tester.pumpAndSettle();
+
+          expect(remoteFiles.downloads, isEmpty);
+          expect(requestedUrls, contains(Uri.parse(okUrl)));
+
+          final okTile = find.byKey(
+            const ValueKey(('library-item', ('butler', 's-ext', okUrl))),
+          );
+          final okImageFinder = find.descendant(
+            of: okTile,
+            matching: find.byType(Image),
+          );
+          expect(okImageFinder, findsOneWidget);
+          final okImage = tester.widget<Image>(okImageFinder);
+          final resizeProvider = okImage.image as ResizeImage;
+          final networkProvider = resizeProvider.imageProvider as NetworkImage;
+          expect(networkProvider.url, okUrl);
+          expect(networkProvider.headers, isNull);
+          // Decoded image replaces the JPG placeholder icon.
+          expect(
+            find.descendant(
+              of: okTile,
+              matching: find.byIcon(Icons.image_outlined),
+            ),
+            findsNothing,
+          );
+
+          // Broken external image cleanly falls back to the JPG placeholder.
+          final brokenTile = find.byKey(
+            const ValueKey(('library-item', ('butler', 's-ext', brokenUrl))),
+          );
+          expect(
+            find.descendant(
+              of: brokenTile,
+              matching: find.byIcon(Icons.image_outlined),
+            ),
+            findsOneWidget,
+          );
+
+          // Opening the external image preview still works.
+          await tester.tap(okTile);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('library-action-preview')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+          final preview = tester.widget<ChatImagePreview>(
+            find.byType(ChatImagePreview),
+          );
+          expect(preview.uri, Uri.parse(okUrl));
+          expect(preview.bytes, isNull);
+          expect(tester.takeException(), isNull);
+        }, createHttpClient: (_) => _MockImageHttpClient(
+          onRequest: (uri) {
+            requestedUrls.add(uri);
+            return uri.toString() == okUrl ? _samplePng : null;
+          },
+        ));
+      },
+    );
+
+    testWidgets(
+      'retries transiently failed server image thumbnail after pull-to-refresh',
+      (tester) async {
+        var failDownload = true;
+        final remoteFiles = _FakeRemoteFilesDataSource()
+          ..onDownload = (path, profile, sessionId) async {
+            if (failDownload) {
+              throw StateError('Temporary download failure');
+            }
+            return RemoteFileDownload(
+              filename: path.split('/').last,
+              bytes: _samplePng,
+            );
+          };
+        final source = _FakeLibrarySource(
+          chats: [
+            chat('butler', 's-retry', 'Photos', age: const Duration(hours: 1)),
+          ],
+          cached: {
+            ('butler', 's-retry'): [
+              {
+                'id': 1,
+                'role': 'assistant',
+                'content': 'MEDIA:/srv/upload_c6j9jleb.jpg',
+              },
+            ],
+          },
+          remoteFiles: remoteFiles,
+        );
+        final session = WorkspaceLibrarySession(source: source);
+        addTearDown(session.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: WorkspaceLibraryScreen(
+              session: session,
+              now: () => fixedNow,
+              autoRefresh: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final tile = find.byKey(
+          const ValueKey(
+            ('library-item', ('butler', 's-retry', '/srv/upload_c6j9jleb.jpg')),
+          ),
+        );
+        expect(
+          find.descendant(of: tile, matching: find.byType(Image)),
+          findsNothing,
+        );
+
+        failDownload = false;
+        await pullToRefresh(tester, settle: true);
+        await tester.runAsync(() async {
+          for (final element in find.byType(Image).evaluate()) {
+            final image = element.widget as Image;
+            await precacheImage(image.image, element, onError: (_, _) {});
+          }
+        });
+        await tester.pumpAndSettle();
+
+        expect(
+          find.descendant(of: tile, matching: find.byType(Image)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: tile, matching: find.byIcon(Icons.image_outlined)),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
+}
+
+class _MockImageHttpClient implements HttpClient {
+  _MockImageHttpClient({required this.onRequest});
+
+  final Uint8List? Function(Uri uri) onRequest;
+
+  @override
+  bool autoUncompress = true;
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async =>
+      _MockImageHttpClientRequest(onRequest(url));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MockImageHttpClientRequest implements HttpClientRequest {
+  _MockImageHttpClientRequest(this._bytes);
+
+  final Uint8List? _bytes;
+
+  @override
+  final HttpHeaders headers = _MockHttpHeaders();
+
+  @override
+  Future<HttpClientResponse> close() async => _MockImageHttpClientResponse(
+    _bytes,
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MockHttpHeaders implements HttpHeaders {
+  @override
+  void add(String name, Object value, {bool preserveHeaderCase = false}) {}
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+
+  @override
+  void forEach(void Function(String name, List<String> values) action) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MockImageHttpClientResponse extends Stream<List<int>>
+    implements HttpClientResponse {
+  _MockImageHttpClientResponse(this._bytes);
+
+  final Uint8List? _bytes;
+
+  @override
+  int get statusCode => _bytes != null ? HttpStatus.ok : HttpStatus.notFound;
+
+  @override
+  int get contentLength => _bytes?.length ?? 0;
+
+  @override
+  HttpClientResponseCompressionState get compressionState =>
+      HttpClientResponseCompressionState.notCompressed;
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int> event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => Stream<List<int>>.fromIterable(
+    _bytes != null ? [_bytes] : const <List<int>>[],
+  ).listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

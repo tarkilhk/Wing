@@ -12,6 +12,7 @@ import 'media_preview_service.dart';
 import 'owned_remote_files.dart';
 import 'remote_file_saver.dart';
 import 'remote_files_client.dart';
+import 'web_preview.dart';
 
 /// Narrow source boundary for cross-chat library discovery and item actions.
 abstract class WorkspaceLibrarySource {
@@ -83,7 +84,8 @@ final class WorkspaceLibrarySession extends ChangeNotifier {
   final _indexedChats = <(String, String)>{};
   final _remoteFiles = <(String, String), OwnedRemoteFiles>{};
   final _thumbnailCache = <(String, String, String), Uint8List>{};
-  final _inFlightThumbnails = <(String, String, String), Future<Uint8List?>>{};
+  final _inFlightThumbnails =
+      <(String, String, String), Future<ImageResource?>>{};
 
   bool _loading = false;
   bool _refreshing = false;
@@ -92,6 +94,9 @@ final class WorkspaceLibrarySession extends ChangeNotifier {
   bool _active = true;
   int _generation = 0;
   int _notificationDepth = 0;
+
+  /// Monotonic counter incremented each time [refresh] starts.
+  int get refreshGeneration => _generation;
 
   WorkspaceLibraryObservation get observation {
     final knownKeys = {for (final chat in _knownChats) chat.chatKey};
@@ -403,27 +408,55 @@ final class WorkspaceLibrarySession extends ChangeNotifier {
         requireActive: _requireActive,
       );
 
-  /// Loads bounded raster thumbnail bytes for a library image tile.
-  /// Returns `null` for SVG, external HTTP(S) URLs, oversized files, or failures.
-  Future<Uint8List?> loadThumbnailBytes(LibraryItem item) {
+  Future<RemoteFileDownload> _downloadPreview(
+    LibraryItem item, {
+    required String path,
+  }) async {
+    _requireActive();
+    final files = _remoteFilesFor(item.profileName, item.sessionId);
+    final file = await files.downloadPreview(path);
+    _requireActive();
+    return file;
+  }
+
+  /// Loads a bounded raster thumbnail resource for a library image tile or
+  /// inspector preview.
+  ///
+  /// Supports Hermes server files (bounded by [maxFilePreviewBytes]), embedded
+  /// `data:image/` URIs, and admitted external HTTP(S) image URLs (without
+  /// Hermes credentials). Returns `null` for SVG, unsupported or credentialed
+  /// URLs, oversized files, or failures.
+  Future<ImageResource?> loadThumbnail(LibraryItem item) {
     if (!_active || item.output.kind != ChatOutputKind.image) {
-      return Future<Uint8List?>.value(null);
+      return SynchronousFuture<ImageResource?>(null);
     }
     if (item.output.isSvg || isSvgFilename(item.output.label)) {
-      return Future<Uint8List?>.value(null);
+      return SynchronousFuture<ImageResource?>(null);
+    }
+    if (item.output.path == null) {
+      final url = item.output.url;
+      if (url == null) return SynchronousFuture<ImageResource?>(null);
+      if (!url.toLowerCase().startsWith('data:image/')) {
+        final external = externalWebLink(url);
+        return SynchronousFuture<ImageResource?>(
+          external == null ? null : ImageResource.uri(external),
+        );
+      }
     }
     final key = item.identityKey;
     final cached = _thumbnailCache[key];
-    if (cached != null) return Future<Uint8List?>.value(cached);
+    if (cached != null) {
+      return SynchronousFuture<ImageResource?>(ImageResource.bytes(cached));
+    }
     final pending = _inFlightThumbnails[key];
     if (pending != null) return pending;
 
-    final future = _fetchThumbnailBytes(item, key);
+    final future = _fetchThumbnail(item, key);
     _inFlightThumbnails[key] = future;
     return future;
   }
 
-  Future<Uint8List?> _fetchThumbnailBytes(
+  Future<ImageResource?> _fetchThumbnail(
     LibraryItem item,
     (String, String, String) key,
   ) async {
@@ -431,12 +464,12 @@ final class WorkspaceLibrarySession extends ChangeNotifier {
       Uint8List? bytes;
       final path = item.output.path;
       if (path != null) {
-        final file = await download(item, path: path);
+        final file = await _downloadPreview(item, path: path);
         if (!_active || file.bytes.length > maxFilePreviewBytes) return null;
         if (isSvgFilename(file.filename)) return null;
         bytes = file.bytes;
       } else if (item.output.url case final url?
-          when url.startsWith('data:image/')) {
+          when url.toLowerCase().startsWith('data:image/')) {
         final decoded = decodeEmbeddedImage(url);
         if (decoded.mimeType == 'image/svg+xml') return null;
         bytes = decoded.bytes;
@@ -446,7 +479,7 @@ final class WorkspaceLibrarySession extends ChangeNotifier {
         _thumbnailCache.remove(_thumbnailCache.keys.first);
       }
       _thumbnailCache[key] = bytes;
-      return bytes;
+      return ImageResource.bytes(bytes);
     } catch (_) {
       return null;
     } finally {

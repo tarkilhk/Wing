@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -763,5 +764,152 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'renders external HTTP(S) image preview and dimensions in Pane 3 inspector without Hermes download',
+      (tester) async {
+        const extUrl = 'https://ae01.alicdn.com/kf/Sc9f913b683674f7d9d4.jpg';
+        await HttpOverrides.runZoned(() async {
+          final now = DateTime.utc(2026, 12, 10, 12, 0);
+          final source = _FakeLibrarySource(
+            [
+              LibraryChatSummary(
+                profileName: 'butler',
+                sessionId: 'sess-butler',
+                title: 'Hardware Search',
+                updatedAt: now,
+              ),
+            ],
+            {
+              ('butler', 'sess-butler'): [
+                {
+                  'id': 1,
+                  'role': 'assistant',
+                  'content': '![G Clamp]($extUrl)',
+                },
+              ],
+            },
+          );
+          final session = WorkspaceLibrarySession(source: source);
+          addTearDown(session.dispose);
+
+          tester.view.physicalSize = const Size(1440, 900);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          await tester.pumpWidget(
+            _appShell(
+              WorkspaceLibraryScreen(
+                session: session,
+                now: () => now,
+                autoRefresh: false,
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.pump();
+          await tester.runAsync(() async {
+            for (final element in find.byType(Image).evaluate()) {
+              final image = element.widget as Image;
+              await precacheImage(image.image, element, onError: (_, _) {});
+            }
+          });
+          await tester.pumpAndSettle();
+
+          final previewBox = find.byKey(
+            const ValueKey('library-inspector-image-preview'),
+          );
+          expect(previewBox, findsOneWidget);
+          final inspectorImage = tester.widget<Image>(
+            find.descendant(of: previewBox, matching: find.byType(Image)),
+          );
+          final networkProvider = inspectorImage.image as NetworkImage;
+          expect(networkProvider.url, extUrl);
+          expect(networkProvider.headers, isNull);
+          expect(find.text('1 × 1 px'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        }, createHttpClient: (_) => _MockImageHttpClient(_samplePng));
+      },
+    );
   });
+}
+
+class _MockImageHttpClient implements HttpClient {
+  _MockImageHttpClient(this._bytes);
+
+  final Uint8List _bytes;
+
+  @override
+  bool autoUncompress = true;
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async =>
+      _MockImageHttpClientRequest(_bytes);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MockImageHttpClientRequest implements HttpClientRequest {
+  _MockImageHttpClientRequest(this._bytes);
+
+  final Uint8List _bytes;
+
+  @override
+  final HttpHeaders headers = _MockHttpHeaders();
+
+  @override
+  Future<HttpClientResponse> close() async =>
+      _MockImageHttpClientResponse(_bytes);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MockHttpHeaders implements HttpHeaders {
+  @override
+  void add(String name, Object value, {bool preserveHeaderCase = false}) {}
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+
+  @override
+  void forEach(void Function(String name, List<String> values) action) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MockImageHttpClientResponse extends Stream<List<int>>
+    implements HttpClientResponse {
+  _MockImageHttpClientResponse(this._bytes);
+
+  final Uint8List _bytes;
+
+  @override
+  int get statusCode => HttpStatus.ok;
+
+  @override
+  int get contentLength => _bytes.length;
+
+  @override
+  HttpClientResponseCompressionState get compressionState =>
+      HttpClientResponseCompressionState.notCompressed;
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int> event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => Stream<List<int>>.fromIterable([_bytes]).listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
