@@ -240,10 +240,16 @@ void main() {
     await tester.pump();
   }
 
-  void select(WidgetTester tester, AppDestination destination) {
-    final drawer = tester.widget<Scaffold>(find.byType(Scaffold).first).drawer;
-    if (drawer is! AppDrawer) throw StateError('Workspace drawer missing');
-    drawer.onSelected(destination);
+  Future<void> select(WidgetTester tester, AppDestination destination) async {
+    tester.state<ScaffoldState>(find.byType(Scaffold).first).openDrawer();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final tile = find.byKey(ValueKey('nav-${destination.name}'));
+    await tester.ensureVisible(tile);
+    await tester.pump();
+    await tester.tap(tile);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
   }
 
   testWidgets('Refresh workspace survives a reply completing during refresh', (
@@ -593,7 +599,7 @@ void main() {
       tester,
     ) async {
       await render(tester);
-      select(tester, destination);
+      await select(tester, destination);
       await settleRecovery(tester);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -652,7 +658,7 @@ void main() {
     final calls = host.connectCalls;
     host.connectError = null;
 
-    select(tester, AppDestination.settings);
+    await select(tester, AppDestination.settings);
     await settleRecovery(tester);
 
     expect(host.connectCalls, calls + 1);
@@ -733,13 +739,13 @@ void main() {
     tester,
   ) async {
     await render(tester);
-    select(tester, AppDestination.activity);
+    await select(tester, AppDestination.activity);
     await tester.pumpAndSettle();
     host.connectError = TimeoutException('Network asleep');
     await controller.resumeConnection();
     final calls = host.connectCalls;
     host.connectError = null;
-    select(tester, AppDestination.chats);
+    await select(tester, AppDestination.chats);
     await settleRecovery(tester);
     expect(host.connectCalls, calls + 1);
     expect(controller.recovering, isFalse);
