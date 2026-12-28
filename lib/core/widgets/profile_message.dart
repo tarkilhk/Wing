@@ -266,7 +266,12 @@ class ProfileMessage extends StatelessWidget {
                         _replyHeader(context, reply, colors),
                       if (content.isNotEmpty)
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+                          padding: EdgeInsets.fromLTRB(
+                            10,
+                            10,
+                            10,
+                            message.attachments.isEmpty ? 10 : 4,
+                          ),
                           child: viewportSelection(
                             SelectableText.rich(
                               BotMentionScope.of(
@@ -416,7 +421,12 @@ class ProfileMessage extends StatelessWidget {
                           ),
                         ),
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                          padding: EdgeInsets.fromLTRB(
+                            12,
+                            0,
+                            12,
+                            message.attachments.isEmpty ? 10 : 4,
+                          ),
                           child:
                               message.kind ==
                                   TranscriptMessageKind.discussionPass
@@ -684,18 +694,20 @@ class ProfileMessage extends StatelessWidget {
           disabled: streaming,
         ),
     ];
-    final date = timestamp == null
-        ? null
-        : Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: timestamp.widget,
-          );
     final enlarged = MediaQuery.textScalerOf(context).scale(12) > 18;
     final stacked =
         (user || botBubble) &&
         controls.isNotEmpty &&
         (enlarged ||
             (timestamp?.width ?? 0) + 4 + controls.length * 48 > userWidth);
+    final date = timestamp == null
+        ? null
+        : Padding(
+            padding: stacked
+                ? const EdgeInsets.only(top: WingSpacing.sm, right: 4)
+                : const EdgeInsets.only(right: 4),
+            child: timestamp.widget,
+          );
     final content = stacked
         ? Column(
             mainAxisSize: MainAxisSize.min,

@@ -51,6 +51,7 @@ void main() {
     VoidCallback? onEdit,
     bool showRestoreAction = false,
     VoidCallback? onRestore,
+    VoidCallback? onReply,
     BotRecord? senderAppearance,
     double width = 320,
     double height = 640,
@@ -82,6 +83,7 @@ void main() {
                       padding: EdgeInsets.fromLTRB(16, 16, 4, 16),
                       child: ProfileMessage(
                         senderAppearance: senderAppearance,
+                        onReply: onReply,
                         showEditAction: showEditAction,
                         onEdit: onEdit,
                         showRestoreAction: showRestoreAction,
@@ -252,7 +254,14 @@ void main() {
         expect(bubble.contains(copy.center), isTrue);
         expect(copy.top, greaterThan(bubble.top));
         final body = tester.getRect(find.byType(SelectableText));
-        expect(time.top, greaterThanOrEqualTo(body.bottom));
+        final footer = tester.getRect(
+          find.byKey(
+            const ValueKey<(String, Object?)>(('user-message-footer', 4)),
+          ),
+        );
+        expect(footer.top - body.bottom, closeTo(10, .01));
+        expect(time.top - footer.top, greaterThanOrEqualTo(WingSpacing.sm));
+        expect(time.top - body.bottom, greaterThanOrEqualTo(18));
         expect(bubble.contains(time.topLeft), isTrue);
         expect(bubble.contains(time.bottomRight), isTrue);
         expect(bubble.left, greaterThan(16));
@@ -305,6 +314,62 @@ void main() {
           });
         }
       });
+    }
+  }
+
+  for (final brightness in const [Brightness.light, Brightness.dark]) {
+    for (final scale in const [1.0, 2.0]) {
+      testWidgets(
+        '${brightness.name} stacked user footer separates timestamp from message body at $scale',
+        (tester) async {
+          await pump(
+            tester,
+            role: 'user',
+            timestamp: _date.toUtc().millisecondsSinceEpoch / 1000,
+            brightness: brightness,
+            scale: scale,
+            width: scale == 1.0 ? 390 : 320,
+            content:
+                'Can you please create an email draft I can click and send directly to merawood?\n\n'
+                'For the others, give me a WhatsApp link with prefilled info',
+            onReply: () {},
+            showEditAction: true,
+            onEdit: () {},
+            showRestoreAction: true,
+            onRestore: () {},
+          );
+          final body = tester.getRect(find.byType(SelectableText));
+          final footer = tester.getRect(
+            find.byKey(
+              const ValueKey<(String, Object?)>(('user-message-footer', 4)),
+            ),
+          );
+          final time = tester.getRect(find.text('15 Sep, 14:07'));
+          final reply = tester.getRect(find.byTooltip('Reply to message'));
+          expect(footer.top - body.bottom, closeTo(10, .01));
+          expect(time.top - footer.top, closeTo(WingSpacing.sm, .01));
+          expect(time.top - body.bottom, closeTo(18, .01));
+          expect(reply.top, greaterThanOrEqualTo(time.bottom));
+          if (_capture) {
+            final boundary = tester.renderObject<RenderRepaintBoundary>(
+              find.byKey(_messageFrame),
+            );
+            await tester.runAsync(() async {
+              final image = await boundary.toImage();
+              final bytes = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              final directory = Directory(
+                'build/design-previews/user-timestamp-gap',
+              )..createSync(recursive: true);
+              await File(
+                '${directory.path}/${brightness.name}-$scale.png',
+              ).writeAsBytes(bytes!.buffer.asUint8List());
+              image.dispose();
+            });
+          }
+        },
+      );
     }
   }
 
