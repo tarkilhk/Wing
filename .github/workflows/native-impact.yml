@@ -20,6 +20,11 @@ concurrency:
 jobs:
   catalog:
     name: Select affected Android families
+    # Dependabot PRs run mandatory PR Quality Checks (including Android build,
+    # JVM tests, Notification Gate and 4x User Journeys), and main runs full
+    # Changed Native Verification on merge. Skipping the 27-family matrix on
+    # Dependabot PRs prevents routine bumps from saturating the 20-runner cap.
+    if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     outputs:
       families: ${{ steps.catalog.outputs.families }}
@@ -192,7 +197,7 @@ jobs:
 
   complete:
     name: Changed native result
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]')
     needs: [catalog, native]
     runs-on: ubuntu-24.04
     steps:

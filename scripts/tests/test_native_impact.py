@@ -386,6 +386,16 @@ bool isRelative(String part) => part == '..' || part == '.';
         self.assertIn('  cancel-in-progress: true', concurrency)
         self.assertNotIn('github.run_id', concurrency)
 
+        self.assertIn(
+            "    if: github.event_name != 'pull_request' || "
+            "github.event.pull_request.user.login != 'dependabot[bot]'",
+            workflow,
+        )
+        self.assertIn(
+            "    if: always() && (github.event_name != 'pull_request' || "
+            "github.event.pull_request.user.login != 'dependabot[bot]')",
+            workflow,
+        )
         self.assertIn('          GITHUB_TOKEN: ${{ github.token }}', workflow)
         self.assertIn('          NATIVE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}', workflow)
         self.assertIn(
