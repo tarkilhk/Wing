@@ -256,48 +256,117 @@ void main() {
     },
   );
 
+  test('sharding partitions every active suite exactly once across shards', () {
+    final root = Directory.systemTemp.createTempSync('wing-shard-plan-test-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    Directory('${root.path}/test').createSync();
+    final names = [for (var i = 0; i < 10; i++) 'test/suite_${i}_test.dart'];
+    for (var i = 0; i < names.length; i++) {
+      File('${root.path}/${names[i]}').writeAsStringSync(
+        "void main() { ${List.filled(i + 1, "test('c', () {});").join(' ')} }",
+      );
+    }
+    final seen = <String>[];
+    for (var shard = 1; shard <= 4; shard++) {
+      final plan = createTestPlan(
+        root,
+        Directory('${root.path}/build_$shard'),
+        count: 2,
+        full: true,
+        shardIndex: shard,
+        shardCount: 4,
+      );
+      final own = [...plan.isolated, ...plan.batches.expand((batch) => batch)];
+      expect(own, isNotEmpty);
+      expect([...own, ...plan.otherShards]..sort(), names);
+      seen.addAll(own);
+    }
+    expect(seen..sort(), names);
+    expect(
+      () => createTestPlan(
+        root,
+        Directory('${root.path}/bad'),
+        shardIndex: 5,
+        shardCount: 4,
+      ),
+      throwsFormatException,
+    );
+  });
+
   test(
-    'sharding partitions every active suite exactly once across shards',
+    'lowercase process model access stays batchable while Process.* isolates',
     () {
-      final root = Directory.systemTemp.createTempSync('wing-shard-plan-test-');
+      final root = Directory.systemTemp.createTempSync('wing-process-token-');
       addTearDown(() => root.deleteSync(recursive: true));
       Directory('${root.path}/test').createSync();
-      final names = [
-        for (var i = 0; i < 10; i++) 'test/suite_${i}_test.dart',
-      ];
-      for (var i = 0; i < names.length; i++) {
-        File('${root.path}/${names[i]}').writeAsStringSync(
-          "void main() { ${List.filled(i + 1, "test('c', () {});").join(' ')} }",
-        );
-      }
-      final seen = <String>[];
-      for (var shard = 1; shard <= 4; shard++) {
-        final plan = createTestPlan(
-          root,
-          Directory('${root.path}/build_$shard'),
-          count: 2,
-          full: true,
-          shardIndex: shard,
-          shardCount: 4,
-        );
-        final own = [
-          ...plan.isolated,
-          ...plan.batches.expand((batch) => batch),
-        ];
-        expect(own, isNotEmpty);
-        expect([...own, ...plan.otherShards]..sort(), names);
-        seen.addAll(own);
-      }
-      expect(seen..sort(), names);
-      expect(
-        () => createTestPlan(
-          root,
-          Directory('${root.path}/bad'),
-          shardIndex: 5,
-          shardCount: 4,
-        ),
-        throwsFormatException,
+      File('${root.path}/test/model_process_test.dart').writeAsStringSync('''
+void main() {
+  test('reads process model field', () {
+    final label = entry.process.label;
+    expect(label, isNotEmpty);
+  });
+}
+''');
+      File('${root.path}/test/os_process_test.dart').writeAsStringSync('''
+import 'dart:io';
+
+void main() {
+  test('spawns external process', () async {
+    await Process.run('true', const []);
+  });
+}
+''');
+
+      final plan = createTestPlan(
+        root,
+        Directory('${root.path}/build'),
+        count: 1,
+        full: true,
       );
+
+      expect(
+        plan.batches.expand((batch) => batch),
+        contains('test/model_process_test.dart'),
+      );
+      expect(plan.isolated, contains('test/os_process_test.dart'));
     },
   );
+
+  test('sharding balances isolated VM targets across shards', () {
+    final root = Directory.systemTemp.createTempSync('wing-shard-iso-test-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    Directory('${root.path}/test').createSync();
+    for (var i = 0; i < 8; i++) {
+      File('${root.path}/test/iso_${i}_test.dart').writeAsStringSync('''
+import 'dart:io';
+
+void main() {
+  test('uses process', () async {
+    await Process.run('true', const []);
+  });
+}
+''');
+    }
+    for (var i = 0; i < 8; i++) {
+      File('${root.path}/test/batch_${i}_test.dart').writeAsStringSync('''
+void main() {
+  test('plain case', () {});
+}
+''');
+    }
+
+    final isolatedCounts = <int>[];
+    for (var shard = 1; shard <= 4; shard++) {
+      final plan = createTestPlan(
+        root,
+        Directory('${root.path}/build_$shard'),
+        count: 1,
+        full: true,
+        shardIndex: shard,
+        shardCount: 4,
+      );
+      isolatedCounts.add(plan.isolated.length);
+    }
+    expect(isolatedCounts, [2, 2, 2, 2]);
+  });
 }
