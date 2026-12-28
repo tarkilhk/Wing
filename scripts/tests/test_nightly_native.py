@@ -996,6 +996,51 @@ class Catalog(unittest.TestCase):
             self.assertTrue(result['source_changed'])
             self.assertFalse(result['passed'])
 
+    def test_matrix_exclude_families_filters_output_and_records_exclusions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            gh_output = output / 'gh-output.txt'
+            summary = output / 'gh-summary.md'
+            with patch.object(sys, 'argv', [
+                    'nightly', '--matrix', '--changed-since', 'abc123',
+                    '--exclude-families', 'journeys',
+                    '--output', str(output),
+                 ]), \
+                 patch.dict(os.environ, {
+                     'GITHUB_OUTPUT': str(gh_output),
+                     'GITHUB_STEP_SUMMARY': str(summary),
+                 }), \
+                 patch.object(nightly, 'impact_plan', return_value={
+                     'families': ['journeys', 'bots'],
+                     'reasons': {
+                         'journeys': {'lib/app.dart': 'imported'},
+                         'bots': {'lib/bots.dart': 'imported'},
+                     },
+                     'omitted': {},
+                     'changed': ['lib/app.dart', 'lib/bots.dart'],
+                 }), \
+                 contextlib.redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(nightly.main(), 0)
+            self.assertEqual(json.loads(stdout.getvalue()), ['bots'])
+            self.assertIn('families=["bots"]', gh_output.read_text())
+            selection = json.loads((output / 'selection.json').read_text())
+            self.assertEqual(selection['families'], ['bots'])
+            self.assertEqual(selection['excluded'], ['journeys'])
+            self.assertNotIn('journeys', selection['reasons'])
+            self.assertIn('`journeys`', summary.read_text())
+
+    def test_matrix_exclude_families_rejects_unknown_family_or_missing_matrix(self):
+        with patch.object(sys, 'argv', ['nightly', '--matrix', '--exclude-families', 'nonexistent']), \
+             contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                nightly.main()
+        self.assertEqual(ctx.exception.code, 2)
+        with patch.object(sys, 'argv', ['nightly', 'bots', '--exclude-families', 'journeys']), \
+             contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                nightly.main()
+        self.assertEqual(ctx.exception.code, 2)
+
 
 if __name__ == '__main__':
     unittest.main()
