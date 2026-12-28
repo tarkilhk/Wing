@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   # Share one group across `push` and `pull_request` events for the same head
@@ -263,6 +264,61 @@ jobs:
       - name: Native voice guard fixtures
         run: python3 tools/architecture/native_voice/prove_boundary.py
 
+  pr-qa-apks:
+    name: Build PR QA APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install pinned Android SDK
+        timeout-minutes: 15
+        run: python3 scripts/install_android_sdk.py "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Cache Gradle dependencies and task outputs
+        uses: ./.github/actions/setup-gradle
+        with:
+          cache-read-only: true
+
+      - name: Set up Flutter
+        uses: ./.github/actions/setup-flutter
+        with:
+          flutter-version: '3.47.9'
+          channel: 'stable'
+          cache: true
+          pub-cache: false
+
+      - name: Cache Flutter dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.pub-cache
+          key: flutter-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: flutter-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build shared notification QA APK and debug keystore
+        run: python3 scripts/test_nightly_native.py --build-shared-apks build/pr-qa-apks --for-families '["notification-actions","notification-restore"]'
+
+      - name: Upload shared PR QA APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-qa-apks
+          path: build/pr-qa-apks/
+          if-no-files-found: error
+          retention-days: 1
+
   android-notification-gate:
     name: Android Notification Gate
     runs-on: ubuntu-24.04
@@ -296,11 +352,6 @@ jobs:
       - name: Allow runner user to accelerate the Android emulator
         run: sudo chmod a+rw /dev/kvm
 
-      - name: Cache Gradle dependencies and task outputs
-        uses: ./.github/actions/setup-gradle
-        with:
-          cache-read-only: true
-
       - name: Set up Flutter
         uses: ./.github/actions/setup-flutter
         with:
@@ -319,9 +370,16 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Wait for shared PR QA APK
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/test_nightly_native.py --wait-artifact pr-qa-apks --producer-job "Build PR QA APK" --output build/pr-qa-apks
+
       - name: Test real Android notification taps with blocked history
         id: notification_device
         timeout-minutes: 15
+        env:
+          WING_PREBUILT_APKS_DIR: ${{ github.workspace }}/build/pr-qa-apks
         run: python3 tools/qa/run_notification_gate.py
 
       - name: Upload notification emulator diagnostics
@@ -401,9 +459,17 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Wait for shared PR QA APK
+        if: startsWith(matrix.shard, 'roadmap:')
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/test_nightly_native.py --wait-artifact pr-qa-apks --producer-job "Build PR QA APK" --output build/pr-qa-apks
+
       - name: Test Android user journeys and restart recovery
         id: android_journeys
         timeout-minutes: 25
+        env:
+          WING_PREBUILT_APKS_DIR: ${{ startsWith(matrix.shard, 'roadmap:') && format('{0}/build/pr-qa-apks', github.workspace) || '' }}
         run: python3 scripts/test_journeys.py --shard "${{ matrix.shard }}"
 
       - name: Upload Android journey diagnostics
@@ -423,6 +489,7 @@ jobs:
       - host-contracts
       - host-quality
       - android-build
+      - pr-qa-apks
       - android-notification-gate
       - android-journeys
     runs-on: ubuntu-24.04

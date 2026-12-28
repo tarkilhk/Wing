@@ -288,6 +288,130 @@ class NativeExecution(unittest.TestCase):
         )
         self.assertEqual((out_dir / 'debug.keystore').read_bytes(), b'JKS-built-debug-keystore')
 
+    def test_wait_for_workflow_artifact_polls_downloads_and_extracts(self):
+        out_dir = self.output / 'waited-artifact'
+        polls = [
+            {'artifacts': []},
+            {'jobs': [{'name': 'Build PR QA APK', 'status': 'in_progress', 'conclusion': None}]},
+            {'artifacts': [{
+                'name': 'pr-qa-apks',
+                'expired': False,
+                'created_at': '2026-12-28T00:00:00Z',
+                'archive_download_url': 'https://api.github.com/repos/o/r/actions/artifacts/7/zip',
+            }]},
+        ]
+        seen_urls = []
+
+        def fake_opener(request, timeout=20):
+            seen_urls.append((request.full_url, request.get_header('Authorization')))
+            return contextlib.nullcontext(io.BytesIO(json.dumps(polls.pop(0)).encode('utf-8')))
+
+        def fake_downloader(url, headers, destination):
+            self.assertEqual(url, 'https://api.github.com/repos/o/r/actions/artifacts/7/zip')
+            self.assertEqual(headers['Authorization'], 'Bearer test-token')
+            with ZipFile(destination, 'w') as archive:
+                archive.writestr('manifest.json', json.dumps({'schema': 1, 'apks': []}))
+                archive.writestr('notification-revamp-qa.apk', b'PK-qa')
+
+        with patch.object(nightly.time, 'sleep'), contextlib.redirect_stdout(io.StringIO()):
+            result = nightly.wait_for_workflow_artifact(
+                'pr-qa-apks',
+                out_dir,
+                producer_job='Build PR QA APK',
+                repository='o/r',
+                run_id='42',
+                token='test-token',
+                poll_interval=0,
+                opener=fake_opener,
+                downloader=fake_downloader,
+            )
+        self.assertEqual(result, out_dir)
+        self.assertTrue((out_dir / 'manifest.json').is_file())
+        self.assertEqual((out_dir / 'notification-revamp-qa.apk').read_bytes(), b'PK-qa')
+        self.assertEqual(len(seen_urls), 3)
+        self.assertTrue(all(auth == 'Bearer test-token' for _, auth in seen_urls))
+
+    def test_wait_for_workflow_artifact_fails_fast_on_producer_failure_and_unsafe_zip(self):
+        # Producer job failure must fail immediately without waiting for timeout.
+        responses = [
+            {'artifacts': []},
+            {'jobs': [{'name': 'Build PR QA APK', 'status': 'completed', 'conclusion': 'failure'}]},
+        ]
+
+        def fail_opener(request, timeout=20):
+            return contextlib.nullcontext(io.BytesIO(json.dumps(responses.pop(0)).encode('utf-8')))
+
+        with self.assertRaisesRegex(RuntimeError, 'failure'):
+            nightly.wait_for_workflow_artifact(
+                'pr-qa-apks',
+                self.output / 'failed-producer',
+                producer_job='Build PR QA APK',
+                repository='o/r',
+                run_id='42',
+                token='tok',
+                poll_interval=0,
+                opener=fail_opener,
+            )
+
+        # Zip path traversal must fail immediately without retrying.
+        def traversal_opener(request, timeout=20):
+            return contextlib.nullcontext(io.BytesIO(json.dumps({
+                'artifacts': [{
+                    'name': 'pr-qa-apks',
+                    'expired': False,
+                    'archive_download_url': 'https://api.github.com/repos/o/r/actions/artifacts/9/zip',
+                }],
+            }).encode('utf-8')))
+
+        def traversal_downloader(url, headers, destination):
+            with ZipFile(destination, 'w') as archive:
+                archive.writestr('../escape.txt', b'nope')
+
+        with self.assertRaisesRegex(ValueError, 'Unsafe artifact entry path'):
+            nightly.wait_for_workflow_artifact(
+                'pr-qa-apks',
+                self.output / 'unsafe-zip',
+                repository='o/r',
+                run_id='42',
+                token='tok',
+                poll_interval=0,
+                opener=traversal_opener,
+                downloader=traversal_downloader,
+            )
+
+    def test_download_github_artifact_zip_drops_authorization_on_redirect(self):
+        from email.message import Message
+        import urllib.error
+
+        redirect_headers = Message()
+        redirect_headers['Location'] = 'https://blob.example.test/signed-archive?sig=1'
+        redirect_error = urllib.error.HTTPError(
+            'https://api.github.com/repos/o/r/actions/artifacts/1/zip',
+            302, 'Found', redirect_headers, None,
+        )
+        seen_blob_request = []
+
+        class FakeOpener:
+            def open(self, request, timeout=120):
+                raise redirect_error
+
+        def fake_urlopen(request, timeout=120):
+            seen_blob_request.append(request)
+            return contextlib.nullcontext(io.BytesIO(b'PK-zip-bytes'))
+
+        destination = self.output / 'downloaded.zip'
+        with patch.object(nightly.urllib.request, 'build_opener', return_value=FakeOpener()), \
+             patch.object(nightly.urllib.request, 'urlopen', side_effect=fake_urlopen):
+            nightly._download_github_artifact_zip(
+                'https://api.github.com/repos/o/r/actions/artifacts/1/zip',
+                {'Authorization': 'Bearer secret-token', 'User-Agent': 'wing-test'},
+                destination,
+            )
+        self.assertEqual(destination.read_bytes(), b'PK-zip-bytes')
+        self.assertEqual(len(seen_blob_request), 1)
+        self.assertEqual(seen_blob_request[0].full_url, 'https://blob.example.test/signed-archive?sig=1')
+        self.assertIsNone(seen_blob_request[0].get_header('Authorization'))
+
     def test_skipped_failed_missing_empty_and_nonzero_cannot_pass(self):
         cases = [(events(skipped=True), 0), (events(failed=True), 0),
                  (events(omitted=True), 0), ('{"type":"done","success":true}', 0),

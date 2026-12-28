@@ -121,29 +121,68 @@ def export_journey_frames(device: str, package: str, log_path: Path,
         evidence['passed'] = False
 
 
-def journey_environment():
-    return {**os.environ,
-            'ORG_GRADLE_PROJECT_notificationQa': 'true',
-            'ORG_GRADLE_PROJECT_performanceQa': 'false',
-            'ORG_GRADLE_PROJECT_nativeShareQa': 'false',
-            'ORG_GRADLE_PROJECT_wingDevelopment': 'false'}
+def journey_environment(keystore: Path | None = None):
+    env = {**os.environ,
+           'ORG_GRADLE_PROJECT_notificationQa': 'true',
+           'ORG_GRADLE_PROJECT_performanceQa': 'false',
+           'ORG_GRADLE_PROJECT_nativeShareQa': 'false',
+           'ORG_GRADLE_PROJECT_wingDevelopment': 'false'}
+    if keystore is not None:
+        env['ORG_GRADLE_PROJECT_wingDebugKeystore'] = str(keystore)
+    return env
 
 
-def prepare_roadmap(device: str, target: str, output: Path, evidence: dict):
-    """Install the owned QA package before granting roadmap prerequisites."""
-    commands = (
-        ('build', ['flutter', 'build', 'apk', '--debug', '--no-pub',
-                   '--target-platform', 'android-x64', '-t', target]),
-        ('install', [android.adb_path(), '-s', device, 'install',
-                     '--no-incremental', '-r',
-                     str(ROOT / 'build/app/outputs/flutter-apk/app-debug.apk')]),
+def resolve_prebuilt_roadmap_bootstrap(source_fingerprint: str) -> tuple[Path | None, Path | None]:
+    """Return verified (qa_apk, debug_keystore) from WING_PREBUILT_APKS_DIR when configured."""
+    prebuilt_env = os.environ.get('WING_PREBUILT_APKS_DIR', '').strip()
+    if not prebuilt_env:
+        return None, None
+    prebuilt_dir = Path(prebuilt_env)
+    if not prebuilt_dir.is_dir():
+        return None, None
+    from scripts.test_nightly_native import resolve_prebuilt_apk, resolve_prebuilt_debug_keystore
+    apk = resolve_prebuilt_apk(
+        prebuilt_dir,
+        source_fingerprint,
+        'integration_test/notification_revamp_device.dart',
+        qa=True,
+        defines=(),
+        native_share_qa='false',
     )
+    if apk is None:
+        return None, None
+    keystore = resolve_prebuilt_debug_keystore(prebuilt_dir, source_fingerprint)
+    if keystore is None:
+        raise ValueError(
+            f'Prebuilt manifest in {prebuilt_dir} is missing debug_keystore required for roadmap shards'
+        )
+    return apk, keystore
+
+
+def prepare_roadmap(device: str, target: str, output: Path, evidence: dict,
+                    *, prebuilt_apk: Path | None = None, env: dict | None = None):
+    """Install the owned QA package before granting roadmap prerequisites."""
+    if prebuilt_apk is not None:
+        evidence['build'] = {'passed': True, 'prebuilt': str(prebuilt_apk)}
+        commands = (
+            ('install', [android.adb_path(), '-s', device, 'install',
+                         '--no-incremental', '-r', str(prebuilt_apk)]),
+        )
+    else:
+        commands = (
+            ('build', ['flutter', 'build', 'apk', '--debug', '--no-pub',
+                       '--target-platform', 'android-x64', '-t', target]),
+            ('install', [android.adb_path(), '-s', device, 'install',
+                         '--no-incremental', '-r',
+                         str(ROOT / 'build/app/outputs/flutter-apk/app-debug.apk')]),
+        )
+    run_env = journey_environment() if env is None else env
     for name, command in commands:
         step = evidence[name] = {'passed': False, 'command': command}
         with (output / f'prepare-roadmap-{name}.log').open('w') as log:
             process = subprocess.Popen(command, cwd=ROOT, stdout=log,
                                        stderr=subprocess.STDOUT, start_new_session=True,
-                                       env=journey_environment())
+                                       env=run_env)
             try:
                 step['exit_code'] = process.wait(timeout=900 if name == 'build' else 180)
                 step['passed'] = step['exit_code'] == 0
@@ -265,6 +304,11 @@ def main() -> int:
     if args.shard:
         result['shard'] = args.shard
     try:
+        prebuilt_apk, prebuilt_keystore = (
+            resolve_prebuilt_roadmap_bootstrap(before)
+            if suites[0][0] == 'roadmap' else (None, None)
+        )
+        run_env = journey_environment(prebuilt_keystore)
         with nullcontext(args.device) if args.device else android.owned_emulator() as device:
             android.require_emulator(device)
             android.device(device, 'shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
@@ -272,7 +316,8 @@ def main() -> int:
             result['device'] = device
             if suites[0][0] == 'roadmap':
                 prepare_roadmap(device, suites[0][1], output,
-                                result.setdefault('preparation', {}))
+                                result.setdefault('preparation', {}),
+                                prebuilt_apk=prebuilt_apk, env=run_env)
             for name, target, expected in suites:
                 command = ['flutter', 'test', '--no-pub', '--no-uninstall', '-d', device,
                            '--reporter=json', target]
@@ -287,7 +332,7 @@ def main() -> int:
                 with setup, log_path.open('w') as log:
                     process = subprocess.Popen(command, cwd=ROOT, stdout=log,
                                                stderr=subprocess.STDOUT, start_new_session=True,
-                                               env=journey_environment())
+                                               env=run_env)
                     try:
                         code = process.wait(timeout=900)
                         log.flush()

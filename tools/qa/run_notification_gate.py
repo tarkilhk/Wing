@@ -156,14 +156,14 @@ def _graphics_input_trace(trace, input_timeout_at):
             threads.get('RenderThread', ''))
 
 
-def check_on_emulator(serial):
+def check_on_emulator(serial, apk_path='build/app/outputs/flutter-apk/app-debug.apk'):
     require_emulator(serial)
     # Fresh SDK AVDs start behind the keyguard. The fixture awaits its first
     # frame, and the real shade gesture requires an unlocked display.
     device(serial, 'shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
     device(serial, 'shell', 'wm', 'dismiss-keyguard')
     command(adb_path(), '-s', serial, 'install', '--no-incremental', '-r', '-g',
-            'build/app/outputs/flutter-apk/app-debug.apk')
+            str(apk_path))
     try:
         command(sys.executable, 'tools/qa/check_notification_revamp.py',
                 '--serial', serial, '--output', str(OUTPUT), '--tap-only')
@@ -348,6 +348,28 @@ def start_owned_emulator(sdk, serial, avds):
                           file=sys.stderr)
 
 
+def resolve_prebuilt_notification_apk():
+    prebuilt_env = os.environ.get('WING_PREBUILT_APKS_DIR', '').strip()
+    if not prebuilt_env:
+        return None
+    prebuilt_dir = Path(prebuilt_env)
+    if not prebuilt_dir.is_dir():
+        return None
+    root = str(Path(__file__).resolve().parents[2])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from scripts.test import fingerprint
+    from scripts.test_nightly_native import resolve_prebuilt_apk
+    return resolve_prebuilt_apk(
+        prebuilt_dir,
+        fingerprint(),
+        'integration_test/notification_revamp_device.dart',
+        qa=True,
+        defines=(),
+        native_share_qa='false',
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', help='Reuse this disposable emulator instead of starting an AVD')
@@ -355,16 +377,21 @@ def main():
     if args.serial:
         require_emulator(args.serial)
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    # Build before booting the owned AVD to keep CI memory pressure bounded.
-    command('flutter', 'build', 'apk', '--debug', '--no-pub',
-            '--target-platform', 'android-x64', '-t',
-            'integration_test/notification_revamp_device.dart',
-            env={**os.environ, 'ORG_GRADLE_PROJECT_notificationQa': 'true'})
+    prebuilt = resolve_prebuilt_notification_apk()
+    if prebuilt is not None:
+        apk_path = prebuilt
+    else:
+        # Build before booting the owned AVD to keep CI memory pressure bounded.
+        command('flutter', 'build', 'apk', '--debug', '--no-pub',
+                '--target-platform', 'android-x64', '-t',
+                'integration_test/notification_revamp_device.dart',
+                env={**os.environ, 'ORG_GRADLE_PROJECT_notificationQa': 'true'})
+        apk_path = 'build/app/outputs/flutter-apk/app-debug.apk'
     if args.serial:
-        check_on_emulator(args.serial)
+        check_on_emulator(args.serial, apk_path=apk_path)
     else:
         with owned_emulator() as serial:
-            check_on_emulator(serial)
+            check_on_emulator(serial, apk_path=apk_path)
 
 
 if __name__ == '__main__':
