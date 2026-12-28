@@ -367,5 +367,52 @@ class TestProofCompilation(unittest.TestCase):
             self.assertIn('checks passed', result.stdout)
 
 
+class TestAdaptiveConcurrency(unittest.TestCase):
+    def test_ci_keeps_full_cpu_budget(self):
+        value, reason = runner.default_concurrency(
+            cpu_count=4, load_avg=3.9, available_mib=2500,
+            skip_linters=False, env={'GITHUB_ACTIONS': 'true'},
+        )
+        self.assertEqual(value, 4)
+        self.assertIsNone(reason)
+
+    def test_env_override_takes_precedence(self):
+        value, reason = runner.default_concurrency(
+            cpu_count=8, load_avg=12.0, available_mib=2048,
+            env={'WING_TEST_CONCURRENCY': '3'},
+        )
+        self.assertEqual(value, 3)
+        self.assertEqual(reason, 'WING_TEST_CONCURRENCY')
+
+    def test_invalid_env_override_raises(self):
+        with self.assertRaisesRegex(ValueError, 'WING_TEST_CONCURRENCY'):
+            runner.default_concurrency(env={'WING_TEST_CONCURRENCY': '0'})
+
+    def test_local_run_caps_for_cpu_load_and_memory_pressure(self):
+        # Idle 8-core host with plenty of RAM reserves 1 core for parallel linters.
+        value, reason = runner.default_concurrency(
+            cpu_count=8, load_avg=0.5, available_mib=12000,
+            skip_linters=False, env={},
+        )
+        self.assertEqual(value, 7)
+        self.assertIsNone(reason)
+
+        # Saturated 8-core host (load1=6.2) drops to 1 worker.
+        value, reason = runner.default_concurrency(
+            cpu_count=8, load_avg=6.2, available_mib=12000,
+            skip_linters=True, env={},
+        )
+        self.assertEqual(value, 1)
+        self.assertIn('load1=6.2/8', reason)
+
+        # Low available RAM (3584 MiB -> (3584-2048)//512 = 3 workers).
+        value, reason = runner.default_concurrency(
+            cpu_count=8, load_avg=0.4, available_mib=3584,
+            skip_linters=True, env={},
+        )
+        self.assertEqual(value, 3)
+        self.assertIn('MemAvailable=3584MiB', reason)
+
+
 if __name__ == '__main__':
     unittest.main()
