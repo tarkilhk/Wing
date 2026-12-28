@@ -1,10 +1,17 @@
 version: 2
-# Version updates run monthly; enabled security updates are raised separately.
+# Version updates run weekly off-peak (Sunday 05:00 HKT, staggered after the
+# 03:00 HKT nightly run) with automatic rebases disabled to avoid daytime CI
+# runner contention; comment `@dependabot rebase` on a PR when ready to merge.
+# Enabled security updates are still raised separately.
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+      day: sunday
+      time: "05:00"
+      timezone: "Asia/Hong_Kong"
+    rebase-strategy: disabled
     open-pull-requests-limit: 5
     groups:
       routine:
@@ -18,7 +25,11 @@ updates:
   - package-ecosystem: pub
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+      day: sunday
+      time: "05:00"
+      timezone: "Asia/Hong_Kong"
+    rebase-strategy: disabled
     open-pull-requests-limit: 5
     groups:
       routine:
@@ -35,7 +46,11 @@ updates:
   - package-ecosystem: gradle
     directory: /android
     schedule:
-      interval: monthly
+      interval: weekly
+      day: sunday
+      time: "05:00"
+      timezone: "Asia/Hong_Kong"
+    rebase-strategy: disabled
     open-pull-requests-limit: 5
     groups:
       routine:
@@ -49,7 +64,11 @@ updates:
   - package-ecosystem: pip
     directory: /tools/fake_gateway
     schedule:
-      interval: monthly
+      interval: weekly
+      day: sunday
+      time: "05:00"
+      timezone: "Asia/Hong_Kong"
+    rebase-strategy: disabled
     open-pull-requests-limit: 5
     groups:
       routine:
