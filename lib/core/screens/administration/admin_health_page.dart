@@ -682,7 +682,7 @@ class _HealthTelemetryInspector extends StatelessWidget {
             : operatorTools?.loadingGateway == true
             ? 'Checking…'
             : '—';
-        final alertCount = alertsScope?.alerts.groups.length ?? 0;
+        final alertCount = alertsScope?.alerts.attentionGroups.length ?? 0;
         final diagnosticsSummary = _diagnosticsSummary();
         final findings = health.profileFindings;
         final modelFinding = findings

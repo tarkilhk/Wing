@@ -1634,8 +1634,6 @@ class HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final connection = _entrySession.externalConnection();
     final windowLayout = WingWindowLayout.of(context);
-    final alertsCount =
-        HealthAlertsScope.maybeOf(context)?.alerts.alerts.length ?? 0;
     final openingShare =
         _sharedDraft.state.reviewing && ModalRoute.isCurrentOf(context) == true;
     final body = _destination == AppDestination.settings
@@ -1750,17 +1748,19 @@ class HomeScreenState extends State<HomeScreen> {
                       connection,
                       () => _entrySession.controllerFor(connection),
                     ),
-              builder: (context, snapshot) => AppDrawer(
-                selected: _destination,
-                access: connection == null
-                    ? null
-                    : widget.connManager.accessFor(connection),
-                connectionStatus: snapshot.data?.connectionStatus,
-                hasConnection: connection != null,
-                badges: {
-                  if (alertsCount > 0) AppDestination.health: alertsCount,
-                },
-                onSelected: _selectDestination,
+              builder: (context, snapshot) => HealthAlertsAttentionBuilder(
+                builder: (context, alertsCount) => AppDrawer(
+                  selected: _destination,
+                  access: connection == null
+                      ? null
+                      : widget.connManager.accessFor(connection),
+                  connectionStatus: snapshot.data?.connectionStatus,
+                  hasConnection: connection != null,
+                  badges: {
+                    if (alertsCount > 0) AppDestination.health: alertsCount,
+                  },
+                  onSelected: _selectDestination,
+                ),
               ),
             ),
       appBar: WingAppBar(
@@ -1808,23 +1808,25 @@ class HomeScreenState extends State<HomeScreen> {
             ? AdaptiveDesktopFrame(
                 layout: windowLayout,
                 railWidth: effectiveRailWidth,
-                rail: AdaptiveNavigationRail(
-                  items: AdaptiveNavigationRail.defaultItems(
-                    hasConnection: connection != null,
-                    badgeCounts: {
-                      if (alertsCount > 0) AppDestination.health: alertsCount,
-                    },
+                rail: HealthAlertsAttentionBuilder(
+                  builder: (context, alertsCount) => AdaptiveNavigationRail(
+                    items: AdaptiveNavigationRail.defaultItems(
+                      hasConnection: connection != null,
+                      badgeCounts: {
+                        if (alertsCount > 0) AppDestination.health: alertsCount,
+                      },
+                    ),
+                    selected: _destination,
+                    expanded: expandedRail,
+                    expandedWidth: windowLayout.expandedRailWidth,
+                    showBrandHeader: true,
+                    backgroundColor: Colors.transparent,
+                    showRightBorder: false,
+                    onToggleExpanded: windowLayout.supportsExpandedRail
+                        ? () => setState(() => _railCollapsed = !_railCollapsed)
+                        : null,
+                    onSelected: _selectDestination,
                   ),
-                  selected: _destination,
-                  expanded: expandedRail,
-                  expandedWidth: windowLayout.expandedRailWidth,
-                  showBrandHeader: true,
-                  backgroundColor: Colors.transparent,
-                  showRightBorder: false,
-                  onToggleExpanded: windowLayout.supportsExpandedRail
-                      ? () => setState(() => _railCollapsed = !_railCollapsed)
-                      : null,
-                  onSelected: _selectDestination,
                 ),
                 statusStrip: AdaptiveDesktopStatusStrip(
                   statusLabel: connection?.label ?? 'No instance selected',

@@ -23,8 +23,9 @@ Open the navigation drawer and choose Chats; enter a chat and choose Chats again
 Choose **Hermes health** in the navigation drawer to review unresolved issues in
 its **Alerts** section. The [Alerts recipe](health-alerts.md) covers this entry,
 its empty state and the settings shortcut. Subtle count badges appear on
-**Recents** (unread Inbox items) and **Hermes health** (unresolved alerts) in
-the navigation drawer and wide navigation rail.
+**Recents** (unread Inbox items) and **Hermes health** (alert groups that need
+attention; hidden once all alerts are acknowledged or snoozed) in the navigation
+drawer and wide navigation rail.
 
 On tablets and Samsung DeX freeform windows (`>= 840dp`), Wing adapts to a
 persistent framed desktop shell (`AdaptiveDesktopFrame`) with a slim bottom

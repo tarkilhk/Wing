@@ -32,11 +32,14 @@ import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/screens/workspace_overview_content.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/connection_manager.dart';
+import 'package:wing/core/services/health_alerts_coordinator.dart';
+import 'package:wing/core/widgets/health_alerts/health_alerts_scope.dart';
 import 'package:wing/core/widgets/app_drawer.dart';
 import 'package:wing/core/screens/analytics_content.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/main.dart';
 
+import 'support/health_alerts_fixture.dart';
 import 'support/profile_browser_fixture.dart';
 import 'support/administration_fixture.dart';
 import 'support/pull_refresh_helper.dart';
@@ -126,6 +129,7 @@ void main() {
     Brightness brightness = Brightness.light,
     Widget? home,
     BotsFixture? botFixture,
+    HealthAlertsCoordinator? alerts,
     bool reducedMotion = false,
     Size viewport = const Size(360, 800),
   }) async {
@@ -136,16 +140,29 @@ void main() {
       MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: wingTheme(brightness),
-        builder: (context, child) => RepaintBoundary(
-          key: const ValueKey('menu-capture'),
-          child: MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              textScaler: TextScaler.linear(scale),
-              disableAnimations: reducedMotion,
+        builder: (context, child) {
+          Widget body = ChatNoticeActivityScope(
+            activity: activity,
+            child: child!,
+          );
+          if (alerts != null) {
+            body = HealthAlertsScope(
+              alerts: alerts,
+              openAlert: (_) async {},
+              child: body,
+            );
+          }
+          return RepaintBoundary(
+            key: const ValueKey('menu-capture'),
+            child: MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(scale),
+                disableAnimations: reducedMotion,
+              ),
+              child: body,
             ),
-            child: ChatNoticeActivityScope(activity: activity, child: child!),
-          ),
-        ),
+          );
+        },
         home:
             home ??
             ProfileWorkspaceScreen(
@@ -1325,4 +1342,141 @@ void main() {
     expect(find.text('Theme'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'workspace drawer and wide rail health badge counts grouped attention alerts and hides when acknowledged or snoozed',
+    (tester) async {
+      final alertsFixture = HealthAlertsFixture(controller.preferences);
+      alertsFixture.host.statsError = StateError('stats down');
+      alertsFixture.host.pressureError = StateError('pressure down');
+
+      await show(tester, alerts: alertsFixture.coordinator);
+
+      // Drawer starts with no badge while cached Chats browser is active.
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('nav-badge-health')), findsNothing);
+      await tester.tapAt(const Offset(350, 400));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppDrawer), findsNothing);
+
+      // Trigger two findings in one alert group (stats + pressure read).
+      await alertsFixture.owner.hostResources().refresh();
+      await tester.pumpAndSettle();
+      expect(alertsFixture.coordinator.alerts, hasLength(2));
+      expect(alertsFixture.coordinator.groups, hasLength(1));
+      expect(alertsFixture.coordinator.attentionGroups, hasLength(1));
+
+      // Cached Chats browser drawer updates live and shows 1 (not 2).
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      final badge = find.byKey(const ValueKey('nav-badge-health'));
+      expect(badge, findsOneWidget);
+      expect(
+        find.descendant(of: badge, matching: find.text('1')),
+        findsOneWidget,
+      );
+
+      // Navigate to Hermes health and acknowledge the single alert group.
+      await tester.ensureVisible(find.byKey(const ValueKey('nav-health')));
+      await tester.tap(find.byKey(const ValueKey('nav-health')));
+      await tester.pumpAndSettle();
+
+      final group = alertsFixture.coordinator.groups.single;
+      await alertsFixture.coordinator.acknowledge(group);
+      await tester.pumpAndSettle();
+      expect(alertsFixture.coordinator.alerts, hasLength(2));
+      expect(alertsFixture.coordinator.groups, hasLength(1));
+      expect(alertsFixture.coordinator.attentionGroups, isEmpty);
+
+      // Drawer badge is hidden (0 attention alerts) once acknowledged.
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('nav-badge-health')), findsNothing);
+
+      // Unacknowledging restores 1 live while the drawer is open; snoozing hides it again.
+      await alertsFixture.coordinator.unacknowledge(group);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('nav-badge-health')),
+          matching: find.text('1'),
+        ),
+        findsOneWidget,
+      );
+
+      await alertsFixture.coordinator.snooze(
+        alertsFixture.coordinator.groups.single,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('nav-badge-health')), findsNothing);
+
+      // Wide DeX navigation rail reflects the same live grouped attention count.
+      await alertsFixture.coordinator.unsnooze(
+        alertsFixture.coordinator.groups.single,
+      );
+      await show(
+        tester,
+        alerts: alertsFixture.coordinator,
+        viewport: const Size(1280, 800),
+      );
+      final railBadge = find.byKey(const ValueKey('rail-badge-health'));
+      expect(railBadge, findsOneWidget);
+      expect(
+        find.descendant(of: railBadge, matching: find.text('1')),
+        findsOneWidget,
+      );
+
+      await alertsFixture.coordinator.acknowledge(
+        alertsFixture.coordinator.groups.single,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('rail-badge-health')), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox());
+      alertsFixture.dispose();
+    },
+  );
+
+  testWidgets(
+    'home shell drawer and wide rail health badge counts grouped attention alerts and clears on acknowledge',
+    (tester) async {
+      final alertsFixture = HealthAlertsFixture(controller.preferences);
+      alertsFixture.host.statsError = StateError('stats down');
+      alertsFixture.host.pressureError = StateError('pressure down');
+
+      final manager = await ConnectionManager.create(controller.preferences);
+      await show(
+        tester,
+        alerts: alertsFixture.coordinator,
+        home: buildHome(tester, manager, appPreferences),
+      );
+
+      await alertsFixture.owner.hostResources().refresh();
+      await tester.pumpAndSettle();
+      expect(alertsFixture.coordinator.alerts, hasLength(2));
+      expect(alertsFixture.coordinator.attentionGroups, hasLength(1));
+
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('nav-badge-health')),
+          matching: find.text('1'),
+        ),
+        findsOneWidget,
+      );
+
+      await alertsFixture.coordinator.acknowledge(
+        alertsFixture.coordinator.groups.single,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('nav-badge-health')), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox());
+      alertsFixture.dispose();
+    },
+  );
 }

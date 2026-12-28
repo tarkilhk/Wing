@@ -1651,10 +1651,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     return _browser!;
   }
 
-  Map<AppDestination, int> _destinationBadges(BuildContext context) {
+  Map<AppDestination, int> _destinationBadges(int healthAlerts) {
     final inboxUnread = _recents.inboxUnreadCount;
-    final healthAlerts =
-        HealthAlertsScope.maybeOf(context)?.alerts.alerts.length ?? 0;
     return {
       if (inboxUnread > 0) AppDestination.activity: inboxUnread,
       if (healthAlerts > 0) AppDestination.health: healthAlerts,
@@ -1674,27 +1672,30 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   }
 
   Widget _navigationRail(BuildContext context, WingWindowLayout windowLayout) {
-    final badges = _destinationBadges(context);
     final expanded = windowLayout.supportsExpandedRail && !_railCollapsed;
-    return AdaptiveNavigationRail(
-      items: AdaptiveNavigationRail.defaultItems(badgeCounts: badges),
-      selected: _destination,
-      expanded: expanded,
-      expandedWidth: windowLayout.expandedRailWidth,
-      showBrandHeader: true,
-      backgroundColor: Colors.transparent,
-      showRightBorder: false,
-      onToggleExpanded: windowLayout.supportsExpandedRail
-          ? () => setState(() => _railCollapsed = !_railCollapsed)
-          : null,
-      onSearch: _focusWorkspaceSearch,
-      onSelected: (destination) {
-        if (destination == AppDestination.chats) {
-          _leaveConversation(AppDestination.chats);
-        } else {
-          _selectDestination(destination);
-        }
-      },
+    return HealthAlertsAttentionBuilder(
+      builder: (context, healthAlerts) => AdaptiveNavigationRail(
+        items: AdaptiveNavigationRail.defaultItems(
+          badgeCounts: _destinationBadges(healthAlerts),
+        ),
+        selected: _destination,
+        expanded: expanded,
+        expandedWidth: windowLayout.expandedRailWidth,
+        showBrandHeader: true,
+        backgroundColor: Colors.transparent,
+        showRightBorder: false,
+        onToggleExpanded: windowLayout.supportsExpandedRail
+            ? () => setState(() => _railCollapsed = !_railCollapsed)
+            : null,
+        onSearch: _focusWorkspaceSearch,
+        onSelected: (destination) {
+          if (destination == AppDestination.chats) {
+            _leaveConversation(AppDestination.chats);
+          } else {
+            _selectDestination(destination);
+          }
+        },
+      ),
     );
   }
 
@@ -5366,18 +5367,23 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     }
   }
 
-  Widget _drawer() => AppDrawer(
-    selected: _destination,
-    access: controller.access,
-    connectionStatus: controller.connectionStatus,
-    badges: _destinationBadges(context),
-    onSelected: (destination) {
-      if (destination == AppDestination.chats) {
-        _leaveConversation(AppDestination.chats);
-      } else {
-        _selectDestination(destination);
-      }
-    },
+  Widget _drawer() => ListenableBuilder(
+    listenable: _recents,
+    builder: (context, _) => HealthAlertsAttentionBuilder(
+      builder: (context, healthAlerts) => AppDrawer(
+        selected: _destination,
+        access: controller.access,
+        connectionStatus: controller.connectionStatus,
+        badges: _destinationBadges(healthAlerts),
+        onSelected: (destination) {
+          if (destination == AppDestination.chats) {
+            _leaveConversation(AppDestination.chats);
+          } else {
+            _selectDestination(destination);
+          }
+        },
+      ),
+    ),
   );
 
   void _leaveChat() {

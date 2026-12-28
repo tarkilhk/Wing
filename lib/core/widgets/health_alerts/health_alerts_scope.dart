@@ -18,3 +18,22 @@ class HealthAlertsScope extends InheritedWidget {
   bool updateShouldNotify(HealthAlertsScope oldWidget) =>
       oldWidget.alerts != alerts || oldWidget.openAlert != openAlert;
 }
+
+/// Subscribes to the ambient [HealthAlertsCoordinator] and provides the
+/// grouped count of alert cards that currently need attention (excluding
+/// acknowledged and snoozed groups).
+class HealthAlertsAttentionBuilder extends StatelessWidget {
+  const HealthAlertsAttentionBuilder({super.key, required this.builder});
+
+  final Widget Function(BuildContext context, int attentionCount) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final alerts = HealthAlertsScope.maybeOf(context)?.alerts;
+    if (alerts == null) return builder(context, 0);
+    return ListenableBuilder(
+      listenable: alerts,
+      builder: (context, _) => builder(context, alerts.attentionGroups.length),
+    );
+  }
+}

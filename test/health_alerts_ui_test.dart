@@ -2275,4 +2275,71 @@ void main() {
       admin.server.close();
     },
   );
+
+  testWidgets(
+    'wide health inspector Alerts summary counts 0 once alert group is acknowledged',
+    (tester) async {
+      tester.view.physicalSize = const Size(1360, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      SharedPreferences.setMockInitialValues({});
+      final admin = AdministrationFixture();
+      admin.override = (method, path, query, body) async {
+        if (path == 'system/stats') return hostStatsPayload();
+        if (path == 'status') return hostPressurePayload();
+        return {};
+      };
+      final fixture = HealthAlertsFixture(
+        await SharedPreferences.getInstance(),
+        repository: admin.server,
+      );
+      fixture.owner.healthSession(repository: admin.server);
+      fixture.coordinator.observeOperationalError(
+        fixture.owner,
+        scope: 'host-resources',
+        title: 'Host resources could not refresh',
+        detail: 'Try refreshing again.',
+        failed: true,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          builder: (context, child) => HealthAlertsScope(
+            alerts: fixture.coordinator,
+            openAlert: (_) async {},
+            child: child!,
+          ),
+          home: Scaffold(body: healthContent(fixture)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final inspector = find.ancestor(
+        of: find.text('Telemetry & recovery'),
+        matching: find.byType(Column),
+      );
+      expect(
+        find.descendant(of: inspector, matching: find.text('1')),
+        findsOneWidget,
+      );
+
+      await fixture.coordinator.acknowledge(fixture.coordinator.groups.single);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(of: inspector, matching: find.text('0')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: inspector, matching: find.text('1')),
+        findsNothing,
+      );
+
+      await tester.pumpWidget(const SizedBox());
+      fixture.dispose();
+      admin.server.close();
+    },
+  );
 }
