@@ -200,6 +200,18 @@ if attempt <= int(os.environ['FAKE_SDK_FAILURES']):
         self.assertFalse(failed['archives'][0]['valid_zip'])
         self.assertEqual(json.loads((output / 'attempt-2.json').read_text())['exit_code'], 0)
 
+    def test_cli_no_ndk_skips_ndk_package_and_gradle_properties(self):
+        with contextlib.chdir(self.root), \
+             patch.dict(os.environ, {'ANDROID_HOME': str(self.sdk),
+                                    'FAKE_SDK_FAILURES': '0'}), \
+             patch.object(installer, 'time', SimpleNamespace(time=time.time, sleep=Mock())), \
+             contextlib.redirect_stdout(io.StringIO()):
+            code = installer.main(['--no-ndk', 'emulator',
+                                   'system-images;android-36;google_apis;x86_64'])
+        self.assertEqual(code, 0)
+        context = json.loads((self.root / 'build/sdk-install/context.json').read_text())
+        self.assertEqual(context['packages'], ['emulator', 'system-images;android-36;google_apis;x86_64'])
+
     def test_missing_or_invalid_source_ndk_fails_before_sdk_process(self):
         for value in ('', '28.2.invalid', '28.2.13676358\nwing.ndkVersion=29.0.1'):
             self.write_ndk(value)
