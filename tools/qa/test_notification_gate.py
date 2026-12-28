@@ -478,6 +478,48 @@ elif sys.argv[3] == 'forward':
                               'failure-ui.xml', 'failure.png'})
         self.assertEqual(capture.call_args.args[0][-3:], ['exec-out', 'screencap', '-p'])
 
+    def test_main_reuses_verified_prebuilt_qa_apk_and_skips_flutter_build(self):
+        root = str(Path(__file__).resolve().parents[2])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from scripts import test as wing_test
+        from scripts import test_nightly_native as nightly
+
+        with tempfile.TemporaryDirectory(prefix='wing-notif-prebuilt-') as directory:
+            prebuilt = Path(directory) / 'prebuilt'
+            prebuilt.mkdir()
+            apk = prebuilt / 'notification-revamp-qa.apk'
+            apk.write_bytes(b'PK-prebuilt-qa-apk')
+            manifest = {
+                'schema': 1,
+                'source_fingerprint': 'fp-notif-ok',
+                'apks': [{
+                    'name': 'notification-revamp-qa.apk',
+                    'target': 'integration_test/notification_revamp_device.dart',
+                    'qa': True,
+                    'defines': [],
+                    'native_share_qa': 'false',
+                    'sha256': nightly.sha256_file(apk),
+                }],
+            }
+            (prebuilt / 'manifest.json').write_text(json.dumps(manifest))
+
+            with patch.dict(os.environ, {'WING_PREBUILT_APKS_DIR': str(prebuilt)}), \
+                 patch.object(sys, 'argv', ['run_notification_gate.py', '--serial', 'emulator-5562']), \
+                 patch.object(wing_test, 'fingerprint', return_value='fp-notif-ok'), \
+                 patch.object(gate, 'require_emulator'), \
+                 patch.object(gate, 'command') as command, \
+                 patch.object(gate, 'check_on_emulator') as check_on_emulator:
+                gate.main()
+            command.assert_not_called()
+            check_on_emulator.assert_called_once_with('emulator-5562', apk_path=apk)
+
+            # Stale source fingerprint must fail closed rather than silently installing.
+            with patch.dict(os.environ, {'WING_PREBUILT_APKS_DIR': str(prebuilt)}), \
+                 patch.object(wing_test, 'fingerprint', return_value='fp-different'):
+                with self.assertRaisesRegex(ValueError, 'fingerprint'):
+                    gate.resolve_prebuilt_notification_apk()
+
 
 class OwnedEmulatorRetirementTest(unittest.TestCase):
     @contextlib.contextmanager

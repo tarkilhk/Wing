@@ -18,7 +18,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -187,6 +190,136 @@ def resolve_prebuilt_apk(prebuilt_dir: Path | None, source_fingerprint: str,
                 raise ValueError(f'Prebuilt APK checksum mismatch: {apk}')
             return apk
     return None
+
+
+class _CaptureRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _download_github_artifact_zip(url: str, headers: dict[str, str],
+                                  destination: Path, *, timeout: float = 120) -> None:
+    """Download a GitHub Actions artifact zip without forwarding auth to blob storage."""
+    no_redirect = urllib.request.build_opener(_CaptureRedirect())
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with no_redirect.open(request, timeout=timeout) as response:
+            destination.write_bytes(response.read())
+            return
+    except urllib.error.HTTPError as error:
+        if error.code not in (301, 302, 303, 307, 308) or not error.headers.get('Location'):
+            raise
+        redirect_url = error.headers['Location']
+    # Signed Azure Blob Storage URLs reject GitHub Bearer auth headers.
+    plain_request = urllib.request.Request(redirect_url, headers={'User-Agent': headers.get('User-Agent', 'wing-ci')})
+    with urllib.request.urlopen(plain_request, timeout=timeout) as response, destination.open('wb') as out:
+        shutil.copyfileobj(response, out)
+
+
+def wait_for_workflow_artifact(
+    artifact_name: str,
+    output_dir: Path,
+    *,
+    producer_job: str = '',
+    repository: str = '',
+    run_id: str = '',
+    token: str = '',
+    api_url: str = 'https://api.github.com',
+    timeout_seconds: float = 900,
+    poll_interval: float = 5,
+    opener=urllib.request.urlopen,
+    downloader=_download_github_artifact_zip,
+) -> Path:
+    """Wait for a sibling job in the same workflow run to upload an artifact and extract it."""
+    parts = repository.split('/')
+    if len(parts) != 2 or not all(parts) or not run_id:
+        raise ValueError('GITHUB_REPOSITORY and GITHUB_RUN_ID are required to wait for a workflow artifact')
+    owner, repo = (urllib.parse.quote(part, safe='') for part in parts)
+    base = api_url.rstrip('/')
+    headers = {
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'wing-ci-artifact-wait',
+    }
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
+    artifacts_url = (
+        f'{base}/repos/{owner}/{repo}/actions/runs/{urllib.parse.quote(str(run_id), safe="")}'
+        f'/artifacts?{urllib.parse.urlencode({"name": artifact_name, "per_page": 10})}'
+    )
+    jobs_url = (
+        f'{base}/repos/{owner}/{repo}/actions/runs/{urllib.parse.quote(str(run_id), safe="")}'
+        '/jobs?per_page=100'
+    )
+    started = time.monotonic()
+    deadline = started + timeout_seconds
+    producer_succeeded_at = None
+    while True:
+        download_url = None
+        try:
+            with opener(urllib.request.Request(artifacts_url, headers=headers), timeout=20) as response:
+                payload = json.loads(response.read().decode('utf-8'))
+            matching = [
+                item for item in payload.get('artifacts', ())
+                if isinstance(item, dict)
+                and item.get('name') == artifact_name
+                and not item.get('expired')
+                and item.get('archive_download_url')
+            ]
+            if matching:
+                matching.sort(key=lambda item: item.get('created_at', ''), reverse=True)
+                download_url = matching[0]['archive_download_url']
+            elif producer_job:
+                with opener(urllib.request.Request(jobs_url, headers=headers), timeout=20) as response:
+                    jobs_payload = json.loads(response.read().decode('utf-8'))
+                job = next((
+                    j for j in jobs_payload.get('jobs', ())
+                    if isinstance(j, dict) and j.get('name') == producer_job
+                ), None)
+                if job and job.get('status') == 'completed':
+                    conclusion = job.get('conclusion')
+                    if conclusion != 'success':
+                        raise RuntimeError(
+                            f'Producer job {producer_job!r} finished with conclusion={conclusion!r}')
+                    if producer_succeeded_at is None:
+                        producer_succeeded_at = time.monotonic()
+                    elif time.monotonic() - producer_succeeded_at >= 30:
+                        raise RuntimeError(
+                            f'Producer job {producer_job!r} succeeded but artifact {artifact_name!r} never appeared')
+        except (OSError, json.JSONDecodeError, urllib.error.URLError) as error:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f'Timed out waiting for artifact {artifact_name!r}: {error}') from error
+            print(f'Transient error polling artifact {artifact_name!r}: {error}', file=sys.stderr, flush=True)
+        if download_url:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix='wing-artifact-') as tmp:
+                archive_path = Path(tmp) / f'{artifact_name}.zip'
+                try:
+                    downloader(download_url, headers, archive_path)
+                except (OSError, urllib.error.URLError) as error:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(
+                            f'Timed out downloading artifact {artifact_name!r}: {error}') from error
+                    print(f'Transient error downloading artifact {artifact_name!r}: {error}',
+                          file=sys.stderr, flush=True)
+                    time.sleep(poll_interval)
+                    continue
+                resolved_output = output_dir.resolve()
+                with zipfile.ZipFile(archive_path) as archive:
+                    for member in archive.infolist():
+                        target = (resolved_output / member.filename).resolve()
+                        if target != resolved_output and resolved_output not in target.parents:
+                            raise ValueError(f'Unsafe artifact entry path: {member.filename}')
+                    archive.extractall(resolved_output)
+            manifest = output_dir / 'manifest.json'
+            if not manifest.is_file():
+                raise FileNotFoundError(f'Artifact {artifact_name!r} did not contain manifest.json')
+            print(f'Downloaded workflow artifact {artifact_name!r} after {time.monotonic() - started:.1f}s',
+                  flush=True)
+            return output_dir
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f'Timed out waiting for artifact {artifact_name!r} after {timeout_seconds:.0f}s')
+        time.sleep(poll_interval)
 ADB_INPUT_TIMEOUT_EXIT = 75
 ADB_COMMAND_TIMEOUT_EXIT = 76
 ADB_COMMAND_FAILURE_EXIT = 77
@@ -715,11 +848,26 @@ def main():
                         help='Check whether --for-families benefits from building shared APKs')
     parser.add_argument('--for-families',
                         help='JSON array of selected native families for --build-shared-apks / --check-shared-apks')
+    parser.add_argument('--wait-artifact',
+                        help='Wait for a sibling job in this workflow run to upload this artifact and extract it to --output')
+    parser.add_argument('--producer-job', default='',
+                        help='With --wait-artifact, fail fast if this sibling job finishes with a non-success conclusion')
     args = parser.parse_args()
     if args.changed_since is not None and not args.matrix:
         parser.error('--changed-since requires --matrix')
     if args.resolve_push_base and args.changed_since is None:
         parser.error('--resolve-push-base requires --changed-since')
+    if args.wait_artifact:
+        wait_for_workflow_artifact(
+            args.wait_artifact,
+            args.output.resolve(),
+            producer_job=args.producer_job,
+            repository=os.environ.get('GITHUB_REPOSITORY', ''),
+            run_id=os.environ.get('GITHUB_RUN_ID', ''),
+            token=os.environ.get('GITHUB_TOKEN', ''),
+            api_url=os.environ.get('GITHUB_API_URL', 'https://api.github.com'),
+        )
+        return 0
     if args.check_shared_apks:
         families = json.loads(args.for_families) if args.for_families else list(FAMILIES)
         needed = needed_shared_apks(families)

@@ -434,3 +434,90 @@ class RequiredProcessRecovery(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 test_journeys.main()
         self.assertEqual(ctx.exception.code, 2)
+
+    def test_roadmap_shard_reuses_prebuilt_qa_apk_and_shared_debug_keystore(self):
+        from scripts import test_nightly_native as nightly
+
+        shard_cases, _ = test_journeys.shard_selection('roadmap:1/3')
+        with tempfile.TemporaryDirectory(prefix='wing-journey-prebuilt-') as tmp:
+            root = Path(tmp)
+            prebuilt = root / 'prebuilt'
+            prebuilt.mkdir()
+            apk = prebuilt / 'notification-revamp-qa.apk'
+            apk.write_bytes(b'PK-qa-apk')
+            keystore = prebuilt / 'debug.keystore'
+            keystore.write_bytes(b'JKS-shared-debug-keystore')
+            manifest = {
+                'schema': 1,
+                'source_fingerprint': 'fp-match',
+                'debug_keystore': {
+                    'name': 'debug.keystore',
+                    'sha256': nightly.sha256_file(keystore),
+                },
+                'apks': [{
+                    'name': 'notification-revamp-qa.apk',
+                    'target': 'integration_test/notification_revamp_device.dart',
+                    'qa': True,
+                    'defines': [],
+                    'native_share_qa': 'false',
+                    'sha256': nightly.sha256_file(apk),
+                }],
+            }
+            (prebuilt / 'manifest.json').write_text(json.dumps(manifest))
+
+            output = root / 'out'
+            trace, environments, install_commands = [], [], []
+
+            @contextlib.contextmanager
+            def owned():
+                trace.append('emulator-start')
+                try:
+                    yield 'emulator-5562'
+                finally:
+                    trace.append('emulator-retired')
+
+            def run_process(*args, **kwargs):
+                environments.append(kwargs['env'])
+                command = args[0]
+                if command[0] != 'flutter' or command[1] != 'test':
+                    trace.append('build' if command[0] == 'flutter' else 'install')
+                    install_commands.append(command)
+                    return Mock(wait=Mock(return_value=0))
+                trace.append('test')
+                kwargs['stdout'].write('\n'.join(events(shard_cases)))
+                return Mock(wait=Mock(return_value=0))
+
+            with patch.dict(test_journeys.os.environ, {'WING_PREBUILT_APKS_DIR': str(prebuilt)}), \
+                 patch.object(test_journeys.sys, 'argv',
+                              ['test_journeys.py', '--output', str(output), '--shard', 'roadmap:1/3']), \
+                 patch.object(test_journeys.os, 'chdir'), \
+                 patch.object(test_journeys, 'fingerprint', return_value='fp-match'), \
+                 patch.object(test_journeys.android, 'OUTPUT', output), \
+                 patch.object(test_journeys.android, 'owned_emulator', side_effect=owned), \
+                 patch.object(test_journeys.android, 'require_emulator'), \
+                 patch.object(test_journeys.android, 'device',
+                              side_effect=lambda serial, *args: 'package:/fixture/base.apk'
+                              if args[:2] == ('shell', 'pm') and args[2] == 'path' else ''), \
+                 patch.object(test_journeys.subprocess, 'Popen', side_effect=run_process), \
+                 patch.object(test_journeys, 'stop_process_group'), \
+                 patch.object(test_journeys.android, 'adb_path', return_value='/owned/sdk/adb'), \
+                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = test_journeys.main()
+
+            self.assertEqual(code, 0)
+            self.assertEqual(trace, ['emulator-start', 'install', 'test', 'emulator-retired'])
+            self.assertEqual(install_commands[0][-1], str(apk))
+            self.assertTrue(all(
+                env.get('ORG_GRADLE_PROJECT_wingDebugKeystore') == str(keystore.resolve())
+                for env in environments
+            ))
+            receipt = json.loads((output / 'receipt.json').read_text())
+            self.assertTrue(receipt['passed'])
+            self.assertEqual(receipt['preparation']['build']['prebuilt'], str(apk))
+
+            # Missing debug_keystore in manifest must fail closed so flutter test cannot hit signature mismatch.
+            del manifest['debug_keystore']
+            (prebuilt / 'manifest.json').write_text(json.dumps(manifest))
+            with patch.dict(test_journeys.os.environ, {'WING_PREBUILT_APKS_DIR': str(prebuilt)}):
+                with self.assertRaisesRegex(ValueError, 'debug_keystore'):
+                    test_journeys.resolve_prebuilt_roadmap_bootstrap('fp-match')
