@@ -113,6 +113,27 @@ class WsClient {
   static const defaultConnectTimeout = Duration(seconds: 15);
   static const defaultPingInterval = Duration(seconds: 20);
 
+  /// Stock Hermes folds consecutive chunks of these delta event types into one
+  /// catch-up frame stamped with the final chunk's sequence number
+  /// (`tui_gateway/event_replay_deltas.py::TEXT_FIELDS`, default on since
+  /// upstream commit `52071aafab`).
+  static const coalescedReplayDeltaTypes = <String>{
+    'message.delta',
+    'reasoning.delta',
+    'agent.terminal.output',
+  };
+
+  /// Whether [sequence] cleanly advances [previousSequence] for an event of
+  /// [type] without an unexplained gap.
+  static bool advancesReplaySequence(
+    String type, {
+    required int previousSequence,
+    required int sequence,
+  }) =>
+      sequence == previousSequence + 1 ||
+      sequence > previousSequence + 1 &&
+          coalescedReplayDeltaTypes.contains(type);
+
   final String baseUrl;
   final WingClientIdentity _clientIdentity;
   final Map<String, Object?> _diagnosticContext;
@@ -535,10 +556,7 @@ class WsClient {
         throw const FormatException('Invalid hello replay window');
       }
       epochs[id] = epoch;
-      if (raw['snapshot_required'] == true ||
-          raw['truncated'] == true ||
-          epoch != cursor.epoch ||
-          latest < cursor.sequence) {
+      void recordGap() {
         retiredReplaySessions.add(id);
         sequences[id] = latest;
         replay.add(
@@ -549,9 +567,18 @@ class WsClient {
             envelope: {'replay_epoch': epoch},
           ),
         );
+      }
+
+      if (raw['snapshot_required'] == true ||
+          raw['truncated'] == true ||
+          raw['more'] == true ||
+          epoch != cursor.epoch ||
+          latest < cursor.sequence) {
+        recordGap();
         continue;
       }
       var sequence = cursor.sequence;
+      var incomplete = false;
       final restored = <StreamEvent>[];
       for (final value in events) {
         if (value is! Map<String, dynamic>) {
@@ -567,14 +594,20 @@ class WsClient {
           throw const FormatException('Hello replay event owner mismatch');
         }
         if (seq <= sequence) continue;
-        if (seq != sequence + 1) {
-          throw const FormatException('Hello replay event gap');
+        if (!advancesReplaySequence(
+          event.type,
+          previousSequence: sequence,
+          sequence: seq,
+        )) {
+          incomplete = true;
+          break;
         }
         sequence = seq;
         restored.add(event);
       }
-      if (sequence != latest) {
-        throw const FormatException('Hello replay did not reach its head');
+      if (incomplete || sequence != latest) {
+        recordGap();
+        continue;
       }
       sequences[id] = sequence;
       restoredReplayCursors[id] = (

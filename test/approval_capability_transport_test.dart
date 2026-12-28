@@ -472,4 +472,235 @@ void main() {
       expect(events.single.sessionId, 'replaced');
     },
   );
+
+  test(
+    'hello restores coalesced delta replay runs without treating seq jumps as gaps',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final events = <StreamEvent>[];
+      WebSocket? peer;
+      Map<String, dynamic> event(
+        String type,
+        int seq,
+        Map<String, dynamic> payload,
+      ) => {
+        'type': type,
+        'session_id': 'runtime',
+        'seq': seq,
+        'replay_epoch': 'epoch-a',
+        'payload': payload,
+      };
+      final subscription = server.transform(WebSocketTransformer()).listen((
+        socket,
+      ) {
+        peer = socket;
+        announceTestGatewayReady(socket);
+        socket.listen((raw) {
+          final frame = jsonDecode(raw as String) as Map<String, dynamic>;
+          socket.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': frame['id'],
+              'result': {
+                'capabilities_result': {'canonical_clarify_batch': true},
+                'skin_etag': '',
+                'open_requests': <Object>[],
+                'per_session_replay': [
+                  {
+                    'session_id': 'runtime',
+                    'error': null,
+                    'replay_epoch': 'epoch-a',
+                    'latest_seq': 161,
+                    'events': [
+                      event('message.start', 5, {'turn_id': 't1'}),
+                      event('reasoning.delta', 18, {'text': 'joined thinking'}),
+                      event('message.delta', 140, {
+                        'text': 'joined reply text',
+                        'turn_id': 't1',
+                        'segment': 0,
+                        'offset': 0,
+                      }),
+                      event('tool.start', 141, {'tool_id': 'call-1'}),
+                      event('agent.terminal.output', 160, {
+                        'chunk': 'joined stdout',
+                      }),
+                      event('message.complete', 161, {'turn_id': 't1'}),
+                    ],
+                    'truncated': false,
+                    'snapshot_required': false,
+                  },
+                ],
+              },
+            }),
+          );
+        });
+      });
+      final client = WsClient(
+        'http://127.0.0.1:${server.port}',
+        clientIdentity: testWingClientIdentity,
+        replayCursors: {
+          'runtime': (sequence: 4, epoch: 'epoch-a', profile: 'butler'),
+        },
+      )..onStreamEvent = events.add;
+      addTearDown(() async {
+        client.close();
+        await peer?.close();
+        await subscription.cancel();
+        await server.close(force: true);
+      });
+      await client.connect();
+      await client.helloReady;
+      expect(events.map((e) => (e.type, e.envelope['seq'])), [
+        ('message.start', 5),
+        ('reasoning.delta', 18),
+        ('message.delta', 140),
+        ('tool.start', 141),
+        ('agent.terminal.output', 160),
+        ('message.complete', 161),
+      ]);
+      expect(client.retiredReplaySessions, isEmpty);
+      expect(client.restoredReplayCursors['runtime']?.sequence, 161);
+    },
+  );
+
+  test(
+    'hello degrades non-coalesced gaps, short windows, and paged windows to replay_gap without failing healthy sessions',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final events = <StreamEvent>[];
+      WebSocket? peer;
+      final subscription = server.transform(WebSocketTransformer()).listen((
+        socket,
+      ) {
+        peer = socket;
+        announceTestGatewayReady(socket);
+        socket.listen((raw) {
+          final frame = jsonDecode(raw as String) as Map<String, dynamic>;
+          socket.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': frame['id'],
+              'result': {
+                'capabilities_result': {'canonical_clarify_batch': true},
+                'skin_etag': '',
+                'open_requests': <Object>[],
+                'per_session_replay': [
+                  {
+                    'session_id': 'non-delta-gap',
+                    'error': null,
+                    'replay_epoch': 'epoch-a',
+                    'latest_seq': 10,
+                    'events': [
+                      {
+                        'type': 'message.delta',
+                        'session_id': 'non-delta-gap',
+                        'seq': 7,
+                        'replay_epoch': 'epoch-a',
+                        'payload': {'text': 'partial before gap'},
+                      },
+                      {
+                        'type': 'session.info',
+                        'session_id': 'non-delta-gap',
+                        'seq': 10,
+                        'replay_epoch': 'epoch-a',
+                        'payload': {'running': false},
+                      },
+                    ],
+                    'truncated': false,
+                    'snapshot_required': false,
+                  },
+                  {
+                    'session_id': 'short-window',
+                    'error': null,
+                    'replay_epoch': 'epoch-a',
+                    'latest_seq': 9,
+                    'events': [
+                      {
+                        'type': 'message.delta',
+                        'session_id': 'short-window',
+                        'seq': 7,
+                        'replay_epoch': 'epoch-a',
+                        'payload': {'text': 'incomplete'},
+                      },
+                    ],
+                    'truncated': false,
+                    'snapshot_required': false,
+                  },
+                  {
+                    'session_id': 'paged-window',
+                    'error': null,
+                    'replay_epoch': 'epoch-a',
+                    'latest_seq': 9,
+                    'events': [
+                      {
+                        'type': 'message.delta',
+                        'session_id': 'paged-window',
+                        'seq': 6,
+                        'replay_epoch': 'epoch-a',
+                        'payload': {'text': 'page-1'},
+                      },
+                    ],
+                    'more': true,
+                    'truncated': false,
+                    'snapshot_required': false,
+                  },
+                  {
+                    'session_id': 'healthy',
+                    'error': null,
+                    'replay_epoch': 'epoch-a',
+                    'latest_seq': 12,
+                    'events': [
+                      {
+                        'type': 'message.delta',
+                        'session_id': 'healthy',
+                        'seq': 12,
+                        'replay_epoch': 'epoch-a',
+                        'payload': {'text': 'complete'},
+                      },
+                    ],
+                    'truncated': false,
+                    'snapshot_required': false,
+                  },
+                ],
+              },
+            }),
+          );
+        });
+      });
+      final client = WsClient(
+        'http://127.0.0.1:${server.port}',
+        clientIdentity: testWingClientIdentity,
+        replayCursors: {
+          for (final id in [
+            'non-delta-gap',
+            'short-window',
+            'paged-window',
+            'healthy',
+          ])
+            id: (sequence: 4, epoch: 'epoch-a', profile: 'butler'),
+        },
+      )..onStreamEvent = events.add;
+      addTearDown(() async {
+        client.close();
+        await peer?.close();
+        await subscription.cancel();
+        await server.close(force: true);
+      });
+      await client.connect();
+      await client.helloReady;
+      expect(client.retiredReplaySessions, {
+        'non-delta-gap',
+        'short-window',
+        'paged-window',
+      });
+      expect(client.restoredReplayCursors.keys, ['healthy']);
+      expect(client.restoredReplayCursors['healthy']?.sequence, 12);
+      expect(events.map((e) => (e.sessionId, e.type)), [
+        ('non-delta-gap', 'session.replay_gap'),
+        ('short-window', 'session.replay_gap'),
+        ('paged-window', 'session.replay_gap'),
+        ('healthy', 'message.delta'),
+      ]);
+    },
+  );
 }

@@ -329,6 +329,72 @@ void main() {
     },
   );
   test(
+    'coalesced delta catch-up advances sequence without forcing a snapshot, while mismatched epochs still gate',
+    () {
+      final owner = CanonicalSessionProtocol()
+        ..snapshot(snapshot(sequence: 10));
+      for (final (type, nextSeq) in const [
+        ('message.delta', 42),
+        ('reasoning.delta', 65),
+        ('agent.terminal.output', 90),
+      ]) {
+        expect(
+          owner.event(
+            StreamEvent(
+              type: type,
+              sessionId: 'chat',
+              data: const {'text': 'joined'},
+              envelope: {
+                'replay_epoch': 'epoch',
+                'authority_epoch': 1,
+                'seq': nextSeq,
+              },
+            ),
+          ),
+          isTrue,
+        );
+        expect(owner.needsSnapshot('chat'), isFalse);
+        expect(owner.session('chat')!.sequence, nextSeq);
+      }
+      // Next non-coalesced record after the coalesced run is contiguous at +1.
+      expect(
+        owner.event(
+          StreamEvent(
+            type: 'message.complete',
+            sessionId: 'chat',
+            data: const {},
+            envelope: {
+              'replay_epoch': 'epoch',
+              'authority_epoch': 1,
+              'seq': 91,
+            },
+          ),
+        ),
+        isTrue,
+      );
+      expect(owner.session('chat')!.sequence, 91);
+
+      // Authority-epoch mismatch on a coalesced delta still requires a snapshot.
+      expect(
+        owner.event(
+          StreamEvent(
+            type: 'message.delta',
+            sessionId: 'chat',
+            data: const {'text': 'wrong authority'},
+            envelope: {
+              'replay_epoch': 'epoch',
+              'authority_epoch': 2,
+              'seq': 120,
+            },
+          ),
+        ),
+        isFalse,
+      );
+      expect(owner.needsSnapshot('chat'), isTrue);
+    },
+  );
+
+  test(
     'epoch reset and missing sequence require snapshot without applying later pending',
     () {
       final owner = CanonicalSessionProtocol()
@@ -495,7 +561,11 @@ void main() {
                 return {
                   'session_id': 'parent-chat',
                   'messages': [
-                    {'id': around, 'role': 'assistant', 'content': 'Branch point'},
+                    {
+                      'id': around,
+                      'role': 'assistant',
+                      'content': 'Branch point',
+                    },
                   ],
                   'pagination': {
                     'row_id': around,
@@ -915,7 +985,11 @@ void main() {
                   'limit': 50,
                   'total': 2,
                   'sessions': [
-                    {'id': 'parent-chat', 'title': 'Parent', 'profile': 'default'},
+                    {
+                      'id': 'parent-chat',
+                      'title': 'Parent',
+                      'profile': 'default',
+                    },
                     {
                       'id': 'child-chat',
                       'title': 'Child',
@@ -1045,7 +1119,10 @@ void main() {
                   return {
                     'admission_id': 'adm-${submittedPayloads.length}',
                     'input_id': params['submission_id'],
-                    'ref': {'session_id': params['session_id'], 'profile_id': '/p'},
+                    'ref': {
+                      'session_id': params['session_id'],
+                      'profile_id': '/p',
+                    },
                     'sequence': submittedPayloads.length + 1,
                     'status': 'started',
                     'text': params['text'],

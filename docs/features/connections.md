@@ -23,13 +23,14 @@ When Android changes its default network, Wing checks the existing live socket
 before replacing it. A responsive socket stays connected without flashing the
 recovery indicator; an unresponsive socket follows normal recovery.
 
-Reconnecting carries the conversation's last received events and outstanding
-questions through one stock handshake. Replayed updates appear once even when
-new live updates arrive during recovery. A changed server epoch or incomplete
-replay reloads the canonical conversation; a missing chat does not discard other
-chats' recovery. Secret responses are never replayed. Background reads refused
-while a replacement connection is opening cannot cancel that opening; failures
-of the current admitted transport still trigger recovery.
+Reconnecting carries the conversation's last received events (including
+coalesced streaming delta catch-up runs) and outstanding questions through one
+stock handshake. Replayed updates appear once even when new live updates arrive
+during recovery. A changed server epoch or incomplete replay reloads the
+canonical conversation; a missing chat does not discard other chats' recovery.
+Background reads refused while a replacement connection is opening cannot
+cancel that opening; failures of the current admitted transport still trigger
+recovery. Secret responses are never replayed.
 
 ## How to get to it (user POV)
 
@@ -79,7 +80,7 @@ The same identity accompanies new chats, including project and Bot Chats.
 Focused attribution and transport checks:
 
 ```sh
-flutter test --no-pub test/wing_client_identity_test.dart test/approval_capability_transport_test.dart test/profile_live_contract_test.dart test/gateway_headers_transport_test.dart
+flutter test --no-pub test/wing_client_identity_test.dart test/approval_capability_transport_test.dart test/canonical_session_protocol_test.dart test/gateway_headers_transport_test.dart
 ```
 
 A successful probe does not establish a saved connection. Reopen from Android secure storage. Cancelled or replaced setup must not acquire the next route.

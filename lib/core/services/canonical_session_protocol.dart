@@ -144,7 +144,13 @@ final class CanonicalSessionProtocol {
     if (event.type == 'session.replay_gap' ||
         authority is int && authority != previous.authorityEpoch ||
         epoch is String && epoch != previous.replayEpoch ||
-        sequence is int && sequence > previous.sequence + 1) {
+        sequence is int &&
+            sequence > previous.sequence &&
+            !WsClient.advancesReplaySequence(
+              event.type,
+              previousSequence: previous.sequence,
+              sequence: sequence,
+            )) {
       _needsSnapshot.add(id!);
       if (epoch is String && epoch != previous.replayEpoch) {
         _expectedReplayEpoch[id] = epoch;
