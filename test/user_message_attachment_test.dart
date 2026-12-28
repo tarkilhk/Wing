@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:wing/core/models/answer_versions.dart';
 import 'package:wing/core/models/chat_output.dart';
+import 'package:wing/core/models/composer_reference.dart';
 import 'package:wing/core/models/media_reference.dart';
 import 'package:wing/core/models/user_message_content.dart';
 import 'package:wing/core/models/reading_snapshot_message.dart';
@@ -520,6 +521,214 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+
+  String steerImageNote(String path) =>
+      '[The user attached an image with this message. It is saved at: $path. '
+      'Its content is not inlined here: look at it yourself with '
+      'vision_analyze using image_url: $path instead of asking the user to '
+      'describe it.]';
+
+  String inboundVideoNote(String name, String path) =>
+      "[The user sent a video attachment: '$name'. It is saved at: $path. "
+      "Its content is not inlined here. If the user's request involves what "
+      'the video contains, inspect or process it yourself — for example by '
+      'passing the path to a video analysis or media tool — instead of asking '
+      'the user to describe it. Only ask what to do with it if their intent '
+      'is genuinely unclear.]';
+
+  String inboundAudioNote(String name, String path) =>
+      "[The user sent an audio file attachment: '$name'. It is saved at: $path. "
+      "Its content is not inlined here. If the user's request involves what "
+      'the audio contains, transcribe or process it yourself — for example by '
+      'passing the path to a transcription or media tool — instead of asking '
+      'the user to describe it. Only ask what to do with it if their intent '
+      'is genuinely unclear.]';
+
+  test(
+    'steered and inbound leading media notes project cleanly across history and reading cache',
+    () {
+      const imagePath =
+          '/home/tarkil/.hermes/profiles/butler/cache/documents/native-inputs/'
+          'b71658fdf71a16245d44a63581306d75899dd731b0c035b9cd4cb8829cc22d41/'
+          'upload_pfy8ljyb.jpg';
+      final rawDisplay =
+          '${steerImageNote(imagePath)}\n\nThis is where they will go';
+      final savedSteer = <String, dynamic>{
+        'id': 201,
+        'role': 'user',
+        'display_kind': 'steer',
+        'display_content': rawDisplay,
+        'content':
+            '[OUT-OF-BAND USER MESSAGE]\n$rawDisplay\n[/OUT-OF-BAND USER MESSAGE]',
+      };
+      for (final row in [
+        savedSteer,
+        answerHistoryRows([savedSteer]).single,
+        projectReadingSnapshotMessage(
+          captureReadingSnapshotMessage(savedSteer),
+        ),
+        {
+          'id': 202,
+          'role': 'user',
+          'display_kind': 'steer',
+          'content':
+              '[OUT-OF-BAND USER MESSAGE]\n$rawDisplay\n[/OUT-OF-BAND USER MESSAGE]',
+        },
+      ]) {
+        final message = TranscriptMessage.fromRow(row);
+        expect(message.text, 'This is where they will go');
+        expect(message.attachments, hasLength(1));
+        expect(message.attachments.single.target, imagePath);
+        expect(message.attachments.single.name, 'upload_pfy8ljyb.jpg');
+        expect(message.attachments.single.isImage, isTrue);
+        expect(message.copyText, rawDisplay);
+      }
+
+      // Image-only steer (no caption) leaves clean empty text + image tile.
+      final imageOnly = TranscriptMessage.fromRow({
+        'id': 203,
+        'role': 'user',
+        'display_kind': 'steer',
+        'display_content': steerImageNote(imagePath),
+      });
+      expect(imageOnly.text, isEmpty);
+      expect(imageOnly.attachments.single.target, imagePath);
+      expect(imageOnly.attachments.single.isImage, isTrue);
+
+      // Multiple images + inbound audio/video + @file + CRLF + spaces in path.
+      const secondImage = '/server/native-inputs/dir/my photo (2).png';
+      const videoPath = '/server/native-inputs/dir/clip.mp4';
+      const audioPath = '/server/native-inputs/dir/note.m4a';
+      final mixed = TranscriptMessage.fromRow({
+        'id': 204,
+        'role': 'user',
+        'display_kind': 'steer',
+        'display_content':
+            '${steerImageNote(imagePath)}\r\n\r\n'
+            '${steerImageNote(secondImage)}\r\n\r\n'
+            '${inboundAudioNote('note.m4a', audioPath)}\r\n\r\n'
+            '${inboundVideoNote('clip.mp4', videoPath)}\r\n\r\n'
+            '@file:/server/notes.txt\r\n\r\n'
+            'Check all of these',
+      });
+      expect(mixed.text, 'Check all of these');
+      expect(
+        mixed.attachments.map((file) => (file.target, file.name, file.isImage)),
+        [
+          (imagePath, 'upload_pfy8ljyb.jpg', true),
+          (secondImage, 'my photo (2).png', true),
+          (audioPath, 'note.m4a', false),
+          (videoPath, 'clip.mp4', false),
+          ('/server/notes.txt', 'notes.txt', false),
+        ],
+      );
+      expect(mixed.attachments[3].isVideo, isTrue);
+
+      // Steer carrying an image plus a Wing prepared @-reference envelope.
+      final prepared = PreparedComposerMessage(
+        message: 'Put them here @file:plan.md',
+        context: '--- Attached Context ---\nplan.md body',
+        references: const [],
+      );
+      final steeredPrepared = TranscriptMessage.fromRow({
+        'id': 205,
+        'role': 'user',
+        'display_kind': 'steer',
+        'display_content':
+            '${steerImageNote(imagePath)}\n\n${prepared.wireText}',
+      });
+      expect(steeredPrepared.text, 'Put them here @file:plan.md');
+      expect(steeredPrepared.attachments.single.target, imagePath);
+      expect(steeredPrepared.attachments.single.isImage, isTrue);
+    },
+  );
+
+  test(
+    'mismatched, quoted, or non-leading steer media notes stay literal prose',
+    () {
+      const a = '/server/a.jpg';
+      const b = '/server/b.jpg';
+      final mismatched =
+          '[The user attached an image with this message. It is saved at: $a. '
+          'Its content is not inlined here: look at it yourself with '
+          'vision_analyze using image_url: $b instead of asking the user to '
+          'describe it.]\n\nCaption';
+      for (final raw in [
+        mismatched,
+        steerImageNote(''),
+        steerImageNote('   '),
+        steerImageNote('/server/bad\npath.jpg'),
+        'Look at this example:\n\n${steerImageNote(a)}',
+        '> ${steerImageNote(a)}',
+        '```\n${steerImageNote(a)}\n```',
+        '${steerImageNote(a)}\nSingle newline keeps paragraph attached',
+        inboundVideoNote('', '/server/clip.mp4'),
+        inboundVideoNote('clip.mp4', ''),
+        'Quoted:\n\n${inboundVideoNote('clip.mp4', '/server/clip.mp4')}',
+      ]) {
+        final content = UserMessageContent.fromMessage({
+          'id': 206,
+          'role': 'user',
+          'display_kind': 'steer',
+          'display_content': raw,
+        });
+        expect(content.text, raw);
+        expect(content.attachments, isEmpty);
+      }
+    },
+  );
+
+  testWidgets(
+    'steered image note renders clean message and opens thumbnail preview',
+    (tester) async {
+      const imagePath =
+          '/home/tarkil/.hermes/profiles/butler/cache/documents/native-inputs/'
+          'b71658fdf71a16245d44a63581306d75899dd731b0c035b9cd4cb8829cc22d41/'
+          'upload_pfy8ljyb.jpg';
+      final rawDisplay =
+          '${steerImageNote(imagePath)}\n\nThis is where they will go';
+      final requests = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ProfileMessage(
+                message: TranscriptMessage.fromRow({
+                  'id': 207,
+                  'role': 'user',
+                  'display_kind': 'steer',
+                  'display_content': rawDisplay,
+                }),
+                loadAttachmentImage: (path) async {
+                  requests.add(path);
+                  return bytes;
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await settleImages(tester);
+      expect(find.text('This is where they will go'), findsOneWidget);
+      expect(
+        find.textContaining('[The user attached an image'),
+        findsNothing,
+      );
+      expect(find.byType(UserMessageAttachmentTile), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+      expect(requests, [imagePath]);
+      await tester.tap(find.byType(UserMessageAttachmentTile));
+      await settleImages(tester);
+      final viewer = tester.widget<ChatImageViewport>(
+        find.byType(ChatImageViewport),
+      );
+      expect(viewer.title, 'upload_pfy8ljyb.jpg');
+      expect(viewer.bytes, orderedEquals(bytes));
+      await tester.pageBack();
+      await settleImages(tester);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('image-only message is visible and opens a zoomable preview', (
     tester,

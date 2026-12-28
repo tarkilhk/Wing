@@ -2736,6 +2736,14 @@
       "status": "supported"
     },
     {
+      "id": "qa-tools/qa/check_upstream_attachment_notes.py",
+      "kind": "opt-in-qa-cli",
+      "path": "tools/qa/check_upstream_attachment_notes.py",
+      "purpose": "Upstream Hermes attachment-note drift detector; runs nightly in CI and on demand against official main",
+      "source": ".github/workflows/nightly-tests.yml; tools/qa/check_upstream_attachment_notes.py",
+      "status": "supported"
+    },
+    {
       "id": "qa-tools/qa/compare_workspace_replays.py",
       "kind": "opt-in-qa-cli",
       "path": "tools/qa/compare_workspace_replays.py",
@@ -2872,6 +2880,14 @@
       "path": "tools/qa/trace_streaming_cpu.py",
       "purpose": "Host/device/contract QA tool; own explicit CLI entry is a root even outside CI",
       "source": "tools/qa/trace_streaming_cpu.py",
+      "status": "supported"
+    },
+    {
+      "id": "qa-tools/qa/verify_upstream_attachment_notes_test.dart",
+      "kind": "opt-in-qa-cli",
+      "path": "tools/qa/verify_upstream_attachment_notes_test.dart",
+      "purpose": "Flutter verifier invoked by tools/qa/check_upstream_attachment_notes.py against upstream-generated payloads",
+      "source": "tools/qa/check_upstream_attachment_notes.py; tools/qa/verify_upstream_attachment_notes_test.dart",
       "status": "supported"
     },
     {
@@ -12197,6 +12213,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "tools/qa/check_upstream_attachment_notes.py",
+      "area": "tools",
+      "provenance": "tracked"
+    },
+    {
       "path": "tools/qa/compare_workspace_replays.py",
       "area": "tools",
       "provenance": "tracked"
@@ -12352,12 +12373,22 @@
       "provenance": "tracked"
     },
     {
+      "path": "tools/qa/test_upstream_attachment_notes.py",
+      "area": "tools",
+      "provenance": "tracked"
+    },
+    {
       "path": "tools/qa/trace_render_system.py",
       "area": "tools",
       "provenance": "tracked"
     },
     {
       "path": "tools/qa/trace_streaming_cpu.py",
+      "area": "tools",
+      "provenance": "tracked"
+    },
+    {
+      "path": "tools/qa/verify_upstream_attachment_notes_test.dart",
       "area": "tools",
       "provenance": "tracked"
     },

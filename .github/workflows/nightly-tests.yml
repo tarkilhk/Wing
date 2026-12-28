@@ -304,10 +304,27 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/test-diagram-preview
 
+  upstream-contracts:
+    name: Upstream Hermes attachment-note contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-flutter
+        with:
+          flutter-version: '3.47.9'
+          channel: 'stable'
+          cache: true
+      - run: flutter pub get
+      - name: Verify Wing parser against live upstream Hermes main producers
+        run: python3 tools/qa/check_upstream_attachment_notes.py
+
   complete:
     name: Nightly catalog result
     if: always()
-    needs: [exhaustive, exhaustive-tests, catalog, native, platform, renderer]
+    needs: [exhaustive, exhaustive-tests, catalog, native, platform, renderer, upstream-contracts]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every family to finish successfully

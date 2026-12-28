@@ -1,4 +1,5 @@
 import 'answer_versions.dart';
+import 'composer_reference.dart';
 import 'media_reference.dart';
 
 /// An attachment in a sent user message. Paths always belong to the server.
@@ -164,6 +165,18 @@ class UserMessageContent {
       for (final image in imageParts) {
         add(image.target, true, image.name);
       }
+    }
+    // Mid-turn steers and inbound media fallbacks prepend producer-owned path
+    // notes before the authored prompt (gateway/session_busy_controls.py
+    // `steer_media_text`, gateway/run_inbound.py `_prepend_inbound_media_file_notes`).
+    final leadingNotes = _extractLeadingMediaNotes(text);
+    if (leadingNotes != null) {
+      for (final note in leadingNotes.notes) {
+        add(note.target, note.isImage, note.name);
+      }
+      text =
+          PreparedComposerMessage.parse(leadingNotes.text)?.displayMessage ??
+          leadingNotes.text;
     }
     // Gateway file uploads prepend one reference per line. Only those complete
     // lines become cards; references quoted or discussed in prose stay intact.
@@ -362,3 +375,91 @@ final _memoryContextSystemNote = RegExp(
   r'^\r?\n\[System note:\s*The following is recalled memory context,\s*NOT new user input\.',
 );
 final _blankLinePrefix = RegExp(r'^\r?\n\r?\n');
+
+typedef _LeadingMediaNote = ({String target, bool isImage, String? name});
+
+const _steerImageNotePrefix =
+    '[The user attached an image with this message. It is saved at: ';
+const _steerImageNoteMiddle =
+    '. Its content is not inlined here: look at it yourself with '
+    'vision_analyze using image_url: ';
+const _steerImageNoteSuffix = ' instead of asking the user to describe it.]';
+
+const _inboundMediaNoteMiddle = "'. It is saved at: ";
+const _inboundMediaNoteSpecs = [
+  (
+    prefix: "[The user sent an audio file attachment: '",
+    suffix:
+        ". Its content is not inlined here. If the user's request involves "
+        'what the audio contains, transcribe or process it yourself — for '
+        'example by passing the path to a transcription or media tool — '
+        'instead of asking the user to describe it. Only ask what to do '
+        'with it if their intent is genuinely unclear.]',
+  ),
+  (
+    prefix: "[The user sent a video attachment: '",
+    suffix:
+        ". Its content is not inlined here. If the user's request involves "
+        'what the video contains, inspect or process it yourself — for '
+        'example by passing the path to a video analysis or media tool — '
+        'instead of asking the user to describe it. Only ask what to do '
+        'with it if their intent is genuinely unclear.]',
+  ),
+];
+
+final _paragraphBreak = RegExp(r'\r?\n\r?\n');
+
+_LeadingMediaNote? _parseLeadingMediaNote(String block) {
+  if (block.contains('\n') || block.contains('\r')) return null;
+  if (block.startsWith(_steerImageNotePrefix) &&
+      block.endsWith(_steerImageNoteSuffix)) {
+    final inner = block.substring(
+      _steerImageNotePrefix.length,
+      block.length - _steerImageNoteSuffix.length,
+    );
+    final remainder = inner.length - _steerImageNoteMiddle.length;
+    if (remainder <= 0 || remainder.isOdd) return null;
+    final pathLength = remainder ~/ 2;
+    if (!inner.startsWith(_steerImageNoteMiddle, pathLength)) return null;
+    final firstPath = inner.substring(0, pathLength);
+    final secondPath = inner.substring(
+      pathLength + _steerImageNoteMiddle.length,
+    );
+    if (firstPath != secondPath || firstPath.trim().isEmpty) return null;
+    return (target: firstPath, isImage: true, name: null);
+  }
+  for (final spec in _inboundMediaNoteSpecs) {
+    if (!block.startsWith(spec.prefix) || !block.endsWith(spec.suffix)) {
+      continue;
+    }
+    final inner = block.substring(
+      spec.prefix.length,
+      block.length - spec.suffix.length,
+    );
+    final split = inner.indexOf(_inboundMediaNoteMiddle);
+    if (split <= 0) return null;
+    final name = inner.substring(0, split);
+    final path = inner.substring(split + _inboundMediaNoteMiddle.length);
+    if (name.trim().isEmpty || path.trim().isEmpty) return null;
+    return (target: path, isImage: false, name: name);
+  }
+  return null;
+}
+
+({String text, List<_LeadingMediaNote> notes})? _extractLeadingMediaNotes(
+  String text,
+) {
+  if (!text.startsWith('[The user ')) return null;
+  final notes = <_LeadingMediaNote>[];
+  var cursor = 0;
+  while (cursor < text.length) {
+    final separator = _paragraphBreak.firstMatch(text.substring(cursor));
+    final blockEnd = separator == null ? text.length : cursor + separator.start;
+    final note = _parseLeadingMediaNote(text.substring(cursor, blockEnd));
+    if (note == null) break;
+    notes.add(note);
+    cursor = separator == null ? text.length : cursor + separator.end;
+  }
+  if (notes.isEmpty) return null;
+  return (text: text.substring(cursor), notes: notes);
+}
