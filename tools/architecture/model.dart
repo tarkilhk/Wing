@@ -32,10 +32,12 @@ final _sourceParses = Object();
 class _SourceParses {
   String? root;
   final current = <String, (String, ParseStringResult)>{};
+  final snapshots = <(String, String), Snapshot>{};
 
   void select(String selectedRoot, Set<String> paths) {
     if (root != selectedRoot) {
       current.clear();
+      snapshots.clear();
       root = selectedRoot;
     }
     current.removeWhere((path, _) => !paths.contains(path));
@@ -157,6 +159,14 @@ class Snapshot {
 
   static Snapshot load(String root, String rolePath) {
     root = Directory(root).resolveSymbolicLinksSync();
+    final shared = Zone.current[_sourceParses] as _SourceParses?;
+    final resolvedRolePath = File(rolePath).existsSync()
+        ? File(rolePath).resolveSymbolicLinksSync()
+        : rolePath;
+    if (shared != null) {
+      final cached = shared.snapshots[(root, resolvedRolePath)];
+      if (cached != null) return cached;
+    }
     final manifest = jsonDecode(File(rolePath).readAsStringSync());
     if (manifest is! Map ||
         manifest['schema'] != 1 ||
@@ -197,7 +207,6 @@ class Snapshot {
           ..sort();
     final sources = <String, Source>{};
     final partOwners = <String, List<String>>{};
-    final shared = Zone.current[_sourceParses] as _SourceParses?;
     shared?.select(root, {for (final path in paths) '$root/$path'});
     for (final path in paths) {
       final absolute = '$root/$path';
@@ -284,7 +293,7 @@ class Snapshot {
         if (target != null) edges.add(target);
       }
     }
-    return Snapshot._(
+    final loaded = Snapshot._(
       root,
       Map.unmodifiable(sources),
       Map.unmodifiable(classifications),
@@ -300,6 +309,10 @@ class Snapshot {
         ),
       ),
     );
+    if (shared != null) {
+      shared.snapshots[(root, resolvedRolePath)] = loaded;
+    }
+    return loaded;
   }
 }
 
