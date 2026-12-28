@@ -4,20 +4,89 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:analyzer/src/dart/analysis/analysis_context_collection.dart';
-import 'package:analyzer/src/dart/analysis/byte_store.dart';
-import 'package:analyzer/src/dart/analysis/file_byte_store.dart';
+import 'package:analyzer/file_system/file_system.dart' show ResourceProvider;
 import 'package:analyzer/file_system/overlay_file_system.dart';
 import 'package:analyzer/file_system/physical_file_system.dart';
+import 'package:analyzer/src/dart/analysis/analysis_context_collection.dart';
+import 'package:analyzer/src/dart/analysis/byte_store.dart';
+import 'package:analyzer/src/dart/analysis/driver.dart';
+import 'package:analyzer/src/dart/analysis/driver_based_analysis_context.dart';
+import 'package:analyzer/src/dart/analysis/file_byte_store.dart';
 import 'package:crypto/crypto.dart';
 
 var _storeSequence = 0;
 final _batchNamespace = Object();
+final _sharedPool = Object();
 
-/// Share analyzer summaries within one source-linter batch, never rule results.
-/// The analyzer still validates source, dependency and option changes per read.
-Future<T> withSharedAnalysisSummaries<T>(Future<T> Function() action) =>
-    runZoned(action, zoneValues: {_batchNamespace: 'commit-batch'});
+class _SharedAnalysisPool {
+  final collections = <(String, String, bool), AnalysisContextCollectionImpl>{};
+
+  Future<void> disposeAll() async {
+    final active = collections.values.toList();
+    collections.clear();
+    for (final collection in active) {
+      await collection.dispose();
+    }
+  }
+}
+
+/// Non-disposing handle for a batch-pooled [AnalysisContextCollectionImpl].
+/// Individual rules still call [dispose] in their `finally` blocks, while
+/// [withSharedAnalysisSummaries] owns the underlying driver lifetime.
+class _PooledAnalysisContextCollection
+    implements AnalysisContextCollectionImpl {
+  _PooledAnalysisContextCollection(this._delegate);
+
+  final AnalysisContextCollectionImpl _delegate;
+
+  @override
+  ResourceProvider get resourceProvider => _delegate.resourceProvider;
+
+  @override
+  OwnedFiles get ownedFiles => _delegate.ownedFiles;
+
+  @override
+  AnalysisDriverScheduler get scheduler => _delegate.scheduler;
+
+  @override
+  set scheduler(AnalysisDriverScheduler value) => _delegate.scheduler = value;
+
+  @override
+  List<DriverBasedAnalysisContext> get contexts => _delegate.contexts;
+
+  @override
+  DriverBasedAnalysisContext contextFor(String path) =>
+      _delegate.contextFor(path);
+
+  @override
+  Future<void> dispose({bool forTesting = false}) async {}
+}
+
+bool _allPathsWithinRoot(String root, List<String> includedPaths) {
+  final sep = Platform.pathSeparator;
+  final prefix = root.endsWith(sep) ? root : '$root$sep';
+  return includedPaths.isNotEmpty &&
+      includedPaths.every((p) => p == root || p.startsWith(prefix));
+}
+
+/// Share analyzer summaries and live analysis contexts within one read-only
+/// source-linter batch, never rule results. The analyzer still validates
+/// source, dependency and option changes per read, and pooled drivers are
+/// disposed when the batch completes.
+Future<T> withSharedAnalysisSummaries<T>(Future<T> Function() action) async {
+  if (Zone.current[_sharedPool] is _SharedAnalysisPool) {
+    return action();
+  }
+  final pool = _SharedAnalysisPool();
+  try {
+    return await runZoned(
+      action,
+      zoneValues: {_batchNamespace: 'commit-batch', _sharedPool: pool},
+    );
+  } finally {
+    await pool.disposeAll();
+  }
+}
 
 /// Standard analyzer summary storage, never rule results. Source, dependency,
 /// language/options and summary-version validation remain analyzer-owned.
@@ -32,15 +101,25 @@ AnalysisContextCollectionImpl semanticContextCollection({
   bool enableSdkExperiments = true,
 }) {
   root = Directory(root).resolveSymbolicLinksSync();
+  final resolvedSdk = Directory(sdk).resolveSymbolicLinksSync();
+  final pool = Zone.current[_sharedPool] as _SharedAnalysisPool?;
+  final canPool = pool != null && _allPathsWithinRoot(root, includedPaths);
+  final poolKey = (root, resolvedSdk, enableSdkExperiments);
+  if (canPool) {
+    final existing = pool.collections[poolKey];
+    if (existing != null) {
+      return _PooledAnalysisContextCollection(existing);
+    }
+  }
   final config = File('$root/.dart_tool/package_config.json');
   final binding = sha256.convert(
     utf8.encode(
       jsonEncode([
         root,
         enableSdkExperiments,
-        Directory(sdk).resolveSymbolicLinksSync(),
-        File('$sdk/version').readAsStringSync(),
-        File('$sdk/lib/libraries.json').readAsStringSync(),
+        resolvedSdk,
+        File('$resolvedSdk/version').readAsStringSync(),
+        File('$resolvedSdk/lib/libraries.json').readAsStringSync(),
         config.existsSync() ? config.readAsStringSync() : null,
         if (File('$root/analysis_options.yaml').existsSync())
           File('$root/analysis_options.yaml').readAsStringSync(),
@@ -79,15 +158,21 @@ AnalysisContextCollectionImpl semanticContextCollection({
     options = '$options\n$header$flags';
   }
   provider.setOverlay(optionsPath, content: options, modificationStamp: 0);
-  return AnalysisContextCollectionImpl(
-    includedPaths: includedPaths,
-    resourceProvider: provider,
-    sdkPath: sdk,
-    byteStore: SynchronousSummaryByteStore(
-      cache.path,
-      tempNameSuffix: '$pid-${Isolate.current.hashCode}-${_storeSequence++}',
-    ),
+  final diskStore = SynchronousSummaryByteStore(
+    cache.path,
+    tempNameSuffix: '$pid-${Isolate.current.hashCode}-${_storeSequence++}',
   );
+  final collection = AnalysisContextCollectionImpl(
+    includedPaths: canPool ? [root] : includedPaths,
+    resourceProvider: provider,
+    sdkPath: resolvedSdk,
+    byteStore: diskStore,
+  );
+  if (canPool) {
+    pool.collections[poolKey] = collection;
+    return _PooledAnalysisContextCollection(collection);
+  }
+  return collection;
 }
 
 /// FileByteStore queues writes beyond context disposal. Fixture roots must be
