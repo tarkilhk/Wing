@@ -3326,6 +3326,14 @@
       "purpose": "Independent remembered-entry key ownership prevention and real CLI fixtures",
       "source": "internal/tools/architecture/rules/workspace_entry_key_owner.md",
       "status": "supported"
+    },
+    {
+      "id": "manual-or-ci-cli-scripts/clean_local_caches.py",
+      "kind": "manual-or-ci-cli",
+      "path": "scripts/clean_local_caches.py",
+      "purpose": "Audit and safely prune unbounded local Flutter/Dart/test build caches",
+      "source": "scripts/clean_local_caches.py",
+      "status": "supported"
     }
   ],
   "files": [
@@ -8205,6 +8213,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "scripts/clean_local_caches.py",
+      "area": "scripts",
+      "provenance": "tracked"
+    },
+    {
       "path": "scripts/diagram-preview/.gitignore",
       "area": "scripts",
       "provenance": "tracked"
@@ -8348,6 +8361,11 @@
       "path": "scripts/tests/test_check_commit_linters.py",
       "area": "scripts",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "scripts/tests/test_clean_local_caches.py",
+      "area": "scripts",
+      "provenance": "tracked"
     },
     {
       "path": "scripts/tests/test_install_android_sdk.py",

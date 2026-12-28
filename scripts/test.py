@@ -136,16 +136,80 @@ def stop_process_group(process):
         pass
 
 
+def available_memory_mib():
+    """Return Linux MemAvailable in MiB, or None when unavailable."""
+    try:
+        for line in Path('/proc/meminfo').read_text().splitlines():
+            if line.startswith('MemAvailable:'):
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    return int(parts[1]) // 1024
+    except OSError:
+        pass
+    return None
+
+
+def default_concurrency(*, cpu_count=None, load_avg=None, available_mib=None,
+                        skip_linters=False, env=None):
+    """Choose a host-safe default worker count for local multi-agent runs.
+
+    Dedicated CI runners keep full min(8, cpu_count) concurrency. Local runs
+    respect WING_TEST_CONCURRENCY, available RAM, active 1-minute CPU load, and
+    parallel commit-linter overhead to prevent oversubscription and timeouts.
+    """
+    environ = os.environ if env is None else env
+    override = environ.get('WING_TEST_CONCURRENCY', '').strip()
+    if override:
+        if not override.isdigit() or int(override) < 1:
+            raise ValueError('WING_TEST_CONCURRENCY must be a positive integer')
+        return int(override), 'WING_TEST_CONCURRENCY'
+    cpus = max(1, cpu_count if cpu_count is not None else (os.cpu_count() or 1))
+    base = min(8, cpus)
+    if environ.get('GITHUB_ACTIONS') == 'true' or environ.get('CI') == 'true':
+        return base, None
+    limit = base
+    reasons = []
+    if not skip_linters and limit > 1:
+        limit -= 1
+    if available_mib is None:
+        available_mib = available_memory_mib()
+    if available_mib is not None:
+        mem_cap = max(1, (available_mib - 2048) // 512)
+        if mem_cap < limit:
+            limit = mem_cap
+            reasons.append(f'MemAvailable={available_mib}MiB')
+    if load_avg is None and hasattr(os, 'getloadavg'):
+        try:
+            load_avg = os.getloadavg()[0]
+        except OSError:
+            load_avg = None
+    if load_avg is not None and load_avg >= 1.5:
+        load_cap = max(1, int(cpus - load_avg))
+        if load_cap < limit:
+            limit = load_cap
+            reasons.append(f'load1={load_avg:.1f}/{cpus}')
+    return max(1, limit), (', '.join(reasons) if reasons else None)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--concurrency', type=int, default=min(8, os.cpu_count() or 1))
+    parser.add_argument('--concurrency', type=int, default=None,
+                        help='Worker count (default: auto-sized for CI or local CPU/RAM headroom)')
     parser.add_argument('--full', action='store_true', help='Run every checker proof as well as product tests')
     parser.add_argument('--changed-since', help='Also require full verification when checking-tool inputs changed')
     parser.add_argument('--skip-linters', action='store_true',
                         help='Run host tests with source linters enforced in separate CI steps')
     parser.add_argument('--shard', help='Run one deterministic shard formatted as INDEX/TOTAL (1-indexed)')
     args = parser.parse_args()
-    if args.concurrency < 1:
+    concurrency_reason = None
+    if args.concurrency is None:
+        try:
+            args.concurrency, concurrency_reason = default_concurrency(
+                skip_linters=args.skip_linters,
+            )
+        except ValueError as error:
+            parser.error(str(error))
+    elif args.concurrency < 1:
         parser.error('concurrency must be positive')
     if args.shard is not None:
         parts = args.shard.split('/')
@@ -186,7 +250,11 @@ def main():
             print('Host tests only; current-source linters must run separately.', flush=True)
         if not args.skip_linters:
             lint_logs = [(archive / name).open('w') for name in ('linters.stdout', 'linters.stderr')]
-            lint = subprocess.Popen([sys.executable, 'scripts/check_commit_linters.py'],
+            lint_command = [sys.executable, 'scripts/check_commit_linters.py']
+            nice_bin = shutil.which('nice')
+            if nice_bin and os.environ.get('GITHUB_ACTIONS') != 'true':
+                lint_command = [nice_bin, '-n', '10', *lint_command]
+            lint = subprocess.Popen(lint_command,
                                     cwd=ROOT, stdout=lint_logs[0], stderr=lint_logs[1],
                                     start_new_session=True)
             print('Checking current-source linters alongside host tests.', flush=True)
@@ -224,8 +292,9 @@ def main():
             ) if full else dict(os.environ)
             grouped = sum(map(len, plan['batches']))
             shard_note = f' (shard {args.shard})' if args.shard is not None else ''
+            throttle_note = f' (auto-capped: {concurrency_reason})' if concurrency_reason else ''
             print(f'Running {len(represented)} {"full" if full else "routine"} host suites{shard_note}: {grouped} grouped, '
-                  f'{len(plan["isolated"])} isolated; concurrency {args.concurrency}.', flush=True)
+                  f'{len(plan["isolated"])} isolated; concurrency {args.concurrency}{throttle_note}.', flush=True)
             if plan['scheduled']:
                 print(f'{len(plan["scheduled"])} checker proof suites run nightly, on tool changes, and before release.', flush=True)
             command = [flutter, 'test', '--no-pub', f'--concurrency={args.concurrency}',
@@ -299,6 +368,8 @@ def main():
         summary = {'elapsed_seconds': time.monotonic() - started, 'counts': dict(counts),
                    'done': done, 'exit_code': result, 'source_before': before,
                    'source_after': after, 'concurrency': args.concurrency}
+        if concurrency_reason is not None:
+            summary['concurrency_reason'] = concurrency_reason
         summary['suite'] = 'full' if full else 'routine'
         summary['linters'] = 'external' if args.skip_linters else 'local'
         if args.shard is not None:
