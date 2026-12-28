@@ -2,7 +2,9 @@ import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.TimeUnit
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
 
@@ -38,6 +40,7 @@ include(":app")
 abstract class HermesBuildLease : BuildService<HermesBuildLease.Parameters>, AutoCloseable {
     interface Parameters : BuildServiceParameters {
         val lockFile: RegularFileProperty
+        val waitSeconds: Property<Long>
     }
 
     private var channel: FileChannel? = null
@@ -46,12 +49,36 @@ abstract class HermesBuildLease : BuildService<HermesBuildLease.Parameters>, Aut
     @Synchronized
     fun acquire() {
         if (lease != null) return
+        val lockPath = parameters.lockFile.get().asFile.toPath()
+        val maxWaitSeconds = parameters.waitSeconds.getOrElse(120L).coerceAtLeast(0L)
         val opened = FileChannel.open(
-            parameters.lockFile.get().asFile.toPath(),
+            lockPath,
             StandardOpenOption.CREATE, StandardOpenOption.WRITE
         )
         try {
-            val acquired = try { opened.tryLock() } catch (_: OverlappingFileLockException) { null }
+            fun tryAcquire(): FileLock? =
+                try { opened.tryLock() } catch (_: OverlappingFileLockException) { null }
+
+            var acquired = tryAcquire()
+            if (acquired == null && maxWaitSeconds > 0L) {
+                println(
+                    "Another Wing build is running; waiting up to ${maxWaitSeconds}s " +
+                        "for ${lockPath.fileName}..."
+                )
+                val startedNanos = System.nanoTime()
+                val deadlineNanos = startedNanos + TimeUnit.SECONDS.toNanos(maxWaitSeconds)
+                while (acquired == null) {
+                    val remainingNanos = deadlineNanos - System.nanoTime()
+                    if (remainingNanos <= 0L) break
+                    val sleepMs = minOf(500L, TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L))
+                    Thread.sleep(sleepMs)
+                    acquired = tryAcquire()
+                }
+                if (acquired != null) {
+                    val waitedSeconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startedNanos)
+                    println("Acquired ${lockPath.fileName} after ${waitedSeconds}s; continuing Wing build.")
+                }
+            }
             check(acquired != null) {
                 "Another Wing build is running. Let it finish, then retry. " +
                     "Reuse one checkout to keep Flutter and Gradle incremental outputs."
@@ -59,6 +86,9 @@ abstract class HermesBuildLease : BuildService<HermesBuildLease.Parameters>, Aut
             channel = opened
             lease = acquired
         } catch (failure: Throwable) {
+            if (failure is InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
             opened.close()
             throw failure
         }
@@ -69,8 +99,22 @@ abstract class HermesBuildLease : BuildService<HermesBuildLease.Parameters>, Aut
     }
 }
 
+val buildLockWaitSeconds = providers.gradleProperty("wingBuildLockWaitSeconds")
+    .orElse(providers.environmentVariable("WING_BUILD_LOCK_WAIT_SECONDS"))
+    .orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?.let { raw ->
+        raw.toLongOrNull()?.takeIf { it >= 0L }
+            ?: throw IllegalArgumentException(
+                "wingBuildLockWaitSeconds / WING_BUILD_LOCK_WAIT_SECONDS must be a non-negative integer, got '$raw'."
+            )
+    }
+    ?: 120L
+
 val hermesBuildLease = gradle.sharedServices.registerIfAbsent("hermesBuildLease", HermesBuildLease::class) {
     parameters.lockFile.fileValue(gradle.gradleUserHomeDir.resolve("wing-build.lock"))
+    parameters.waitSeconds.set(buildLockWaitSeconds)
 }
 hermesBuildLease.get().acquire()
 gradle.beforeProject {
