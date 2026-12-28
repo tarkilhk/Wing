@@ -188,7 +188,14 @@ jobs:
           java-version: '17'
       - name: Install pinned Android SDK
         timeout-minutes: 15
-        run: python3 scripts/install_android_sdk.py "platform-tools" "platforms;android-36" "build-tools;36.0.0" "system-images;android-36;google_apis;x86_64"
+        env:
+          PREBUILT_ONLY: ${{ needs.shared-apks.outputs.uploaded == 'true' && contains(fromJSON('["notification-actions","notification-restore","notification-counts"]'), matrix.family) }}
+        run: |
+          if [ "$PREBUILT_ONLY" = "true" ]; then
+            python3 scripts/install_android_sdk.py --no-ndk "platform-tools" "system-images;android-36;google_apis;x86_64"
+          else
+            python3 scripts/install_android_sdk.py "platform-tools" "platforms;android-36" "build-tools;36.0.0" "system-images;android-36;google_apis;x86_64"
+          fi
       - name: Pin the Android emulator
         timeout-minutes: 7
         uses: ./.github/actions/setup-emulator
@@ -196,7 +203,8 @@ jobs:
         run: sudo chmod a+rw /dev/kvm
       - name: Expose Android tools to native drivers
         run: echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-      - uses: ./.github/actions/setup-gradle
+      - if: ${{ !(needs.shared-apks.outputs.uploaded == 'true' && contains(fromJSON('["notification-actions","notification-restore","notification-counts"]'), matrix.family)) }}
+        uses: ./.github/actions/setup-gradle
         with:
           cache-read-only: true
       - uses: ./.github/actions/setup-flutter

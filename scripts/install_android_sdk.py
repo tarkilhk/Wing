@@ -109,7 +109,18 @@ def install(packages, output):
     return code
 
 
-def main(packages):
+def main(argv):
+    include_ndk = True
+    packages = []
+    for arg in argv:
+        if arg == '--no-ndk':
+            include_ndk = False
+        else:
+            packages.append(arg)
+    if not packages:
+        raise ValueError('At least one SDK package is required')
+    if not include_ndk:
+        return install(packages, Path('build/sdk-install'))
     # Release tooling can live outside the selected build source. Read the same
     # source-owned version as Gradle, before a build can trigger implicit setup.
     properties = Path('android/gradle.properties').read_text()
@@ -122,7 +133,7 @@ def main(packages):
 
 if __name__ == '__main__':
     if not sys.argv[1:]:
-        sys.exit('Usage: install_android_sdk.py <sdk-package> [...]')
+        sys.exit('Usage: install_android_sdk.py [--no-ndk] <sdk-package> [...]')
     def cancelled(signum, frame):
         raise KeyboardInterrupt('SDK installation cancelled')
 
