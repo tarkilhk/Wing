@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../models/model_choice.dart';
@@ -91,94 +93,109 @@ class _AdminDelegationModelPageState extends State<AdminDelegationModelPage> {
           child: StudioPageLoading(
             active: _session.loading,
             label: 'Loading subagent model',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.sizeOf(context).height * 0.35,
-                  ),
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(
-                      WingSpacing.lg,
-                      WingSpacing.md,
-                      WingSpacing.lg,
-                      WingSpacing.sm,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (state.hasObservation)
-                          AdminStatusCard(
-                            icon: Icons.account_tree_outlined,
-                            iconColor: _session.hasDirectEndpoint
-                                ? tokens.warning
-                                : tokens.accent,
-                            title: _session.routeLabel,
-                            detail: _session.hasDirectEndpoint
-                                ? 'A new route clears this direct endpoint, key and protocol when saved.'
-                                : null,
-                            actions: [
-                              if (conflicted) ...[
-                                StudioButtonPress(
-                                  child: TextButton(
-                                    onPressed: () =>
-                                        _session.resolve(useServer: true),
-                                    child: const Text('Use current route'),
-                                  ),
-                                ),
-                                StudioButtonPress(
-                                  child: OutlinedButton(
-                                    onPressed: () =>
-                                        _session.resolve(useServer: false),
-                                    child: const Text('Keep my choice'),
-                                  ),
-                                ),
-                              ],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final screenCap = MediaQuery.sizeOf(context).height * 0.35;
+                final urgentHeader = conflicted || _session.error != null;
+                final maxStatusHeight = constraints.hasBoundedHeight
+                    ? math.min(
+                        screenCap,
+                        urgentHeader
+                            ? constraints.maxHeight * 0.35
+                            : math.min(
+                                constraints.maxHeight * 0.35,
+                                math.max(0.0, constraints.maxHeight - 124.0),
+                              ),
+                      )
+                    : screenCap;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: maxStatusHeight),
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(
+                          WingSpacing.lg,
+                          WingSpacing.md,
+                          WingSpacing.lg,
+                          WingSpacing.sm,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (state.hasObservation)
+                              AdminStatusCard(
+                                icon: Icons.account_tree_outlined,
+                                iconColor: _session.hasDirectEndpoint
+                                    ? tokens.warning
+                                    : tokens.accent,
+                                title: _session.routeLabel,
+                                detail: _session.hasDirectEndpoint
+                                    ? 'A new route clears this direct endpoint, key and protocol when saved.'
+                                    : null,
+                                actions: [
+                                  if (conflicted) ...[
+                                    StudioButtonPress(
+                                      child: TextButton(
+                                        onPressed: () =>
+                                            _session.resolve(useServer: true),
+                                        child: const Text('Use current route'),
+                                      ),
+                                    ),
+                                    StudioButtonPress(
+                                      child: OutlinedButton(
+                                        onPressed: () =>
+                                            _session.resolve(useServer: false),
+                                        child: const Text('Keep my choice'),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            if (_session.error != null) ...[
+                              const SizedBox(height: WingSpacing.sm),
+                              AdminNotice.error(
+                                _session.error!,
+                                retry: state.saving
+                                    ? null
+                                    : state.uncertain
+                                    ? _session.reviewUncertain
+                                    : _session.load,
+                              ),
                             ],
-                          ),
-                        if (_session.error != null) ...[
-                          const SizedBox(height: WingSpacing.sm),
-                          AdminNotice.error(
-                            _session.error!,
-                            retry: state.saving
-                                ? null
-                                : state.uncertain
-                                ? _session.reviewUncertain
-                                : _session.load,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-                if (!state.hasObservation ||
-                    _session.loading && _session.choices.isEmpty)
-                  const Expanded(child: SizedBox.shrink())
-                else
-                  Expanded(
-                    child: IgnorePointer(
-                      ignoring: !_session.canChoose,
-                      child: ModelChooser(
-                        enabled: _session.canChoose,
-                        choices: _session.choices,
-                        selected: _session.selection,
-                        onSelected: _session.choose,
-                        onRefresh: () => _session.catalog(refresh: true),
-                        specialOptions: const [
-                          ModelSpecialOption(
-                            ModelSpecialChoice.automatic,
-                            'Inherit parent model',
-                            description:
-                                'Use the parent agent’s provider and model',
-                          ),
-                        ],
-                        scopeLabel: 'Subagents · ${widget.profile.name}',
-                        keyPrefix: 'delegation-model',
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                    if (!state.hasObservation ||
+                        _session.loading && _session.choices.isEmpty)
+                      const Expanded(child: SizedBox.shrink())
+                    else
+                      Expanded(
+                        child: IgnorePointer(
+                          ignoring: !_session.canChoose,
+                          child: ModelChooser(
+                            enabled: _session.canChoose,
+                            choices: _session.choices,
+                            selected: _session.selection,
+                            onSelected: _session.choose,
+                            onRefresh: () => _session.catalog(refresh: true),
+                            specialOptions: const [
+                              ModelSpecialOption(
+                                ModelSpecialChoice.automatic,
+                                'Inherit parent model',
+                                description:
+                                    'Use the parent agent’s provider and model',
+                              ),
+                            ],
+                            scopeLabel: 'Subagents · ${widget.profile.name}',
+                            keyPrefix: 'delegation-model',
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
           ),
         ),

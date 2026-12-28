@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/screens/administration/admin_delegation_model_page.dart';
+import 'package:wing/core/theme/wing_theme.dart';
+import 'support/administration_fixture.dart';
 import 'support/upstream_capabilities_scenarios.dart';
 
 void main() {
@@ -69,4 +72,58 @@ void main() {
     );
     expect(taps, 0);
   });
+
+  testWidgets(
+    'subagent model search stays overflow-free and selectable with keyboard open at 2x text',
+    (tester) async {
+      tester.view.physicalSize = const Size(411.4, 891.4);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 480);
+      addTearDown(tester.view.reset);
+
+      final fixture = AdministrationFixture();
+      fixture.configs['personal']!['delegation'] = <String, dynamic>{
+        'model': 'old',
+        'provider': 'custom',
+        'base_url': 'https://example.invalid',
+        'api_key': 'synthetic',
+        'api_mode': 'chat_completions',
+      };
+      final profile = fixture.server.profile('personal');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2.0)),
+            child: child!,
+          ),
+          home: AdminDelegationModelPage(profile: profile),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('delegation-model-search')),
+        'second',
+      );
+      await tester.pumpAndSettle();
+
+      final option = find.descendant(
+        of: find.byKey(const Key('delegation-model-example-second')),
+        matching: find.text('Second'),
+      );
+      await revealUpstreamControl(tester, option);
+      await tester.tap(option.hitTestable());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Save subagent model'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('example / second'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
