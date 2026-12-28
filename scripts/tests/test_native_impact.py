@@ -390,7 +390,7 @@ bool isRelative(String part) => part == '..' || part == '.';
         self.assertIn('          NATIVE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}', workflow)
         self.assertIn(
             '        run: python3 scripts/test_nightly_native.py --matrix '
-            '--changed-since "$NATIVE_BASE_REF" --resolve-push-base',
+            '--changed-since "$NATIVE_BASE_REF" --resolve-push-base --exclude-families journeys',
             workflow,
         )
 

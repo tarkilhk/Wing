@@ -840,6 +840,8 @@ def main():
     parser.add_argument('--changed-since', help='With --matrix, select affected families; an unknown base runs all')
     parser.add_argument('--resolve-push-base', action='store_true',
                         help='With --changed-since on main push events, diff from the last successful main push run')
+    parser.add_argument('--exclude-families', action='append', default=[],
+                        help='With --matrix, omit comma-separated families already covered by another required workflow')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/nightly-native')
     parser.add_argument('--hermes-source', type=Path)
     parser.add_argument('--build-shared-apks', type=Path,
@@ -857,6 +859,21 @@ def main():
         parser.error('--changed-since requires --matrix')
     if args.resolve_push_base and args.changed_since is None:
         parser.error('--resolve-push-base requires --changed-since')
+    excluded_families: list[str] = []
+    if args.exclude_families:
+        if not args.matrix:
+            parser.error('--exclude-families requires --matrix')
+        seen_excluded: set[str] = set()
+        for raw in args.exclude_families:
+            for item in raw.split(','):
+                name = item.strip()
+                if not name:
+                    continue
+                if name not in FAMILIES:
+                    parser.error(f'Unknown family in --exclude-families: {name!r}')
+                if name not in seen_excluded:
+                    seen_excluded.add(name)
+                    excluded_families.append(name)
     if args.wait_artifact:
         wait_for_workflow_artifact(
             args.wait_artifact,
@@ -906,6 +923,14 @@ def main():
                   file=sys.stderr, flush=True)
         selection = (impact_plan(ROOT, base_ref) if base_ref is not None
                      else {'families': list(FAMILIES), 'reasons': {}, 'omitted': {}, 'changed': None})
+        if excluded_families:
+            excluded_set = set(excluded_families)
+            removed = [family for family in selection['families'] if family in excluded_set]
+            selection['families'] = [family for family in selection['families'] if family not in excluded_set]
+            if isinstance(selection.get('reasons'), dict):
+                for family in removed:
+                    selection['reasons'].pop(family, None)
+            selection['excluded'] = removed
         if base_source is not None:
             selection['base'] = base_ref
             selection['base_source'] = base_source
@@ -919,6 +944,11 @@ def main():
                 if base_source is not None:
                     summary.write(f'Base revision: `{base_ref or "<unavailable>"}` ({base_source}).\n\n')
                 summary.write(f"Selected {len(selection['families'])} of {len(FAMILIES)} families.\n\n")
+                if selection.get('excluded'):
+                    excluded_list = ', '.join(f'`{family}`' for family in selection['excluded'])
+                    summary.write(
+                        f'Excluded from this workflow (covered by another required gate): {excluded_list}.\n\n'
+                    )
                 for family, paths in selection['reasons'].items():
                     summary.write(f'- **{family}**: ' + ', '.join(
                         f'`{path}` ({reason})' for path, reason in paths.items()) + '\n')
