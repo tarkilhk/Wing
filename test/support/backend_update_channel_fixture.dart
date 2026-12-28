@@ -30,6 +30,7 @@ class BackendUpdateChannelFixture {
   bool metadataUnavailable = false;
   bool saveFails = false;
   int fetchedAt = 1;
+  final Map<String, Object?> identityOverrides = {};
   Completer<void>? pendingWrite;
   Map<String, dynamic>? savedRecord;
   final writes = <(String, Map<String, dynamic>)>[];
@@ -80,6 +81,7 @@ class BackendUpdateChannelFixture {
           'head': currentSha,
           'channel': channel,
           'channelProtocol': 4,
+          ...identityOverrides,
         },
         'status': {
           'fetchedAt': fetchedAt,

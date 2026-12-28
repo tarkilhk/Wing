@@ -2349,4 +2349,122 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'GitHub fallback populates commit count and Changes screen without extra requests on open',
+    (tester) async {
+      final host = _UpdateHost()..checkResponse = {..._available, 'behind': -1};
+      host.source.identityOverrides['origin'] =
+          'https://github.com/NousResearch/hermes-agent.git';
+      var compareCalls = 0;
+      final controller = BackendUpdateController(
+        host.gateway,
+        store: host.source.updates,
+        compareCommits: (repo, base, target) async {
+          compareCalls++;
+          return BackendUpdateComparison(
+            behind: 1914,
+            commits: [
+              for (var i = 1; i <= 20; i++)
+                BackendUpdateCommit(
+                  summary: 'Upstream fix #$i',
+                  sha: 'd9f99${i.toString().padLeft(2, '0')}',
+                  author: 'Ada',
+                  date: DateTime.utc(2026, 12, 28, 15, 28),
+                ),
+            ],
+          );
+        },
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: BackendVersionCard(
+                connectionLabel: 'Claw',
+                updateController: controller,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(compareCalls, 1);
+      expect(
+        find.text('Update available · 1914 commits behind main'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Update available · comparison unavailable'),
+        findsNothing,
+      );
+      expect(
+        find.text('Hermes could not compare this installation with upstream.'),
+        findsNothing,
+      );
+
+      final readsBefore = host.reads.length;
+      await tester.tap(find.byTooltip('Changes in this update'));
+      await tester.pumpAndSettle();
+      expect(find.text('Showing 20 of 1914 commits'), findsOneWidget);
+      expect(find.text('From GitHub, newest first'), findsOneWidget);
+      expect(find.text('Upstream fix #1'), findsOneWidget);
+      expect(compareCalls, 1);
+      expect(host.reads, hasLength(readsBefore));
+    },
+  );
+
+  testWidgets('release channel with GitHub comparison shows release count', (
+    tester,
+  ) async {
+    final host = _UpdateHost()..checkResponse = {..._available, 'behind': -1};
+    host.source
+      ..channel = 'stable'
+      ..branch = null
+      ..targetVersion = '1.1.1'
+      ..identityOverrides['origin'] =
+          'https://github.com/NousResearch/hermes-agent.git';
+    final controller = BackendUpdateController(
+      host.gateway,
+      store: host.source.updates,
+      compareCommits: (_, _, _) async => BackendUpdateComparison(
+        behind: 12,
+        commits: [
+          BackendUpdateCommit(
+            summary: 'Release highlight',
+            sha: 'abc1234',
+            author: 'Ada',
+            date: DateTime.utc(2026, 12, 28, 15, 0),
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: wingTheme(Brightness.light),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: BackendVersionCard(
+              connectionLabel: 'Claw',
+              updateController: controller,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Release update available · 12 commits'), findsOneWidget);
+    await tester.tap(find.byTooltip('Changes in this update'));
+    await tester.pumpAndSettle();
+    expect(find.text('Showing 1 of 12 commits'), findsOneWidget);
+    expect(find.text('From GitHub, newest first'), findsOneWidget);
+    expect(find.text('Release highlight'), findsOneWidget);
+  });
 }

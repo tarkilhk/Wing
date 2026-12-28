@@ -11,6 +11,15 @@ enum BackendUpdatePhase {
   unknown,
 }
 
+enum BackendUpdateComparisonSource { hermes, github }
+
+class BackendUpdateComparison {
+  final int behind;
+  final List<BackendUpdateCommit> commits;
+
+  const BackendUpdateComparison({required this.behind, required this.commits});
+}
+
 class BackendUpdateCheck {
   final String? currentVersion;
   final String? installMethod;
@@ -21,6 +30,7 @@ class BackendUpdateCheck {
   final String? rollbackTo;
   final bool failed;
   final List<BackendUpdateCommit> commits;
+  final BackendUpdateComparisonSource comparisonSource;
   final String? channel;
   final String? branch;
   final String? sourceVersion;
@@ -37,6 +47,7 @@ class BackendUpdateCheck {
     required this.rollbackTo,
     required this.failed,
     required this.commits,
+    this.comparisonSource = BackendUpdateComparisonSource.hermes,
     this.channel,
     this.branch,
     this.sourceVersion,
@@ -76,6 +87,28 @@ class BackendUpdateCheck {
           : null,
     );
   }
+
+  BackendUpdateCheck withComparison({
+    int? behind,
+    List<BackendUpdateCommit>? commits,
+    BackendUpdateComparisonSource? comparisonSource,
+  }) => BackendUpdateCheck(
+    currentVersion: currentVersion,
+    installMethod: installMethod,
+    behind: behind ?? this.behind,
+    updateAvailable: updateAvailable,
+    canApply: canApply,
+    message: message,
+    rollbackTo: rollbackTo,
+    failed: failed,
+    commits: commits == null ? this.commits : List.unmodifiable(commits),
+    comparisonSource: comparisonSource ?? this.comparisonSource,
+    channel: channel,
+    branch: branch,
+    sourceVersion: sourceVersion,
+    aheadOfRelease: aheadOfRelease,
+    channelSelectable: channelSelectable,
+  );
 
   bool get canStart => !failed && canApply == true && updateAvailable == true;
 }

@@ -9,7 +9,11 @@ Feature ID: `versions-updates`.
 - `versions-updates.check` — Read current and available versions from stock
   Hermes update checks. Cloud-managed instances show installed identity with
   Refresh server version; host update and channel controls are omitted and
-  cannot dispatch.
+  cannot dispatch. When a self-hosted official `NousResearch/hermes-agent`
+  checkout reports an available update without a commit count (`behind: -1`),
+  Wing reads verified source-check metadata on demand and falls back to a
+  public paginated GitHub comparison without sending backend credentials,
+  labeling GitHub-sourced summaries accordingly.
 - `versions-updates.channel` — Use the tune icon beside the channel (shown when `GET /api/hermes/update/check` reports `channel_selectable: true`) to switch between **Stable**, **Canary**, and **Main (Every commit)** via stock `POST /api/hermes/update/channel`. The editor opens immediately during an availability refresh, shows progress until settled, surfaces managed-lock (403) and busy/non-git (409) refusals without altering prior selection, and stays reachable after failed checks with retry before saving.
 - `versions-updates.confirm` — Main can advance on the same approved branch. Changed installation, channel, branch, rollback intent or release target requires review. A refused attempt shows a timed warning beside the update actions.
 - `versions-updates.follow` — Save the outstanding update on the device before dispatch, follow its progress through interruptions and reopen, and scroll newest-first logs in a viewer capped at 16 text rows. The single rightmost sync control checks progress while an update is outstanding and availability otherwise. Another update and channel changes stay unavailable until the matching server action reports a final result.
@@ -32,7 +36,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/backend_update_controller_test.dart test/backend_update_store_test.dart test/backend_version_card_test.dart test/backend_update_model_test.dart test/backend_version_identity_test.dart test/drawer_versions_test.dart test/gateway_headers_transport_test.dart test/studio_selection_test.dart
+  flutter test --no-pub test/backend_update_controller_test.dart test/backend_update_store_test.dart test/backend_version_card_test.dart test/backend_update_model_test.dart test/backend_version_identity_test.dart test/gateway_headers_transport_test.dart test/studio_selection_test.dart
   ```
 
   The gateway transport suite supplies an empty device-preferences store and a

@@ -106,6 +106,9 @@ class _UpdateHost {
         'hermes/update/receipt' => receiptResponse,
         'actions/hermes-update/status' =>
           pendingStatus?.future ?? statusResponse,
+        'profiles' || 'fs/list' || 'fs/read-text' =>
+          source.read(endpoint, query) ??
+              (throw StateError('Unexpected update read: $endpoint')),
         _ => throw StateError('Unexpected update read: $endpoint'),
       };
     },
@@ -1574,6 +1577,231 @@ void main() {
       await controller.refreshStatus();
       expect(controller.phase, BackendUpdatePhase.cancelled);
       expect(controller.latestLogLine, isNull);
+    },
+  );
+
+  test(
+    'official checkout enriches unavailable Hermes comparison from GitHub and skips fallback during update start',
+    () async {
+      final host = _UpdateHost()
+        ..checkResponse = {
+          ..._available,
+          'behind': -1,
+          'commits': <Map<String, dynamic>>[],
+        };
+      host.source.identityOverrides['origin'] =
+          'https://github.com/NousResearch/hermes-agent.git';
+      final compareCalls = <(String, String, String)>[];
+      final controller = BackendUpdateController(
+        host.gateway,
+        store: host.source.updates,
+        compareCommits: (repo, base, target) async {
+          compareCalls.add((repo, base, target));
+          return BackendUpdateComparison(
+            behind: 1914,
+            commits: [
+              BackendUpdateCommit(
+                summary: 'Newest upstream fix',
+                sha: 'd9f99b0',
+                author: 'Ada',
+                date: DateTime.utc(2026, 12, 28, 15, 28),
+              ),
+            ],
+          );
+        },
+      );
+      addTearDown(controller.dispose);
+
+      await controller.checkForUpdate();
+      expect(compareCalls, [
+        (
+          'NousResearch/hermes-agent',
+          BackendUpdateChannelFixture.currentSha,
+          host.source.targetSha!,
+        ),
+      ]);
+      expect(controller.phase, BackendUpdatePhase.ready);
+      expect(controller.check?.behind, 1914);
+      expect(controller.check?.commits.single.summary, 'Newest upstream fix');
+      expect(
+        controller.check?.comparisonSource,
+        BackendUpdateComparisonSource.github,
+      );
+      expect(controller.canStart, isTrue);
+
+      // Starting an update performs a pre-flight check without redundant GitHub compare.
+      final started = await controller.startUpdate(
+        approvedChannel: controller.channel!,
+        canDispatch: () => true,
+      );
+      expect(started, isTrue);
+      expect(compareCalls, hasLength(1));
+    },
+  );
+
+  test(
+    'switching channels enriches truncated Hermes comparison from GitHub',
+    () async {
+      final host = _UpdateHost()
+        ..checkResponse = {
+          ..._available,
+          'behind': -1,
+          'commits': <Map<String, dynamic>>[],
+        };
+      host.source
+        ..channel = 'stable'
+        ..branch = null
+        ..targetVersion = '1.1.1'
+        ..identityOverrides['origin'] =
+            'https://github.com/NousResearch/hermes-agent.git';
+      final compareCalls = <(String, String, String)>[];
+      final controller = BackendUpdateController(
+        host.gateway,
+        store: host.source.updates,
+        compareCommits: (repo, base, target) async {
+          compareCalls.add((repo, base, target));
+          return BackendUpdateComparison(
+            behind: 1914,
+            commits: [
+              BackendUpdateCommit(
+                summary: 'Main tip fix',
+                sha: 'd9f99b0',
+                author: 'Ada',
+                date: DateTime.utc(2026, 12, 28, 15, 28),
+              ),
+            ],
+          );
+        },
+      );
+      addTearDown(controller.dispose);
+
+      await controller.checkForUpdate();
+      expect(compareCalls, hasLength(1));
+      final saved = await controller.selectChannel(
+        'main',
+        controller.channel!,
+        canDispatch: () => true,
+      );
+      expect(saved, isTrue);
+      expect(compareCalls, hasLength(2));
+      expect(controller.channel?.name, 'main');
+      expect(controller.check?.behind, 1914);
+      expect(
+        controller.check?.comparisonSource,
+        BackendUpdateComparisonSource.github,
+      );
+    },
+  );
+
+  test(
+    'GitHub comparison fallback is skipped for forks, rollbacks, ahead-of-release, complete Hermes checks and preserves availability on failure',
+    () async {
+      var compareCalls = 0;
+      Future<BackendUpdateComparison?> reader(
+        String repo,
+        String base,
+        String target,
+      ) async {
+        compareCalls++;
+        throw StateError('github down');
+      }
+
+      // Non-official fork never contacts GitHub.
+      final forkHost = _UpdateHost()
+        ..checkResponse = {..._available, 'behind': -1};
+      forkHost.source.identityOverrides['origin'] =
+          'https://github.com/my-org/hermes-agent.git';
+      final forkController = BackendUpdateController(
+        forkHost.gateway,
+        store: forkHost.source.updates,
+        compareCommits: reader,
+      );
+      addTearDown(forkController.dispose);
+      await forkController.checkForUpdate();
+      expect(compareCalls, 0);
+      expect(forkController.check?.behind, isNull);
+      expect(forkController.canStart, isTrue);
+
+      // Rollback never contacts GitHub.
+      final rollbackHost = _UpdateHost()
+        ..checkResponse = {..._available, 'behind': -1, 'rollback_to': '0.21.6'};
+      rollbackHost.source
+        ..channel = 'stable'
+        ..branch = null
+        ..rollback = true
+        ..identityOverrides['origin'] =
+            'https://github.com/NousResearch/hermes-agent.git';
+      final rollbackController = BackendUpdateController(
+        rollbackHost.gateway,
+        store: rollbackHost.source.updates,
+        compareCommits: reader,
+      );
+      addTearDown(rollbackController.dispose);
+      await rollbackController.checkForUpdate();
+      expect(compareCalls, 0);
+
+      // Ahead-of-release never contacts GitHub.
+      final aheadHost = _UpdateHost()
+        ..checkResponse = {..._available, 'behind': -1};
+      aheadHost.source
+        ..channel = 'stable'
+        ..branch = null
+        ..aheadOfRelease = true
+        ..identityOverrides['origin'] =
+            'https://github.com/NousResearch/hermes-agent.git';
+      final aheadController = BackendUpdateController(
+        aheadHost.gateway,
+        store: aheadHost.source.updates,
+        compareCommits: reader,
+      );
+      addTearDown(aheadController.dispose);
+      await aheadController.checkForUpdate();
+      expect(compareCalls, 0);
+
+      // Complete Hermes check never contacts GitHub or scrapes source-checks.
+      final completeHost = _UpdateHost()
+        ..checkResponse = {
+          ..._available,
+          'behind': 2,
+          'commits': [
+            {'summary': 'From Hermes', 'sha': 'abc1234', 'at': 1789646400},
+          ],
+        };
+      completeHost.source.identityOverrides['origin'] =
+          'https://github.com/NousResearch/hermes-agent.git';
+      final completeController = BackendUpdateController(
+        completeHost.gateway,
+        store: completeHost.source.updates,
+        compareCommits: reader,
+      );
+      addTearDown(completeController.dispose);
+      await completeController.checkForUpdate();
+      expect(compareCalls, 0);
+      expect(
+        completeHost.reads.map((r) => r.$1).toSet(),
+        {'health', 'hermes/update/check'},
+      );
+      expect(
+        completeController.check?.comparisonSource,
+        BackendUpdateComparisonSource.hermes,
+      );
+
+      // Official origin whose GitHub fallback fails keeps Hermes update available.
+      final failingHost = _UpdateHost()
+        ..checkResponse = {..._available, 'behind': -1};
+      failingHost.source.identityOverrides['origin'] =
+          'https://github.com/NousResearch/hermes-agent.git';
+      final failingController = BackendUpdateController(
+        failingHost.gateway,
+        store: failingHost.source.updates,
+        compareCommits: reader,
+      );
+      addTearDown(failingController.dispose);
+      await failingController.checkForUpdate();
+      expect(compareCalls, 1);
+      expect(failingController.phase, BackendUpdatePhase.ready);
+      expect(failingController.check?.behind, isNull);
+      expect(failingController.canStart, isTrue);
     },
   );
 }

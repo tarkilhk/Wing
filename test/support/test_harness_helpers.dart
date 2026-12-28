@@ -386,6 +386,11 @@ class BackendUpdateHostFixture {
         }
         return receiptResponse;
       }
+      if (endpoint == 'profiles' ||
+          endpoint == 'fs/list' ||
+          endpoint == 'fs/read-text') {
+        if (source.read(endpoint, query) case final data?) return data;
+      }
       if (endpoint != 'actions/hermes-update/status') {
         throw StateError('Unexpected update read: $endpoint');
       }

@@ -62,8 +62,13 @@ class BackendUpdateController extends ChangeNotifier {
     this.gateway, {
     required this.store,
     this.cloudManaged = false,
+    BackendUpdateComparisonReader? compareCommits,
   }) {
-    _channels = BackendUpdateChannels(gateway);
+    _channels = BackendUpdateChannels(
+      gateway,
+      readHealth: _readHealth,
+      compareCommits: compareCommits,
+    );
     if (!cloudManaged) {
       store.addListener(_trackingChanged);
       if (store.loaded) {
@@ -392,7 +397,7 @@ class BackendUpdateController extends ChangeNotifier {
     var posted = false;
     BackendUpdateAttempt? attempt;
     try {
-      final (fresh, track) = await _channels.check();
+      final (fresh, track) = await _channels.check(enrichComparison: false);
       if (!_currentCheck(generation)) return false;
       if (!canDispatch()) {
         phase = BackendUpdatePhase.refused;
