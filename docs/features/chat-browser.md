@@ -12,7 +12,7 @@ Feature ID: `chat-browser`.
   to Chats or explicit sort choice establishes a new order.
   Working status includes detached child tasks and background processes known
   to the connected gateway. Recents uses the same captured profile and saved
-  conversation when opening that work; discovery does not attach the chat.
+  conversation when opening that work; discovery does not attach the chat. After reconnect, a matched finished task stops counting as active. Missing results remain unconfirmed.
   Connection outages appear once in Alerts; Recents keeps cached chats visible
   without an inline outage message. Open the alert or status icon for connection
   details and retry. Partial refresh failures on available transports still show

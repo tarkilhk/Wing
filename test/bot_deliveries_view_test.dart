@@ -225,7 +225,6 @@ void main() {
               groupObservations: fixture.repository.groupObservations,
               read: fixture.read,
               command: fixture.command,
-              ownership: fixture.ownership,
             ),
           ];
           await bots.refresh();

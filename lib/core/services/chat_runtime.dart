@@ -144,6 +144,7 @@ class ChatRuntime {
   static const _sparseApprovalDisclosureFields = <String>[
     'runs_on',
     'boundary',
+    'file_diff',
     'effect',
     'why',
     'edit',
@@ -343,6 +344,11 @@ class ChatRuntime {
       if (existing != null) {
         Map<String, dynamic>? merged;
         for (final field in _sparseApprovalDisclosureFields) {
+          if (field == 'file_diff' &&
+              raw['command'] != null &&
+              raw['command'] != existing['command']) {
+            continue;
+          }
           if (field == 'approval_kind') {
             final incomingKind =
                 raw['approval_kind'] ??

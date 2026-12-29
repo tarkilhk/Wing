@@ -456,6 +456,55 @@ void main() {
   });
 
   test(
+    'run next uses the selected admission once, without another submit',
+    () async {
+      await controller.resumeQueue(chat);
+      await controller.queuePrompt(chat, 'first');
+      await controller.queuePrompt(chat, 'second');
+      final id = chat.composer.observation.queue.last.id;
+      expect(chat.composer.queueActions(id).canSendNext, isTrue);
+      await controller.sendQueuedNext(chat, id);
+      expect(queuedTexts(), ['first']);
+      expect(sends(), 2);
+      await expectLater(controller.sendQueuedNext(chat, id), throwsStateError);
+      expect(
+        host.calls
+            .singleWhere((call) => call.$2 == 'prompt.send_queued_next')
+            .$3['admission_id'],
+        'admission-2',
+      );
+    },
+  );
+
+  test(
+    'lost run-next receipt is reconciled without another interrupt',
+    () async {
+      await controller.resumeQueue(chat);
+      await controller.queuePrompt(chat, 'Waiting');
+      await controller.queuePrompt(chat, 'Correction');
+      await controller.updateDraft(chat, 'New draft');
+      host.loseRunNextReceipt = true;
+      await controller.sendQueuedNext(
+        chat,
+        chat.composer.observation.queue.last.id,
+      );
+      expect(queuedTexts(), ['Waiting']);
+      expect(sends(), 2);
+      expect(
+        host.calls.where((c) => c.$2 == 'prompt.send_queued_next'),
+        hasLength(1),
+      );
+      expect(
+        host.calls
+            .singleWhere((c) => c.$2 == 'prompt.receipt')
+            .$3['admission_id'],
+        'admission-2',
+      );
+      expect(chat.composer.observation.text, 'New draft');
+    },
+  );
+
+  test(
     'server cancel and steer use admitted identity without another submit',
     () async {
       await controller.resumeQueue(chat);
@@ -1227,7 +1276,7 @@ void main() {
   );
 
   test(
-    'queued prompts omit clarify_batch so stock Hermes grants edit and steer controls while immediate sends keep it',
+    'queued and immediate sends retain clarify_batch alongside advertised controls',
     () async {
       final gateway = controller.current!.gateway;
       gateway.canonicalClarifyBatch = true;
@@ -1238,7 +1287,7 @@ void main() {
         (call) => call.$2 == 'prompt.submit',
       );
       expect(queuedSubmit.$3['queued'], isTrue);
-      expect(queuedSubmit.$3.containsKey('clarify_batch'), isFalse);
+      expect(queuedSubmit.$3['clarify_batch'], isTrue);
 
       final queued = chat.composer.observation.queue.single;
       final actions = chat.composer.queueActions(queued.id);

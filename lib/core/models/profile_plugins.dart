@@ -397,6 +397,7 @@ final class ProfilePlugin {
     required this.pinnedSha,
     this.portable = false,
     this.installDir = '',
+    this.installedSource,
     this.hasDesktopHalf = false,
     this.catalogName,
     this.catalogTier,
@@ -417,6 +418,7 @@ final class ProfilePlugin {
   final ProfilePluginStatus status;
   final bool portable;
   final String installDir;
+  final String? installedSource;
   final bool hasDesktopHalf;
   final String? catalogName;
   final String? catalogTier;
@@ -425,6 +427,28 @@ final class ProfilePlugin {
   final List<String> tools;
 
   static final RegExp _fullGitShaPattern = RegExp(r'^[0-9a-fA-F]{40}$');
+
+  static String? _installedSource(Map value) {
+    final sha = value['installed_sha'];
+    final source = value['installed_source'];
+    if (sha is! String ||
+        !_fullGitShaPattern.hasMatch(sha) ||
+        source is! String ||
+        source.isEmpty ||
+        source.contains(RegExp(r'[\s?]'))) {
+      return null;
+    }
+    if (RegExp(r'^git@[a-zA-Z0-9.-]+:[^@]+$').hasMatch(source)) return source;
+    final uri = Uri.tryParse(source);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        !const {'http', 'https', 'ssh', 'git'}.contains(uri.scheme) ||
+        uri.userInfo.isNotEmpty &&
+            !(uri.scheme == 'ssh' && uri.userInfo == 'git')) {
+      return null;
+    }
+    return source;
+  }
 
   /// Shortens a full 40-character Git SHA to 8 characters (matching Hermes
   /// Desktop's `shortTarget`) while preserving semantic versions and shorter refs.
@@ -517,6 +541,7 @@ final class ProfilePlugin {
       status: status,
       version: value['version'] as String,
       installedSha: _optionalString(value, 'installed_sha'),
+      installedSource: _installedSource(value),
       catalogVersion: _optionalString(value, 'catalog_version'),
       catalogSha: _optionalString(value, 'catalog_sha'),
       updateAvailable: value['update_available'] as bool?,
@@ -1542,7 +1567,6 @@ final class ProfilePluginsState {
     Map<String, PluginActivationReceipt> activations = const {},
     this.activeInstall,
     Set<String> disabledSkills = const {},
-    Map<String, String> pluginOrigins = const {},
     this.wingCards,
     this.wingCardsLoading = false,
     this.wingCardsError,
@@ -1551,8 +1575,7 @@ final class ProfilePluginsState {
   }) : rows = List.unmodifiable(rows),
        catalog = List.unmodifiable(catalog),
        activations = Map.unmodifiable(activations),
-       disabledSkills = Set.unmodifiable(disabledSkills),
-       pluginOrigins = Map.unmodifiable(pluginOrigins);
+       disabledSkills = Set.unmodifiable(disabledSkills);
 
   final List<ProfilePlugin> rows;
   final ProfilePluginsPhase phase;
@@ -1572,7 +1595,6 @@ final class ProfilePluginsState {
   final Map<String, PluginActivationReceipt> activations;
   final ActivePluginInstall? activeInstall;
   final Set<String> disabledSkills;
-  final Map<String, String> pluginOrigins;
   final WingPluginCardsState? wingCards;
   final bool wingCardsLoading;
   final String? wingCardsError;
@@ -1601,17 +1623,6 @@ final class ProfilePluginsState {
       .firstOrNull;
 
   PluginActivationReceipt? activationFor(String key) => activations[key];
-
-  String? originFor(ProfilePlugin plugin) =>
-      pluginOrigins[plugin.key] ??
-      pluginOrigins[plugin.name] ??
-      (plugin.catalogName != null
-          ? catalog
-                .where((entry) => entry.name == plugin.catalogName)
-                .map((entry) => entry.repo)
-                .where((repo) => repo.isNotEmpty)
-                .firstOrNull
-          : null);
 
   bool isSkillDisabled(String qualifiedName) {
     if (disabledSkills.contains(qualifiedName)) return true;

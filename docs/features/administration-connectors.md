@@ -20,7 +20,7 @@ Feature ID: `administration-connectors`.
   without probing or launching a connector; retain explicit-test provenance.
 - `administration-connectors.configure` — Edit the captured connector.
 - `administration-connectors.tool-access` — Choose the MCP tools a profile can use from a config-owned or plugin-provided connector.
-- `administration-connectors.authorize` — Complete or cancel its access flow.
+- `administration-connectors.authorize` — Complete or cancel its access flow. After a failed MCP sign-in, check whether Hermes still has a sign-in stored. This cannot establish whose account it is or whether it works. Close to keep it or confirm **Sign out** to remove credentials for this profile. Configuration stays intact and existing connections may continue.
 - `administration-connectors.recover` — Reconnect or retry without a stale setup taking over.
 - `administration-connectors.hosted-accounts` — Browse hosted apps; connect, name,
   reconnect or remove an exact account, and toggle per-agent app availability
@@ -130,6 +130,8 @@ failed or expired target. The cross closes the request and returns the
 results so far to Hermes. Pending targets remain unapproved.
 
 ## Driving it with Wing harnesses
+
+Run `flutter test --no-pub -j 2 test/mcp_oauth_test.dart test/administration_mcp_test.dart` for failed account changes, stored sign-in uncertainty and explicit sign-out.
 
 Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-preconditions). Use the [verification workflow](../../.agents/skills/verify-wing/SKILL.md) for launch, readiness, evidence and cleanup.
 

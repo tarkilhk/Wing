@@ -444,6 +444,18 @@ void main() {
           'error': polled ? null : 'OAuth discovery failed: HTTP 404.',
         };
         final fixture = fixtureWith(response);
+        final initial = fixture.override!;
+        var signsOut = 0;
+        fixture.override = (method, path, query, body) async {
+          if (path == 'mcp/servers/aspire/auth') return {'stored': true};
+          if (path == 'mcp/servers/aspire/sign-out') {
+            expect(method, 'POST');
+            expect(query['profile'], 'personal');
+            signsOut++;
+            return {'ok': true};
+          }
+          return initial(method, path, query, body);
+        };
         fixture.rpcOverride = (method, params) async {
           if (method.endsWith('.start') && polled) return started(params);
           if (method.endsWith('.poll')) {
@@ -481,6 +493,14 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Open sign-in page'), findsNothing);
+        expect(find.text('A sign-in is still stored'), findsOneWidget);
+        await tester.tap(find.byTooltip('Sign out'));
+        await tester.pumpAndSettle();
+        expect(signsOut, 0);
+        await tester.tap(find.byTooltip('Sign out').hitTestable().last);
+        await tester.pumpAndSettle();
+        expect(signsOut, 1);
+        expect(find.text('No sign-in stored'), findsOneWidget);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );

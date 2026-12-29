@@ -184,7 +184,6 @@ class _PeerWorld {
       groupObservations: GroupObservations(scope),
       read: lender.read,
       command: lender.command,
-      ownership: lender.ownership,
     );
   }
 

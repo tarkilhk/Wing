@@ -53,7 +53,6 @@ class _Gateway {
       groupObservations: GroupObservations(scope),
       read: read,
       command: command,
-      ownership: (_, _) async => {},
       isCurrent: () => current,
       retain: () => retained++,
       release: () => released++,
@@ -312,7 +311,6 @@ void main() {
           groupObservations: original.groupObservations,
           read: world.lender.read,
           command: world.lender.command,
-          ownership: (_, _) async => {},
           isCurrent: () => world.lender.current,
         ),
       ];

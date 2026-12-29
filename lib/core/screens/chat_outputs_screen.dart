@@ -21,6 +21,9 @@ import '../widgets/markdown_code_block.dart';
 import '../widgets/markdown_message_content.dart';
 import '../widgets/web_output_preview.dart';
 import '../widgets/web_link_scope.dart';
+import '../widgets/source_code_text.dart';
+import 'administration/admin_widgets.dart'
+    show adminConfirmAction, AdminActionResult, AdminNotice;
 import 'pdf_preview_screen.dart';
 import 'html_preview_screen.dart';
 
@@ -898,6 +901,27 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
                     label: 'Preparing share',
                   ),
           ),
+        if (_session.hasFileHistory(output))
+          ResourceViewerAction(
+            label: 'File history for ${output.label}',
+            icon: Icons.history,
+            onPressed: _working
+                ? null
+                : () async {
+                    final restored = await Navigator.of(context).push<bool>(
+                      MaterialPageRoute(
+                        builder: (_) => _FileHistoryPage(
+                          create: () => _session.fileHistory(output),
+                        ),
+                      ),
+                    );
+                    if (mounted && restored == true) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('File restored.')),
+                      );
+                    }
+                  },
+          ),
         if (_session.canShowSource(output))
           ResourceViewerAction(
             label: 'Go to message',
@@ -912,7 +936,10 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
         horizontal: WingSpacing.sm,
         vertical: WingSpacing.xs,
       ),
-      child: MediaQuery.textScalerOf(context).scale(12) > 18
+      child:
+          MediaQuery.textScalerOf(context).scale(12) > 18 ||
+              (_session.hasFileHistory(output) &&
+                  MediaQuery.sizeOf(context).width < 400)
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -928,4 +955,156 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
             ),
     );
   }
+}
+
+class _FileHistoryPage extends StatefulWidget {
+  const _FileHistoryPage({required this.create});
+  final FileHistorySession Function() create;
+  @override
+  State<_FileHistoryPage> createState() => _FileHistoryPageState();
+}
+
+class _FileHistoryPageState extends State<_FileHistoryPage> {
+  late final session = widget.create()..load();
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    session.dispose();
+    super.dispose();
+  }
+
+  Future<void> _restore(FileVersionPreview review) async {
+    final done = await adminConfirmAction<bool>(
+      context,
+      'Restore this file?',
+      '${session.path}\n\nVersion ${review.version.hash}\n\n'
+          'This replaces only this file on disk. The chat stays unchanged.',
+      action: 'Restore file',
+      actionIcon: Icons.restore,
+      destructive: true,
+      progressLabel: 'Restoring file',
+      onConfirm: () async {
+        final failure = await session.restore(review);
+        return failure == null
+            ? const AdminActionResult.completed(true)
+            : AdminActionResult.failed(failure);
+      },
+    );
+    if (mounted && done == true) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: WingAppBar(context: context, title: const Text('File history')),
+    body: ListenableBuilder(
+      listenable: session,
+      builder: (context, _) {
+        final tokens = WingTokens.of(context);
+        return StudioPageLoading(
+          active: session.loading,
+          label: 'Loading file history',
+          child: StudioRefresh(
+            enabled: !session.loading,
+            available: true,
+            onRefresh: session.load,
+            child: ListView(
+              controller: _scroll,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(WingSpacing.lg),
+              children: [
+                SelectableText(session.path, style: tokens.typography.body),
+                if (session.error case final error?)
+                  AdminNotice.error(error, retry: session.load)
+                else if (!session.loading && !session.enabled)
+                  const AdminNotice('Checkpoints are off for this chat.')
+                else if (!session.loading && session.versions.isEmpty)
+                  const AdminNotice('No saved versions of this file.'),
+                if (session.preview case final preview?) ...[
+                  const SizedBox(height: WingSpacing.md),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Selected version',
+                          style: tokens.typography.section,
+                        ),
+                      ),
+                      if (session.matches != preview.version.hash)
+                        StudioButtonPress(
+                          child: IconButton.outlined(
+                            tooltip: 'Restore this file',
+                            icon: const Icon(Icons.restore),
+                            onPressed: () => _restore(preview),
+                          ),
+                        ),
+                    ],
+                  ),
+                  viewportSelection(
+                    SelectableText(
+                      preview.version.hash,
+                      style: tokens.typography.mono.copyWith(
+                        color: tokens.muted,
+                      ),
+                    ),
+                  ),
+                  if (preview.unavailable case final reason?)
+                    AdminNotice(reason),
+                  if (preview.image case final image?)
+                    Image.memory(
+                      image,
+                      errorBuilder: (_, _, _) =>
+                          const AdminNotice.error('Image preview unavailable.'),
+                    ),
+                  if (preview.diff case final diff?)
+                    if (diff.isEmpty)
+                      const AdminNotice('Matches the current file.')
+                    else ...[
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: WingSpacing.sm),
+                        child: Wrap(
+                          spacing: WingSpacing.md,
+                          children: [
+                            Text('− Current file'),
+                            Text('+ Selected version'),
+                          ],
+                        ),
+                      ),
+                      WingFileDiff(diff),
+                    ],
+                  if (preview.text case final text?)
+                    ExpansionTile(
+                      title: const Text('Saved text'),
+                      initiallyExpanded: preview.diff == null,
+                      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [viewportSelection(SelectableText(text))],
+                    ),
+                  const Divider(),
+                ],
+                for (final version in session.versions)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    enabled: !session.loading,
+                    selected: session.preview?.version.hash == version.hash,
+                    title: Text(
+                      version.reason.isEmpty ? 'Checkpoint' : version.reason,
+                    ),
+                    subtitle: Text(
+                      '${version.date.toLocal().toString().split(".").first}'
+                      '${session.matches == version.hash ? " · Current file" : ""}',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () {
+                      _scroll.jumpTo(0);
+                      session.load(version);
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
 }

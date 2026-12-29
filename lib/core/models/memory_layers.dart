@@ -694,3 +694,50 @@ int? _asInt(Object? raw) {
   if (raw is String) return int.tryParse(raw.trim());
   return null;
 }
+
+class PendingMemoryOperation {
+  PendingMemoryOperation(Map row)
+    : action = row['action'] as String,
+      target = row['target'] as String,
+      before = row['before'] as String?,
+      after = row['after'] as String?,
+      pinned = row['pinned'] == true,
+      stale = row['stale'] != false;
+
+  final String action, target;
+  final String? before, after;
+  final bool pinned, stale;
+
+  bool get complete =>
+      target.isNotEmpty &&
+      switch (action) {
+        'add' => after?.isNotEmpty == true,
+        'remove' => before?.isNotEmpty == true,
+        'replace' ||
+        'patch' => before?.isNotEmpty == true && after?.isNotEmpty == true,
+        _ => false,
+      };
+}
+
+class PendingMemoryChange {
+  PendingMemoryChange(Map row)
+    : id = row['id'] as String,
+      target = row['target'] as String,
+      origin = row['origin'] as String,
+      summary = row['summary'] as String,
+      operations = List.unmodifiable(
+        (row['operations'] as List).map(
+          (op) => PendingMemoryOperation(op as Map),
+        ),
+      ),
+      _stale = row['stale'] == true,
+      _unpinned = row['unpinned'] == true;
+  final String id, target, origin, summary;
+  final List<PendingMemoryOperation> operations;
+  final bool _stale, _unpinned;
+  bool get stale => _stale || operations.any((op) => op.stale);
+  bool get unpinned => _unpinned || operations.any((op) => !op.pinned);
+  bool get readable =>
+      operations.isNotEmpty && operations.every((op) => op.complete);
+  bool get canApprove => readable && !stale && !unpinned;
+}

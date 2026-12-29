@@ -530,3 +530,114 @@ class MemoryLayersSession extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// Each list is a snapshot of whole entries. Applying one record can invalidate
+/// the others, so refresh their previews before admitting the next decision.
+class PendingMemorySession extends ChangeNotifier {
+  PendingMemorySession(this.profile) {
+    profile.server.retain();
+  }
+  final ProfileAdministration profile;
+  List<PendingMemoryChange> _items = const [];
+  List<PendingMemoryChange> get items => _items;
+  bool? gate;
+  bool loading = false;
+  bool _writing = false;
+  bool _disposed = false;
+  String? error, receipt;
+  final _applied = <String>{};
+  bool applied(PendingMemoryChange item) => _applied.contains(item.id);
+
+  Future<void> refresh() async {
+    if (loading || _writing || _disposed) return;
+    loading = true;
+    error = null;
+    notifyListeners();
+    try {
+      await _read();
+    } catch (e) {
+      if (!_disposed) error = administrationError(e);
+    } finally {
+      loading = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> _read() async {
+    final data = await profile.read('memory/pending');
+    if (_disposed) return;
+    final rows = (data['items'] as List)
+        .map((row) => PendingMemoryChange(row as Map))
+        .toList();
+    final ids = <String>{};
+    if (rows.any(
+      (item) =>
+          !RegExp(r'^[a-f0-9]{8}$').hasMatch(item.id) || !ids.add(item.id),
+    )) {
+      throw const AdministrationFailure('Could not identify pending changes.');
+    }
+    gate = data['write_approval'] as bool;
+    _items = List.unmodifiable(rows);
+  }
+
+  Future<void> decide(PendingMemoryChange item, {required bool approve}) async {
+    if (_disposed ||
+        loading ||
+        _writing ||
+        error != null ||
+        !_items.contains(item) ||
+        (approve && (!item.canApprove || applied(item)))) {
+      throw const AdministrationFailure(
+        'Refresh and review this change again.',
+      );
+    }
+    _writing = true;
+    profile.server.retain();
+    try {
+      final action = approve ? 'approve' : 'discard';
+      final result = await profile.write(
+        'POST',
+        'memory/pending/${item.id}/$action',
+      );
+      if (_disposed) return;
+      if (result['ok'] != true ||
+          result[approve ? 'applied' : 'discarded'] != 1 ||
+          result['failed'] is! List ||
+          (result['failed'] as List).isNotEmpty) {
+        throw const AdministrationFailure(
+          'Hermes did not confirm this change. Refresh to check its status.',
+        );
+      }
+      if (approve) _applied.add(item.id);
+      _items = const [];
+      final warnings = result['warnings'];
+      receipt = [
+        approve ? 'Change applied.' : 'Change discarded.',
+        if (result['remaining'] is int) "${result['remaining']} remaining.",
+        if (warnings is List) ...warnings.whereType<String>(),
+      ].join(' ');
+      try {
+        await _read();
+      } catch (e) {
+        if (!_disposed) error = administrationError(e);
+      }
+    } on DashboardHttpException catch (e) {
+      if (e.statusCode == 404) {
+        error = 'This change is no longer available. Refresh pending changes.';
+        throw AdministrationFailure(error!);
+      }
+      rethrow;
+    } finally {
+      _writing = false;
+      profile.server.release();
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    profile.server.release();
+    super.dispose();
+  }
+}

@@ -9,6 +9,7 @@ Feature ID: `outputs-and-viewers`.
 - `outputs-and-viewers.discover` — Find images, files and links belonging to the chat (via **Chat items**) or across recent chats on the connected instance (via the drawer's **Library** destination), including sent attachments and generated results. Explicit Markdown links, `MEDIA:` references, `::preview{file="..."}` directives, and producer receipts count. Literal code paths and code examples are excluded from implicit discovery. Cross-chat Library indexes cached messages immediately and scans up to 24 recent chats per refresh, reporting exact indexed-vs-known coverage honestly without implying older chats were scanned.
 - `outputs-and-viewers.source` — Open the exact saved message that supplied an item. Repeated references use the newest loaded occurrence.
 - `outputs-and-viewers.preview` — Open readable original content. Pinch images to enlarge them across the full viewer area, including the space around the fitted image; pan while zoomed. Single images and attachment galleries share this behavior.
+- `outputs-and-viewers.history` — In the open chat, choose **Chat items** and the file’s History icon. Select a checkpoint to inspect its text, image or comparison with the current file. Confirm **Restore this file** for the displayed path and version. Changes to the disk copy require a fresh comparison. If delivery is uncertain, reload before deciding again. Restoring leaves other files and messages intact. Links and Library results do not grant restore access.
 - `outputs-and-viewers.export` — Copy, save or share the intended result. File downloads have no fixed size cap in Wing.
 
 ## How to get to it (user POV)
@@ -39,6 +40,8 @@ Unavailable saved history admits no resource reads. See the
 PDF files open directly in the in-app PDF reader (skipping the binary fallback screen) from chat links, Chat items, Library and Files, with icon-only **Open in app**, **Save or share** and **Download** actions in the viewer top bar reusing the downloaded file. PDF load failures offer a contained icon-only Retry with an accessible name while keeping those top-bar actions available. `test/pdf_preview_screen_test.dart` drives rendering, external handoff, sharing, saving, failure and retry; the existing viewer loading state spans the attempt.
 
 ## Driving it with Wing harnesses
+
+Run `flutter test --no-pub -j 2 test/chat_outputs_session_test.dart test/chat_outputs_screen_test.dart` for the History control, comparison, changed disk state, refusal and one-file restore.
 
 Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-preconditions). Use the [verification workflow](../../.agents/skills/verify-wing/SKILL.md) for launch, readiness, evidence and cleanup.
 

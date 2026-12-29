@@ -4,7 +4,10 @@ import '../models/transcript_message.dart';
 
 /// Passive facts from one loaded Activity section. Never grants runtime control.
 final class SavedActivity {
-  SavedActivity(Iterable<TranscriptToolResult> calls) {
+  SavedActivity(
+    Iterable<TranscriptToolResult> calls, {
+    Map<(String, int), String> outcomes = const {},
+  }) {
     GatewayTodoSnapshot? tasks;
     final agents = <SavedAgentResult>[];
     for (final call in calls) {
@@ -52,6 +55,7 @@ final class SavedActivity {
 
       if (output['status'] == 'dispatched' && output['goals'] is List) {
         final goals = output['goals'] as List;
+        final id = output['delegation_id'];
         for (var index = 0; index < goals.length; index++) {
           if (goals[index] is String) {
             agents.add(
@@ -59,7 +63,15 @@ final class SavedActivity {
                 goal: goals[index] as String,
                 goalSupplied: true,
                 rawDetails: call.rawResult,
-                result: byIndex.remove(index) ?? const {'status': 'dispatched'},
+                delegationId: id is String && id.trim().isNotEmpty ? id : null,
+                taskIndex: index,
+                result:
+                    byIndex.remove(index) ??
+                    {
+                      'status': id is String
+                          ? outcomes[(id, index)] ?? 'dispatched'
+                          : 'dispatched',
+                    },
                 task: taskAt(index),
                 unitGroup: unitGroupByIndex[index],
               ),
@@ -96,6 +108,8 @@ final class SavedActivity {
 /// clock, steering, interruption or runtime adoption is possible here.
 final class SavedAgentResult {
   SavedAgentResult._({
+    this.delegationId,
+    this.taskIndex,
     required this.goal,
     required this.goalSupplied,
     required this.rawDetails,
@@ -145,6 +159,8 @@ final class SavedAgentResult {
            ? (result['duration_seconds'] as num).toDouble()
            : null;
 
+  final String? delegationId;
+  final int? taskIndex;
   final String goal;
   final bool goalSupplied;
   final String rawDetails;

@@ -90,6 +90,7 @@ class ProfileToolActivitySection extends StatelessWidget {
     this.expandedMessageId,
     this.focusedMessageKey,
     this.trailing,
+    this.outcomes = const {},
     this.currentActivity = const [],
     this.tabs = const [],
     this.liveToolCount = 0,
@@ -103,6 +104,7 @@ class ProfileToolActivitySection extends StatelessWidget {
   final int? expandedMessageId;
   final GlobalKey? focusedMessageKey;
   final Widget? trailing;
+  final Map<(String, int), String> outcomes;
   final List<Widget> currentActivity;
   final List<ProfileActivityTab> tabs;
   final int liveToolCount;
@@ -167,6 +169,7 @@ class ProfileToolActivitySection extends StatelessWidget {
               ),
             ),
       detailsBuilder: (_) => ProfileActivityContents(
+        outcomes: outcomes,
         groups: section.groups,
         expandedMessageId: expandedMessageId,
         focusedMessageKey: focusedMessageKey,
@@ -189,6 +192,7 @@ class ProfileActivityContents extends StatelessWidget {
     required this.groups,
     this.expandedMessageId,
     this.focusedMessageKey,
+    this.outcomes = const {},
     this.currentActivity = const [],
     this.tabs = const [],
     this.loadImage,
@@ -201,6 +205,7 @@ class ProfileActivityContents extends StatelessWidget {
   final List<TranscriptTimelineGroup> groups;
   final int? expandedMessageId;
   final GlobalKey? focusedMessageKey;
+  final Map<(String, int), String> outcomes;
   final List<Widget> currentActivity;
   final List<ProfileActivityTab> tabs;
   final Future<Uint8List> Function(String)? loadImage;
@@ -212,7 +217,10 @@ class ProfileActivityContents extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final saved = SavedActivity(groups.expand((group) => group.toolResults));
+    final saved = SavedActivity(
+      groups.expand((group) => group.toolResults),
+      outcomes: outcomes,
+    );
     final supplied = tabs.map((tab) => tab.id).toSet();
     final noticeEntries = [
       for (final group in groups)
@@ -298,6 +306,7 @@ class ProfileActivityTimeline extends StatelessWidget {
     required this.groups,
     this.expandedMessageId,
     this.focusedMessageKey,
+    this.outcomes = const {},
     this.currentActivity = const [],
     this.newestFirst = false,
     this.loadImage,
@@ -309,6 +318,7 @@ class ProfileActivityTimeline extends StatelessWidget {
   final List<TranscriptTimelineGroup> groups;
   final int? expandedMessageId;
   final GlobalKey? focusedMessageKey;
+  final Map<(String, int), String> outcomes;
   final List<Widget> currentActivity;
   final bool newestFirst;
   final Future<Uint8List> Function(String)? loadImage;

@@ -70,6 +70,7 @@ Widget _screen({
   Future<void> Function(RemoteFileDownload)? deliver,
   AndroidFileDeliveryService fileDelivery = const AndroidFileDeliveryService(),
   MediaPreviewService mediaPreview = const MediaPreviewService(),
+  FileCheckpointRequest? checkpoint,
   ThemeData? theme,
   TransitionBuilder? builder,
 }) => MaterialApp(
@@ -78,6 +79,7 @@ Widget _screen({
   home: ChatOutputsScreen(
     chatTitle: 'Only this chat',
     createSession: () => ChatOutputsSession(
+      checkpoint: checkpoint,
       history: ChatReadingSource(
         read: (offset, _) async => ProfileHistoryPage(
           'chat',
@@ -110,6 +112,71 @@ Finder _viewerAction(String label) => find.byWidgetPredicate(
 );
 
 void main() {
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('Review and restore one saved file $brightness $scale', (
+        tester,
+      ) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 800);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        var restores = 0;
+        await tester.pumpWidget(
+          _screen(
+            theme: wingTheme(brightness),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            loadHistory: () async => [
+              {'role': 'assistant', 'content': 'MEDIA:/srv/report.txt'},
+            ],
+            download: (_) => throw StateError('download'),
+            readText: (_) => throw StateError('read'),
+            checkpoint: (method, params) async {
+              if (method == 'rollback.file_restore') {
+                restores++;
+                return {'ok': true};
+              }
+              return {
+                'enabled': true,
+                'current_hash': 'current',
+                'versions': [
+                  {
+                    'hash': 'a' * 40,
+                    'timestamp': 15000,
+                    'reason': 'Before edit',
+                  },
+                ],
+                if (params['hash'] != null)
+                  'preview': {'text': 'saved', 'diff': '-old\n+saved'},
+              };
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(_viewerAction('File history for report.txt'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Before edit'));
+        await tester.pumpAndSettle();
+        expect(find.text('Selected version'), findsOneWidget);
+        await tester.ensureVisible(find.byTooltip('Restore this file'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Restore this file'));
+        await tester.pumpAndSettle();
+        expect(restores, 0);
+        await tester.tap(find.byTooltip('Restore file'));
+        await tester.pumpAndSettle();
+        expect(restores, 1);
+        expect(find.text('Chat items'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
   testWidgets(
     'loading older items keeps the current rows and shows header feedback',
     (tester) async {

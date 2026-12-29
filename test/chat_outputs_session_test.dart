@@ -10,6 +10,131 @@ import 'package:wing/core/services/remote_files_client.dart';
 
 void main() {
   test(
+    'history distinguishes disabled, empty, binary and image versions',
+    () async {
+      final reply = <String, dynamic>{
+        'enabled': false,
+        'versions': [],
+        'current_hash': '',
+      };
+      final owner = ChatOutputsSession(
+        history: ChatReadingSource(
+          read: (_, _) async => const ProfileHistoryPage(
+            'chat',
+            [
+              {'id': 7, 'role': 'assistant', 'content': 'MEDIA:/srv/asset.png'},
+            ],
+            0,
+            1,
+            isComplete: true,
+          ),
+        ),
+        download: (_) => throw StateError('no download'),
+        readText: (_) => throw StateError('no read'),
+        checkpoint: (method, params) async {
+          expect(method, 'rollback.file_history');
+          return reply;
+        },
+      );
+      addTearDown(owner.dispose);
+      await owner.load();
+      final history = owner.fileHistory(owner.observation.outputs.single);
+      addTearDown(history.dispose);
+      await history.load();
+      expect(history.enabled, isFalse);
+      reply.addAll({'enabled': true, 'current_hash': 'current'});
+      await history.load();
+      expect(history.enabled, isTrue);
+      expect(history.versions, isEmpty);
+      reply['versions'] = [
+        {'hash': 'older', 'reason': 'updated', 'timestamp': 10},
+      ];
+      await history.load();
+      reply['preview'] = {'unavailable': 'Binary file'};
+      await history.load(history.versions.single);
+      expect(history.preview!.unavailable, 'Binary file');
+      expect(history.preview!.diff, isNull);
+      reply['preview'] = {'image': 'data:image/png;base64,AQID'};
+      await history.load(history.versions.single);
+      expect(history.preview!.image, [1, 2, 3]);
+      expect(history.preview!.text, isNull);
+    },
+  );
+
+  test(
+    'file history consumes the exact reviewed path and digest once',
+    () async {
+      final calls = <Map<String, dynamic>>[];
+      var base = 'first';
+      var refuse = true;
+      final owner = ChatOutputsSession(
+        history: ChatReadingSource(
+          read: (offset, _) async => const ProfileHistoryPage(
+            'chat',
+            [
+              {
+                'id': 1,
+                'role': 'assistant',
+                'content': 'MEDIA:/srv/report.txt',
+              },
+            ],
+            0,
+            1,
+            isComplete: true,
+          ),
+        ),
+        download: (_) => throw StateError('unexpected download'),
+        readText: (_) => throw StateError('unexpected file read'),
+        checkpoint: (method, params) async {
+          expect(params['path'], '/srv/report.txt');
+          if (method == 'rollback.file_restore') {
+            calls.add(params);
+            return {'ok': !refuse, 'error': 'Changed on disk'};
+          }
+          expect(method, 'rollback.file_history');
+          return {
+            'enabled': true,
+            'versions': [
+              {
+                'hash': 'full-version-id',
+                'timestamp': 12000,
+                'reason': 'before edit',
+              },
+            ],
+            'current_hash': base,
+            if (params['hash'] == 'full-version-id')
+              'preview': {'text': 'saved', 'diff': '-old\n+saved'},
+          };
+        },
+      );
+      addTearDown(owner.dispose);
+      await owner.load();
+      final history = owner.fileHistory(owner.observation.outputs.single);
+      addTearDown(history.dispose);
+      await history.load();
+      base = 'second';
+      await history.load(history.versions.single);
+      expect(history.preview, isNull);
+      await history.load(history.versions.single);
+      final review = history.preview!;
+      expect(review.text, 'saved');
+      expect(await history.restore(review), 'Changed on disk');
+      expect(await history.restore(review), isNotNull);
+      expect(calls.single, {
+        'path': '/srv/report.txt',
+        'hash': 'full-version-id',
+        'current_hash': 'second',
+      });
+      refuse = false;
+      await history.load();
+      await history.load(history.versions.single);
+      expect(await history.restore(history.preview!), isNull);
+      expect(history.preview, isNull);
+      expect(history.versions, isEmpty);
+    },
+  );
+
+  test(
     'a message jump uses the page and row that produced the shown item',
     () async {
       var latestId = 14;

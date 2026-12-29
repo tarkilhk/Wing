@@ -24,6 +24,33 @@ TranscriptToolResult call(String name, Object output, {Object? args}) =>
     });
 
 void main() {
+  test('cold dispatch joins exact goal slots without inventing output', () {
+    final saved = SavedActivity(
+      [
+        call('delegate_task', {
+          'status': 'dispatched',
+          'goals': ['Same', 'Same', 'Same'],
+          'delegation_id': 'd',
+          'inline_results': [
+            {'task_index': 2, 'status': 'failed'},
+          ],
+        }),
+      ],
+      outcomes: const {
+        ('d', 1): 'completed',
+        ('d', 2): 'completed',
+        ('other', 0): 'failed',
+      },
+    );
+    expect(saved.agents.map((a) => a.status), [
+      'dispatched',
+      'completed',
+      'failed',
+    ]);
+    expect(saved.agents[1].summary, isNull);
+    expect(saved.agents[1].taskIndex, 1);
+    expect(saved.agents[1].delegationId, 'd');
+  });
   for (final example in [
     (
       name: 'stops at the first sentence',

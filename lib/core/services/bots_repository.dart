@@ -35,9 +35,6 @@ typedef BotsCommand =
       void Function() onDispatched,
     );
 
-typedef BotsOwnership =
-    Future<Set<String>> Function(String profile, Iterable<String> sessions);
-
 final class BotPresenceObservation {
   BotPresenceObservation(
     Map<String, BotPresence> values, {
@@ -55,7 +52,6 @@ class BotsRepository {
     required this.groupObservations,
     required this._read,
     required this._command,
-    required this._ownership,
     this.server,
     this.displayConnect,
     void Function()? retain,
@@ -109,24 +105,6 @@ class BotsRepository {
         server.release();
       }
     },
-    ownership: (profile, sessions) async {
-      if (sessions.isEmpty) return const <String>{};
-      server.retain();
-      try {
-        final gateway = server.gateway(profile);
-        final rows = await Future.wait(
-          sessions.map((id) async {
-            // Search resolves compression ancestors to their current tip. Only
-            // exact profile-owned metadata can establish this live key's owner.
-            final row = await gateway.sessionMetadata(id);
-            return row != null ? id : null;
-          }),
-        );
-        return {for (final id in rows) ?id};
-      } finally {
-        server.release();
-      }
-    },
   );
   static void _noop() {}
   final WorkspaceScope scope;
@@ -138,7 +116,6 @@ class BotsRepository {
   final Future<BotDisplayClient> Function(String ticket)? displayConnect;
   final BotsRead _read;
   final BotsCommand _command;
-  final BotsOwnership _ownership;
   final void Function() _retain, _release;
   final DateTime Function() _now;
   final bool Function() _isCurrent;
@@ -286,50 +263,47 @@ class BotsRepository {
       _owns(bot);
     }
     final now = _now();
-    final unavailable = {
-      for (final bot in roster)
-        bot.id: _workerIsActive(bot, now)
-            ? BotPresence.working
-            : BotPresence.unknown,
-    };
-    try {
-      // Stock active_list is process-wide and carries no profile owner.
-      // Prove unique ownership in every profile's hidden-inclusive store first.
-      final live = _rows(
-        (await _read('default', 'session.active_list', {}))['sessions'],
-      );
-      final keys = <String>{};
-      for (final row in live) {
-        final key = _requiredText(row['session_key']);
-        _requiredText(row['id']);
-        final status = _requiredText(row['status']);
-        // Only active runtimes (waiting/working/starting) can change bot
-        // presence; idle resident sessions do not need cross-profile probes.
-        if (status == 'waiting' ||
-            status == 'working' ||
-            status == 'starting') {
-          keys.add(key);
+    final values = <String, BotPresence>{};
+    var validated = true;
+    final reads = <String, Future<Map<String, dynamic>>>{};
+    await Future.wait(
+      roster.map((bot) async {
+        try {
+          final result = await reads.putIfAbsent(
+            bot.profile.name,
+            () => _read(bot.profile.name, 'session.active_list', {}),
+          );
+          final statuses = <String>{};
+          for (final row in _rows(result['sessions'])) {
+            _requiredText(row['id']);
+            _requiredText(row['session_key']);
+            final status = _requiredText(row['status']);
+            if (!const {
+              'idle',
+              'working',
+              'starting',
+              'waiting',
+            }.contains(status)) {
+              throw const FormatException('Invalid session status');
+            }
+            statuses.add(status);
+          }
+          values[bot.id] = statuses.contains('waiting')
+              ? BotPresence.needsInput
+              : statuses.contains('working') ||
+                    statuses.contains('starting') ||
+                    _workerIsActive(bot, now)
+              ? BotPresence.working
+              : BotPresence.idle;
+        } catch (_) {
+          validated = false;
+          values[bot.id] = _workerIsActive(bot, now)
+              ? BotPresence.working
+              : BotPresence.unknown;
         }
-      }
-      final owners = <String, Set<String>>{};
-      if (keys.isEmpty) {
-        for (final bot in roster) {
-          owners[bot.id] = const <String>{};
-        }
-      } else {
-        final entries = await Future.wait(
-          roster.map((bot) async => (bot.id, await _ownership(bot.profile.name, keys))),
-        );
-        for (final (id, owned) in entries) {
-          owners[id] = owned;
-        }
-      }
-      return BotPresenceObservation({
-        for (final bot in roster) bot.id: _presenceFor(bot, live, owners, now),
-      }, validated: true);
-    } catch (_) {
-      return BotPresenceObservation(unavailable, validated: false);
-    }
+      }),
+    );
+    return BotPresenceObservation(values, validated: validated);
   }
 
   Future<List<BotDelivery>> senderDeliveries(BotRecord sender) async {
@@ -361,29 +335,6 @@ class BotsRepository {
       );
     }
     return key;
-  }
-
-  BotPresence _presenceFor(
-    BotRecord bot,
-    List<Map<String, dynamic>> live,
-    Map<String, Set<String>> owners,
-    DateTime now,
-  ) {
-    final keys = owners[bot.id]!;
-    if (keys.any(
-      (key) => owners.values.where((ids) => ids.contains(key)).length != 1,
-    )) {
-      return BotPresence.unknown;
-    }
-    final matching = live.where((row) => keys.contains(row['session_key']));
-    return matching.any((r) => r['status'] == 'waiting')
-        ? BotPresence.needsInput
-        : matching.any(
-                (r) => r['status'] == 'working' || r['status'] == 'starting',
-              ) ||
-              _workerIsActive(bot, now)
-        ? BotPresence.working
-        : BotPresence.idle;
   }
 
   // Stock workers heartbeat at least every 60 s. Match the desktop's 150 s

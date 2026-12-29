@@ -58,12 +58,17 @@ final class ComposerQueueActions {
   const ComposerQueueActions({
     required this.supportsEdit,
     required this.supportsSteer,
+    required this.supportsSendNext,
+    required this.sendNextUnavailableReason,
     required this.supportsDelete,
     required this.editUnavailableReason,
     required this.steerUnavailableReason,
     required this.deleteUnavailableReason,
   });
 
+  final bool supportsSendNext;
+  final String? sendNextUnavailableReason;
+  bool get canSendNext => supportsSendNext && sendNextUnavailableReason == null;
   final bool supportsEdit, supportsSteer, supportsDelete;
   final String? editUnavailableReason,
       steerUnavailableReason,

@@ -252,6 +252,185 @@ Map<String, dynamic> _hindsightProviderConfig({
 };
 
 void main() {
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'Review staged memory from the named profile $brightness $scale',
+        (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 800);
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final f = AdministrationFixture();
+          var discarded = false;
+          f.override = (method, path, query, body) async {
+            if (path == 'profiles') {
+              return {
+                'profiles': [
+                  {'name': 'work'},
+                ],
+              };
+            }
+            if (path == 'profiles/active') return {'current': 'work'};
+            if (path == 'memory/pending') {
+              expect(query['profile'], 'work');
+              return {
+                'write_approval': true,
+                'items': [
+                  if (!discarded)
+                    {
+                      'id': '1234abcd',
+                      'origin': 'background',
+                      'summary': 'New detail',
+                      'target': 'user',
+                      'operations': [
+                        {
+                          'target': 'user',
+                          'action': 'add',
+                          'after': 'Entire entry',
+                          'pinned': true,
+                          'stale': false,
+                        },
+                      ],
+                    },
+                ],
+              };
+            }
+            if (path == 'memory/pending/1234abcd/discard') {
+              expect(query['profile'], 'work');
+              expect(method, 'POST');
+              discarded = true;
+              return {'ok': true, 'discarded': 1, 'remaining': 0, 'failed': []};
+            }
+            if (path == 'learning/graph') return {'memory': [], 'nodes': []};
+            if (path == 'memory') return _hindsightMemoryStatus();
+            if (path == 'memory/providers/hindsight/config') {
+              return _hindsightProviderConfig();
+            }
+            return {};
+          };
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: child!,
+              ),
+              home: AdminMemoryPage(profile: f.server.profile('work')),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Pending memory changes'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('New detail'));
+          await tester.pumpAndSettle();
+          expect(find.text('Entire entry'), findsOneWidget);
+          final discard = tester.getRect(find.byTooltip('Discard change'));
+          final approve = tester.getRect(find.byTooltip('Approve change'));
+          expect(
+            approve.left - discard.right,
+            greaterThanOrEqualTo(WingSpacing.sm),
+          );
+          await tester.ensureVisible(find.byTooltip('Discard change'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Discard change'));
+          await tester.pumpAndSettle();
+          expect(discarded, isFalse);
+          await tester.tap(find.byTooltip('Discard'));
+          await tester.pumpAndSettle();
+          expect(discarded, isTrue);
+          expect(find.text('No pending changes.'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  test(
+    'pending decisions stay scoped and refresh previews after cleanup warnings',
+    () async {
+      final fixture = AdministrationFixture();
+      final session = PendingMemorySession(fixture.server.profile('work'));
+      addTearDown(session.dispose);
+      final actions = <String>[];
+      var reject = true;
+      fixture.override = (method, path, query, body) async {
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'work'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') return {'current': 'work'};
+        expect(query['profile'], 'work');
+        if (method == 'GET') {
+          expect(path, 'memory/pending');
+          return {
+            'write_approval': false,
+            'items': [
+              for (final id in [
+                'abcd1234',
+                '1234abcd',
+                if (!reject) 'bbbbcccc',
+              ])
+                {
+                  'id': id,
+                  'target': 'user',
+                  'origin': 'background',
+                  'summary': 'Change',
+                  'operations': [
+                    if (id != 'bbbbcccc')
+                      {
+                        'action': 'patch',
+                        'target': 'user',
+                        'before': 'Entire entry',
+                        'after': 'Entire replacement',
+                        'pinned': true,
+                        'stale': id == '1234abcd',
+                      },
+                  ],
+                },
+            ],
+          };
+        }
+        actions.add(path);
+        expect(body!['profile'], 'work');
+        return {
+          'ok': true,
+          'applied': reject ? 0 : 1,
+          'failed': [
+            if (reject) {'error': 'stale'},
+          ],
+          'warnings': ['Cleanup failed'],
+          'remaining': 3,
+        };
+      };
+      await session.refresh();
+      expect(session.gate, isFalse);
+      final item = session.items.first;
+      expect(item.operations.single.before, 'Entire entry');
+      await expectLater(
+        session.decide(session.items.last, approve: true),
+        throwsA(anything),
+      );
+      await expectLater(session.decide(item, approve: true), throwsA(anything));
+      expect(session.items.first, same(item));
+      reject = false;
+      await session.decide(item, approve: true);
+      expect(session.receipt, contains('Cleanup failed'));
+      expect(session.items, hasLength(3));
+      expect(session.items.last.canApprove, isFalse);
+      await expectLater(
+        session.decide(session.items.first, approve: true),
+        throwsA(anything),
+      );
+      expect(actions, List.filled(2, 'memory/pending/abcd1234/approve'));
+    },
+  );
+
   group('MemoryLayers models', () {
     test('external provider sentinels treat core names as built-in only', () {
       for (final core in [null, '', '  ', 'default', 'DEFAULT', 'builtin', 'built-in', 'none']) {

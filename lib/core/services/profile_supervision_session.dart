@@ -334,7 +334,7 @@ final class SubagentSupervisionDetail extends ChangeNotifier
   bool _controlFailed = false;
   bool get _current => !_closed && _owner.active;
   GatewaySubagentActivity? get _activity => _owner._chat.subagents
-      .where((item) => item.id == _initial.id)
+      .where((item) => item.id == _initial.id && !item.differsFrom(_initial))
       .firstOrNull;
   @override
   SubagentSupervisionObservation get state {

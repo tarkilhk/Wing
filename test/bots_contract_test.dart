@@ -1264,7 +1264,7 @@ void main() {
       final roster = await fixture.repository.bots();
       final validated = await fixture.repository.presence(roster);
       expect(validated.validated, true);
-      expect(validated.values[roster.first.id], BotPresence.unknown);
+      expect(validated.values[roster.first.id], BotPresence.idle);
       fixture.readHook = (_, method, _) async {
         if (method == 'session.active_list') throw StateError('Disconnected');
         return null;
@@ -1729,7 +1729,6 @@ void main() {
               groupObservations: GroupObservations(previousScope),
               read: fixture.read,
               command: fixture.command,
-              ownership: fixture.ownership,
             ),
         ];
         final session = BotsSession((_) async => sources);
@@ -2135,7 +2134,6 @@ void main() {
       instance: 'Other server',
       read: other.read,
       command: other.command,
-      ownership: other.ownership,
     );
     final owner = BotsSession((_) async => [active.repository, repository]);
     addTearDown(owner.dispose);
@@ -2432,7 +2430,6 @@ void main() {
       instance: fixture.repository.instance,
       read: fixture.read,
       command: fixture.command,
-      ownership: fixture.ownership,
 
       retain: () => retained++,
       release: () => released++,
@@ -2566,12 +2563,11 @@ void main() {
         instance: 'Other server',
         read: second.read,
         command: second.command,
-        ownership: second.ownership,
       );
       final started = Completer<void>(), release = Completer<void>();
       first.readHook = (_, method, _) async {
         if (method == 'session.active_list') {
-          started.complete();
+          if (!started.isCompleted) started.complete();
           await release.future;
         }
         return null;
@@ -2689,142 +2685,64 @@ void main() {
       expect(await late, isNull);
     },
   );
-  for (final status in ['working', 'waiting']) {
-    test(
-      'production presence proves compressed root ownership: $status',
-      () async {
-        final administration = AdministrationFixture();
-        final fixture = BotsFixture();
-        for (final row in fixture.profiles) {
-          administration.configs[row['name'] as String] = {};
+  test(
+    'profile status isolates duplicate ids, idle default and failed reads',
+    () async {
+      final administration = AdministrationFixture();
+      final fixture = BotsFixture();
+      var offline = true;
+      administration.rpcOverride = (method, params) async {
+        final profile = params['profile'] as String;
+        if (method != 'session.active_list') {
+          return fixture.read(profile, method, params);
         }
-        administration.rpcOverride = (method, params) async {
-          if (method == 'session.active_list') {
-            return {
-              'sessions': [
-                {
-                  'id': 'runtime',
-                  'session_key': 'atlas-chat',
-                  'status': status,
-                },
-              ],
-            };
-          }
-          return fixture.read(params['profile'] as String, method, params);
+        if (profile == 'forge' && offline) throw StateError('offline');
+        return {
+          'sessions': [
+            if (profile != 'mira')
+              {
+                'id': 'shared',
+                'session_key': 'shared',
+                'status': profile == 'atlas' ? 'waiting' : 'working',
+              },
+          ],
         };
-        administration.override = (method, path, query, body) async {
-          if (path == 'profiles') {
-            return {'profiles': fixture.profiles};
-          }
-          if (path == 'profiles/active') {
-            return {'current': 'atlas', 'active': 'atlas'};
-          }
-          if (path == 'sessions/search') {
-            return {
-              'results': [
-                {
-                  'id': 'atlas-tip',
-                  'session_id': 'atlas-tip',
-                  'profile': query['profile'],
-                },
-              ],
-            };
-          }
-          if (query['profile'] == 'atlas') {
-            return {'id': 'atlas-chat', 'profile': 'atlas', 'hidden': true};
-          }
-          throw DashboardSessionNotFound(path);
-        };
-        final repository = BotsRepository.forServer(
-          administration.server,
-          groupObservations: GroupObservations(
-            WorkspaceScope(
-              connectionId: (administration.server).connectionId,
-              connectionIdentity: (administration.server).connectionIdentity,
-              profileName: 'default',
-            ),
+      };
+      final repository = BotsRepository.forServer(
+        administration.server,
+        groupObservations: GroupObservations(
+          WorkspaceScope(
+            connectionId: administration.server.connectionId,
+            connectionIdentity: administration.server.connectionIdentity,
+            profileName: 'default',
           ),
-        );
-        final roster = await repository.bots();
-        final presence = (await repository.presence(roster)).values;
-        expect(
-          presence[roster.first.id],
-          status == 'waiting' ? BotPresence.needsInput : BotPresence.working,
-        );
-        expect(presence[roster[1].id], BotPresence.idle);
-        expect(presence[roster[2].id], BotPresence.idle);
-        expect(
-          administration.requests.any((r) => r.$2 == 'sessions/search'),
-          false,
-        );
-      },
-    );
-  }
-  for (final failure in ['transport', 'owner', 'id', 'wrong absence']) {
-    test(
-      'production presence stays unknown on $failure and recovers',
-      () async {
-        final administration = AdministrationFixture();
-        final fixture = BotsFixture();
-        administration.rpcOverride = (method, params) async =>
-            method == 'session.active_list'
-            ? {
-                'sessions': [
-                  {
-                    'id': 'runtime',
-                    'session_key': 'atlas-chat',
-                    'status': 'working',
-                  },
-                ],
-              }
-            : fixture.read(params['profile'] as String, method, params);
-        var broken = true;
-        administration.override = (method, path, query, body) async {
-          if (path == 'profiles') {
-            return {'profiles': fixture.profiles};
-          }
-          if (path == 'profiles/active') {
-            return {'current': 'atlas', 'active': 'atlas'};
-          }
-          if (path == 'sessions/search') return {'results': []};
-          if (query['profile'] != 'atlas') throw DashboardSessionNotFound(path);
-          if (broken) {
-            switch (failure) {
-              case 'transport':
-                throw StateError('Offline');
-              case 'owner':
-                return {'id': 'atlas-chat', 'profile': 'mira'};
-              case 'id':
-                return {'id': 'atlas-tip', 'profile': 'atlas'};
-              case 'wrong absence':
-                throw const DashboardSessionNotFound('sessions/another');
-            }
-          }
-          return {'id': 'atlas-chat', 'profile': 'atlas'};
-        };
-        final repository = BotsRepository.forServer(
-          administration.server,
-          groupObservations: GroupObservations(
-            WorkspaceScope(
-              connectionId: (administration.server).connectionId,
-              connectionIdentity: (administration.server).connectionIdentity,
-              profileName: 'default',
-            ),
-          ),
-        );
-        final roster = await repository.bots();
-        expect(
-          (await repository.presence(roster)).values.values,
-          everyElement(BotPresence.unknown),
-        );
-        broken = false;
-        expect(
-          (await repository.presence(roster)).values[roster.first.id],
-          BotPresence.working,
-        );
-      },
-    );
-  }
+        ),
+      );
+      final roster = await repository.bots();
+      final partial = await repository.presence(roster);
+      expect(partial.validated, isFalse);
+      for (final bot in roster) {
+        expect(partial.values[bot.id], switch (bot.profile.name) {
+          'atlas' => BotPresence.needsInput,
+          'forge' => BotPresence.unknown,
+          _ => BotPresence.idle,
+        });
+      }
+      offline = false;
+      final fresh = await repository.presence(roster);
+      expect(fresh.validated, isTrue);
+      expect(
+        fresh.values[roster
+            .firstWhere((bot) => bot.profile.name == 'forge')
+            .id],
+        BotPresence.working,
+      );
+      expect(
+        administration.requests.where((r) => r.$2.startsWith('sessions/')),
+        isEmpty,
+      );
+    },
+  );
   test(
     'uploaded avatar handoff preserves saved image and clears it on shape selection',
     () async {
@@ -3350,7 +3268,6 @@ void main() {
         read: fixture.read,
 
         command: fixture.command,
-        ownership: fixture.ownership,
         retain: () => retains++,
         release: () => releases++,
       );
@@ -3482,7 +3399,6 @@ void main() {
       read: fixture.read,
 
       command: fixture.command,
-      ownership: fixture.ownership,
     );
     final bot = (await fixture.repository.bots()).first;
     await expectLater(
@@ -4236,7 +4152,6 @@ void main() {
       read: fixture.read,
 
       command: fixture.command,
-      ownership: fixture.ownership,
     );
     final local = (await fixture.repository.bots()).first;
     final remote = (await other.bots()).last;
@@ -4597,8 +4512,8 @@ void main() {
       fixture.profiles.first['canonical_session']['id'] = 'mira-chat';
       final roster = await fixture.repository.bots();
       final presence = (await fixture.repository.presence(roster)).values;
-      expect(presence[roster.first.id], BotPresence.unknown);
-      expect(presence[roster[1].id], BotPresence.unknown);
+      expect(presence[roster.first.id], BotPresence.idle);
+      expect(presence[roster[1].id], BotPresence.needsInput);
       expect(presence[roster.last.id], BotPresence.working);
     },
   );

@@ -312,7 +312,6 @@ void main() {
         groupObservations: GroupObservations(scope),
         read: fixture.read,
         command: fixture.command,
-        ownership: fixture.ownership,
       );
       const channel = MethodChannel(AndroidShareIntentService.channelName);
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -395,7 +394,6 @@ void main() {
           groupObservations: GroupObservations(scope),
           read: fixture.read,
           command: fixture.command,
-          ownership: fixture.ownership,
         );
         final preferences = await BotsPreferences.load();
         await preferences.writeMessageDraft(

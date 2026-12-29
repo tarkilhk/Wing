@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
@@ -184,7 +182,6 @@ class ProfilePluginsSession extends ChangeNotifier {
     ActivePluginInstall? activeInstall,
     bool clearActiveInstall = false,
     Set<String>? disabledSkills,
-    Map<String, String>? pluginOrigins,
     WingPluginCardsState? wingCards,
     bool? wingCardsLoading,
     String? wingCardsError,
@@ -218,7 +215,6 @@ class ProfilePluginsSession extends ChangeNotifier {
         ? null
         : (activeInstall ?? _state.activeInstall),
     disabledSkills: disabledSkills ?? _state.disabledSkills,
-    pluginOrigins: pluginOrigins ?? _state.pluginOrigins,
     wingCards: wingCards ?? _state.wingCards,
     wingCardsLoading: wingCardsLoading ?? _state.wingCardsLoading,
     wingCardsError: clearWingCardsError
@@ -1107,13 +1103,6 @@ class ProfilePluginsSession extends ChangeNotifier {
         installedShaFor: (entry) =>
             installedRow?.installedSha ?? inspectedSha ?? entry.sha,
       );
-      final nextOrigins =
-          trimmedRepo != null && trimmedRepo.isNotEmpty
-          ? {
-              ..._state.pluginOrigins,
-              activationKey: _scrubOriginUrl(trimmedRepo),
-            }
-          : _state.pluginOrigins;
       _publish(
         _copyState(
           rows: rows,
@@ -1125,7 +1114,6 @@ class ProfilePluginsSession extends ChangeNotifier {
           catalog: updatedCatalog,
           activations: _withActivation(activationKey, outcome.activation),
           clearActiveInstall: true,
-          pluginOrigins: nextOrigins,
         ),
       );
       return outcome;
@@ -1473,98 +1461,6 @@ class ProfilePluginsSession extends ChangeNotifier {
     } finally {
       _profile.server.release();
     }
-  }
-
-  /// Reads where [plugin] was originally installed from using stock Hermes's
-  /// profile-local `plugins/.install-metadata.json` sidecar (with `.git/config`
-  /// `remote "origin"` and catalog fallback), caching the result in state.
-  Future<String?> loadPluginOrigin(ProfilePlugin plugin) async {
-    if (_disposed || !plugin.isUserInstall) return null;
-    final cached = _state.originFor(plugin);
-    if (cached != null && cached.isNotEmpty) return cached;
-    final installDir = plugin.installDir.trim();
-    if (installDir.isEmpty) return null;
-
-    _profile.server.retain();
-    try {
-      String? resolved;
-      final pluginsDir = p.posix.dirname(installDir);
-      final dirName = p.posix.basename(installDir);
-
-      // 1. Stock Hermes sidecar: <hermes_home>/plugins/.install-metadata.json
-      try {
-        final metaResp = await _profile.read('fs/read-text', {
-          'path': p.posix.join(pluginsDir, '.install-metadata.json'),
-        });
-        if (metaResp['binary'] == false && metaResp['text'] is String) {
-          final raw = jsonDecode(
-            (metaResp['text'] as String).replaceFirst('\uFEFF', ''),
-          );
-          if (raw is Map) {
-            final record =
-                raw[dirName] ?? raw[plugin.name] ?? raw[plugin.key];
-            if (record is Map &&
-                record['source'] is String &&
-                (record['source'] as String).trim().isNotEmpty) {
-              resolved = _scrubOriginUrl((record['source'] as String).trim());
-            }
-          }
-        }
-      } catch (_) {
-        // Fall through to .git/config fallback.
-      }
-
-      // 2. Fallback: <install_dir>/.git/config [remote "origin"] url = ...
-      if (resolved == null) {
-        try {
-          final gitResp = await _profile.read('fs/read-text', {
-            'path': p.posix.join(installDir, '.git', 'config'),
-          });
-          if (gitResp['binary'] == false && gitResp['text'] is String) {
-            resolved = _parseGitOriginUrl(gitResp['text'] as String);
-          }
-        } catch (_) {
-          // Best-effort provenance lookup.
-        }
-      }
-
-      if (!_disposed && resolved != null && resolved.isNotEmpty) {
-        _publish(
-          _copyState(
-            pluginOrigins: {..._state.pluginOrigins, plugin.key: resolved},
-          ),
-        );
-      }
-      return resolved;
-    } finally {
-      _profile.server.release();
-    }
-  }
-
-  static String? _parseGitOriginUrl(String gitConfig) {
-    var inOrigin = false;
-    for (final rawLine in gitConfig.split('\n')) {
-      final line = rawLine.trim();
-      if (line.startsWith('[')) {
-        inOrigin = line.toLowerCase() == '[remote "origin"]';
-        continue;
-      }
-      if (!inOrigin) continue;
-      final match = RegExp(r'^url\s*=\s*(.+)$').firstMatch(line);
-      if (match != null) {
-        final url = match.group(1)!.trim();
-        if (url.isNotEmpty) return _scrubOriginUrl(url);
-      }
-    }
-    return null;
-  }
-
-  static String _scrubOriginUrl(String raw) {
-    final uri = Uri.tryParse(raw);
-    if (uri != null && uri.userInfo.isNotEmpty) {
-      return uri.replace(userInfo: '').toString();
-    }
-    return raw;
   }
 
   Future<Set<String>> _readDisabledSkillNames() async {
@@ -1993,10 +1889,6 @@ class ProfilePluginsSession extends ChangeNotifier {
           catalog: updatedCatalog,
           activations: _withActivation(activationKey, outcome.activation),
           clearActiveInstall: true,
-          pluginOrigins: {
-            ..._state.pluginOrigins,
-            activationKey: _scrubOriginUrl(repo),
-          },
         ),
       );
       return outcome;

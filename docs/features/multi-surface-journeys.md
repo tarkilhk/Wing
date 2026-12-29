@@ -5,7 +5,7 @@ Use several features together and retain the exact connection, profile, conversa
 ## Sub-features
 
 - `journeys.connect-reopen` — check a connection without moving the form, inspect its status LEDs, use Next or animated swipes with results retained while connection details are unchanged, then save it, enter its workspace, leave and reopen its credentials.
-- `journeys.conversation` — find a chat, prepare a referenced/attached prompt, send or queue it, open the compact live Reasoning stack to inspect newest-first reasoning titles and tool results without losing the draft, and revisit a saved answer.
+- `journeys.conversation` — find a chat, prepare a referenced/attached prompt, send or queue it, open the compact live Reasoning stack to inspect newest-first reasoning titles and tool results without losing the draft, and revisit a saved answer. Reconnect after parallel tasks with identical goals finish and refresh Subagents. Check each task separately in Activity. Open Chat items and restore a saved version of one file. Verify the other files and the transcript are unchanged.
 - `journeys.restore` — restore staged work after process death without repeating a submission or upload.
 - `journeys.notification` — receive, open, read or dismiss a notice in the exact
   conversation, including cold entry. Reply alerts open at the beginning of the

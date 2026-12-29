@@ -657,6 +657,45 @@ class _AdminMcpSignInState extends State<AdminMcpSignIn> {
               AdminNotice.error(_browserError!),
               const SizedBox(height: WingSpacing.sm),
             ],
+            if (_flow.status == 'error' || _flow.status == 'signedOut') ...[
+              AdminStatusCard(
+                icon: Icons.account_circle_outlined,
+                iconColor: tokens.accent,
+                title: _flow.busy
+                    ? 'Checking stored sign-in…'
+                    : switch (_flow.storedSignIn) {
+                        true => 'A sign-in is still stored',
+                        false => 'No sign-in stored',
+                        null => 'Stored sign-in unknown',
+                      },
+                detail: _flow.storedSignIn == true
+                    ? 'Wing cannot verify the account or whether it still works. Close to keep it.'
+                    : 'The connector configuration is unchanged.',
+                actions: [
+                  if (_flow.storedSignIn == true)
+                    StudioButtonPress(
+                      child: IconButton.outlined(
+                        tooltip: 'Sign out',
+                        icon: const Icon(Icons.logout),
+                        onPressed: () => adminConfirmAction<bool>(
+                          context,
+                          'Sign out of ${_flow.name}?',
+                          'Remove the stored sign-in for ${_flow.scopeLabel}. Existing connections may stay active. The connector stays configured.',
+                          action: 'Sign out',
+                          actionIcon: Icons.logout,
+                          destructive: true,
+                          progressLabel: 'Signing out',
+                          onConfirm: () async {
+                            await _flow.signOut();
+                            return const AdminActionResult.completed(true);
+                          },
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: WingSpacing.md),
+            ],
             if (_flow.status == 'approved')
               AdminStatusCard(
                 icon: Icons.check_circle_outline,
@@ -679,7 +718,7 @@ class _AdminMcpSignInState extends State<AdminMcpSignIn> {
                 icon: Icons.open_in_browser_outlined,
                 iconColor: tokens.accent,
                 title: 'Browser sign-in',
-                detail: 'Saved on Hermes for this profile.',
+                detail: 'Sign in with your browser for this profile.',
                 actions: [
                   StudioButtonPress(
                     child: FilledButton(

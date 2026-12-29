@@ -4921,7 +4921,6 @@ void main() {
                         read: bots.read,
 
                         command: bots.command,
-                        ownership: bots.ownership,
                       ),
                     ],
                   );

@@ -584,6 +584,36 @@ void main() {
       },
     );
 
+    test('guard comparison survives only the same request and generation', () {
+      final runtime = ChatRuntime(runtimeId: 'guard');
+      addTearDown(runtime.dispose);
+      expect(
+        runtime.receiveNativePrompt({
+          'kind': 'approval',
+          'prompt_id': 'write',
+          'execution_generation': 4,
+          'command': 'write report',
+          'choices': ['once', 'deny'],
+          'file_diff': {'path': 'report', 'diff': '+masked', 'partial': true},
+        }),
+        isTrue,
+      );
+      for (final generation in [4, 5]) {
+        expect(
+          runtime.reconcileNativeApprovals(runtime.captureApprovalRead(), [
+            {
+              'request_id': 'write',
+              'command': 'write report',
+              'choices': ['once', 'deny'],
+            },
+          ], generation),
+          isTrue,
+        );
+        final diff = runtime.observation.approval!.request.fileDiff;
+        expect(diff?.diff, generation == 4 ? '+masked' : null);
+      }
+    });
+
     test(
       'reconcileNativeApprovals preserves schedule_edit kind from approval.pending',
       () {
@@ -609,6 +639,36 @@ void main() {
         );
       },
     );
+
+    test('guard comparison survives only the same request and generation', () {
+      final runtime = ChatRuntime(runtimeId: 'guard');
+      addTearDown(runtime.dispose);
+      expect(
+        runtime.receiveNativePrompt({
+          'kind': 'approval',
+          'prompt_id': 'write',
+          'execution_generation': 4,
+          'command': 'write report',
+          'choices': ['once', 'deny'],
+          'file_diff': {'path': 'report', 'diff': '+masked', 'partial': true},
+        }),
+        isTrue,
+      );
+      for (final generation in [4, 5]) {
+        expect(
+          runtime.reconcileNativeApprovals(runtime.captureApprovalRead(), [
+            {
+              'request_id': 'write',
+              'command': 'write report',
+              'choices': ['once', 'deny'],
+            },
+          ], generation),
+          isTrue,
+        );
+        final diff = runtime.observation.approval!.request.fileDiff;
+        expect(diff?.diff, generation == 4 ? '+masked' : null);
+      }
+    });
 
     test(
       'reconcileNativeApprovals preserves previously observed security context for same request and generation while updating membership and choices',

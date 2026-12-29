@@ -1,4 +1,4 @@
-# Inspect retained memory
+# Inspect retained memory and review pending changes
 
 Query and filter profile memory, open a detail and retry failed reads, keeping existing observations and preventing publication from a retired visit.
 
@@ -6,8 +6,9 @@ Feature ID: `administration-memory`.
 
 ## Sub-features
 
+- `administration-memory.pending` — Open **Pending memory changes** in the Memory header. Expand a proposal to see the record ID, source, target and every operation. Confirm approval or discard for this record alone. Stale, unpinned or unreadable proposals can be discarded. The approval setting is independent of the queue. If cleanup fails after approval, check the warning before discarding the leftover record.
 - `administration-memory.query` — Search or filter the selected memory.
-- `administration-memory.detail` — Read an admitted entry.
+- `administration-memory.detail` — Read an admitted entry. Retained entries stay read-only.
 - `administration-memory.recover` — Retain observations and ignore a retired visit.
 
 ## How to get to it (user POV)
@@ -15,6 +16,8 @@ Feature ID: `administration-memory`.
 Open retained memory from the selected profile administration. Search or filter entries, open a detail and return; retry a failed read.
 
 ## Driving it with Wing harnesses
+
+Run `flutter test --no-pub -j 2 test/memory_layers_test.dart` for named-profile review, new arrivals, refusal, discard and an applied record with a cleanup warning.
 
 Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-preconditions). Use the [verification workflow](../../.agents/skills/verify-wing/SKILL.md) for launch, readiness, evidence and cleanup.
 

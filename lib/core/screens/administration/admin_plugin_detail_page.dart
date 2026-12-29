@@ -341,9 +341,6 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     final plugin = _plugin;
     if (plugin == null) return;
     _metadataLoadedKey = plugin.key;
-    if (plugin.isUserInstall) {
-      unawaited(_session.loadPluginOrigin(plugin));
-    }
     if (plugin.isWingCompanion) {
       unawaited(_session.loadWingCards(forceRefresh: forceWingCards));
       unawaited(_session.loadCatalog());
@@ -937,7 +934,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
           ? null
           : PluginDeployTarget.fromInstalledPlugin(
               plugin,
-              originUrl: state.originFor(plugin),
+              originUrl: plugin.installedSource,
             );
       final terminalHandler = _terminalActionHandler;
       final isInitialLoad = !state.hasObservation && state.busy;
@@ -1312,7 +1309,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                     const SizedBox(height: WingSpacing.md),
                     _ProvenanceSection(
                       plugin: plugin,
-                      originUrl: state.originFor(plugin),
+                      originUrl: plugin.installedSource,
                     ),
                     if (plugin.servers.isNotEmpty) ...[
                       const SizedBox(height: WingSpacing.lg),

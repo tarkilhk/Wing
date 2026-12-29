@@ -69,6 +69,41 @@ enum GatewaySubagentPhase { requested, running, thinking, tool, completed }
 
 enum GatewaySubagentStatus { queued, running, completed, failed, interrupted }
 
+typedef DelegationTask = (String, int);
+typedef SubagentRun = (String, String?, int?);
+
+/// A durable receipt only describes the status of one slot in a delegation.
+Map<DelegationTask, String> delegationOutcomes(Map<String, dynamic> response) {
+  final facts = <DelegationTask, String>{};
+  final conflicts = <DelegationTask>{};
+  for (final source in [response['outcomes'], response['delegations']]) {
+    if (source is! List) continue;
+    for (final row in source.whereType<Map>()) {
+      final id = row['delegation_id'];
+      final index = row['task_index'];
+      if (id is! String || id.trim().isEmpty || index is! int || index < 0) {
+        continue;
+      }
+      final task = (id, index);
+      final status = row['status'] == 'error' ? 'failed' : row['status'];
+      if (status is! String ||
+          !const {
+            'completed',
+            'failed',
+            'timeout',
+            'interrupted',
+          }.contains(status) ||
+          (facts.containsKey(task) && facts[task] != status)) {
+        conflicts.add(task);
+      } else {
+        facts[task] = status;
+      }
+    }
+  }
+  facts.removeWhere((key, _) => conflicts.contains(key));
+  return facts;
+}
+
 class GatewaySubagentActivity {
   static const maxRecentActivity = 40;
   final String id;
@@ -126,10 +161,37 @@ class GatewaySubagentActivity {
     GatewaySubagentStatus.interrupted,
   }.contains(status);
 
+  static int? _taskIndex(dynamic value) =>
+      value is int && value >= 0 ? value : null;
+  DelegationTask? get task => delegationId != null && taskIndex != null
+      ? (delegationId!, taskIndex!)
+      : null;
+  SubagentRun get run => (id, delegationId, taskIndex);
+
+  bool differsFrom(GatewaySubagentActivity other) =>
+      id != other.id ||
+      (delegationId != null &&
+          other.delegationId != null &&
+          delegationId != other.delegationId) ||
+      (taskIndex != null &&
+          other.taskIndex != null &&
+          taskIndex != other.taskIndex);
+
+  GatewaySubagentActivity settled(String status) => merge(
+    GatewaySubagentActivity(
+      id: id,
+      goal: goal,
+      phase: GatewaySubagentPhase.completed,
+      status: _normalizeStatus(status),
+      acceptingSteer: false,
+    ),
+  );
+
   GatewaySubagentActivity merge(
     GatewaySubagentActivity next, {
     bool snapshot = false,
   }) {
+    if (differsFrom(next)) return next;
     if (isTerminal) return this;
     return GatewaySubagentActivity(
       id: id,
@@ -166,10 +228,8 @@ class GatewaySubagentActivity {
       parentId: GatewayNotice.safeLine(data['parent_id']?.toString(), 120),
       depth: _integer(data['depth']),
       goal: GatewayNotice.safeLine(data['goal']?.toString(), 500) ?? '',
-      delegationId: GatewayNotice.safeLine(
-        data['delegation_id']?.toString(),
-        120,
-      ),
+      delegationId: _opaqueId(data['delegation_id']),
+      taskIndex: _taskIndex(data['task_index']),
       model: GatewayNotice.safeLine(data['model']?.toString(), 120),
       phase: status == GatewaySubagentStatus.queued
           ? GatewaySubagentPhase.requested
@@ -214,10 +274,8 @@ class GatewaySubagentActivity {
       parentId: GatewayNotice.safeLine(data['parent_id']?.toString(), 120),
       depth: _integer(data['depth']),
       goal: goal,
-      delegationId: GatewayNotice.safeLine(
-        data['delegation_id']?.toString(),
-        120,
-      ),
+      delegationId: _opaqueId(data['delegation_id']),
+      taskIndex: _taskIndex(data['task_index']),
       model: GatewayNotice.safeLine(data['model']?.toString(), 120),
       detail: detail,
       recentActivity: _eventActivity(eventType, data),
@@ -225,7 +283,6 @@ class GatewaySubagentActivity {
       acceptingSteer: data['accepting_steer'] is bool
           ? data['accepting_steer'] == true
           : null,
-      taskIndex: _integer(data['task_index']),
       taskCount: _integer(data['task_count']),
       startedAt: _number(data['started_at']),
       durationSeconds: eventType == 'subagent.complete'

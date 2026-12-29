@@ -245,6 +245,9 @@ class Host {
   Completer<void>? promptSubmitStarted;
   Completer<void>? promptSubmitDelay;
   Completer<void>? promptReplaceStarted;
+  bool loseRunNextReceipt = false;
+  Completer<void>? filePreviewDelay;
+  Completer<void>? filePreviewStarted;
   Completer<void>? promptReplaceDelay;
   Completer<void>? connectDelay;
   Completer<void>? activeListDelay;
@@ -624,6 +627,30 @@ class Host {
           return canonicalAdmissions.values.firstWhere(
             (row) => row['admission_id'] == params['admission_id'],
           );
+        }
+        if (method == 'rollback.file_history') {
+          final preview = params['hash'] != null;
+          if (preview) {
+            filePreviewStarted?.complete();
+            await filePreviewDelay?.future;
+          }
+          return {
+            'enabled': true,
+            'versions': [
+              {'hash': 'selected', 'reason': 'before edit', 'timestamp': 100},
+            ],
+            'current_hash': 'base',
+            if (preview)
+              'preview': {'text': 'previous', 'diff': '-now\n+previous'},
+          };
+        }
+        if (method == 'prompt.send_queued_next') {
+          final row = canonicalAdmissions.values.singleWhere(
+            (row) => row['admission_id'] == params['admission_id'],
+          );
+          row['status'] = 'started';
+          if (loseRunNextReceipt) throw TimeoutException('Lost receipt');
+          return row;
         }
         if (method == 'prompt.cancel' ||
             method == 'prompt.resolve_unknown' ||
@@ -1629,6 +1656,38 @@ void main() {
       },
     );
   }
+
+  test('file history retires a held preview on profile switch', () async {
+    host.historyMessages = [
+      {'id': 1, 'role': 'assistant', 'content': 'MEDIA:/srv/report.txt'},
+    ];
+    final chat = (await controller.openSession(
+      ProfileSessionKey(controller.current!.scope, 'same'),
+    ))!;
+    final visit = controller.traceResources(chat.key);
+    addTearDown(visit.dispose);
+    final outputs = visit.createChatItemsSession();
+    addTearDown(outputs.dispose);
+    await outputs.load();
+    final history = outputs.fileHistory(outputs.observation.outputs.single);
+    addTearDown(history.dispose);
+    await history.load();
+    final read = host.calls.singleWhere((c) => c.$2 == 'rollback.file_history');
+    expect(read.$3, {
+      'session_id': chat.runtime.runtimeId,
+      'profile': chat.key.workspace.profileName,
+      'path': '/srv/report.txt',
+    });
+    host.filePreviewStarted = Completer<void>();
+    host.filePreviewDelay = Completer<void>();
+    final pending = history.load(history.versions.single);
+    await host.filePreviewStarted!.future;
+    await controller.switchProfile('b');
+    host.filePreviewDelay!.complete();
+    await pending;
+    expect(history.preview, isNull);
+    expect(host.calls.where((c) => c.$2 == 'rollback.file_restore'), isEmpty);
+  });
 
   test('live voice bounds long chat context including its heading', () async {
     host.historyMessages = [

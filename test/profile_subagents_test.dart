@@ -105,6 +105,62 @@ void main() {
   });
 
   test(
+    'reconnect settles exact slots and never transfers controls between runs',
+    () async {
+      final id = 'x' * 180;
+      host.listResponse = {
+        'subagents': [
+          for (var i = 0; i < 3; i++)
+            {
+              'subagent_id': 'child$i',
+              'goal': 'Same',
+              'delegation_id': id,
+              'task_index': i,
+              'status': 'running',
+              'accepting_steer': true,
+            },
+        ],
+      };
+      await controller.refreshSubagents(chat);
+      expect(chat.subagents.first.delegationId, id);
+      final receipts = [
+        for (final (index, status) in [
+          (0, 'completed'),
+          (1, 'failed'),
+          (2, 'failed'),
+          (2, 'completed'),
+        ])
+          {'delegation_id': id, 'task_index': index, 'status': status},
+      ];
+      host.listResponse = {'subagents': [], 'outcomes': receipts};
+      await controller.refreshSubagents(chat);
+      expect(chat.subagents.map((a) => a.status), [
+        GatewaySubagentStatus.completed,
+        GatewaySubagentStatus.failed,
+        GatewaySubagentStatus.running,
+      ]);
+      expect(chat.unconfirmedSubagentIds, {'child2'});
+      expect(chat.subagents.first.acceptingSteer, isFalse);
+      host.event('a', 'subagent.start', {
+        'subagent_id': 'child0',
+        'goal': 'New',
+        'delegation_id': 'new',
+        'task_index': 0,
+        'accepting_steer': true,
+      });
+      host.event('a', 'subagent.complete', {
+        'subagent_id': 'child0',
+        'delegation_id': id,
+        'task_index': 0,
+        'status': 'failed',
+      });
+      expect(chat.subagents.first.goal, 'New');
+      expect(chat.subagents.first.acceptingSteer, isTrue);
+      expect(chat.subagents.first.isTerminal, isFalse);
+    },
+  );
+
+  test(
     'issued durable child reading survives removal from the live roster',
     () async {
       host.event('a', 'subagent.start', {

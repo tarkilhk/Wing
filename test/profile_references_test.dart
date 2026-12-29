@@ -175,7 +175,6 @@ void main() {
       instance: 'Host',
       read: botFixture.read,
       command: botFixture.command,
-      ownership: botFixture.ownership,
     );
     bots = BotsSession((_) async => [botRepository], now: () => botNow);
   });

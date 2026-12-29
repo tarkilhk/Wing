@@ -5,6 +5,8 @@ import '../widgets/interactive_answer_card.dart';
 import '../widgets/live_voice_scope.dart';
 import '../widgets/anchored_expansion_tile.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'administration/admin_widgets.dart'
+    show adminConfirmAction, AdminActionResult;
 import 'administration/admin_connector_routes.dart';
 import 'administration/admin_health_alerts.dart';
 import 'administration/provider_recovery_routes.dart';
@@ -549,6 +551,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   ProfileSessionKey? _composerKey;
   Future<BotRecord?>? _conversationBot;
   ProfileSessionKey? _loadingIntelligence;
+  ProfileChat? _promotingMessage;
   final _notificationAnchors = <(ProfileSessionKey, String), GlobalKey>{};
   Widget _notificationAnchor(
     ProfileChat chat,
@@ -2654,7 +2657,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               chat.changingIntelligence ||
               _loadingIntelligence == chat.key ||
               queueControl != null ||
-              chat.composer.observation.saving ||
+              (chat.composer.observation.saving && _promotingMessage != chat) ||
               chat.composer.observation.steering ||
               chat.runtime.approvalResponding,
           label: chat.refreshingConversation
@@ -3641,6 +3644,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       child: ConversationLayout(
         needsInput: chat.runtime.needsInput,
         transcript: ProfileTranscript(
+          outcomes: chat.outcomes,
           key: ValueKey((
             chat.key,
             _readingFocus(chat)?.offset,
@@ -5259,6 +5263,16 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                                   ? () => Navigator.pop(sheetContext, 'steer')
                                   : null,
                             ),
+                          if (actions.supportsSendNext)
+                            _queuedActionButton(
+                              label: 'Interrupt and run next',
+                              icon: Icons.skip_next_rounded,
+                              unavailableReason:
+                                  actions.sendNextUnavailableReason,
+                              onPressed: actions.canSendNext
+                                  ? () => Navigator.pop(sheetContext, 'next')
+                                  : null,
+                            ),
                           if (actions.supportsDelete)
                             _queuedActionButton(
                               label: selected.unknownOutcome
@@ -5305,6 +5319,31 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           chat,
           () => controller.steerQueuedPrompt(chat, prompt.id),
           queued: prompt.id,
+        );
+      case 'next':
+        await adminConfirmAction<bool>(
+          context,
+          'Run this message next?',
+          'This interrupts the current turn and resumes a paused queue. The other messages keep their order.',
+          action: 'Interrupt and run next',
+          actionIcon: Icons.skip_next_rounded,
+          destructive: true,
+          progressLabel: 'Moving message to the front',
+          onConfirm: () async {
+            if (!mounted || controller.current?.chat != chat) {
+              return const AdminActionResult.failed('This chat changed.');
+            }
+            // The confirmation owns progress until the receipt settles.
+            _promotingMessage = chat;
+            try {
+              await controller.sendQueuedNext(chat, prompt.id);
+              return const AdminActionResult.completed(true);
+            } on StateError catch (error) {
+              return AdminActionResult.failed(error.message);
+            } finally {
+              _promotingMessage = null;
+            }
+          },
         );
       case 'delete':
         await _deleteQueuedPrompt(chat, prompt);

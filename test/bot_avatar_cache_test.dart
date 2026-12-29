@@ -535,8 +535,6 @@ void main() {
         instance: 'Other',
         read: second.read,
         command: second.command,
-        ownership: second.ownership,
-
       );
       final owner = BotsSession((_) async => [first.repository, other]);
       addTearDown(owner.dispose);

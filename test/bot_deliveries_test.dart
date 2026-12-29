@@ -152,7 +152,6 @@ void main() {
         groupObservations: fixture.repository.groupObservations,
         read: fixture.read,
         command: fixture.command,
-        ownership: fixture.ownership,
       );
       await expectLater(other.senderDeliveries(sender), throwsStateError);
       await expectLater(

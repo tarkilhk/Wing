@@ -479,6 +479,7 @@ class _FullPluginsFixture {
           'install_dir': '/home/hermes/.hermes/plugins/$name',
           'catalog_name': params['catalog_name'],
           'installed_sha': params['inspected_sha'],
+          'installed_source': params['repo'],
         });
         return {
           'ok': true,
@@ -2069,8 +2070,6 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
           '---\nname: interface-craft\ndescription: Coordinate UI design craft companions.\n---\n# Interface Craft\n\nRead the design charter first.';
       fixture.skillFiles['/home/hermes/.hermes/plugins/custom-plugin/skills/ssh-delegation/SKILL.md'] =
           '---\nname: ssh-delegation\ndescription: Request short-lived OpenSSH certificates for homelab hosts.\n---\n# SSH Delegation';
-      fixture.skillFiles['/home/hermes/.hermes/plugins/.install-metadata.json'] =
-          '{"custom-plugin":{"source":"http://gitea:13684/Tarkil-Org/agent-skills.git"}}';
 
       await tester.pumpWidget(
         MaterialApp(
@@ -2477,46 +2476,27 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
   );
 
   test(
-    'ProfilePluginsSession.loadPluginOrigin reads .install-metadata.json and scrubs credentials from .git/config fallback',
+    'plugin origins require installer proof and exclude credentials',
     () async {
       final fixture = _FullPluginsFixture();
-      fixture.skillFiles['/home/hermes/.hermes/plugins/.install-metadata.json'] =
-          '{"meshy": {"source": "https://gitea.hollinger.asia/Tarkil-Org/meshy.git", "pinned": false}}';
-      fixture.installed.add({
-        'key': 'git-fallback',
-        'name': 'git-fallback',
-        'source': 'git',
-        'description': 'Git fallback plugin',
-        'status': 'enabled',
-        'version': '1.0.0',
-        'install_dir': '/home/hermes/.hermes/plugins/git-fallback',
-      });
-      fixture.skillFiles['/home/hermes/.hermes/plugins/git-fallback/.git/config'] =
-          '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://user:secret@gitea.hollinger.asia/Tarkil-Org/agent-skills.git\n';
-
-      final session = ProfilePluginsSession(fixture.http.server.profile('work'));
+      final session = ProfilePluginsSession(
+        fixture.http.server.profile('work'),
+      );
       addTearDown(() {
         session.dispose();
         fixture.http.server.close();
       });
-
+      final row = fixture.installed.firstWhere((row) => row['name'] == 'meshy');
+      const url = 'https://example.org/repo.git#pkg';
+      row['installed_source'] = url;
       await session.refresh();
-      final meshyOrigin = await session.loadPluginOrigin(
-        session.state.pluginByKey('meshy')!,
-      );
-      expect(meshyOrigin, 'https://gitea.hollinger.asia/Tarkil-Org/meshy.git');
-
-      final fallbackOrigin = await session.loadPluginOrigin(
-        session.state.pluginByKey('git-fallback')!,
-      );
-      expect(
-        fallbackOrigin,
-        'https://gitea.hollinger.asia/Tarkil-Org/agent-skills.git',
-      );
-      expect(
-        session.state.originFor(session.state.pluginByKey('git-fallback')!),
-        'https://gitea.hollinger.asia/Tarkil-Org/agent-skills.git',
-      );
+      expect(session.state.pluginByKey('meshy')!.installedSource, isNull);
+      row['installed_sha'] = 'a' * 40;
+      await session.refresh();
+      expect(session.state.pluginByKey('meshy')!.installedSource, url);
+      row['installed_source'] = 'https://user:secret@example.org/repo.git';
+      await session.refresh();
+      expect(session.state.pluginByKey('meshy')!.installedSource, isNull);
     },
   );
 

@@ -189,7 +189,10 @@ class ProfileChat {
   List<GatewaySubagentActivity> _subagents = [];
   List<GitReviewWorktree> _worktrees = const [];
   int _worktreesRevision = 0;
-  final Map<String, int> _subagentCompletionTurns = {};
+  final Map<SubagentRun, int> _subagentCompletionTurns = {};
+  final Set<SubagentRun> _retiredSubagents = {};
+  Map<DelegationTask, String> _outcomes = const {};
+  Map<DelegationTask, String> get outcomes => _outcomes;
   final Set<String> _unconfirmedSubagentIds = {};
   int _subagentsRevision = 0;
   bool _subagentsLoading = false;
@@ -322,7 +325,7 @@ class ProfileChat {
           (item) =>
               !item.isTerminal ||
               runtime.executionActive &&
-                  _subagentCompletionTurns[item.id] == _runtime.turnRevision,
+                  _subagentCompletionTurns[item.run] == _runtime.turnRevision,
         )
         .map(copySupervisedSubagent),
   );
@@ -5755,7 +5758,28 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final files = RemoteFilesClient(
       dashboard: _gatewayConnection.createFileReadClient(),
     );
+    final runtime = chat?.runtime.runtimeId;
     return TranscriptResourceSession(
+      checkpoint: chat == null || runtime == null || _current?.chat != chat
+          ? null
+          : (method, params) async {
+              void requireCurrent() {
+                if (_current?.chat != chat ||
+                    chat.key != key ||
+                    chat.runtime.runtimeId != runtime ||
+                    !identical(_commandOwner(chat), resource)) {
+                  throw StateError('The owning chat changed.');
+                }
+              }
+
+              requireCurrent();
+              final result = await resource.gateway.call(method, {
+                ...params,
+                'session_id': runtime,
+              });
+              requireCurrent();
+              return result;
+            },
       files: OwnedRemoteFiles(
         source: files,
         profileName: key.workspace.profileName,
@@ -5971,30 +5995,50 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
         snapshot.add(item);
       }
-      final ids = snapshot.map((item) => item.id).toSet();
-      // A roster read can omit children still reported by live events. Absence
-      // is not a completion event: retain their work and expose uncertainty.
+      final outcomes = delegationOutcomes(response);
+      final ids = <String>{};
       final next = List<GatewaySubagentActivity>.of(before);
+      final duplicates = <String>{};
       for (final item in snapshot) {
-        final index = next.indexWhere((existing) => existing.id == item.id);
-        if (index < 0) {
-          next.add(item);
-        } else if (!next[index].isTerminal) {
-          next[index] = next[index].merge(item, snapshot: true);
+        if (!ids.add(item.id)) duplicates.add(item.id);
+      }
+      ids.removeAll(duplicates);
+      for (final item in snapshot) {
+        if (duplicates.contains(item.id)) {
+          outcomes.remove(item.task);
+          continue;
         }
-        if (item.isTerminal) {
-          chat._subagentCompletionTurns.putIfAbsent(item.id, () => turn);
+        if (chat._retiredSubagents.contains(item.run)) {
+          ids.remove(item.id);
+          continue;
+        }
+        _mergeChild(chat, next, item, turn, snapshot: true);
+      }
+      final seen = <DelegationTask>{};
+      for (final item in next) {
+        final task = item.task;
+        if (task == null) continue;
+        if (!seen.add(task) ||
+            duplicates.contains(item.id) ||
+            (ids.contains(item.id) && !item.isTerminal)) {
+          outcomes.remove(task);
         }
       }
+      chat._unconfirmedSubagentIds.clear();
+      for (var i = 0; i < next.length; i++) {
+        final item = next[i];
+        if (item.isTerminal || ids.contains(item.id)) continue;
+        final status = outcomes[item.task];
+        if (status == null) {
+          chat._unconfirmedSubagentIds.add(item.id);
+        } else {
+          next[i] = item.settled(status);
+          chat._subagentCompletionTurns[item.run] = turn;
+        }
+      }
+      chat._outcomes = Map.unmodifiable(outcomes);
       chat._subagentsError = null;
       chat._subagents = next;
-      chat._unconfirmedSubagentIds
-        ..clear()
-        ..addAll(
-          before
-              .where((item) => !item.isTerminal && !ids.contains(item.id))
-              .map((item) => item.id),
-        );
       chat._subagentsRevision++;
     } catch (_) {
       if (_subagentReadIsCurrent(
@@ -6021,9 +6065,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
 
   SubagentTimelineSession openSubagentTimeline(ProfileChat chat, String id) {
     final resource = _ownedSubagent(chat, id);
-    final child = chat.subagents
-        .firstWhere((item) => item.id == id)
-        .childSessionId;
+    final initial = chat.subagents.firstWhere((item) => item.id == id);
+    final child = initial.childSessionId;
     final runtime = chat.runtime.runtimeId;
     final key = chat.key;
     bool current() =>
@@ -6032,7 +6075,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
         identical(resource.chat, chat) &&
         identical(_resources[key.workspace], resource) &&
         identical(resource._chats[key.sessionId], chat) &&
-        chat.runtime.runtimeId == runtime;
+        chat.runtime.runtimeId == runtime &&
+        !chat._subagents.any(
+          (item) => item.id == id && item.differsFrom(initial),
+        );
     final protocol = resource.gateway.canonical;
     final authority = protocol.session(runtime);
     bool admitted() =>
@@ -6065,6 +6111,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final message = text.trim();
     if (message.isEmpty) return false;
     final resource = _ownedSubagent(chat, id, active: true);
+    final run = chat._subagents.firstWhere((item) => item.id == id).run;
     final runtime = chat.runtime.runtimeId;
     if (!canDispatch()) return false;
     final response = await resource.gateway.call('subagent.steer', {
@@ -6072,7 +6119,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       'subagent_id': id,
       'text': message,
     });
-    if (!_subagentTargetIsCurrent(resource, chat, runtime, id)) {
+    if (!_subagentTargetIsCurrent(resource, chat, runtime, run)) {
       return false;
     }
     return response['status'] == 'queued' && response['subagent_id'] == id;
@@ -6084,13 +6131,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
     required bool Function() canDispatch,
   }) async {
     final resource = _ownedSubagent(chat, id, active: true);
+    final run = chat._subagents.firstWhere((item) => item.id == id).run;
     final runtime = chat.runtime.runtimeId;
     if (!canDispatch()) return false;
     final response = await resource.gateway.call('subagent.interrupt', {
       'session_id': runtime,
       'subagent_id': id,
     });
-    if (!_subagentTargetIsCurrent(resource, chat, runtime, id)) {
+    if (!_subagentTargetIsCurrent(resource, chat, runtime, run)) {
       return false;
     }
     return response['found'] == true && response['subagent_id'] == id;
@@ -6129,13 +6177,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileWorkspaceData resource,
     ProfileChat chat,
     String runtime,
-    String id,
+    SubagentRun run,
   ) =>
       !_closed &&
       identical(_resources[chat._key.workspace], resource) &&
       identical(resource._chats[chat._key.sessionId], chat) &&
       chat.runtime.runtimeId == runtime &&
-      chat._subagents.any((item) => item.id == id);
+      chat._subagents.any((item) => item.run == run);
 
   static const _backgroundCommandsInlineError =
       'Could not refresh background commands.';
@@ -12508,10 +12556,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           'surface': 'voice-live',
           'voice_context': ticket.voiceContext,
         },
-        // Stock Hermes strips queued edit/steer controls when cli_turn_v1
-        // (clarify_batch) is present on a queued admission.
-        if (!admittingQueue && resource.gateway.canonicalClarifyBatch)
-          'clarify_batch': true,
+        if (resource.gateway.canonicalClarifyBatch) 'clarify_batch': true,
         if (attachmentsPayload.isNotEmpty) 'attachments': attachmentsPayload,
         if (effectiveReplyTo != null) 'reply_to': effectiveReplyTo.toJson(),
         if (hasGoalResume) 'goal_resume': goalResume,
@@ -12946,6 +12991,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
+  Future<void> sendQueuedNext(ProfileChat chat, ComposerQueueId id) async {
+    if (!chat.composer.queueActions(id).canSendNext ||
+        !await _serverQueueControl(chat, id, 'prompt.send_queued_next')) {
+      throw StateError('This message can no longer run next.');
+    }
+  }
+
   Future<bool> _serverQueueControl(
     ProfileChat chat,
     ComposerQueueId id,
@@ -12973,6 +13025,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
               'admission_id': row.id,
               if (row.unknown) 'execution_generation': row.generation,
             });
+        if (action == 'prompt.send_queued_next') {
+          final receipt = CanonicalAdmission.fromJson(response);
+          if (receipt.id != row.id ||
+              receipt.sessionId != runtime ||
+              !(receipt.queued || receipt.status == 'started')) {
+            throw const FormatException('Unexpected run-next receipt.');
+          }
+        }
         if (action == 'prompt.steer_queued' &&
             response['status'] == 'started') {
           final responseSubId = response['submission_id'];
@@ -12988,6 +13048,30 @@ class ProfileWorkspaceController extends ChangeNotifier {
           await _refreshCanonicalPending(chat);
         }
       } catch (error) {
+        if (action == 'prompt.send_queued_next' &&
+            (error is TimeoutException ||
+                error is FormatException ||
+                error is JsonRpcError &&
+                    const {
+                      'admission_started',
+                      'request_timeout',
+                      'connection_closed',
+                    }.contains(error.reason))) {
+          try {
+            final receipt = await gateway.admissionReceipt(runtime, row.id);
+            await _refreshCanonicalPending(chat);
+            if (receipt.id == row.id &&
+                receipt.sessionId == runtime &&
+                receipt.status == 'started') {
+              return;
+            }
+          } catch (_) {
+            // Preserve uncertainty. Never re-send an interrupt on reconnect.
+          }
+          throw StateError(
+            'Could not confirm which message ran next. Check the queue before trying again.',
+          );
+        }
         if (action != 'prompt.steer_queued' || row.unknown) rethrow;
         final mayHaveDelivered =
             error is TimeoutException ||
@@ -13997,6 +14081,30 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
   }
 
+  void _mergeChild(
+    ProfileChat chat,
+    List<GatewaySubagentActivity> next,
+    GatewaySubagentActivity update,
+    int turn, {
+    bool snapshot = false,
+  }) {
+    final index = next.indexWhere((item) => item.id == update.id);
+    final previous = index < 0 ? null : next[index];
+    if (previous != null && previous.differsFrom(update)) {
+      chat._retiredSubagents.add(previous.run);
+      chat._subagentCompletionTurns.remove(previous.run);
+    }
+    final merged = previous?.merge(update, snapshot: snapshot) ?? update;
+    if (index < 0) {
+      next.add(merged);
+    } else {
+      next[index] = merged;
+    }
+    if (merged.isTerminal) {
+      chat._subagentCompletionTurns.putIfAbsent(merged.run, () => turn);
+    }
+  }
+
   void _upsertSubagent(
     ProfileChat chat,
     String eventType,
@@ -14005,19 +14113,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final update = GatewaySubagentActivity.fromGatewayEvent(eventType, data);
     if (update == null) return;
     final next = List<GatewaySubagentActivity>.from(chat._subagents);
-    final index = next.indexWhere((item) => item.id == update.id);
-    if (index < 0) {
-      next.add(update);
-    } else {
-      next[index] = next[index].merge(update);
-    }
+    if (chat._retiredSubagents.contains(update.run)) return;
+    _mergeChild(chat, next, update, chat._runtime.turnRevision);
     chat._subagents = next;
-    if (update.isTerminal) {
-      chat._subagentCompletionTurns.putIfAbsent(
-        update.id,
-        () => chat._runtime.turnRevision,
-      );
-    }
     chat._unconfirmedSubagentIds.remove(update.id);
     chat._subagentsRevision++;
     chat._subagentsError = null;
@@ -16153,6 +16251,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._worktrees = const [];
       chat._worktreesRevision++;
       chat._subagentCompletionTurns.clear();
+      chat._retiredSubagents.clear();
+      chat._outcomes = const {};
       chat._unconfirmedSubagentIds.clear();
       chat._subagentsRevision++;
       chat._subagentsLoading = false;

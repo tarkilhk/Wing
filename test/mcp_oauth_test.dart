@@ -12,6 +12,9 @@ class FlowFixture {
   Uri? target;
   Future<bool> Function(Uri)? receive;
   int closed = 0;
+  bool? stored;
+  bool refuse = false;
+  final recovery = <String>[];
   String pollStatus = 'pending';
   bool pluginOwned = false;
   String? authentication = 'oauth';
@@ -31,6 +34,12 @@ class FlowFixture {
   );
   FlowFixture() {
     fixture.override = (method, path, query, body) async {
+      if (path.startsWith('mcp/servers/aspire/')) {
+        recovery.add("$method $path ${query['profile']}");
+        if (stored == null) throw StateError('read failed');
+        if (method == 'POST') return {'ok': !refuse};
+        return {'stored': stored};
+      }
       if (path == 'profiles') {
         return {
           'profiles': [
@@ -298,6 +307,89 @@ void main() {
       }
       expect(h.requests.length, 1);
       expect(await h.flow.submitCallback(h.callback().toString()), isTrue);
+    },
+  );
+
+  for (final stored in [true, false, null]) {
+    test('terminal failure checks sign-in once, stored=$stored', () async {
+      final h = FlowFixture()..stored = stored;
+      addTearDown(h.flow.dispose);
+      await h.flow.start();
+      await h.flow.poll();
+      expect(h.recovery, isEmpty);
+      h.pollStatus = 'error';
+      await h.flow.poll();
+      await h.flow.poll();
+      expect(h.flow.storedSignIn, stored);
+      expect(h.recovery, ['GET mcp/servers/aspire/auth personal']);
+      if (stored == true) {
+        h.refuse = true;
+        await expectLater(h.flow.signOut(), throwsA(anything));
+        expect(h.flow.storedSignIn, isTrue);
+        h.refuse = false;
+        await h.flow.signOut();
+        expect(h.flow.storedSignIn, isFalse);
+        expect(h.recovery.last, 'POST mcp/servers/aspire/sign-out personal');
+      } else {
+        await expectLater(h.flow.signOut(), throwsA(anything));
+        expect(h.recovery, hasLength(1));
+      }
+    });
+  }
+
+  test(
+    'sign out encodes an embedded slash and stays in the failed profile',
+    () async {
+      final h = FlowFixture();
+      final profiles = {'personal': true, 'work': true};
+      final initial = h.fixture.override!;
+      h.fixture.override = (method, path, query, body) async {
+        if (path == 'mcp/servers') {
+          return {
+            'servers': [
+              {
+                'name': 'tools/reports',
+                'url': 'https://example.test/mcp',
+                'transport': 'http',
+                'auth': 'oauth',
+                'enabled': true,
+                'source': 'config',
+                'plugin': null,
+              },
+            ],
+          };
+        }
+        if (path == 'config') {
+          return {
+            'mcp_servers': {
+              'tools/reports': {
+                'url': 'https://example.test/mcp',
+                'auth': 'oauth',
+              },
+            },
+          };
+        }
+        if (path == 'mcp/servers/tools%2Freports/auth') {
+          return {'stored': profiles[query['profile']]};
+        }
+        if (path == 'mcp/servers/tools%2Freports/sign-out') {
+          profiles[query['profile']!] = false;
+          return {'ok': true};
+        }
+        return initial(method, path, query, body);
+      };
+      final flow = McpOAuth(
+        profile: h.fixture.server.profile('work'),
+        name: 'tools/reports',
+        bindLoopback: (_, _) async => OAuthLoopback(close: () async {}),
+      );
+      addTearDown(flow.dispose);
+      await flow.start();
+      h.pollStatus = 'error';
+      await flow.poll();
+      expect(flow.storedSignIn, isTrue);
+      await flow.signOut();
+      expect(profiles, {'personal': true, 'work': false});
     },
   );
 

@@ -92,6 +92,10 @@ class ProfileSavedAgents extends StatelessWidget {
                 copyable: agent.goalSupplied,
               ),
             ),
+            if (agent.delegationId case final id?)
+              ActivityDetailFacts(
+                facts: ['Delegation ID: $id', 'Task index: ${agent.taskIndex}'],
+              ),
             if (hasSummary && !repeatedError)
               ActivityDetailSection(
                 block: ToolDetailBlock(

@@ -97,6 +97,39 @@ Finder _decisionButton(String label) => find.byWidgetPredicate(
 );
 
 void main() {
+  testWidgets(
+    'guarded writes retain masked partial diffs across snapshot decoding',
+    (tester) async {
+      final request = GatewayApprovalRequest.fromEventData({
+        'command': 'write config',
+        'file_diff': {
+          'path': '/work/config',
+          'diff': '-old\n+new',
+          'partial': true,
+        },
+      });
+      final restored = GatewayApprovalRequest.fromEventData({
+        ...request.subjectFields,
+        'command': request.command,
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: Scaffold(body: ApprovalRequestDetails(request: restored)),
+        ),
+      );
+      expect(find.text('/work/config'), findsOneWidget);
+      expect(find.textContaining('Partial preview'), findsOneWidget);
+      expect(restored.fileDiff?.diff, '-old\n+new');
+      expect(
+        GatewayApprovalRequest.fromEventData({
+          'command': 'x',
+          'file_diff': {'diff': false},
+        }).fileDiff,
+        isNull,
+      );
+    },
+  );
   setUpAll(() async {
     if (!_capture) return;
     const directory = String.fromEnvironment('CAPTURE_FONT_DIR');

@@ -97,6 +97,18 @@ class _ComposerActionsFixture extends ProfileActionsFixture {
               'session_id': params['session_id'],
             };
           }(),
+        'prompt.send_queued_next' => () async {
+          calls.add((scope.profileName, method, Map.of(params)));
+          return canonicalReceipt(
+            {
+              'session_id': params['session_id'],
+              'submission_id': 'run-me',
+              'text': 'Run me now',
+            },
+            admissionId: 'run-next',
+            status: 'started',
+          );
+        }(),
         'prompt.submit' when submitReply != null => () {
           heldSubmission = Map.of(params);
           calls.add((scope.profileName, method, Map.of(params)));
@@ -1648,6 +1660,58 @@ void main() {
     }
   }
 
+  testWidgets('interrupt targets one server message after confirmation', (
+    tester,
+  ) async {
+    final chat = await show(
+      tester,
+      status: ChatExecution.running,
+      draft: 'Keep this',
+    );
+    final gateway = controller.current!.gateway;
+    gateway.onEvent!(
+      StreamEvent(
+        type: 'session.info',
+        sessionId: chat.runtime.runtimeId,
+        data: stockChatReply(gateway, 'session.info', {
+          'pending': [
+            canonicalReceipt(
+              {
+                'session_id': chat.runtime.runtimeId,
+                'submission_id': 'run-me',
+                'text': 'Run me now',
+                'queued': true,
+              },
+              admissionId: 'run-next',
+              status: 'queued',
+            ),
+          ],
+        }),
+        envelope: {'replay_epoch': 'fixture-epoch', 'seq': 1},
+      ),
+    );
+    await pumpFrames(tester);
+    await expandQueue(tester);
+    await tester.tap(find.text('Run me now'));
+    await pumpFrames(tester);
+    await tester.tap(find.byTooltip('Interrupt and run next').hitTestable());
+    await pumpFrames(tester);
+    expect(find.text('Run this message next?'), findsOneWidget);
+    expect(
+      fixture.calls.where((call) => call.$2 == 'prompt.send_queued_next'),
+      isEmpty,
+    );
+    await tester.tap(find.byTooltip('Interrupt and run next').hitTestable());
+    await pumpFrames(tester);
+    expect(
+      fixture.calls
+          .singleWhere((call) => call.$2 == 'prompt.send_queued_next')
+          .$3['admission_id'],
+      'run-next',
+    );
+    expect(chat.composer.observation.text, 'Keep this');
+  });
+
   testWidgets(
     'tap Steer delivers the selected queue entry and preserves the draft',
     (tester) async {
@@ -2566,7 +2630,7 @@ void main() {
             (call) => call.$2 == 'prompt.submit',
           );
           expect(submit.$3['queued'], isTrue);
-          expect(submit.$3.containsKey('clarify_batch'), isFalse);
+          expect(submit.$3['clarify_batch'], isTrue);
 
           await expandQueue(tester);
           final queued = chat.composer.observation.queue.single;

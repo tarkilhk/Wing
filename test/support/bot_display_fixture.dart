@@ -222,7 +222,5 @@ class DisplayFixture {
       peer.begin();
       return client;
     },
-    ownership: roster.ownership,
-
   );
 }

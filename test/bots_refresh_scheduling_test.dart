@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/bots_repository.dart';
-import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/models/bots.dart';
 import 'package:wing/core/models/operational_error.dart';
 
@@ -111,7 +110,7 @@ void main() {
         final started = Completer<void>(), release = Completer<void>();
         fixture.readHook = (_, method, _) async {
           if (method == 'session.active_list') {
-            started.complete();
+            if (!started.isCompleted) started.complete();
             await release.future;
             if (fails) throw StateError('Unavailable presence');
           }
@@ -405,7 +404,7 @@ void main() {
                 {
                   'id': 'runtime',
                   'session_key': 'atlas-chat',
-                  'status': 'working',
+                  'status': params['profile'] == 'atlas' ? 'working' : 'idle',
                 },
               ],
             };
@@ -417,14 +416,7 @@ void main() {
           if (path == 'profiles/active') {
             return {'current': 'atlas', 'active': 'atlas'};
           }
-          if (path != 'sessions/atlas-chat') {
-            throw StateError('Unexpected Dashboard read');
-          }
-          final profile = query['profile'];
-          if (profile == 'atlas' || (collision && profile == 'nova')) {
-            return {'id': 'atlas-chat', 'profile': profile, 'hidden': true};
-          }
-          throw DashboardSessionNotFound(path);
+          throw StateError('Unexpected Dashboard read');
         };
         final repository = BotsRepository.forServer(
           administration.server,
@@ -463,50 +455,28 @@ void main() {
             administration.rpcRequests,
             unorderedEquals([
               ('default', 'profiles.list'),
-              ('default', 'session.active_list'),
+              for (final row in fixture.profiles)
+                (row['name'], 'session.active_list'),
               ('default', 'groups.capabilities'),
               ('default', 'groups.state'),
             ]),
           );
-          final proofProfiles = [
-            'atlas',
-            'mira',
-            'forge',
-            if (collision) 'nova',
-          ];
           expect(
-            administration.requests.map((request) => request.$1),
-            everyElement('GET'),
+            administration.requests.where((r) => r.$2.startsWith('sessions/')),
+            isEmpty,
           );
-          expect(
-            administration.requests.map(
-              (request) => (request.$2, request.$3['profile']),
-            ),
-            unorderedEquals([
-              for (final profile in proofProfiles) ...[
-                ('profiles', null),
-                ('profiles/active', null),
-                ('sessions/atlas-chat', profile),
-                if (profile == 'mira' || profile == 'forge') ...[
-                  ('profiles', null),
-                  ('profiles/active', null),
-                ],
-              ],
-            ]),
-          );
-          expect(administration.requests, hasLength(collision ? 16 : 13));
           expect(
             owner.state.bots
                 .firstWhere((bot) => bot.profile.name == 'atlas')
                 .presence,
-            collision ? BotPresence.unknown : BotPresence.working,
+            BotPresence.working,
           );
           if (collision) {
             expect(
               owner.state.bots
                   .firstWhere((bot) => bot.profile.name == 'nova')
                   .presence,
-              BotPresence.unknown,
+              BotPresence.idle,
             );
           }
         }
@@ -623,7 +593,7 @@ void main() {
       now = now.add(const Duration(seconds: 10));
       await owner.refresh();
       expect(counts['profiles.list:true'], 2);
-      expect(counts['session.active_list'], 2);
+      expect(counts['session.active_list'], fixture.profiles.length * 2);
       expect(counts['groups.capabilities'], 2);
       expect(counts['groups.state'], 2);
       expect(counts['groups.list'], 1);
@@ -666,13 +636,13 @@ void main() {
     await owner.refresh();
     now = now.add(const Duration(seconds: 10));
     await owner.refresh();
-    expect(counts['session.active_list'], 1);
+    expect(counts['session.active_list'], fixture.profiles.length * 1);
     expect(counts['groups.state'], 1);
     expect(counts['groups.capabilities'], 1);
     expect(counts['groups.log'], 1);
     now = now.add(const Duration(seconds: 20));
     await owner.refresh();
-    expect(counts['session.active_list'], 2);
+    expect(counts['session.active_list'], fixture.profiles.length * 2);
     expect(counts['groups.state'], 2);
     expect(counts['groups.capabilities'], 2);
     expect(counts['groups.log'], 1);
@@ -681,7 +651,7 @@ void main() {
     await owner.refresh();
     now = now.add(const Duration(seconds: 10));
     await owner.refresh();
-    expect(counts['session.active_list'], 3);
+    expect(counts['session.active_list'], fixture.profiles.length * 3);
     expect(counts['groups.state'], 3);
     expect(counts['groups.log'], 1);
   });

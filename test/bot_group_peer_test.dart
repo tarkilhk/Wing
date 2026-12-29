@@ -150,7 +150,6 @@ class _Lender {
       return fixture.read(profile, method, params);
     },
     command: fixture.command,
-    ownership: fixture.ownership,
   );
 }
 
@@ -346,7 +345,6 @@ void main() {
         scope: scope,
         instance: 'Remote',
         groupObservations: GroupObservations(scope),
-        ownership: (_, _) async => {},
         read: (_, method, _) async => {
           'authority_gateway_id': 'install:remote',
           'driver': true,

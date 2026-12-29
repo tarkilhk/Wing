@@ -22,6 +22,11 @@ void main() {
               builder: (_) => NotificationApprovalReview(
                 request: GatewayApprovalRequest.fromEventData({
                   'command': 'print(1)',
+                  'file_diff': {
+                    'path': 'report.txt',
+                    'diff': '+masked',
+                    'partial': true,
+                  },
                   'choices': ['once', 'deny'],
                 }),
                 choice: 'once',
@@ -44,6 +49,7 @@ void main() {
     );
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('Partial preview'), findsOneWidget);
     await tester.tap(find.byTooltip('Allow once'));
     await tester.pump();
     expect(find.bySemanticsLabel('Sending approval decision'), findsOneWidget);

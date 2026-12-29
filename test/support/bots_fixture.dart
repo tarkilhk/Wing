@@ -86,7 +86,6 @@ class BotsFixture {
     read: read,
 
     command: command,
-    ownership: ownership,
     now: now,
   );
   void observeGroupMessages({int since = 0}) {
@@ -144,16 +143,6 @@ class BotsFixture {
       'preview': 'Private scheduled-task message',
     },
   };
-  Future<Set<String>> ownership(String profile, Iterable<String> keys) async {
-    final row = profiles.firstWhere((p) => p['name'] == profile);
-    final ids = {
-      row['canonical_session']?['id'],
-      row['canonical_session']?['resolved_id'],
-      row['last_session']?['id'],
-    };
-    return keys.where(ids.contains).toSet();
-  }
-
   Future<Map<String, dynamic>> read(
     String profile,
     String method,
@@ -227,18 +216,20 @@ class BotsFixture {
       },
       'session.active_list' => {
         'sessions': [
-          {
-            'id': 'runtime-forge',
-            'session_key': 'forge-chat',
+          if (profile == 'forge')
+            {
+              'id': 'runtime-forge',
+              'session_key': 'forge-chat',
 
-            'status': 'working',
-          },
-          {
-            'id': 'runtime-mira',
-            'session_key': 'mira-chat',
+              'status': 'working',
+            },
+          if (profile == 'mira')
+            {
+              'id': 'runtime-mira',
+              'session_key': 'mira-chat',
 
-            'status': 'waiting',
-          },
+              'status': 'waiting',
+            },
         ],
       },
       'groups.capabilities' => {

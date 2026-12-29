@@ -128,6 +128,17 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
     actions: [
       StudioButtonPress(
         child: IconButton(
+          tooltip: 'Pending memory changes',
+          icon: const Icon(Icons.fact_check_outlined),
+          onPressed: () => adminPushProfile(
+            context,
+            session.profile,
+            (context, profile) => _PendingMemoryPage(profile: profile),
+          ),
+        ),
+      ),
+      StudioButtonPress(
+        child: IconButton(
           tooltip: 'Memory settings',
           icon: const Icon(Icons.tune),
           onPressed: _openMemorySettings,
@@ -1025,6 +1036,172 @@ class _AdminMemoryDetailState extends State<AdminMemoryDetail> {
                       ],
                     ),
                   ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+class _PendingMemoryPage extends StatefulWidget {
+  const _PendingMemoryPage({required this.profile});
+  final ProfileAdministration profile;
+  @override
+  State<_PendingMemoryPage> createState() => _PendingMemoryPageState();
+}
+
+class _PendingMemoryPageState extends State<_PendingMemoryPage> {
+  late final session = PendingMemorySession(widget.profile)..refresh();
+
+  @override
+  void dispose() {
+    session.dispose();
+    super.dispose();
+  }
+
+  Future<void> _decide(PendingMemoryChange item, bool approve) async {
+    final action = approve ? 'Approve' : 'Discard';
+    await adminConfirmAction<bool>(
+      context,
+      '$action this change?',
+      '${widget.profile.label} · ${item.target} · ${item.id}\n'
+          '${approve ? "Apply every operation in this record." : "Remove the proposal without changing memory."}',
+      action: action,
+      actionIcon: approve ? Icons.check : Icons.delete_outline,
+      destructive: !approve,
+      progressLabel: approve ? 'Applying change' : 'Discarding change',
+      onConfirm: () async {
+        await session.decide(item, approve: approve);
+        return const AdminActionResult.completed(true);
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => AdminPage(
+    title: 'Pending changes',
+    scope: widget.profile.label,
+    child: ListenableBuilder(
+      listenable: session,
+      builder: (context, _) {
+        final tokens = WingTokens.of(context);
+        return StudioPageLoading(
+          active: session.loading,
+          label: 'Reading pending changes',
+          child: StudioRefresh(
+            available: true,
+            enabled: !session.loading,
+            label: 'Refreshing pending changes',
+            onRefresh: session.refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(WingSpacing.lg),
+              children: [
+                if (session.gate != null)
+                  Text(
+                    session.gate!
+                        ? 'Write approval is on'
+                        : 'Write approval is off',
+                    style: tokens.typography.body,
+                  ),
+                if (session.receipt case final receipt?) AdminNotice(receipt),
+                if (session.error case final error?)
+                  AdminNotice.error(error, retry: session.refresh)
+                else if (!session.loading && session.items.isEmpty)
+                  const AdminNotice('No pending changes.')
+                else
+                  for (final item in session.items)
+                    ExpansionTile(
+                      key: ObjectKey(item),
+                      tilePadding: EdgeInsets.zero,
+                      title: Text(
+                        item.summary.isEmpty ? item.target : item.summary,
+                      ),
+                      subtitle: Text('${item.target} · ${item.origin}'),
+                      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SelectableText(
+                          'Record ${item.id}',
+                          style: tokens.typography.label.copyWith(
+                            color: tokens.muted,
+                          ),
+                        ),
+                        if (session.applied(item))
+                          const AdminNotice(
+                            'Already applied. Only discard the pending record.',
+                          )
+                        else if (!item.readable)
+                          const AdminNotice.error(
+                            'The full preview is unavailable.',
+                          )
+                        else ...[
+                          if (item.stale)
+                            const AdminNotice.error(
+                              'The original entry has changed.',
+                            ),
+                          if (item.unpinned)
+                            const AdminNotice.error(
+                              'The original entry was not pinned.',
+                            ),
+                        ],
+                        for (final op in item.operations) ...[
+                          const SizedBox(height: WingSpacing.md),
+                          Text(
+                            '${op.action} · ${op.target}',
+                            style: tokens.typography.section,
+                          ),
+                          if (op.before case final text?) ...[
+                            const SizedBox(height: WingSpacing.sm),
+                            Text(
+                              op.pinned ? 'Before' : 'Original fragment',
+                              style: tokens.typography.label.copyWith(
+                                color: tokens.muted,
+                              ),
+                            ),
+                            viewportSelection(SelectableText(text)),
+                          ],
+                          if (op.after case final text?) ...[
+                            const SizedBox(height: WingSpacing.sm),
+                            Text(
+                              op.pinned ? 'Proposed' : 'Proposed fragment',
+                              style: tokens.typography.label.copyWith(
+                                color: tokens.muted,
+                              ),
+                            ),
+                            viewportSelection(SelectableText(text)),
+                          ],
+                        ],
+                        const SizedBox(height: WingSpacing.md),
+                        Wrap(
+                          alignment: WrapAlignment.end,
+                          spacing: WingSpacing.sm,
+                          children: [
+                            StudioButtonPress(
+                              child: IconButton.outlined(
+                                tooltip: 'Discard change',
+                                onPressed: session.loading
+                                    ? null
+                                    : () => _decide(item, false),
+                                icon: const Icon(Icons.delete_outline),
+                              ),
+                            ),
+                            if (item.canApprove && !session.applied(item))
+                              StudioButtonPress(
+                                child: IconButton.filled(
+                                  tooltip: 'Approve change',
+                                  onPressed: session.loading
+                                      ? null
+                                      : () => _decide(item, true),
+                                  icon: const Icon(Icons.check),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: WingSpacing.sm),
+                      ],
+                    ),
               ],
             ),
           ),

@@ -36,7 +36,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="bots"></a>
 
-- [Chat with bots and coordinate discussions](features/bots.md) — `bots`; includes cross-instance group discussions, sender teammate deliveries and exact existing-chat navigation.
+- [Chat with bots and coordinate discussions](features/bots.md) — `bots`; includes profile-specific status, cross-instance group discussions, sender teammate deliveries and exact existing-chat navigation.
 
 <a id="connections"></a>
 
@@ -64,11 +64,11 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="chat-activity"></a>
 
-- [Inspect and supervise agent work](features/chat-activity.md) — `chat-activity`; includes full saved tool-output loading, typed approval review, saved child transcripts and server-reported worktree selection in Git review.
+- [Inspect and supervise agent work](features/chat-activity.md) — `chat-activity`; includes full saved tool-output loading, guarded file comparisons, per-task results after reconnect, saved child transcripts and server-reported worktree selection in Git review.
 
 <a id="chat-inputs"></a>
 
-- [Send, steer and revise work](features/chat-inputs.md) — `chat-inputs`.
+- [Send, steer, interrupt and revise queued work](features/chat-inputs.md) — `chat-inputs`.
 
 <a id="composer-references"></a>
 
@@ -84,7 +84,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="outputs-and-viewers"></a>
 
-- [Find, open, save and share chat items](features/outputs-and-viewers.md) — `outputs-and-viewers`; external file opening uses Android's installed handlers.
+- [Find, preview, restore and share chat items](features/outputs-and-viewers.md) — `outputs-and-viewers`; external file opening uses Android's installed handlers.
 
 <a id="markdown"></a>
 
@@ -120,7 +120,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="administration-connectors"></a>
 
-- [Connect apps, try chat ideas and configure MCP connectors](features/administration-connectors.md) — `administration-connectors`.
+- [Connect apps, try chat ideas and manage MCP sign-ins](features/administration-connectors.md) — `administration-connectors`.
 
 <a id="administration-behavior"></a>
 
@@ -128,11 +128,11 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="administration-memory"></a>
 
-- [Inspect retained memory](features/administration-memory.md) — `administration-memory`.
+- [Inspect retained memory and review pending changes](features/administration-memory.md) — `administration-memory`.
 
 <a id="administration-skills-tools"></a>
 
-- [Inspect and configure skills and tools](features/administration-skills-tools.md) — `administration-skills-tools`; includes locks against agent edits and reported Hub skill update checks.
+- [Inspect and configure skills and tools](features/administration-skills-tools.md) — `administration-skills-tools`; includes verified installation sources, locks against agent edits and reported Hub skill update checks.
 
 <a id="scheduled-tasks"></a>
 

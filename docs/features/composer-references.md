@@ -14,6 +14,8 @@ Feature ID: `composer-references`.
 - `composer-references.compress` — Preview or apply conversation compression
   with `/compress` or `/compact`, using the captured idle conversation.
 
+Pending writes are reviewed separately in [profile Memory](administration-memory.md). A proposed edit can change a memory after approval.
+
 ## How to get to it (user POV)
 
 Type @ for server references or bot mentions. Type / while writing for skills, or at the start for commands. Use a skill eye icon to inspect instructions without altering the draft.

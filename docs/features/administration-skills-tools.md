@@ -112,8 +112,8 @@ setup use the same `StudioOperationBanner` feedback contract. Persistent activat
 manually dismissed via their icon-only close action, and the **Live now**
 receipt separates active skills (green check) from disabled skills (muted
 strikethrough with a `Disabled` pill), while provenance displays **Installed
-from** using stock Hermes's `plugins/.install-metadata.json` (with
-`.git/config` origin and catalog fallbacks). Tapping the trash icon on a
+from** only when Hermes reports a safe installation source and a full
+commit ID together. Catalog entries and release availability are separate. Tapping the trash icon on a
 user-installed plugin's detail page opens the multi-profile screen directly in
 **Remove** mode with only the current profile selected; long-pressing the trash
 icon opens it with all removable user installations selected. Bundled and
@@ -144,6 +144,8 @@ instruction. Pending reads use the header Wing. The capability session, screen
 and narrow-layout suites cover recovery and enlarged text.
 
 ## Driving it with Wing harnesses
+
+Run `flutter test --no-pub -j 2 test/admin_plugins_detail_and_market_test.dart` for installer provenance, missing revisions and unsafe URLs.
 
 Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-preconditions). Use the [verification workflow](../../.agents/skills/verify-wing/SKILL.md) for launch, readiness, evidence and cleanup.
 

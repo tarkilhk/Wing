@@ -1323,7 +1323,6 @@ void main() {
         read: fixture.read,
 
         command: fixture.command,
-        ownership: fixture.ownership,
       );
       final session = BotsSession((_) async => [fixture.repository, second]);
       addTearDown(session.dispose);

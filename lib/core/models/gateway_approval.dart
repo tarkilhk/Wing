@@ -375,6 +375,31 @@ class ExpiredApprovalRule {
   });
 }
 
+/// The comparison supplied by the guard, including any server masking.
+final class ApprovalFileDiff {
+  const ApprovalFileDiff(this.path, this.diff, this.partial);
+  final String path, diff;
+  final bool partial;
+
+  static ApprovalFileDiff? parse(Object? value) {
+    if (value case {'path': final String path, 'diff': final String diff}) {
+      final partial = (value as Map)['partial'];
+      if (path.trim().isNotEmpty &&
+          diff.trim().isNotEmpty &&
+          (partial == null || partial is bool)) {
+        return ApprovalFileDiff(path, diff, partial == true);
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'path': path,
+    'diff': diff,
+    'partial': partial,
+  };
+}
+
 /// One decoded consent subject. Raw names retain exact bytes; display names
 /// expose invisible characters without changing the target being authorized.
 class GatewayApprovalRequest {
@@ -394,6 +419,7 @@ class GatewayApprovalRequest {
   final GatewayApprovalBoundary? boundary;
   final GatewayApprovalEffect? effect;
   final GatewayApprovalRuleProposal? ruleProposal;
+  final ApprovalFileDiff? fileDiff;
 
   GatewayApprovalRequest._({
     required this.command,
@@ -415,6 +441,7 @@ class GatewayApprovalRequest {
     this.boundary,
     this.effect,
     this.ruleProposal,
+    this.fileDiff,
   }) : choices = List.unmodifiable(choices),
        jobs = List.unmodifiable(jobs);
 
@@ -560,6 +587,7 @@ class GatewayApprovalRequest {
     'runs_on': runsOn,
     'boundary': boundary?.toJson(),
     'effect': effect?.toJson(),
+    'file_diff': fileDiff?.toJson(),
     'rule_proposal': ruleProposal?.toJson(),
   };
 
@@ -607,6 +635,9 @@ class GatewayApprovalRequest {
     final runsOn = trimmedString('runs_on');
     final boundary = GatewayApprovalBoundary.fromJson(data['boundary']);
     final effect = GatewayApprovalEffect.fromJson(data['effect']);
+    final fileDiff = kind == GatewayApprovalKind.command
+        ? ApprovalFileDiff.parse(data['file_diff'])
+        : null;
     final ruleProposal = GatewayApprovalRuleProposal.fromJson(
       data['rule_proposal'],
     );
@@ -632,6 +663,7 @@ class GatewayApprovalRequest {
       boundary: boundary,
       effect: effect,
       ruleProposal: ruleProposal,
+      fileDiff: fileDiff,
       allowPermanent: allowPermanent,
       smartDenied: smartDenied,
       choices: const [],
@@ -668,6 +700,7 @@ class GatewayApprovalRequest {
       boundary: boundary,
       effect: effect,
       ruleProposal: ruleProposal,
+      fileDiff: fileDiff,
       allowPermanent: allowPermanent,
       smartDenied: smartDenied,
       choices: choices,

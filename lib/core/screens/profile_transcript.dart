@@ -66,6 +66,7 @@ class ProfileTranscript extends StatefulWidget {
   activityTrailingBuilder;
   final List<Widget> tail;
   final Future<void> Function()? onLoadOlder;
+  final Map<(String, int), String> outcomes;
   final ConversationActivity? activity;
   final List<ProfileActivityTab> additionalActivityTabs;
   final ValueChanged<bool>? onCaptureChanged;
@@ -98,6 +99,7 @@ class ProfileTranscript extends StatefulWidget {
     required this.onRefreshHistory,
     this.onLoadOlder,
     required this.messageBuilder,
+    this.outcomes = const {},
     this.activityTrailingBuilder,
     required this.tail,
     this.activity,
@@ -1584,6 +1586,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                       ),
                       child: section.isActivity
                           ? ProfileToolActivitySection(
+                              outcomes: widget.outcomes,
                               section: section,
                               noticeBuilder: _messageBody,
                               trailing: widget.activityTrailingBuilder?.call(
@@ -2010,6 +2013,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                         ),
                         child: section.isActivity
                             ? ProfileToolActivitySection(
+                                outcomes: widget.outcomes,
                                 section: section,
                                 noticeBuilder: widget.messageBuilder,
                                 trailing: widget.activityTrailingBuilder?.call(

@@ -13,6 +13,7 @@ import 'chat_reading_source.dart';
 import 'remote_files_client.dart';
 import 'remote_file_saver.dart';
 import 'web_preview.dart';
+import 'ws_client.dart';
 import 'workspace_connection_failure.dart';
 
 enum OutputPreviewKind { image, svg, external, html, pdf, text }
@@ -66,6 +67,7 @@ final class ChatOutputsObservation {
 final class ChatOutputsSession extends ChangeNotifier {
   ChatOutputsSession({
     required this._history,
+    this._checkpoint,
     required Future<RemoteFileDownload> Function(String path) download,
     required Future<RemoteTextPreview> Function(String path) readText,
     Future<void> Function(RemoteFileDownload)? deliver,
@@ -81,6 +83,28 @@ final class ChatOutputsSession extends ChangeNotifier {
   }
 
   final ChatReadingSource _history;
+  final FileCheckpointRequest? _checkpoint;
+
+  bool hasFileHistory(ChatOutput output) =>
+      _checkpoint != null &&
+      _active &&
+      !_retired &&
+      _history.current &&
+      output.path != null &&
+      output.url == null &&
+      !output.path!.startsWith('data:') &&
+      identical(_outputs[output.target]?.item, output);
+
+  FileHistorySession fileHistory(ChatOutput output) {
+    if (!hasFileHistory(output)) throw StateError('No owning chat.');
+    return FileHistorySession._(output.path!, (method, params) async {
+      if (!hasFileHistory(output)) throw StateError('Chat closed.');
+      final reply = await _checkpoint!(method, params);
+      if (!hasFileHistory(output)) throw StateError('Chat closed.');
+      return reply;
+    });
+  }
+
   final Future<RemoteFileDownload> Function(String) _downloadFile;
   final Future<RemoteTextPreview> Function(String) _previewText;
   final Future<void> Function(RemoteFileDownload) _deliver;
@@ -371,4 +395,137 @@ bool _isHtmlPreview(ChatOutput output, RemoteTextPreview preview) {
 bool _hasHtmlExtension(String name) {
   final lower = name.toLowerCase();
   return lower.endsWith('.html') || lower.endsWith('.htm');
+}
+
+typedef FileCheckpointRequest =
+    Future<Map<String, dynamic>> Function(
+      String method,
+      Map<String, dynamic> params,
+    );
+
+class FileVersion {
+  FileVersion(Map row)
+    : hash = row['hash'] as String,
+      reason = row['reason'] as String,
+      date = DateTime.fromMillisecondsSinceEpoch(
+        ((row['timestamp'] as num) * 1000).round(),
+      );
+  final String hash, reason;
+  final DateTime date;
+}
+
+class FileVersionPreview {
+  FileVersionPreview(this.version, Map data)
+    : text = data['text'] as String?,
+      diff = data['diff'] as String?,
+      unavailable = data['unavailable'] as String?,
+      image = data['image'] == null
+          ? null
+          : UriData.parse(data['image'] as String).contentAsBytes();
+  final FileVersion version;
+  final String? text, diff, unavailable;
+  final Uint8List? image;
+}
+
+class FileHistorySession extends ChangeNotifier {
+  FileHistorySession._(this.path, this._request);
+  final String path;
+  final FileCheckpointRequest _request;
+  List<FileVersion> versions = const [];
+  String? matches, error, _base;
+  FileVersionPreview? preview;
+  bool loading = false, enabled = true;
+  bool _disposed = false, _restoring = false;
+
+  Future<void> load([FileVersion? version]) async {
+    if (_disposed ||
+        loading ||
+        _restoring ||
+        (version != null && !versions.contains(version))) {
+      return;
+    }
+    loading = true;
+    error = null;
+    preview = null;
+    notifyListeners();
+    try {
+      final result = await _request('rollback.file_history', {
+        'path': path,
+        if (version != null) 'hash': version.hash,
+      });
+      if (_disposed) return;
+      enabled = result['enabled'] as bool;
+      final base = result['current_hash'] as String;
+      final rows = (result['versions'] as List)
+          .map((row) => FileVersion(row as Map))
+          .toList();
+      if (enabled && (base.isEmpty || rows.any((v) => v.hash.isEmpty))) {
+        throw const FormatException('Missing file digest');
+      }
+      versions = List.unmodifiable(rows);
+      matches = result['matches'] as String?;
+      if (version != null && enabled) {
+        if (base != _base ||
+            rows.where((v) => v.hash == version.hash).length != 1) {
+          error = 'The file changed. Select a version again to review it.';
+        } else {
+          preview = FileVersionPreview(version, result['preview'] as Map);
+        }
+      }
+      _base = base;
+    } catch (e) {
+      if (_disposed) return;
+      versions = const [];
+      error =
+          e is JsonRpcError &&
+              (e.reason == 'unsupported_terminal_backend' || e.code == -32601)
+          ? 'This host does not support file history.'
+          : 'Could not read file history for this chat and path.';
+    } finally {
+      loading = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// Consume the reviewed digest even on refusal or transport loss. A second
+  /// attempt must start with a new comparison, never a replay of the write.
+  Future<String?> restore(FileVersionPreview reviewed) async {
+    if (_disposed ||
+        loading ||
+        _restoring ||
+        !identical(reviewed, preview) ||
+        _base == null ||
+        reviewed.version.hash == matches) {
+      return 'Select a version and review it again.';
+    }
+    _restoring = true;
+    final base = _base!;
+    _base = null;
+    preview = null;
+    versions = const [];
+    try {
+      final result = await _request('rollback.file_restore', {
+        'path': path,
+        'hash': reviewed.version.hash,
+        'current_hash': base,
+      });
+      if (result['ok'] == true) return null;
+      return error =
+          result['error'] is String && (result['error'] as String).isNotEmpty
+          ? result['error'] as String
+          : 'Hermes refused the restore. Refresh file history.';
+    } catch (_) {
+      return error =
+          'Restore could not be confirmed. Refresh history to check the file.';
+    } finally {
+      _restoring = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 }

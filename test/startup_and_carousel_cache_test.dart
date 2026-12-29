@@ -2171,52 +2171,41 @@ void main() {
     },
   );
 
-  test(
-    'BotsRepository.presence skips ownership probes for idle resident sessions',
-    () async {
-      final fixture = BotsFixture();
-      final probedKeys = <String>{};
-      final repository = BotsRepository(
-        scope: fixture.repository.scope,
-        instance: fixture.repository.instance,
-        groupObservations: fixture.repository.groupObservations,
-        read: (profile, method, params) async {
-          if (method == 'session.active_list') {
-            return {
-              'sessions': [
-                {
-                  'id': 'runtime-idle-1',
-                  'session_key': 'idle-chat-1',
-                  'status': 'idle',
-                },
-                {
-                  'id': 'runtime-idle-2',
-                  'session_key': 'idle-chat-2',
-                  'status': 'idle',
-                },
-              ],
-            };
-          }
-          return fixture.read(profile, method, params);
-        },
-        command: (_, _, _, _, _) async => <String, dynamic>{},
-        ownership: (profile, sessions) async {
-          probedKeys.addAll(sessions);
-          return const <String>{};
-        },
-      );
-      final roster = await repository.bots();
-      final observation = await repository.presence(roster);
-      expect(observation.validated, isTrue);
-      expect(
-        probedKeys,
-        isEmpty,
-        reason:
-            'Idle resident runtimes cannot change bot presence and must not trigger cross-profile ownership probes',
-      );
-      expect(observation.values.values, everyElement(BotPresence.idle));
-    },
-  );
+  test('BotsRepository.presence requests each profile once', () async {
+    final fixture = BotsFixture();
+    final reads = <String>[];
+    final repository = BotsRepository(
+      scope: fixture.repository.scope,
+      instance: fixture.repository.instance,
+      groupObservations: fixture.repository.groupObservations,
+      read: (profile, method, params) async {
+        if (method == 'session.active_list') {
+          reads.add(profile);
+          return {
+            'sessions': [
+              {
+                'id': 'runtime-idle-1',
+                'session_key': 'idle-chat-1',
+                'status': 'idle',
+              },
+              {
+                'id': 'runtime-idle-2',
+                'session_key': 'idle-chat-2',
+                'status': 'idle',
+              },
+            ],
+          };
+        }
+        return fixture.read(profile, method, params);
+      },
+      command: (_, _, _, _, _) async => <String, dynamic>{},
+    );
+    final roster = await repository.bots();
+    final observation = await repository.presence(roster);
+    expect(observation.validated, isTrue);
+    expect(reads, unorderedEquals(roster.map((bot) => bot.profile.name)));
+    expect(observation.values.values, everyElement(BotPresence.idle));
+  });
 
   test(
     'ProfileGatewayConnection coalesces concurrent in-flight discover calls',

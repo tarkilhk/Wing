@@ -12,6 +12,38 @@ import '../presentation/source_highlighting.dart';
 import '../services/completion_diagnostics.dart';
 import '../theme/wing_theme.dart';
 
+Color diffLineColor(String line, WingTokens colors) => line.startsWith('+')
+    ? colors.success
+    : line.startsWith('-')
+    ? colors.danger
+    : colors.onSurface;
+
+/// A selectable view of exactly the unified diff supplied by Hermes.
+class WingFileDiff extends StatelessWidget {
+  const WingFileDiff(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = WingTokens.of(context);
+    final lines = text.split('\n');
+    return viewportSelection(
+      SelectableText.rich(
+        TextSpan(
+          style: colors.typography.mono,
+          children: [
+            for (final (index, line) in lines.indexed)
+              TextSpan(
+                text: index == 0 ? line : '\n$line',
+                style: TextStyle(color: diffLineColor(line, colors)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// A read-only viewport over exact source, shared by chat and Activity viewers.
 /// Parsing retains full grammar context; only visible display ranges get spans.
 class SourceCodeText extends StatefulWidget {

@@ -1847,7 +1847,6 @@ void main() {
             read: botFixture.read,
 
             command: (_, _, _, _, _) async => throw StateError('Passive only'),
-            ownership: (_, _) async => throw StateError('No runtime reads'),
           ),
         ],
         now: () => now,

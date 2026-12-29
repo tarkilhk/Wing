@@ -8,7 +8,7 @@ Feature ID: `attachments-and-sharing`.
 
 - `attachments-and-sharing.stage` — Review picked captured pasted or shared content.
 - `attachments-and-sharing.cancel` — Remove or abandon only the intended draft item.
-- `attachments-and-sharing.deliver` — Send admitted bytes once and restore staged work.
+- `attachments-and-sharing.deliver` — Send admitted bytes once and restore staged work. An accepted attachment stays on its original message when you choose **Interrupt and run next** in the queue.
 
 ## How to get to it (user POV)
 

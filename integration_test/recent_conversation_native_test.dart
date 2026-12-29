@@ -365,9 +365,6 @@ Future<void> _incomingJourney(
       onDispatched();
       return gatewayFor(profile).call(method, params);
     },
-    ownership: (profile, ids) async => ids
-        .where((id) => host.sessions(profile).any((row) => row['id'] == id))
-        .toSet(),
   );
   host.groupReply(1);
   final bots = BotsSession((_) async => [repository]);

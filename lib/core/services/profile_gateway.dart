@@ -1719,9 +1719,7 @@ class ProfileGateway {
       'session_id': sessionId,
       'submission_id': submissionId,
       'text': text,
-      // Stock Hermes omits queued edit/steer controls when cli_turn_v1
-      // (clarify_batch) is present on a queued admission.
-      if (!queued && canonicalClarifyBatch) 'clarify_batch': true,
+      if (canonicalClarifyBatch) 'clarify_batch': true,
       if (queued) 'queued': true,
       if (replyTo != null) 'reply_to': replyTo.toJson(),
       if (hasGoalResume) 'goal_resume': goalResume,

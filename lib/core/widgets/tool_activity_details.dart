@@ -1409,13 +1409,7 @@ TextSpan _lineSpan(
   return TextSpan(
     text: '${first ? '' : '\n'}$line',
     style: block.format == ToolDetailFormat.diff
-        ? TextStyle(
-            color: line.startsWith('+')
-                ? colors.success
-                : line.startsWith('-')
-                ? colors.danger
-                : colors.onSurface,
-          )
+        ? TextStyle(color: diffLineColor(line, colors))
         : null,
   );
 }

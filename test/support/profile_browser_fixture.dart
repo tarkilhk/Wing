@@ -60,7 +60,6 @@ class ProfileBrowserFixture {
         ),
       ).call(method, params),
       command: (_, _, _, _, _) async => throw StateError('Passive appearance'),
-      ownership: (_, _) async => throw StateError('No presence reads'),
     );
     final session = BotsSession((_) async => [source]);
     try {

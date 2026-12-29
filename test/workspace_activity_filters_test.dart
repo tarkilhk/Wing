@@ -259,7 +259,6 @@ void main() {
           read: fixture.read,
 
           command: fixture.command,
-          ownership: fixture.ownership,
         ),
       ],
       now: () => now,

@@ -152,13 +152,19 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   python3 scripts/test_nightly_native.py recents-momentum --output build/feature-verification/recents-momentum
   ```
 
+Use [Chat items](outputs-and-viewers.md) to recover one file without rewinding the chat. After reconnect, refresh Subagents to settle exact tasks in [Activity](chat-activity.md).
+
 ### Read-only saved-chat contract on an existing server
 
 With authorized diagnostic access, supply the gateway Webapp base URL, a private
 username/password JSON file and a profile containing saved messages:
 
 ```sh
-WING_HERMES_URL='https://<gateway-webapp-host>' WING_HERMES_LOGIN_FILE=/path/to/private-login.json WING_HERMES_PROFILE='<profile>' flutter test --no-pub test/existing_backend_readonly_live_test.dart
+# The read-only probe was retired from the routine test tree. Run it against the current app.
+mkdir -p build/wing-review
+git show c3b1470ea08cc2d06dabfbf787cd7c8b710b2b67:test/existing_backend_readonly_live_test.dart |
+  sed "s|import 'support/|import '../../test/support/|" > build/wing-review/reopen_test.dart
+WING_HERMES_URL='https://<gateway-webapp-host>' WING_HERMES_LOGIN_FILE=/path/to/private-login.json WING_HERMES_PROFILE='<profile>' flutter test --no-pub -j 2 build/wing-review/reopen_test.dart --name 'existing saved chats|existing gateway authenticates|existing server authenticates'
 ```
 
 The named `existing saved chats reopen with canonical authority and readable
@@ -176,7 +182,7 @@ canonical session support.
 
 To check one reported conversation through the production workspace controller,
 add `WING_HERMES_SESSION='<saved-session-id>'` to those environment variables and
-select `--plain-name 'requested saved conversation'`. It requires nonempty saved
+replace the name filter with `--plain-name 'requested saved conversation is readable independently of attachment'`. It requires nonempty saved
 history before attachment completes, then reports whether canonical attachment
 succeeded or a visible attachment failure remains. This targeted case establishes
 readability, not permission to force takeover or proof of message submission.

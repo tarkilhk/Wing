@@ -6,7 +6,7 @@ Feature ID: `bots`.
 
 ## Sub-features
 
-- `bots.chat` — Open the exact bot conversation. Registry lookup follows the root title and opens the current compression tip. First open creates the named hidden Bot Chat atomically; reopening or recovering a lost acknowledgement adopts the confirmed server conversation.
+- `bots.chat` — Open the exact bot conversation. Registry lookup follows the root title and opens the current compression tip. First open creates the named hidden Bot Chat atomically; reopening or recovering a lost acknowledgement adopts the confirmed server conversation. Status covers visible chats in that profile. Waiting for input takes priority over working. A failed status read leaves that bot unknown unless its worker has a fresh heartbeat.
 - `bots.groups` — Read and manage a hosted discussion with the same conversation frame, responsive composer, reading mode and approval review as other chats. Exact member activity distinguishes queued, running and stopping work; a working room does not mark every member active.
 - Group options → Edit members changes local seats in an existing idle room without creating another group. Existing remote seats stay in place. The form retains its captured revision and draft after refusal; an uncertain save retries the same event and membership. The gateway enforces eligibility, the two-to-six-member range and retaining the current lead. Earlier replies and your composer draft remain in the same room.
 - Each member reply can show its own Activity disclosure with the gateway's bounded tool names, reported failures and optional durations. Omitted-call counts remain explicit. These summaries contain no private arguments, results or worker transcripts, and remain readable after reopening.
@@ -45,6 +45,8 @@ refresh hides the working pulse until a fresh read confirms activity. Use the
 original view's Refresh action to retry and see feedback there.
 
 ## Driving it with Wing harnesses
+
+Run `flutter test --no-pub -j 2 test/bots_contract_test.dart test/bots_refresh_scheduling_test.dart` for shared session IDs on distinct profiles and isolated status failures.
 
 Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-preconditions). Use the [verification workflow](../../.agents/skills/verify-wing/SKILL.md) for launch, readiness, evidence and cleanup.
 

@@ -15,8 +15,10 @@ final class TranscriptResourceSession {
     required this._readHistory,
     required this._createSkillReader,
     this._openItemsReading,
+    this._checkpoint,
   });
 
+  final FileCheckpointRequest? _checkpoint;
   final OwnedRemoteFiles files;
   final Future<ProfileHistoryPage> Function(int, String?) _readHistory;
   final SkillReaderSession Function(SkillReaderTarget) _createSkillReader;
@@ -43,6 +45,7 @@ final class TranscriptResourceSession {
       history:
           reading ??
           ChatReadingSource(read: _readHistory, isCurrent: () => !_closed),
+      checkpoint: reading == null ? null : _checkpoint,
       download: files.download,
       readText: files.readText,
     );

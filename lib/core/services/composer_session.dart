@@ -596,6 +596,17 @@ class ComposerSession {
     return ComposerQueueActions(
       supportsEdit: supportsEdit,
       supportsSteer: supportsSteer,
+      supportsSendNext:
+          admission != null &&
+          admission.queued &&
+          admission.controls.contains('send_next'),
+      sendNextUnavailableReason:
+          unavailable ??
+          (!runtime.connected
+              ? 'Reconnect before running this message.'
+              : _editing != null
+              ? 'Finish editing the queued message first.'
+              : null),
       editUnavailableReason:
           unavailable ??
           (supportsEdit

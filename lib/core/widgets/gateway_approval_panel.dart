@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../models/gateway_approval.dart';
 import '../theme/wing_theme.dart';
 import 'selection_viewport.dart';
+import 'source_code_text.dart';
 import 'studio_error.dart';
 import 'studio_form_actions.dart';
 import 'studio_selection_tile.dart';
@@ -52,6 +53,23 @@ class ApprovalRequestDetails extends StatelessWidget {
               edit.entries.map((e) => '${e.key}: ${e.value}').join('\n'),
               style: theme.textTheme.bodyMedium,
             ),
+        ] else if (request.fileDiff case final change?) ...[
+          viewportSelection(
+            SelectableText(change.path, style: theme.textTheme.titleSmall),
+          ),
+          if (change.partial)
+            const Text(
+              'Partial preview · Some changes are omitted.',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          WingFileDiff(change.diff),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Original request'),
+            children: [
+              viewportSelection(SelectableText(request.displaySubject)),
+            ],
+          ),
         ] else ...[
           viewportSelection(
             SelectableText(

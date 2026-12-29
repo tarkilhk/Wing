@@ -43,6 +43,40 @@ class McpOAuth extends ChangeNotifier {
   String get status => _status;
   String? get error => _error;
   bool get busy => _busy;
+  bool? _stored;
+  bool? get storedSignIn => _stored;
+  bool _removing = false;
+  String get _serverPath => 'mcp/servers/${Uri.encodeComponent(name)}';
+
+  Future<void> signOut() async {
+    if (_disposed ||
+        _busy ||
+        _removing ||
+        _status != 'error' ||
+        _stored != true) {
+      throw const AdministrationFailure('This sign-in has changed.');
+    }
+    _removing = true;
+    _administration.server.retain();
+    try {
+      final reply = await _administration.write(
+        'POST',
+        '$_serverPath/sign-out',
+      );
+      if (reply['ok'] != true) {
+        throw const AdministrationFailure('Sign-out was not confirmed.');
+      }
+      if (_disposed) return;
+      _stored = false;
+      _status = 'signedOut';
+      _error = null;
+      _changed();
+    } finally {
+      _removing = false;
+      _administration.server.release();
+    }
+  }
+
   bool get callbackAccepted => _callbackAccepted;
   bool get pending => _sessionId != null && _status == 'pending';
   bool get canRecoverPoll =>
@@ -146,8 +180,19 @@ class McpOAuth extends ChangeNotifier {
     return 'Sign-in could not be confirmed. Check the connection and try again.';
   }
 
+  Future<void> _readStoredSignIn() async {
+    if (_disposed || _closing) return;
+    // A failed lookup says nothing about the credentials on disk. Check once.
+    final result = await _administration.optionalRead('$_serverPath/auth');
+    if (!_disposed && result?['stored'] is bool) {
+      _stored = result!['stored'] as bool;
+    }
+  }
+
   Future<void> start() async {
-    if (_busy || pending || _disposed) return;
+    if (_busy || pending || _disposed || _removing) return;
+    _stored = null;
+    _status = 'idle';
     _sessionId = null;
     _pollBlocked = true;
     _authUrl = null;
@@ -274,6 +319,15 @@ class McpOAuth extends ChangeNotifier {
       _schedulePoll();
     } catch (e) {
       _error = _failure(e);
+      if (e is JsonRpcError &&
+          e.method == 'mcp.servers.oauth.start' &&
+          e.code == 5024 &&
+          !_terminalRequired &&
+          !isTemporaryWorkspaceFailure(e)) {
+        _status = 'error';
+        _changed();
+        await _readStoredSignIn();
+      }
     } finally {
       try {
         if (_disposed || _sessionId == null) await _closeListener();
@@ -364,7 +418,20 @@ class McpOAuth extends ChangeNotifier {
               summary: 'Sign-in did not complete.',
             )
           : null;
-      if (!pending) await _closeListener();
+      if (_status == 'error') {
+        _busy = true;
+        _administration.server.retain();
+        _changed();
+        try {
+          await _closeListener();
+          await _readStoredSignIn();
+        } finally {
+          _busy = false;
+          _administration.server.release();
+        }
+      } else if (!pending) {
+        await _closeListener();
+      }
       _schedulePoll();
     } catch (e) {
       if (!_closing) {
