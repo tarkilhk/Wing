@@ -1663,20 +1663,8 @@ void main() {
       );
       final composerFocus = composerEditor.widget.focusNode;
       await _pumpUntil(tester, () => composerFocus.hasFocus);
-      // Entering the draft updates the composer; explicitly request the Android
-      // IME if the tap or enterText left it hidden (mInputShown=false).
       await tester.enterText(composer, draft);
-      var keyboardAttempts = 0;
-      await _pumpUntil(tester, () {
-        if (composerFocus.hasFocus && tester.view.viewInsets.bottom > 0) {
-          return true;
-        }
-        if (composerFocus.hasFocus && keyboardAttempts % 20 == 0) {
-          composerEditor.requestKeyboard();
-        }
-        keyboardAttempts++;
-        return false;
-      });
+      await _waitForFocusedKeyboard(tester, composerEditor);
 
       final opening = fixture.contextGate = Completer();
       await tapJourneyControl(tester, ring);
@@ -1969,18 +1957,11 @@ void main() {
                 tester.widget<TextField>(reason).enabled == true &&
                 !tester.widget<EditableText>(reasonEditor).readOnly,
           );
-          // The tap must restore focus. Android can leave the IME hidden after
-          // the disabled field reconnects, so request it without retyping.
+          // The tap must restore focus without retyping the retained reason.
           await tapJourneyControl(tester, reason);
           final editor = tester.state<EditableTextState>(reasonEditor);
           await _pumpUntil(tester, () => editor.widget.focusNode.hasFocus);
-          if (tester.view.viewInsets.bottom == 0) editor.requestKeyboard();
-          await _pumpUntil(
-            tester,
-            () =>
-                tester.widget<EditableText>(reasonEditor).focusNode.hasFocus &&
-                tester.view.viewInsets.bottom > 0,
-          );
+          await _waitForFocusedKeyboard(tester, editor);
           await _revealApprovalDecisionWithKeyboard(tester, reject);
           await captureJourney(tester, 'typed-denial-failed-$suffix');
           harness.fixture.failTypedApproval = false;
@@ -4084,6 +4065,27 @@ Future<void> _chooseComposerAction(WidgetTester tester, String action) async {
   await tester.pump();
   await gesture.up();
   await _settle(tester);
+}
+
+// Android may drop a show request while an input connection is reopening.
+// Only ask again while the original editor has focus. A lost focus or missing
+// native inset must still fail the journey within the usual deadline.
+Future<void> _waitForFocusedKeyboard(
+  WidgetTester tester,
+  EditableTextState editor,
+) async {
+  final clock = tester.binding.clock;
+  var nextRequest = clock.now();
+  await _pumpUntil(tester, () {
+    if (!editor.mounted || !editor.widget.focusNode.hasFocus) return false;
+    if (tester.view.viewInsets.bottom > 0) return true;
+    final now = clock.now();
+    if (!now.isBefore(nextRequest)) {
+      editor.requestKeyboard();
+      nextRequest = now.add(const Duration(seconds: 2));
+    }
+    return false;
+  });
 }
 
 Future<void> _revealApprovalDecisionWithKeyboard(
