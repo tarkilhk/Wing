@@ -73,6 +73,8 @@ class SourceCodeText extends StatefulWidget {
 }
 
 class _SourceCodeTextState extends State<SourceCodeText> {
+  static const _maxRetainedSpans = 128;
+
   Timer? _debounce;
   late SourceDocument _document;
   late _SourceController _controller;
@@ -88,6 +90,7 @@ class _SourceCodeTextState extends State<SourceCodeText> {
   var _ready = true;
   bool? _overflow;
   bool _refreshing = false;
+  bool _needsRefresh = false;
   CodeIndicatorValueNotifier? _viewport;
   (TextStyle, bool)? _editorInputs;
   Widget? _editorView;
@@ -120,7 +123,7 @@ class _SourceCodeTextState extends State<SourceCodeText> {
         oldWidget.numberedLines != widget.numberedLines) {
       _document = SourceDocument.literal(widget.text);
       _controller.setDocument(_document, _segmentLength);
-      _refreshViewport();
+      _refreshViewport(markPending: true);
     }
     _ready = false;
     _debounce?.cancel();
@@ -158,7 +161,7 @@ class _SourceCodeTextState extends State<SourceCodeText> {
       if (mounted && revision == _revision) {
         _document = document;
         _controller.setDocument(document, _segmentLength);
-        _refreshViewport();
+        _refreshViewport(markPending: true);
       }
     } catch (error, stack) {
       FlutterError.reportError(
@@ -174,32 +177,67 @@ class _SourceCodeTextState extends State<SourceCodeText> {
     }
   }
 
-  void _refreshViewport() {
+  void _refreshViewport({bool markPending = false}) {
     if (_refreshing ||
         (_vertical.hasClients &&
             _vertical.position.isScrollingNotifier.value) ||
         (_horizontal.hasClients &&
             _horizontal.position.isScrollingNotifier.value)) {
+      if (markPending) _needsRefresh = true;
       return;
     }
     _refreshing = true;
+    _needsRefresh = false;
     try {
       final paragraphs = _viewport?.value?.paragraphs;
       final anchor = paragraphs == null || paragraphs.isEmpty
           ? null
-          : paragraphs.first;
-      if (anchor == null || !_vertical.hasClients) {
+          : paragraphs.firstWhere(
+              (p) => p.offset.dy + p.paragraph.height > 0,
+              orElse: () => paragraphs.first,
+            );
+      if (anchor == null ||
+          !_vertical.hasClients ||
+          !_vertical.position.hasPixels) {
         _controller.forceRepaint();
         return;
       }
-      // The editor estimates unvisited wrapped heights. Keep the same visible
-      // source range when retiring cached paragraphs or publishing colors.
-      final top = anchor.index * anchor.paragraph.preferredLineHeight;
-      _vertical.jumpTo(top);
+      // re_editor clears its display list during forceRepaint and estimates
+      // startIndex as (pixels / lineHeight).ceil(). Probe just below the
+      // anchor's estimated top so rounding never skips it, then restore the
+      // exact visible offset without ballistic clamping against temporarily
+      // unmeasured trailing wrapped paragraphs.
+      final position = _vertical.position;
+      final probe = anchor.index == 0
+          ? 0.0
+          : (anchor.index - 0.5) * anchor.paragraph.preferredLineHeight;
+      position.correctPixels(probe);
       _controller.forceRepaint();
-      _vertical.jumpTo(
-        (top - anchor.offset.dy).clamp(0.0, _vertical.position.maxScrollExtent),
-      );
+      final refreshed = _viewport?.value?.paragraphs;
+      CodeLineRenderParagraph? current;
+      if (refreshed != null) {
+        for (final paragraph in refreshed) {
+          if (paragraph.index == anchor.index) {
+            current = paragraph;
+            break;
+          }
+        }
+      }
+      final target = current == null
+          ? math.max(0.0, probe - anchor.offset.dy)
+          : math.max(
+              0.0,
+              position.pixels + (current.offset.dy - anchor.offset.dy),
+            );
+      if (target != position.pixels) {
+        position.correctPixels(target);
+        final render = _controller.selectionRender;
+        if (render != null && render.attached) {
+          render.markNeedsLayout();
+        } else {
+          _vertical.jumpTo(target.clamp(0.0, position.maxScrollExtent));
+        }
+      }
     } finally {
       _refreshing = false;
     }
@@ -345,11 +383,15 @@ class _SourceCodeTextState extends State<SourceCodeText> {
         child: NotificationListener<ScrollEndNotification>(
           onNotification: (_) {
             if (_refreshing) return false;
+            final shouldRetire =
+                _controller.cachedSpanCount > _maxRetainedSpans;
+            if (!_needsRefresh && !shouldRetire) return false;
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) {
-                _controller.clearSpans();
-                _refreshViewport();
-              }
+              if (!mounted) return;
+              final retire = _controller.cachedSpanCount > _maxRetainedSpans;
+              if (!_needsRefresh && !retire) return;
+              if (retire) _controller.clearSpans();
+              _refreshViewport();
             });
             return false;
           },
@@ -409,6 +451,8 @@ class _SourceController extends CodeLineEditingControllerDelegate {
   TextStyle? _style;
   Brightness? _brightness;
   Color? _muted;
+
+  int get cachedSpanCount => _spans.length;
 
   void clearSpans() => _spans.clear();
 

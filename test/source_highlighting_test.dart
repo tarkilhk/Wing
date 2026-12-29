@@ -974,4 +974,251 @@ void main() {
       }
     }
   }
+
+  CodeLinePosition topVisibleSourcePosition(WidgetTester tester) {
+    dynamic fieldRender;
+    void visit(Element element) {
+      if (element.renderObject?.runtimeType.toString() == '_CodeFieldRender') {
+        fieldRender = element.renderObject;
+        return;
+      }
+      element.visitChildren(visit);
+    }
+
+    tester.element(find.byType(CodeEditor)).visitChildren(visit);
+    expect(fieldRender, isNotNull);
+    final position =
+        fieldRender.calculateTextPosition(const Offset(4, 4))
+            as CodeLinePosition?;
+    expect(position, isNotNull);
+    return position!;
+  }
+
+  testWidgets(
+    'wrapped long command keeps scroll position after drag ends and highlighting enables',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      // Single long line that splits into 2 wrapped display segments where
+      // segment 0 alone is taller than the 160 px viewport.
+      const command =
+          'hermes -p default chat -Q -q "Verify identity, preserve existing '
+          'notes, avoid duplicates, change only tasting notes, no repeat '
+          'consumption or purchases. Well balanced, with bright, high acidity '
+          'that cut through the richness of the mushroom and Gruyere quiche. '
+          'Would pair very well with other rich, fatty dishes. Read back live '
+          'and return verified text and ID or exact blocker."';
+
+      Widget app({required bool highlight}) => MaterialApp(
+        theme: wingTheme(Brightness.dark),
+        home: Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.all(24),
+            child: SourceCodeText(
+              text: command,
+              language: 'bash',
+              highlightingEnabled: highlight,
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 13,
+                height: 1.4,
+              ),
+              wrap: true,
+              maxHeight: 160,
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(app(highlight: false));
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<CodeEditor>(find.byType(CodeEditor));
+      expect(editor.controller!.codeLines.length, 2);
+
+      // Drag down into the second half of the wrapped command and release.
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(SourceCodeText)),
+      );
+      for (var i = 0; i < 10; i++) {
+        await gesture.moveBy(const Offset(0, -20));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final scrolledPosition = topVisibleSourcePosition(tester);
+      expect(
+        scrolledPosition.index > 0 || scrolledPosition.offset > 100,
+        isTrue,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(
+        topVisibleSourcePosition(tester),
+        equals(scrolledPosition),
+        reason: 'Releasing a drag on a wrapped command must not jump back.',
+      );
+
+      // Enabling syntax highlighting while scrolled must color without jumping.
+      await tester.pumpWidget(app(highlight: true));
+      await tester.pump(const Duration(milliseconds: 100));
+      await settleSource(tester);
+      await tester.pumpAndSettle();
+      expect(
+        topVisibleSourcePosition(tester),
+        equals(scrolledPosition),
+        reason: 'Publishing syntax colors must preserve the scroll anchor.',
+      );
+      expect(
+        renderedSpan(
+          tester,
+        ).children!.where((span) => (span as TextSpan).style?.color != null),
+        isNotEmpty,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'highlighting completed during an active drag publishes after scroll settles without jumping',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      const command =
+          'hermes -p default chat -Q -q "Verify identity, preserve existing '
+          'notes, avoid duplicates, change only tasting notes, no repeat '
+          'consumption or purchases. Well balanced, with bright, high acidity '
+          'that cut through the richness of the mushroom and Gruyere quiche. '
+          'Would pair very well with other rich, fatty dishes. Read back live '
+          'and return verified text and ID or exact blocker."';
+
+      Widget app({required bool highlight}) => MaterialApp(
+        theme: wingTheme(Brightness.dark),
+        home: Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.all(24),
+            child: SourceCodeText(
+              text: command,
+              language: 'bash',
+              highlightingEnabled: highlight,
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 13,
+                height: 1.4,
+              ),
+              wrap: true,
+              maxHeight: 160,
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(app(highlight: false));
+      await tester.pumpAndSettle();
+
+      // Begin dragging and keep the finger held while highlighting finishes.
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(SourceCodeText)),
+      );
+      for (var i = 0; i < 8; i++) {
+        await gesture.moveBy(const Offset(0, -20));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final scrolledPosition = topVisibleSourcePosition(tester);
+
+      await tester.pumpWidget(app(highlight: true));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pump();
+
+      // Release finger: deferred repaint runs cleanly at the same scroll anchor.
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await settleSource(tester);
+      expect(topVisibleSourcePosition(tester), equals(scrolledPosition));
+      expect(
+        renderedSpan(
+          tester,
+        ).children!.where((span) => (span as TextSpan).style?.color != null),
+        isNotEmpty,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'large wrapped document keeps scroll position when offscreen paragraph caches retire',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      // 140 short lines followed by a tall wrapped line (>160 px tall) and
+      // trailing content, so scrolling through them caches >128 spans and
+      // triggers offscreen paragraph cache retirement on ScrollEndNotification.
+      final largeWrapped = [
+        for (var i = 0; i < 140; i++) 'echo "line $i"',
+        'echo "${'long_wrapped_token ' * 25}"',
+        'echo "trailing line 1"',
+        'echo "trailing line 2"',
+      ].join('\n');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(24),
+              child: SourceCodeText(
+                text: largeWrapped,
+                language: 'bash',
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 13,
+                  height: 1.4,
+                ),
+                wrap: true,
+                maxHeight: 160,
+              ),
+            ),
+          ),
+        ),
+      );
+      await settleSource(tester);
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<CodeEditor>(find.byType(CodeEditor));
+      final vertical = editor.scrollController!.verticalScroller;
+      // Step through all 140 lines so >128 distinct spans are built and cached.
+      for (var step = 0; step < 25; step++) {
+        final next = (vertical.offset + 120).clamp(
+          0.0,
+          vertical.position.maxScrollExtent,
+        );
+        vertical.jumpTo(next);
+        await tester.pump();
+      }
+      final center = tester.getCenter(find.byType(SourceCodeText));
+      final gesture = await tester.startGesture(center);
+      for (var i = 0; i < 8; i++) {
+        await gesture.moveBy(const Offset(0, -25));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final before = topVisibleSourcePosition(tester);
+      expect(before.index, greaterThanOrEqualTo(140));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(
+        topVisibleSourcePosition(tester),
+        equals(before),
+        reason:
+            'Retiring offscreen paragraph caches past line 140 must not jump.',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
