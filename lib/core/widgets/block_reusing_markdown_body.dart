@@ -1,20 +1,24 @@
-import 'selection_viewport.dart';
-import 'adaptive_markdown_table.dart';
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/cupertino.dart';
-
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../models/deliverable_reference.dart';
 import '../services/completion_diagnostics.dart';
 import '../services/web_preview.dart';
-import 'retained_markdown_paragraph.dart';
+import '../theme/wing_theme.dart';
+import 'adaptive_markdown_table.dart';
 import 'bot_mention_scope.dart';
+import 'retained_markdown_paragraph.dart';
+import 'selection_viewport.dart';
+import 'studio_error.dart' show dismissTransientError, showTransientError;
 
 /// Retains unchanged top-level prose blocks while a message grows.
 ///
@@ -262,11 +266,15 @@ class _BlockReusingMarkdownBodyState extends State<MarkdownWidget> {
           ? CompletionDiagnostics.start()
           : 0;
       final built = builder.build([_adaptTables(node)]);
-      final children =
+      final isRetainedText =
           widget.selectable &&
-              node is md.Element &&
-              _retainedTextTags.contains(node.tag) &&
-              !_hasCustomTextBlock(node, widget.builders)
+          node is md.Element &&
+          _retainedTextTags.contains(node.tag) &&
+          !_hasCustomTextBlock(node, widget.builders);
+      final blockquoteCopyText = isRetainedText && node.tag == 'blockquote'
+          ? markdownBlockquoteCopyText(node)
+          : '';
+      final children = isRetainedText
           ? [
               for (final (position, child) in retainMarkdownText(built).indexed)
                 // A grammar change (for example prose becoming a heading)
@@ -276,7 +284,12 @@ class _BlockReusingMarkdownBodyState extends State<MarkdownWidget> {
                   // Opaque nested blocks (such as stock code fences) still
                   // need the enclosing selection boundary. Retained inline
                   // controls own their nested boundaries independently.
-                  child: viewportSelection(child),
+                  child: node.tag == 'blockquote' && position == 0
+                      ? _MarkdownBlockquote(
+                          copyText: blockquoteCopyText,
+                          child: viewportSelection(child),
+                        )
+                      : viewportSelection(child),
                 ),
             ]
           : [for (final child in built) viewportSelection(child)];
@@ -546,3 +559,347 @@ bool _hasCustomTextBlock(
             builders.containsKey(node.tag)) ||
         (node.children?.any((child) => _hasCustomTextBlock(child, builders)) ??
             false));
+
+/// Extracts clean plain text from a parsed Markdown blockquote element.
+///
+/// Paragraphs and blocks are separated by blank lines, list items retain plain
+/// markers, and inline formatting resolves to visible text without `>` markers.
+String markdownBlockquoteCopyText(md.Element blockquote) =>
+    _extractQuoteBlocks(blockquote.children ?? const [], listDepth: 0)
+        .join('\n\n');
+
+const _quoteBlockTags = {
+  'p',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'ul',
+  'ol',
+  'blockquote',
+  'pre',
+  'table',
+  'hr',
+};
+
+List<String> _extractQuoteBlocks(
+  List<md.Node> nodes, {
+  required int listDepth,
+}) {
+  final blocks = <String>[];
+  final inlineRun = <md.Node>[];
+
+  void flushInline() {
+    if (inlineRun.isEmpty) return;
+    final text = _extractQuoteInline(inlineRun).trim();
+    inlineRun.clear();
+    if (text.isNotEmpty) blocks.add(text);
+  }
+
+  for (final node in nodes) {
+    if (node is md.Element && _quoteBlockTags.contains(node.tag)) {
+      flushInline();
+      switch (node.tag) {
+        case 'blockquote':
+          blocks.addAll(
+            _extractQuoteBlocks(
+              node.children ?? const [],
+              listDepth: listDepth,
+            ),
+          );
+        case 'ul' || 'ol':
+          final list = _extractQuoteList(node, listDepth: listDepth);
+          if (list.isNotEmpty) blocks.add(list);
+        case 'pre':
+          final code = _extractQuotePre(node);
+          if (code.isNotEmpty) blocks.add(code);
+        case 'table':
+          final table = _extractQuoteTable(node);
+          if (table.isNotEmpty) blocks.add(table);
+        case 'hr':
+          blocks.add('---');
+        default:
+          final text = _extractQuoteInline(node.children ?? const []).trim();
+          if (text.isNotEmpty) blocks.add(text);
+      }
+    } else {
+      inlineRun.add(node);
+    }
+  }
+  flushInline();
+  return blocks;
+}
+
+String _extractQuoteList(md.Element list, {required int listDepth}) {
+  final ordered = list.tag == 'ol';
+  var index = ordered ? (int.tryParse(list.attributes['start'] ?? '') ?? 1) : 1;
+  final indent = '  ' * listDepth;
+  final lines = <String>[];
+
+  for (final item in list.children ?? const <md.Node>[]) {
+    if (item is! md.Element || item.tag != 'li') continue;
+    final marker = ordered ? '${index++}. ' : '- ';
+    final itemChildren = item.children ?? const <md.Node>[];
+    final inlineRun = <md.Node>[];
+    var wroteMarker = false;
+
+    void emitText(String text) {
+      if (text.isEmpty) return;
+      if (!wroteMarker) {
+        lines.add('$indent$marker$text');
+        wroteMarker = true;
+      } else {
+        lines.add('$indent  $text');
+      }
+    }
+
+    void flushInline() {
+      if (inlineRun.isEmpty) return;
+      final text = _extractQuoteInline(inlineRun).trim();
+      inlineRun.clear();
+      emitText(text);
+    }
+
+    for (final child in itemChildren) {
+      if (child is md.Element && _quoteBlockTags.contains(child.tag)) {
+        flushInline();
+        switch (child.tag) {
+          case 'ul' || 'ol':
+            final nested = _extractQuoteList(child, listDepth: listDepth + 1);
+            if (nested.isNotEmpty) {
+              if (!wroteMarker) {
+                lines.add('$indent${marker.trimRight()}');
+                wroteMarker = true;
+              }
+              lines.add(nested);
+            }
+          case 'blockquote':
+            for (final block in _extractQuoteBlocks(
+              child.children ?? const [],
+              listDepth: listDepth + 1,
+            )) {
+              emitText(block);
+            }
+          case 'pre':
+            emitText(_extractQuotePre(child));
+          case 'table':
+            emitText(_extractQuoteTable(child));
+          case 'hr':
+            emitText('---');
+          default:
+            emitText(_extractQuoteInline(child.children ?? const []).trim());
+        }
+      } else {
+        inlineRun.add(child);
+      }
+    }
+    flushInline();
+  }
+  return lines.join('\n');
+}
+
+String _extractQuotePre(md.Element pre) =>
+    pre.textContent.replaceFirst(RegExp(r'\n$'), '');
+
+String _extractQuoteTable(md.Element table) {
+  final rows = <String>[];
+  void collect(md.Element element) {
+    for (final child in element.children ?? const <md.Node>[]) {
+      if (child is! md.Element) continue;
+      if (child.tag == 'tr') {
+        final cells = [
+          for (final cell in child.children ?? const <md.Node>[])
+            if (cell is md.Element && (cell.tag == 'th' || cell.tag == 'td'))
+              _extractQuoteInline(cell.children ?? const []).trim(),
+        ];
+        if (cells.any((cell) => cell.isNotEmpty)) {
+          rows.add(cells.join('\t'));
+        }
+      } else {
+        collect(child);
+      }
+    }
+  }
+
+  collect(table);
+  return rows.join('\n');
+}
+
+String _extractQuoteInline(List<md.Node> nodes) {
+  final buffer = StringBuffer();
+  for (final node in nodes) {
+    if (node is md.Text) {
+      buffer.write(node.text);
+      continue;
+    }
+    if (node is! md.Element) continue;
+    switch (node.tag) {
+      case 'br':
+        buffer.write('\n');
+      case 'img':
+        buffer.write(node.attributes['alt'] ?? '');
+      case deliverableElementTag:
+        buffer.write(node.attributes['name'] ?? '');
+      case 'wing-heading-anchor':
+        break;
+      case 'input':
+        if (node.attributes['type'] == 'checkbox') {
+          final checked =
+              node.attributes.containsKey('checked') &&
+              node.attributes['checked'] != 'false';
+          buffer.write(checked ? '[x] ' : '[ ] ');
+        }
+      default:
+        buffer.write(_extractQuoteInline(node.children ?? const []));
+    }
+  }
+  return buffer.toString();
+}
+
+/// Composes a Markdown blockquote with an icon-only copy action.
+class _MarkdownBlockquote extends StatelessWidget {
+  const _MarkdownBlockquote({required this.copyText, required this.child});
+
+  final String copyText;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final hasCopy = copyText.isNotEmpty;
+        if (!constraints.hasBoundedWidth) {
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              child,
+              if (hasCopy) _QuoteCopyButton(text: copyText, stacked: false),
+            ],
+          );
+        }
+        final enlarged = MediaQuery.textScalerOf(context).scale(14) > 22;
+        final stacked = hasCopy && (enlarged || constraints.maxWidth < 260);
+        if (stacked) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              child,
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: _QuoteCopyButton(text: copyText, stacked: true),
+              ),
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: child),
+            if (hasCopy) _QuoteCopyButton(text: copyText, stacked: false),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _QuoteCopyButton extends StatefulWidget {
+  const _QuoteCopyButton({required this.text, required this.stacked});
+
+  final String text;
+  final bool stacked;
+
+  @override
+  State<_QuoteCopyButton> createState() => _QuoteCopyButtonState();
+}
+
+class _QuoteCopyButtonState extends State<_QuoteCopyButton> {
+  final _errorKey = Object();
+  bool _busy = false;
+  bool _copied = false;
+  Timer? _reset;
+
+  @override
+  void didUpdateWidget(covariant _QuoteCopyButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) {
+      _reset?.cancel();
+      _copied = false;
+    }
+  }
+
+  Future<void> _copy() async {
+    if (_busy) return;
+    final text = widget.text;
+    dismissTransientError(context, errorKey: _errorKey);
+    _reset?.cancel();
+    setState(() {
+      _busy = true;
+      _copied = false;
+    });
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (!mounted) return;
+      final unchanged = widget.text == text;
+      setState(() {
+        _busy = false;
+        _copied = unchanged;
+      });
+      if (unchanged) {
+        _reset = Timer(const Duration(seconds: 2), () {
+          if (mounted) setState(() => _copied = false);
+        });
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      showTransientError(
+        context,
+        'Could not copy quote. Try again.',
+        errorKey: _errorKey,
+        icon: Icons.copy_outlined,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _reset?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final size = widget.stacked ? const Size(48, 48) : const Size(44, 48);
+    return StudioButtonPress(
+      child: IconButton(
+        tooltip: 'Copy quote',
+        constraints: BoxConstraints.tight(size),
+        style: IconButton.styleFrom(
+          minimumSize: size,
+          maximumSize: size,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.standard,
+          foregroundColor: _copied ? colors.primary : colors.onSurfaceVariant,
+        ),
+        onPressed: _busy ? null : _copy,
+        icon: _busy
+            ? SizedBox.square(
+                dimension: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.5,
+                  value: MediaQuery.disableAnimationsOf(context) ? .75 : null,
+                  semanticsLabel: 'Copying quote',
+                ),
+              )
+            : Icon(_copied ? Icons.check : Icons.copy_outlined, size: 17),
+      ),
+    );
+  }
+}

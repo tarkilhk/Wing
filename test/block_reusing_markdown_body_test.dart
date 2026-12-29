@@ -1,10 +1,18 @@
+import 'dart:async';
+
 import 'helpers/pump_markdown_widget.dart';
+import 'support/test_harness_helpers.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:markdown/markdown.dart' as md;
+import 'package:wing/core/models/transcript_message.dart';
+import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/block_reusing_markdown_body.dart';
 import 'package:wing/core/widgets/deliverable_attachment.dart';
 import 'package:wing/core/widgets/markdown_message_content.dart';
+import 'package:wing/core/widgets/profile_message.dart';
 
 Widget _host(
   Widget child, {
@@ -27,6 +35,11 @@ Widget _host(
 );
 
 void main() {
+  const capture = bool.fromEnvironment('CAPTURE_BLOCKQUOTE_COPY');
+  setUpAll(() async {
+    if (capture) await loadSdkTestFonts();
+  });
+
   testWidgets('1200-word message retains closed prose widgets and elements', (
     tester,
   ) async {
@@ -325,4 +338,281 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, ['new open', 'new download']);
   });
+
+  test('markdownBlockquoteCopyText preserves structure without quote markers', () {
+    const source = '''
+> ### Subject line
+>
+> First **bold** paragraph with `code`, a [link](https://example.test) and a hard break  
+> second line.
+>
+> - First bullet
+>   - Nested bullet
+> - [x] Done task
+> - [ ] Open task
+>
+> 3. Third item
+> 4. Fourth item
+>
+> > Nested quote paragraph.
+>
+> | Material | Lead time |
+> | --- | --- |
+> | Birch | 2 weeks |
+''';
+    final nodes = md.Document(
+      extensionSet: md.ExtensionSet.gitHubFlavored,
+      encodeHtml: false,
+    ).parseLines(source.trim().split('\n'));
+    final blockquote = nodes.single as md.Element;
+    expect(
+      markdownBlockquoteCopyText(blockquote),
+      'Subject line\n\n'
+      'First bold paragraph with code, a link and a hard break\nsecond line.\n\n'
+      '- First bullet\n'
+      '  - Nested bullet\n'
+      '- [x] Done task\n'
+      '- [ ] Open task\n\n'
+      '3. Third item\n'
+      '4. Fourth item\n\n'
+      'Nested quote paragraph.\n\n'
+      'Material\tLead time\n'
+      'Birch\t2 weeks',
+    );
+  });
+
+  testWidgets('blockquote copy button copies each quote independently', (
+    tester,
+  ) async {
+    final copied = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    const reply = '''
+### 3. What I'd reply to Woodform
+
+I would leave them free to choose the finishing method.
+
+> Hi, thanks for getting back to me!
+>
+> Yes, matt black on both faces and all edges, including inside the cut-outs.
+>
+> Thank you!
+
+### 4. What I'd reply to HomeShake
+
+I'd negotiate rather than dismiss them.
+
+> Hi, thank you for the quotation.
+>
+> Could you confirm the delivery cost?
+''';
+
+    await tester.pumpMarkdownWidget(
+      _host(const MarkdownMessageContent(data: reply)),
+    );
+
+    final buttons = find.byTooltip('Copy quote');
+    expect(buttons, findsNWidgets(2));
+    expect(find.text('Copy quote'), findsNothing);
+
+    await tester.tap(buttons.first);
+    await tester.pump();
+    expect(copied, [
+      'Hi, thanks for getting back to me!\n\n'
+          'Yes, matt black on both faces and all edges, including inside the cut-outs.\n\n'
+          'Thank you!',
+    ]);
+    expect(find.byIcon(Icons.check), findsOneWidget);
+
+    await tester.tap(buttons.last);
+    await tester.pump();
+    expect(copied.last, 'Hi, thank you for the quotation.\n\nCould you confirm the delivery cost?');
+    expect(find.byIcon(Icons.check), findsNWidgets(2));
+
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byIcon(Icons.check), findsNothing);
+    expect(find.byIcon(Icons.copy_outlined), findsNWidgets(2));
+  });
+
+  testWidgets(
+    'blockquote copy shows held progress, blocks repeats, honors reduced motion and recovers on error',
+    (tester) async {
+      Completer<void>? pending;
+      var failNext = false;
+      var writes = 0;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          writes++;
+          if (failNext) {
+            failNext = false;
+            throw PlatformException(code: 'clipboard_error');
+          }
+          if (pending case final active?) {
+            await active.future;
+          }
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      Widget buildApp(String data, {bool reducedMotion = false}) => MaterialApp(
+        theme: wingTheme(Brightness.dark),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            disableAnimations: reducedMotion,
+          ),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: MarkdownMessageContent(data: data),
+          ),
+        ),
+      );
+
+      pending = Completer<void>();
+      await tester.pumpMarkdownWidget(
+        buildApp('> First line\n>\n> Second line', reducedMotion: true),
+      );
+
+      final button = find.byTooltip('Copy quote');
+      await tester.tap(button);
+      await tester.pump();
+
+      final progress = tester.widget<CircularProgressIndicator>(
+        find.byType(CircularProgressIndicator),
+      );
+      expect(progress.value, 0.75);
+      expect(progress.semanticsLabel, 'Copying quote');
+      expect(writes, 1);
+
+      // Repeat tap while pending is ignored.
+      await tester.tap(button);
+      await tester.pump();
+      expect(writes, 1);
+
+      pending.complete();
+      pending = null;
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+
+      // Updating the quote text resets the confirmed check icon.
+      await tester.pumpMarkdownWidget(
+        buildApp('> First line\n>\n> Updated line', reducedMotion: true),
+      );
+      expect(find.byIcon(Icons.check), findsNothing);
+
+      // Clipboard failure surfaces an anchored error and allows retry.
+      failNext = true;
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byIcon(Icons.check), findsNothing);
+      expect(find.text('Could not copy quote. Try again.'), findsOneWidget);
+
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('Could not copy quote. Try again.'), findsNothing);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.byIcon(Icons.check), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final brightness in const [Brightness.dark, Brightness.light]) {
+    for (final enlarged in const [false, true]) {
+      final label = '${brightness.name}-${enlarged ? 'enlarged' : 'normal'}';
+      testWidgets('blockquote copy layout fits $label in ProfileMessage', (
+        tester,
+      ) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(enlarged ? 320 : 390, 844);
+        addTearDown(tester.view.reset);
+
+        const sample = '''
+### 3. What I'd reply to Woodform
+
+I would leave them free to choose the most economical finishing method.
+
+> Hi, thanks for getting back to me!
+>
+> Yes, matt black on both faces and all edges, including inside the cut-outs, with no exposed plywood.
+>
+> Matching black edge banding isn't specifically required. I'm happy with whichever finishing method you recommend for a smooth, durable, uniform matt black finish.
+>
+> Thank you!
+
+### 4. Short callout
+
+> Quick note to keep the tolerance explicit.
+''';
+        await tester.pumpMarkdownWidget(
+          RepaintBoundary(
+            key: const Key('blockquote-capture'),
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: TextScaler.linear(enlarged ? 2 : 1),
+                ),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: ProfileMessage(
+                    message: TranscriptMessage.fromRow(const {
+                      'role': 'assistant',
+                      'content': sample,
+                    }),
+                    showCopyHeader: false,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final buttons = find.byTooltip('Copy quote');
+        expect(buttons, findsNWidgets(2));
+        for (var i = 0; i < 2; i++) {
+          final rect = tester.getRect(buttons.at(i));
+          expect(rect.height, greaterThanOrEqualTo(48));
+          expect(rect.width, greaterThanOrEqualTo(44));
+          expect(rect.right, lessThanOrEqualTo(enlarged ? 320 : 390));
+        }
+
+        if (enlarged) {
+          await tester.ensureVisible(buttons.first);
+          await tester.pumpAndSettle();
+        }
+        await captureBoundaryPng(
+          tester,
+          enabled: capture,
+          key: const Key('blockquote-capture'),
+          outputPath: 'build/design-previews/blockquote-copy/$label.png',
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
 }

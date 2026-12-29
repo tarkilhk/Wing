@@ -12,12 +12,12 @@ Feature ID: `markdown`.
 - Historical `wing-email-draft` fences open their exact saved versions from
   the originating conversation. New drafts arrive as native Hermes cards in
   [`conversation.email-draft`](conversation.md#structured-email-draft-verification).
-- `markdown.copy` — Select or copy exact code and output.
+- `markdown.copy` — Select or copy exact code, Markdown blockquotes and output.
 - `markdown.reuse` — Retain current content through asynchronous rendering.
 
 ## How to get to it (user POV)
 
-Read a streamed reply, saved answer, Activity result or supported file preview. Hold a web link to show **Select text**, **Copy URL**, **Open in external browser** and **Open here**. **Select text** starts with the link label and shows the native selection controls. **Copy URL** writes the exact link URL directly to the clipboard. Open code actions to copy exact text, wrap lines or inspect a full view. Tap an email address or email link to choose an email app and compose a draft. Back dismisses the chooser and returns to the content.
+Read a streamed reply, saved answer, Activity result or supported file preview. Hold a web link to show **Select text**, **Copy URL**, **Open in external browser** and **Open here**. **Select text** starts with the link label and shows the native selection controls. **Copy URL** writes the exact link URL directly to the clipboard. Open code actions to copy exact text, wrap lines or inspect a full view. Tap **Copy quote** beside a Markdown blockquote to copy its clean text with paragraph and list breaks preserved. Tap an email address or email link to choose an email app and compose a draft. Back dismisses the chooser and returns to the content.
 
 ## Driving it with Wing harnesses
 
@@ -47,6 +47,10 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   controls without repeating clipboard/text-action queries. Selection survives
   append-only updates; links use current callbacks, syntax changes retire old
   controls, and custom builders keep their own widgets and interactions.
+  `test/block_reusing_markdown_body_test.dart` also covers blockquote copy text
+  extraction, independent multi-quote copying, held-copy feedback with reduced
+  motion and clipboard failure recovery, and responsive blockquote copy layout
+  in both themes at normal and enlarged text sizes.
 
   The [link context menu recipe](#link-context-menu) exercises formatted
   conversation links and table cells.
