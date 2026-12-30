@@ -1,7 +1,9 @@
-import '../models/server_reference.dart';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../models/composer_reference.dart';
+import '../models/remote_agent.dart';
+import '../models/server_reference.dart';
 import 'composer_reference_repository.dart';
 
 /// One dispatch-time workflow for every ordinary-chat send surface. It never
@@ -35,17 +37,24 @@ final class ComposerReferencePreparation {
           await labelsForAgents?.call(agents.map((agent) => agent.name)) ??
           const <String, String>{};
       requireCurrent();
+      List<RemoteAgentConfig> remoteAgents;
+      try {
+        remoteAgents = await repository.remoteAgents();
+      } catch (_) {
+        requireCurrent();
+        remoteAgents = const [];
+      }
+      requireCurrent();
       String label(String name) =>
           labels[name] ??
           agents.singleWhere((agent) => agent.name == name).label;
+      final search = query.agentSearch.toLowerCase();
+      final localTokensLower = <String>{};
+      final emittedRefs = <ComposerReference>[];
       for (final agent in agents) {
-        final search = query.agentSearch.toLowerCase();
-        if (!agent.name.toLowerCase().contains(search) &&
-            !agent.label.toLowerCase().contains(search) &&
-            !label(agent.name).toLowerCase().contains(search)) {
-          continue;
-        }
         final base = composerAgentToken(label(agent.name));
+        localTokensLower.add(base.toLowerCase());
+        localTokensLower.add(composerAgentToken(agent.name).toLowerCase());
         final duplicate = agents.any(
           (other) =>
               other.name != agent.name &&
@@ -53,24 +62,93 @@ final class ComposerReferencePreparation {
                   base.toLowerCase(),
         );
         final claimed = selected.any(
-          (ref) => ref.token == base && ref.target != agent.name,
+          (ref) =>
+              ref.token == base &&
+              (ref.target != agent.name ||
+                  ref.kind != ComposerReferenceKind.agent),
         );
         final token = composerAgentToken(
           label(agent.name),
           qualifier: duplicate || claimed ? agent.name : null,
           target: agent.name,
+          kind: ComposerReferenceKind.agent,
           claimed: selected,
         );
+        localTokensLower.add(token.toLowerCase());
+        final reference = ComposerReference(
+          kind: ComposerReferenceKind.agent,
+          token: token,
+          target: agent.name,
+        );
+        emittedRefs.add(reference);
+        if (!agent.name.toLowerCase().contains(search) &&
+            !agent.label.toLowerCase().contains(search) &&
+            !label(agent.name).toLowerCase().contains(search)) {
+          continue;
+        }
         items.add(
           MentionCandidate(
-            reference: ComposerReference(
-              kind: ComposerReferenceKind.agent,
-              token: token,
-              target: agent.name,
-            ),
+            reference: reference,
             label: label(agent.name),
             detail:
                 '$token${agent.name == currentAgent ? ' · Current agent' : ''}',
+          ),
+        );
+      }
+      final claimedWithLocal = [...selected, ...emittedRefs];
+      for (final remote in remoteAgents) {
+        final cardName = remote.card?.name.trim() ?? '';
+        final displayLabel = cardName.isNotEmpty ? cardName : remote.agent;
+        if (!remote.agent.toLowerCase().contains(search) &&
+            !cardName.toLowerCase().contains(search)) {
+          continue;
+        }
+        final base = composerAgentToken(remote.agent);
+        final collidesWithLocal = localTokensLower.contains(base.toLowerCase());
+        final collidesWithRemote = remoteAgents.any(
+          (other) =>
+              other.agent != remote.agent &&
+              composerAgentToken(other.agent).toLowerCase() ==
+                  base.toLowerCase(),
+        );
+        final claimed = claimedWithLocal.any(
+          (ref) =>
+              ref.token.toLowerCase() == base.toLowerCase() &&
+              (ref.target != remote.agent ||
+                  ref.kind != ComposerReferenceKind.remoteAgent),
+        );
+        final token = composerAgentToken(
+          remote.agent,
+          qualifier: collidesWithLocal || collidesWithRemote || claimed
+              ? 'remote'
+              : null,
+          target: remote.agent,
+          kind: ComposerReferenceKind.remoteAgent,
+          claimed: claimedWithLocal,
+        );
+        Uint8List? avatarBytes;
+        if (remote.appearance.avatarHash != null &&
+            remote.appearance.avatarHash!.isNotEmpty) {
+          try {
+            avatarBytes = await repository.remoteAvatar(remote.agent);
+          } catch (_) {
+            requireCurrent();
+          }
+          requireCurrent();
+        }
+        final reference = ComposerReference(
+          kind: ComposerReferenceKind.remoteAgent,
+          token: token,
+          target: remote.agent,
+        );
+        claimedWithLocal.add(reference);
+        items.add(
+          MentionCandidate(
+            reference: reference,
+            label: displayLabel,
+            detail: '$token · Remote agent',
+            remoteAppearance: remote.appearance,
+            remoteAvatarBytes: avatarBytes,
           ),
         );
       }
@@ -150,10 +228,34 @@ final class ComposerReferencePreparation {
     if (!text.contains('@')) return text;
     final agents = await repository.agents();
     requireCurrent();
+    final hasSelectedRemote = selected.any(
+      (ref) => ref.kind == ComposerReferenceKind.remoteAgent,
+    );
+    List<RemoteAgentConfig> remoteAgents = const [];
+    if (hasSelectedRemote) {
+      remoteAgents = await repository.remoteAgents();
+      requireCurrent();
+    } else {
+      final preliminary = composerReferenceSpans(
+        text,
+        selected: selected,
+        agentNames: agents.map((a) => a.name),
+      );
+      if (_hasUnresolvedAgentMention(text, preliminary)) {
+        try {
+          remoteAgents = await repository.remoteAgents();
+        } catch (_) {
+          requireCurrent();
+          remoteAgents = const [];
+        }
+        requireCurrent();
+      }
+    }
     final spans = composerReferenceSpans(
       text,
       selected: selected,
       agentNames: agents.map((a) => a.name),
+      remoteAgentNames: remoteAgents.map((r) => r.agent),
     );
     if (spans.isEmpty) {
       // Stock expands directives inside code too. Preserve authored literal
@@ -190,6 +292,29 @@ final class ComposerReferencePreparation {
           '${agent.name}, on this Hermes server. It does not reroute this message. '
           'If the user asks you to contact it, use message_agent only if that tool '
           'is available in this chat; otherwise explain that contact is unavailable.',
+        );
+        continue;
+      }
+      if (ref.kind == ComposerReferenceKind.remoteAgent) {
+        targets.add(ref);
+        final remote = remoteAgents
+            .where((a) => a.agent == ref.target)
+            .firstOrNull;
+        if (remote == null) {
+          throw FormatException(
+            '${ref.token} is no longer available for this profile. Correct the mention before sending.',
+          );
+        }
+        final cardName = remote.card?.name.trim() ?? '';
+        final display = cardName.isNotEmpty && cardName != remote.agent
+            ? '$cardName (${remote.agent})'
+            : remote.agent;
+        blocks.add(
+          'Remote agent reference: ${ref.target} (${ref.token}, $display). '
+          'It does not reroute this message. If the user asks you to delegate or '
+          'contact it, use delegate_async(agent="${ref.target}", ...) if that tool '
+          'is available in this chat; otherwise explain that remote delegation is '
+          'unavailable.',
         );
         continue;
       }
@@ -273,6 +398,20 @@ final class ComposerReferencePreparation {
     }
     requireCurrent();
     return wire;
+  }
+
+  bool _hasUnresolvedAgentMention(
+    String text,
+    List<ComposerReferenceSpan> resolved,
+  ) {
+    final pattern = RegExp(r'(?<![\w/])@(?!file:|folder:|image:)');
+    for (final match in pattern.allMatches(text)) {
+      final covered = resolved.any(
+        (span) => match.start >= span.start && match.start < span.end,
+      );
+      if (!covered) return true;
+    }
+    return false;
   }
 
   bool _binary(ServerReferenceEntry entry, List<int> bytes) {

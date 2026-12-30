@@ -151,6 +151,24 @@ String? parseSessionClientName(Map<Object?, Object?> row) {
   return null;
 }
 
+final _rawRemoteReportPreviewPattern = RegExp(
+  r'Automated report from ([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\.\s*'
+  r'Treat the following JSON[\s\S]*$',
+);
+
+/// Strips raw `a2a-async-` prompt-safety boilerplate and JSON from Chats/Recents
+/// previews or search snippets so automated delivery wrappers never leak into
+/// list surfaces.
+String sanitizeRemoteReportPreview(String text) {
+  final normalized = text.replaceAll('\r\n', '\n');
+  final match = _rawRemoteReportPreviewPattern.firstMatch(normalized);
+  if (match == null) return text;
+  final before = normalized.substring(0, match.start).trim();
+  if (before.isNotEmpty) return before;
+  final agent = match.group(1)!;
+  return 'Report from $agent';
+}
+
 /// Resolves the effective session origin from server-confirmed `source` and
 /// optional server-confirmed `client.name`.
 String? effectiveSessionOrigin(String? source, {String? clientName}) {
@@ -205,9 +223,11 @@ final class ChatListEntry {
       scope: scope,
       id: id,
       status: status,
-      title: row['title']?.toString() ?? '',
-      preview: row['preview']?.toString() ?? '',
-      snippet: row['snippet']?.toString(),
+      title: sanitizeRemoteReportPreview(row['title']?.toString() ?? ''),
+      preview: sanitizeRemoteReportPreview(row['preview']?.toString() ?? ''),
+      snippet: row['snippet'] == null
+          ? null
+          : sanitizeRemoteReportPreview(row['snippet'].toString()),
       source: row['source'] as String?,
       clientName: resolvedClientName,
       cwd: row['cwd'] as String?,

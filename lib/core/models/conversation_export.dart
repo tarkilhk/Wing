@@ -329,6 +329,32 @@ ConversationExportDocument buildConversationExport({
           ),
         );
         messageCount++;
+      case TranscriptMessageKind.remoteReport:
+        if (message.remainingHumanText?.trim().isNotEmpty == true) {
+          final human = scrub(message.remainingHumanText!.trim());
+          if (human.isNotEmpty) {
+            items.add(
+              _ExportItem.message(
+                speaker: _roleHeading('user'),
+                timestamp: message.timestamp ?? entry.timestamp,
+                body: human,
+              ),
+            );
+            messageCount++;
+          }
+        }
+        for (final report in message.remoteReports) {
+          final body = scrub(report.copyText.trim());
+          if (body.isEmpty) continue;
+          items.add(
+            _ExportItem.message(
+              speaker: '${scrub(report.agent)} (Remote · ${report.outcomeLabel})',
+              timestamp: message.timestamp ?? entry.timestamp,
+              body: body,
+            ),
+          );
+          messageCount++;
+        }
       case TranscriptMessageKind.botMessage:
         final body = scrub(message.text.trim());
         if (body.isEmpty) continue;

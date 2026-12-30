@@ -6,15 +6,20 @@ import 'package:flutter/material.dart';
 import '../../models/hermes_profile.dart';
 import '../../models/plugin_multi_profile_deploy.dart';
 import '../../models/profile_plugins.dart';
+import '../../models/remote_agent.dart';
 import '../../models/wing_plugin.dart';
 import '../../services/plugin_multi_profile_deploy_session.dart';
 import '../../services/profile_plugins_session.dart';
+import '../../services/remote_agents_repository.dart';
+import '../../services/remote_agents_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/compact_switch.dart';
 import '../../widgets/selection_viewport.dart';
+import '../../widgets/server_connection_label.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_loading.dart';
 import '../../widgets/studio_operation_banner.dart';
+import '../bots/remote_agent_add_screen.dart';
 import 'admin_plugin_deploy_page.dart';
 import 'admin_plugin_dialogs.dart';
 import 'admin_plugin_skills_page.dart';
@@ -265,6 +270,9 @@ class AdminPluginDetailPage extends StatefulWidget {
     this.onRunPluginCommand,
     this.onRunTerminalAction,
     this.onInstallWing,
+    this.remoteAgentsSession,
+    this.onOpenRemoteAgents,
+    this.onSwitchToDefaultProfile,
   }) : createSession = null;
 
   /// Creates a route-owned detail page for a newly switched profile, refreshing
@@ -277,6 +285,9 @@ class AdminPluginDetailPage extends StatefulWidget {
     this.onRunPluginCommand,
     this.onRunTerminalAction,
     this.onInstallWing,
+    this.remoteAgentsSession,
+    this.onOpenRemoteAgents,
+    this.onSwitchToDefaultProfile,
   }) : session = null;
 
   final ProfilePluginsSession? session;
@@ -289,6 +300,9 @@ class AdminPluginDetailPage extends StatefulWidget {
     BuildContext context,
     ProfilePluginsSession session,
   )? onInstallWing;
+  final RemoteAgentsSession? remoteAgentsSession;
+  final VoidCallback? onOpenRemoteAgents;
+  final VoidCallback? onSwitchToDefaultProfile;
 
   @override
   State<AdminPluginDetailPage> createState() => _AdminPluginDetailPageState();
@@ -310,6 +324,16 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
   Timer? _liveReceiptTimer;
   PluginActivationReceipt? _timedLiveReceipt;
 
+  RemoteAgentsSession? _ownedRemoteSession;
+  RemoteAgentsSession? get _remoteSession =>
+      widget.remoteAgentsSession ?? _ownedRemoteSession;
+  final TextEditingController _callbackUrlController = TextEditingController();
+  String _syncedCallbackUrl = '';
+  bool _callbackDirty = false;
+  bool _savingCallbackUrl = false;
+  String? _callbackError;
+  String? _callbackRestartNotice;
+
   ProfilePlugin? get _plugin => _session.state.pluginByKey(widget.pluginKey);
 
   ValueChanged<PluginTerminalAction>? get _terminalActionHandler {
@@ -328,6 +352,8 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     super.initState();
     _syncDraftFromPlugin(_plugin, force: true);
     _session.addListener(_onSessionChanged);
+    widget.remoteAgentsSession?.addListener(_onRemoteSessionChanged);
+    _syncCallbackFromRemoteConfig(widget.remoteAgentsSession?.config, force: true);
     _syncLiveReceiptAutoDismiss();
     if (_ownsSession) {
       unawaited(_session.refresh());
@@ -347,6 +373,17 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
       unawaited(
         _session.loadWingGithubRelease(forceRefresh: forceWingCards),
       );
+      if (_session.profileName == 'default') {
+        final injectedRemote = widget.remoteAgentsSession;
+        if (injectedRemote != null &&
+            (forceWingCards ||
+                (injectedRemote.config == null &&
+                    !injectedRemote.loadingConfig &&
+                    !injectedRemote.pluginUnavailable &&
+                    injectedRemote.configError == null))) {
+          unawaited(injectedRemote.refreshConfig(explicit: true));
+        }
+      }
     }
     final activation = _session.state.activationFor(widget.pluginKey);
     if (plugin.portable || (activation?.liveSkills.isNotEmpty ?? false)) {
@@ -354,11 +391,142 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     }
   }
 
+  void _ensureLazyRemoteSessionIfAdvertised() {
+    if (_session.profileName != 'default') return;
+    if (widget.remoteAgentsSession != null || _ownedRemoteSession != null) return;
+    if (_session.state.wingCards?.a2aTool == null) return;
+    final owned = RemoteAgentsSession(
+      repository: RemoteAgentsRepository.forServer(_session.profile.server),
+      profile: 'default',
+    );
+    _ownedRemoteSession = owned;
+    owned.addListener(_onRemoteSessionChanged);
+    unawaited(owned.refreshConfig(explicit: true));
+  }
+
+  void _onRemoteSessionChanged() {
+    if (!mounted) return;
+    final config = _remoteSession?.config;
+    if (!_callbackDirty) {
+      _syncCallbackFromRemoteConfig(config, force: false);
+    }
+    setState(() {});
+  }
+
+  void _syncCallbackFromRemoteConfig(
+    RemoteAgentsConfigSnapshot? config, {
+    required bool force,
+  }) {
+    if (config == null) return;
+    final next = config.callbackBaseUrl.trim();
+    if (!force && next == _syncedCallbackUrl) return;
+    _syncedCallbackUrl = next;
+    _callbackDirty = false;
+    _callbackError = null;
+    if (_callbackUrlController.text != next) {
+      _callbackUrlController.text = next;
+    }
+  }
+
+  void _discardCallbackDraft() {
+    setState(() {
+      _callbackUrlController.text = _syncedCallbackUrl;
+      _callbackDirty = false;
+      _callbackError = null;
+    });
+  }
+
+  Future<void> _saveCallbackUrl() async {
+    final remote = _remoteSession;
+    final config = remote?.config;
+    if (remote == null || config == null || !config.writable || _savingCallbackUrl) {
+      return;
+    }
+    final trimmed = _callbackUrlController.text.trim();
+    if (trimmed.isNotEmpty) {
+      final uri = Uri.tryParse(trimmed);
+      if (uri == null ||
+          !(uri.scheme == 'http' || uri.scheme == 'https') ||
+          uri.host.trim().isEmpty) {
+        setState(() {
+          _callbackError = 'Enter a valid http:// or https:// callback URL.';
+        });
+        return;
+      }
+    }
+
+    setState(() {
+      _savingCallbackUrl = true;
+      _callbackError = null;
+      _callbackRestartNotice = null;
+    });
+
+    final saved = await remote.saveConfig(
+      revision: config.revision,
+      callbackBaseUrl: trimmed,
+      agents: [
+        for (final agent in config.agents)
+          remoteAgentConfigToSavePayload(agent),
+      ],
+    );
+    if (!mounted) return;
+    if (saved == null) {
+      setState(() {
+        _savingCallbackUrl = false;
+        _callbackError =
+            remote.saveError ?? 'Host callback URL could not be saved.';
+      });
+      return;
+    }
+    setState(() {
+      _savingCallbackUrl = false;
+      _syncCallbackFromRemoteConfig(saved, force: true);
+      _callbackRestartNotice =
+          'Host callback URL saved. Restart Hermes gateway on default to apply receiver changes.';
+    });
+    ScaffoldMessenger.of(context).clearSnackBars();
+    adminMessage(
+      context,
+      'Host callback URL saved. Restart Hermes gateway to apply changes.',
+    );
+  }
+
+  void _switchToDefaultProfile() {
+    if (widget.onSwitchToDefaultProfile case final switchProfile?) {
+      switchProfile();
+      return;
+    }
+    final navigation = ServerConnectionScope.scopeOf(context)?.profileNavigation;
+    if (navigation != null) {
+      unawaited(navigation.switchTo('default', () async => true));
+      return;
+    }
+    unawaited(
+      adminPush<void>(
+        context,
+        (_) => AdminPluginDetailPage.forProfile(
+          createSession: () => _session.forProfileName('default'),
+          pluginKey: widget.pluginKey,
+          openCardsChat: widget.openCardsChat,
+          onRunPluginCommand: widget.onRunPluginCommand,
+          onRunTerminalAction: widget.onRunTerminalAction,
+          onInstallWing: widget.onInstallWing,
+          remoteAgentsSession: widget.remoteAgentsSession,
+          onOpenRemoteAgents: widget.onOpenRemoteAgents,
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _operation.dispose();
     _liveReceiptTimer?.cancel();
     _session.removeListener(_onSessionChanged);
+    widget.remoteAgentsSession?.removeListener(_onRemoteSessionChanged);
+    _ownedRemoteSession?.removeListener(_onRemoteSessionChanged);
+    _ownedRemoteSession?.dispose();
+    _callbackUrlController.dispose();
     if (_ownsSession) {
       _session.dispose();
     }
@@ -377,6 +545,9 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
       }
       if (_metadataLoadedKey != plugin.key) {
         _loadDetailMetadata();
+      }
+      if (plugin.isWingCompanion) {
+        _ensureLazyRemoteSessionIfAdvertised();
       }
     }
     _syncLiveReceiptAutoDismiss();
@@ -613,9 +784,11 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     await _session.refresh();
     if (!mounted) return;
     if (_plugin?.isWingCompanion == true) {
+      final remote = _session.profileName == 'default' ? _remoteSession : null;
       await Future.wait([
         _session.loadWingCards(forceRefresh: true),
         _session.loadWingGithubRelease(forceRefresh: true),
+        if (remote != null) remote.refreshConfig(explicit: true),
       ]);
     }
   }
@@ -1272,6 +1445,35 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                               )),
                         onToggleToolset: (toolset, enabled) =>
                             _session.toggleWingToolset(toolset, enabled),
+                      ),
+                      const SizedBox(height: WingSpacing.lg),
+                      _WingRemoteAgentsSection(
+                        isDefaultProfile: _session.profileName == 'default',
+                        cards: state.wingCards,
+                        cardsLoading: state.wingCardsLoading,
+                        canMutateToolset:
+                            !state.busy && state.busyWingToolset == null,
+                        onToggleToolset: (enabled) => _session.toggleWingToolset(
+                          WingCardsSetup.a2aToolset,
+                          enabled,
+                        ),
+                        remoteSession: _remoteSession,
+                        callbackController: _callbackUrlController,
+                        callbackDirty: _callbackDirty,
+                        savingCallback: _savingCallbackUrl,
+                        callbackError: _callbackError,
+                        restartNotice: _callbackRestartNotice,
+                        onCallbackChanged: (value) {
+                          setState(() {
+                            _callbackError = null;
+                            _callbackRestartNotice = null;
+                            _callbackDirty = value.trim() != _syncedCallbackUrl;
+                          });
+                        },
+                        onDiscardCallback: _discardCallbackDraft,
+                        onSaveCallback: _saveCallbackUrl,
+                        onOpenRemoteAgents: widget.onOpenRemoteAgents,
+                        onSwitchToDefaultProfile: _switchToDefaultProfile,
                       ),
                     ],
                     if (plugin.portable ||
@@ -2315,6 +2517,246 @@ class _WingChatCardsSection extends StatelessWidget {
                     )
                   : null,
             ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _WingRemoteAgentsSection extends StatelessWidget {
+  const _WingRemoteAgentsSection({
+    required this.isDefaultProfile,
+    required this.cards,
+    required this.cardsLoading,
+    required this.canMutateToolset,
+    required this.onToggleToolset,
+    required this.remoteSession,
+    required this.callbackController,
+    required this.callbackDirty,
+    required this.savingCallback,
+    required this.callbackError,
+    required this.restartNotice,
+    required this.onCallbackChanged,
+    required this.onDiscardCallback,
+    required this.onSaveCallback,
+    required this.onOpenRemoteAgents,
+    required this.onSwitchToDefaultProfile,
+  });
+
+  final bool isDefaultProfile;
+  final WingPluginCardsState? cards;
+  final bool cardsLoading;
+  final bool canMutateToolset;
+  final Future<bool> Function(bool enabled) onToggleToolset;
+  final RemoteAgentsSession? remoteSession;
+  final TextEditingController callbackController;
+  final bool callbackDirty;
+  final bool savingCallback;
+  final String? callbackError;
+  final String? restartNotice;
+  final ValueChanged<String> onCallbackChanged;
+  final VoidCallback onDiscardCallback;
+  final VoidCallback onSaveCallback;
+  final VoidCallback? onOpenRemoteAgents;
+  final VoidCallback onSwitchToDefaultProfile;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final a2a = cards?.a2aTool;
+    final remote = remoteSession;
+    final config = remote?.config;
+
+    return Column(
+      key: const ValueKey('wing-remote-agents-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Remote agents (Host)', style: theme.textTheme.titleMedium),
+        const SizedBox(height: WingSpacing.sm),
+        AdminGroup(
+          children: [
+            CompactSwitchListTile(
+              key: const ValueKey('wing-toolset-a2a'),
+              title: const Text('Remote agents toolset'),
+              subtitle: Text(
+                a2a != null
+                    ? WingCardsSetup.a2aToolset
+                    : cardsLoading
+                    ? '${WingCardsSetup.a2aToolset} · Checking…'
+                    : '${WingCardsSetup.a2aToolset} · Not listed by Hermes yet',
+                style: tokens.typography.mono.copyWith(color: tokens.muted),
+              ),
+              value: a2a?.enabled ?? false,
+              onChanged: canMutateToolset && a2a != null
+                  ? (value) => unawaited(onToggleToolset(value))
+                  : null,
+            ),
+            if (!isDefaultProfile)
+              Padding(
+                key: const ValueKey('wing-remote-non-default-hint'),
+                padding: const EdgeInsets.all(WingSpacing.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Host callback receiver and remote agent registry run centrally on default.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: tokens.muted,
+                      ),
+                    ),
+                    const SizedBox(height: WingSpacing.sm),
+                    StudioButtonPress(
+                      child: OutlinedButton(
+                        key: const ValueKey('wing-remote-switch-to-default'),
+                        onPressed: onSwitchToDefaultProfile,
+                        child: const Text('Switch to default'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            if (isDefaultProfile && remote != null && !remote.pluginUnavailable)
+              if (config != null)
+                Padding(
+                  key: const ValueKey('wing-remote-host-config'),
+                  padding: const EdgeInsets.all(WingSpacing.md),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        spacing: WingSpacing.sm,
+                        runSpacing: WingSpacing.xs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          AdminStatusPill(
+                            key: const ValueKey('wing-remote-receiver-pill'),
+                            label: config.receiver.ready
+                                ? 'Receiver ready'
+                                : 'Receiver unavailable',
+                            color: config.receiver.ready
+                                ? tokens.success
+                                : tokens.warning,
+                          ),
+                          Text(
+                            '${config.agents.length} configured ${config.agents.length == 1 ? 'remote agent' : 'remote agents'}',
+                            key: const ValueKey('wing-remote-agent-count'),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: tokens.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (!config.receiver.ready &&
+                          (config.receiver.error?.isNotEmpty ?? false)) ...[
+                        const SizedBox(height: WingSpacing.xs),
+                        Text(
+                          config.receiver.error!,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: tokens.warning,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: WingSpacing.md),
+                      viewportSelection(
+                        TextField(
+                          key: const ValueKey('wing-remote-callback-url'),
+                          controller: callbackController,
+                          enabled: config.writable && !savingCallback,
+                          keyboardType: TextInputType.url,
+                          autocorrect: false,
+                          style: tokens.typography.mono,
+                          decoration: InputDecoration(
+                            labelText: 'Callback base URL',
+                            hintText: 'https://gateway.example.org',
+                            helperText:
+                                'Public or tailnet origin reaching port 8644 /a2a/notifications.',
+                            helperMaxLines: 3,
+                            errorText: callbackError,
+                          ),
+                          onChanged: onCallbackChanged,
+                          selectionWidthStyle: .tight,
+                        ),
+                      ),
+                      if (restartNotice != null) ...[
+                        const SizedBox(height: WingSpacing.sm),
+                        Container(
+                          key: const ValueKey(
+                            'wing-remote-callback-restart-notice',
+                          ),
+                          padding: const EdgeInsets.all(WingSpacing.sm),
+                          decoration: BoxDecoration(
+                            color: tokens.warning.withValues(alpha: 0.12),
+                            borderRadius: WingRadius.control,
+                            border: Border.all(
+                              color: tokens.warning.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Text(
+                            restartNotice!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: tokens.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: WingSpacing.md),
+                      StudioFormActions(
+                        cancelKey: const ValueKey('wing-remote-callback-cancel'),
+                        confirmKey: const ValueKey('wing-remote-callback-save'),
+                        onCancel: callbackDirty && !savingCallback
+                            ? onDiscardCallback
+                            : null,
+                        onConfirm: callbackDirty &&
+                                config.writable &&
+                                !savingCallback
+                            ? onSaveCallback
+                            : null,
+                        cancelLabel: 'Discard callback URL',
+                        confirmLabel: 'Save callback URL',
+                        busy: savingCallback,
+                        progressLabel: 'Saving host callback URL',
+                      ),
+                      if (onOpenRemoteAgents != null) ...[
+                        const SizedBox(height: WingSpacing.md),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: StudioButtonPress(
+                            child: OutlinedButton(
+                              key: const ValueKey(
+                                'wing-remote-open-bots-remote',
+                              ),
+                              onPressed: onOpenRemoteAgents,
+                              child: const Text('Open Bots → Remote'),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                )
+              else if (remote.loadingConfig)
+                const Padding(
+                  key: ValueKey('wing-remote-host-loading'),
+                  padding: EdgeInsets.all(WingSpacing.md),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      StudioSkeletonBar(height: 16, widthFactor: 0.4),
+                      SizedBox(height: WingSpacing.sm),
+                      StudioSkeletonBar(height: 44, widthFactor: 1.0),
+                    ],
+                  ),
+                )
+              else if (remote.configError != null)
+                Padding(
+                  padding: const EdgeInsets.all(WingSpacing.md),
+                  child: AdminNotice.error(
+                    remote.configError!,
+                    retry: () => unawaited(remote.refreshConfig(explicit: true)),
+                  ),
+                ),
           ],
         ),
       ],

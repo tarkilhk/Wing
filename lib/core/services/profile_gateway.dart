@@ -1,6 +1,7 @@
 import '../models/wing_client_identity.dart';
 import 'installed_wing_client_identity.dart';
-import '../models/chat_list_view.dart' show ProjectFolderSuggestion;
+import '../models/chat_list_view.dart'
+    show ProjectFolderSuggestion, sanitizeRemoteReportPreview;
 import 'profile_model_catalog.dart';
 import 'canonical_session_protocol.dart';
 import '../models/canonical_session.dart';
@@ -2641,7 +2642,7 @@ class ProfileGateway {
         TimelineRailEntry(
           id: rowId,
           rowId: rowId,
-          preview: formatTimelinePreview(preview),
+          preview: formatTimelinePreview(sanitizeRemoteReportPreview(preview)),
           timestamp: _parseTimelineTimestamp(raw['timestamp']),
           archived: true,
         ),

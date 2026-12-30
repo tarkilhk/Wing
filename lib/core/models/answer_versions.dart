@@ -1,3 +1,4 @@
+import 'remote_agent.dart';
 import 'skill_invocation.dart';
 import 'user_message_delivery.dart';
 import 'composer_reference.dart';
@@ -199,10 +200,16 @@ bool isAnswerPrompt(Map<String, dynamic> message) =>
     isBranchMessage(message);
 
 /// Keep durable user ordinals intact, but never edit or replay a delivery.
-bool isHumanAnswerPrompt(Map<String, dynamic> message) =>
-    isAnswerPrompt(message) &&
-    !isHiddenAnswerMessage(message) &&
-    userMessageDelivery(answerMessageDisplayText(message)) == null;
+bool isHumanAnswerPrompt(Map<String, dynamic> message) {
+  if (!isAnswerPrompt(message) || isHiddenAnswerMessage(message)) {
+    return false;
+  }
+  final displayText = answerMessageDisplayText(message);
+  if (parseRemoteReportMessage(message, displayText: displayText) != null) {
+    return false;
+  }
+  return userMessageDelivery(displayText) == null;
+}
 
 int? answerMessageId(Map<String, dynamic> message) {
   final id = message['row_id'] ?? message['id'];

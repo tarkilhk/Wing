@@ -7,6 +7,7 @@ Feature ID: `composer-references`.
 ## Sub-features
 
 - `composer-references.files` — Choose a filesystem reference.
+- `composer-references.remote-agents` — Type `@` in an ordinary chat or Bot Chat with `wing_a2a` enabled to pick allowed **Remote agents** alongside local bots (shown with `RemoteAgentAvatar` and its remote badge; dotted names and local/remote collisions disambiguated cleanly). Unsent drafts and outbox messages pause for correction if a referenced remote agent is removed or revoked from that profile before dispatch.
 - `composer-references.skills` — Inspect or insert a skill.
 - `composer-references.commands` — Select and dispatch a supported command.
 - `composer-references.mcp-reload` — Refresh MCP tools for the current chat with

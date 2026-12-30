@@ -3350,6 +3350,15 @@
       "purpose": "Audit and safely prune unbounded local Flutter/Dart/test build caches",
       "source": "scripts/clean_local_caches.py",
       "status": "supported"
+    },
+    {
+      "id": "device-or-live-test-integration_test/remote_agents_live_test.dart",
+      "kind": "device-or-live-test",
+      "path": "integration_test/remote_agents_live_test.dart",
+      "purpose": "Live Android emulator end-to-end acceptance for Wing Remote Agents against real Hermes and A2A peer",
+      "source": "scripts/test_remote_agents_live.py; integration_test/remote_agents_live_test.dart",
+      "status": "supported",
+      "selector": "main"
     }
   ],
   "files": [
@@ -5599,6 +5608,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/models/remote_agent.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "lib/core/models/retained_memory.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -6160,6 +6174,16 @@
     },
     {
       "path": "lib/core/screens/bots/bots_create_screen.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/screens/bots/remote_agent_add_screen.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/screens/bots/remote_agent_detail_screen.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
     },
@@ -7144,6 +7168,16 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/services/remote_agents_repository.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/services/remote_agents_session.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "lib/core/services/remote_file_saver.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -7969,9 +8003,24 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/widgets/remote_agent_avatar.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/widgets/remote_delegations_panel.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "lib/core/widgets/remote_file_preview_launcher.dart",
       "area": "lib",
       "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/widgets/remote_report_card.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "lib/core/widgets/resource_filename.dart",
@@ -10319,6 +10368,26 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "test/remote_agent_mentions_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/remote_agent_models_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/remote_agents_screens_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/remote_agents_ui_and_session_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "test/remote_file_saver_lifetime_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -10332,6 +10401,11 @@
       "path": "test/remote_files_client_test.dart",
       "area": "test",
       "provenance": "tracked"
+    },
+    {
+      "path": "test/remote_report_transcript_wiring_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "test/reply_duration_test.dart",
@@ -12826,6 +12900,16 @@
       "path": "website/workspaces.html",
       "area": "website",
       "provenance": "tracked"
+    },
+    {
+      "path": "integration_test/remote_agents_live_test.dart",
+      "area": "integration_test",
+      "provenance": "tracked"
+    },
+    {
+      "path": "scripts/test_remote_agents_live.py",
+      "area": "scripts",
+      "provenance": "tracked"
     }
   ],
   "direct_dependencies": {
@@ -12846,6 +12930,7 @@
         "integration_test/existing_server_chat_probe_test.dart",
         "integration_test/file_transfer_native_test.dart",
         "integration_test/health_alerts_native_test.dart",
+        "integration_test/interactive_answer_android_test.dart",
         "integration_test/large_html_native_preview.dart",
         "integration_test/notification_cold_input_device.dart",
         "integration_test/notification_revamp_device.dart",
@@ -12867,6 +12952,7 @@
         "integration_test/reading_native_preview.dart",
         "integration_test/recent_conversation_native_test.dart",
         "integration_test/remaining_product_live_test.dart",
+        "integration_test/remote_agents_live_test.dart",
         "integration_test/roadmap_emulator_test.dart",
         "integration_test/roadmap_native_preview.dart",
         "integration_test/scheduled_tasks_native_test.dart",
@@ -13060,6 +13146,7 @@
         "lib/core/widgets/health_alerts/health_alerts_scope.dart",
         "lib/core/widgets/image_paste_menu.dart",
         "lib/core/widgets/installed_app_version_card.dart",
+        "lib/core/widgets/interactive_answer_card.dart",
         "lib/core/widgets/markdown_code_block.dart",
         "lib/core/widgets/markdown_message_content.dart",
         "lib/core/widgets/mention_suggestions.dart",
@@ -13206,6 +13293,7 @@
         "test/installed_app_version_card_failure_test.dart",
         "test/installed_app_version_card_test.dart",
         "test/intelligence_sheet_layout_test.dart",
+        "test/interactive_answer_test.dart",
         "test/internal_message_visibility_test.dart",
         "test/journey_controls_test.dart",
         "test/large_chat_outputs_test.dart",
@@ -13345,10 +13433,7 @@
         "tools/performance/streaming_replay.dart",
         "tools/performance/workspace_navigation_soak.dart",
         "tools/performance/workspace_streaming_replay.dart",
-        "tools/website/capture_app_test.dart",
-        "lib/core/widgets/interactive_answer_card.dart",
-        "integration_test/interactive_answer_android_test.dart",
-        "test/interactive_answer_test.dart"
+        "tools/website/capture_app_test.dart"
       ],
       "status": "retain",
       "dynamic_evidence": "Current authored header import/export directive consumers; SDK/build registration where applicable"
@@ -13475,6 +13560,7 @@
         "integration_test/queued_message_native_preview.dart",
         "integration_test/recent_conversation_native_test.dart",
         "integration_test/remaining_product_live_test.dart",
+        "integration_test/remote_agents_live_test.dart",
         "integration_test/roadmap_emulator_test.dart",
         "integration_test/roadmap_native_preview.dart",
         "integration_test/scheduled_tasks_native_test.dart",
@@ -13941,6 +14027,8 @@
         "integration_test/existing_server_chat_probe_test.dart",
         "integration_test/file_transfer_native_test.dart",
         "integration_test/health_alerts_native_test.dart",
+        "integration_test/interactive_answer_android_test.dart",
+        "integration_test/interactive_answers_prod_test.dart",
         "integration_test/profile_admin_live_test.dart",
         "integration_test/profile_cross_client_live_test.dart",
         "integration_test/profile_expansion_scroll_test.dart",
@@ -13955,15 +14043,14 @@
         "integration_test/queued_message_edit_test.dart",
         "integration_test/recent_conversation_native_test.dart",
         "integration_test/remaining_product_live_test.dart",
+        "integration_test/remote_agents_live_test.dart",
         "integration_test/roadmap_emulator_test.dart",
         "integration_test/scheduled_tasks_native_test.dart",
         "integration_test/slash_commands_live_test.dart",
         "integration_test/slash_completion_native_test.dart",
         "integration_test/voice_native_test.dart",
         "integration_test/voice_permission_native_test.dart",
-        "test_driver/roadmap_emulator_driver.dart",
-        "integration_test/interactive_answer_android_test.dart",
-        "integration_test/interactive_answers_prod_test.dart"
+        "test_driver/roadmap_emulator_driver.dart"
       ],
       "status": "retain",
       "dynamic_evidence": "Current authored header import/export directive consumers; SDK/build registration where applicable"
@@ -13984,6 +14071,8 @@
         "integration_test/existing_server_chat_probe_test.dart",
         "integration_test/file_transfer_native_test.dart",
         "integration_test/health_alerts_native_test.dart",
+        "integration_test/interactive_answer_android_test.dart",
+        "integration_test/interactive_answers_prod_test.dart",
         "integration_test/profile_admin_live_test.dart",
         "integration_test/profile_cross_client_live_test.dart",
         "integration_test/profile_expansion_scroll_test.dart",
@@ -13998,6 +14087,7 @@
         "integration_test/queued_message_edit_test.dart",
         "integration_test/recent_conversation_native_test.dart",
         "integration_test/remaining_product_live_test.dart",
+        "integration_test/remote_agents_live_test.dart",
         "integration_test/roadmap_emulator_test.dart",
         "integration_test/scheduled_tasks_native_test.dart",
         "integration_test/slash_commands_live_test.dart",
@@ -14197,6 +14287,7 @@
         "test/installed_app_version_card_failure_test.dart",
         "test/installed_app_version_card_test.dart",
         "test/intelligence_sheet_layout_test.dart",
+        "test/interactive_answer_test.dart",
         "test/internal_message_visibility_test.dart",
         "test/journey_controls_test.dart",
         "test/large_chat_outputs_test.dart",
@@ -14474,10 +14565,7 @@
         "test/workspace_snapshot_limits_test.dart",
         "test/workspace_snapshot_work_budget_test.dart",
         "test/workspace_streaming_replay_test.dart",
-        "tools/website/capture_app_test.dart",
-        "integration_test/interactive_answer_android_test.dart",
-        "integration_test/interactive_answers_prod_test.dart",
-        "test/interactive_answer_test.dart"
+        "tools/website/capture_app_test.dart"
       ],
       "status": "retain",
       "dynamic_evidence": "Current authored header import/export directive consumers; SDK/build registration where applicable"

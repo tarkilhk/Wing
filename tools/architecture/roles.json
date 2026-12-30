@@ -556,6 +556,11 @@
       "feature": "conversation",
       "library": "lib/core/models/recent_conversation.dart"
     },
+    "lib/core/models/remote_agent.dart": {
+      "role": "domain",
+      "feature": "bots",
+      "library": "lib/core/models/remote_agent.dart"
+    },
     "lib/core/models/retained_memory.dart": {
       "role": "domain",
       "feature": "administration-memory",
@@ -1120,6 +1125,16 @@
       "role": "view",
       "feature": "bots",
       "library": "lib/core/screens/bots/bots_create_screen.dart"
+    },
+    "lib/core/screens/bots/remote_agent_add_screen.dart": {
+      "role": "view",
+      "feature": "bots",
+      "library": "lib/core/screens/bots/remote_agent_add_screen.dart"
+    },
+    "lib/core/screens/bots/remote_agent_detail_screen.dart": {
+      "role": "view",
+      "feature": "bots",
+      "library": "lib/core/screens/bots/remote_agent_detail_screen.dart"
     },
     "lib/core/screens/chat_account_usage_screen.dart": {
       "role": "view",
@@ -2096,6 +2111,16 @@
       "feature": "conversation",
       "library": "lib/core/services/recent_conversation_snapshots.dart"
     },
+    "lib/core/services/remote_agents_repository.dart": {
+      "role": "data",
+      "feature": "bots",
+      "library": "lib/core/services/remote_agents_repository.dart"
+    },
+    "lib/core/services/remote_agents_session.dart": {
+      "role": "application",
+      "feature": "bots",
+      "library": "lib/core/services/remote_agents_session.dart"
+    },
     "lib/core/services/remote_file_saver.dart": {
       "role": "platform",
       "feature": "outputs-and-viewers",
@@ -2921,10 +2946,25 @@
       "feature": "app-shell",
       "library": "lib/core/widgets/recent_identity_card.dart"
     },
+    "lib/core/widgets/remote_agent_avatar.dart": {
+      "role": "view",
+      "feature": "bots",
+      "library": "lib/core/widgets/remote_agent_avatar.dart"
+    },
+    "lib/core/widgets/remote_delegations_panel.dart": {
+      "role": "view",
+      "feature": "bots",
+      "library": "lib/core/widgets/remote_delegations_panel.dart"
+    },
     "lib/core/widgets/remote_file_preview_launcher.dart": {
       "role": "view",
       "feature": "server-files",
       "library": "lib/core/widgets/remote_file_preview_launcher.dart"
+    },
+    "lib/core/widgets/remote_report_card.dart": {
+      "role": "view",
+      "feature": "conversation",
+      "library": "lib/core/widgets/remote_report_card.dart"
     },
     "lib/core/widgets/resource_filename.dart": {
       "role": "view",

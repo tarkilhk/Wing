@@ -9,6 +9,7 @@ import '../models/composer_reference.dart';
 import '../theme/wing_theme.dart';
 import 'studio_error.dart';
 import 'bot_avatar.dart';
+import 'remote_agent_avatar.dart';
 
 /// Cursor, focus and popup lifetime are presentation state. All discovery and
 /// draft mutation pass through captured feature commands.
@@ -304,7 +305,23 @@ class _MentionSuggestionsState extends State<MentionSuggestions> {
     ),
   );
 
-  Widget _leading(MentionCandidate item) {
+  Widget _leading(MentionCandidate item, {required bool highlighted}) {
+    if (item.reference.kind == ComposerReferenceKind.remoteAgent ||
+        item.isRemoteAgent) {
+      final tokens = WingTokens.of(context);
+      return RemoteAgentAvatar(
+        name: item.reference.target.isNotEmpty
+            ? item.reference.target
+            : item.label,
+        appearance: item.remoteAppearance,
+        imageBytes: item.remoteAvatarBytes,
+        size: 30,
+        badgeSurfaceColor: highlighted
+            ? Theme.of(context).colorScheme.primaryContainer
+            : tokens.raised,
+        semanticsLabel: '${item.label}, Remote agent',
+      );
+    }
     if (item.appearance case final bot?) {
       return BorrowedBotAvatar(bot: bot, name: bot.profile.name, size: 32);
     }
@@ -324,6 +341,7 @@ class _MentionSuggestionsState extends State<MentionSuggestions> {
   Widget _row(MentionCandidate item, int index) {
     final folder = item.reference.kind == ComposerReferenceKind.folder;
     final tokens = WingTokens.of(context);
+    final highlighted = index == _highlighted;
     return StudioButtonPress(
       child: InkWell(
         key: _rowKeys.putIfAbsent(index, GlobalKey.new),
@@ -337,7 +355,7 @@ class _MentionSuggestionsState extends State<MentionSuggestions> {
                 }
               },
         child: Container(
-          color: index == _highlighted
+          color: highlighted
               ? Theme.of(context).colorScheme.primaryContainer
               : null,
           constraints: const BoxConstraints(minHeight: 48),
@@ -346,7 +364,9 @@ class _MentionSuggestionsState extends State<MentionSuggestions> {
             children: [
               SizedBox.square(
                 dimension: 32,
-                child: Center(child: _leading(item)),
+                child: Center(
+                  child: _leading(item, highlighted: highlighted),
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(

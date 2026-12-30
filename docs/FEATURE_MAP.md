@@ -36,7 +36,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="bots"></a>
 
-- [Chat with bots and coordinate discussions](features/bots.md) — `bots`; includes profile-specific status, cross-instance group discussions, sender teammate deliveries and exact existing-chat navigation.
+- [Chat with bots and coordinate discussions](features/bots.md) — `bots`; includes profile-specific status, cross-instance group discussions, sender teammate deliveries, exact existing-chat navigation and Wing Companion async A2A remote agents (**Bots → Remote**).
 
 <a id="connections"></a>
 
@@ -60,7 +60,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="conversation"></a>
 
-- [Read and search conversation history](features/conversation.md) — `conversation`; includes cursor-based saved history, refused prompts, their explanations and interactive choices from Hermes.
+- [Read and search conversation history](features/conversation.md) — `conversation`; includes cursor-based saved history, refused prompts, their explanations, interactive choices from Hermes and collapsed-by-default remote-agent report bubbles.
 
 <a id="chat-activity"></a>
 
@@ -72,7 +72,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="composer-references"></a>
 
-- [Reference files, skills and commands](features/composer-references.md) — `composer-references`; current Hermes catalog routing distinguishes commands, prompt-producing skills and literal paths.
+- [Reference files, skills and commands](features/composer-references.md) — `composer-references`; current Hermes catalog routing distinguishes commands, prompt-producing skills, literal paths, local bots and allowed remote agents.
 
 <a id="notifications"></a>
 

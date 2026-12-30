@@ -152,6 +152,7 @@ Map<String, dynamic> captureReadingSnapshotMessage(Map<String, dynamic> row) =>
             'display_text',
             'model_only',
             'submission_id',
+            'submission_ids',
             'message_uid',
             if (row['role'] == 'user') 'typed_ask',
             if (row['role'] == 'user') 'reply_to',
@@ -258,6 +259,16 @@ Map<String, dynamic> projectReadingSnapshotMessage(Map row) {
       submission.isNotEmpty &&
       submission.length <= 256) {
     displayMetadata['submission_id'] = submission;
+  }
+  final rawSubmissionIds = metadata['submission_ids'];
+  if (result['role'] == 'user' && rawSubmissionIds is List) {
+    final submissionIds = <String>[
+      for (final item in rawSubmissionIds.take(64))
+        if (item is String && item.isNotEmpty && item.length <= 256) item,
+    ];
+    if (submissionIds.isNotEmpty) {
+      displayMetadata['submission_ids'] = submissionIds;
+    }
   }
   if (result['role'] == 'user') {
     final replyTo = MessageReplyQuote.fromJson(metadata['reply_to']);

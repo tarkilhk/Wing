@@ -68,6 +68,7 @@ final class WingPluginRelease {
 final class WingCardsSetup {
   static const toolset = 'wing_a2ui';
   static const emailToolset = 'wing_email';
+  static const a2aToolset = 'wing_a2a';
 
   static String permissionRequest(String profile) {
     if (!HermesProfile.isCanonicalName(profile) || profile == 'current') {
@@ -108,9 +109,15 @@ final class WingCardsSetup {
   static final minimum = WingPluginVersion.parse('0.5.0')!;
   final ProfileCapability? tool;
   final ProfileCapability? emailTool;
+  final ProfileCapability? a2aTool;
   final bool granted;
 
-  const WingCardsSetup(this.tool, this.granted, {this.emailTool});
+  const WingCardsSetup(
+    this.tool,
+    this.granted, {
+    this.emailTool,
+    this.a2aTool,
+  });
 
   static bool supported(ProfilePlugin? plugin) {
     final version = WingPluginVersion.parse(plugin?.version ?? '');
@@ -131,6 +138,7 @@ final class WingCardsSetup {
       tools.where((row) => row.name == toolset).firstOrNull,
       grantedIn(config),
       emailTool: tools.where((row) => row.name == emailToolset).firstOrNull,
+      a2aTool: tools.where((row) => row.name == a2aToolset).firstOrNull,
     );
   }
 

@@ -10,17 +10,19 @@ enum WingPluginChannel {
   final String label;
 }
 
-/// Profile-scoped Chat cards permission & toolset state for the Wing plugin.
+/// Profile-scoped Chat cards and Remote agents toolset state for the Wing plugin.
 final class WingPluginCardsState {
   const WingPluginCardsState({
     required this.granted,
     this.a2uiTool,
     this.emailTool,
+    this.a2aTool,
   });
 
   final bool granted;
   final ProfileCapability? a2uiTool;
   final ProfileCapability? emailTool;
+  final ProfileCapability? a2aTool;
 }
 
 /// Only the current stock configuration statuses, not runtime handler liveness.

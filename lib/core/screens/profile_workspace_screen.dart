@@ -12,6 +12,11 @@ import 'administration/admin_health_alerts.dart';
 import 'administration/provider_recovery_routes.dart';
 import '../models/gateway_approval.dart' show GatewayApprovalChoice;
 import '../models/reading_snapshot_message.dart' show MessageReplyQuote;
+import '../models/composer_reference.dart';
+import '../models/remote_agent.dart';
+import '../services/remote_agents_repository.dart';
+import '../services/remote_agents_session.dart';
+import '../widgets/remote_delegations_panel.dart';
 import '../services/provider_recovery.dart' show normalizeProviderAuthSlug;
 import '../widgets/session_origin_cues.dart' show SessionForkCue;
 import '../widgets/hosted_connection_request_panel.dart';
@@ -138,7 +143,9 @@ import 'profile_row_actions.dart';
 import 'profile_transcript.dart';
 import 'chat_outputs_screen.dart';
 import '../widgets/app_drawer.dart';
+import '../services/profile_plugins_session.dart';
 import 'bots/bots_content.dart';
+import 'bots/remote_agent_detail_screen.dart';
 import '../services/bots_session.dart';
 import '../models/bot_delivery.dart';
 import '../services/bot_deliveries_session.dart';
@@ -179,6 +186,9 @@ class ProfileWorkspaceScreen extends StatefulWidget {
   final AppDestination initialDestination;
   final VoiceDevice? voiceDevice;
   final BotsSession Function()? createBotsSession;
+  final RemoteAgentsSession Function(ProfileChat chat)?
+  createRemoteAgentsSession;
+  final ValueChanged<String>? onOpenRemoteAgent;
   final Future<void> Function(ProfileSessionKey, bool Function())?
   onOpenBotChat;
   final ProfileSessionKey? initialBotSession;
@@ -204,6 +214,8 @@ class ProfileWorkspaceScreen extends StatefulWidget {
     this.initialDestination = AppDestination.chats,
     this.voiceDevice,
     this.createBotsSession,
+    this.createRemoteAgentsSession,
+    this.onOpenRemoteAgent,
     this.onOpenBotChat,
     this.initialBotSession,
     this.initialBot,
@@ -260,6 +272,157 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     if (_borrowedRecents case final borrowed?) return borrowed;
     _bots;
     return _recentsOwner!;
+  }
+
+  RemoteAgentsSession? _hostRemoteAgents;
+  String? _hostRemoteAgentsIdentity;
+
+  void _releaseHostRemoteAgents() {
+    _hostRemoteAgents?.dispose();
+    _hostRemoteAgents = null;
+    _hostRemoteAgentsIdentity = null;
+  }
+
+  RemoteAgentsSession? _ensureHostRemoteAgents() {
+    if (!controller.hasAdministrationTransport) {
+      _releaseHostRemoteAgents();
+      return null;
+    }
+    final identity = controller.connectionIdentity;
+    if (_hostRemoteAgents != null && _hostRemoteAgentsIdentity == identity) {
+      return _hostRemoteAgents;
+    }
+    _releaseHostRemoteAgents();
+    _hostRemoteAgentsIdentity = identity;
+    _hostRemoteAgents = RemoteAgentsSession(
+      repository: RemoteAgentsRepository.forServer(controller.administration()),
+    );
+    return _hostRemoteAgents;
+  }
+
+  void _unwindCoveringRoutes() {
+    if (!mounted) return;
+    final root = ModalRoute.of(context);
+    if (root != null && root.isActive) {
+      Navigator.of(context).popUntil((route) => route == root);
+    }
+  }
+
+  Future<void> _openRemoteAgentDetail(String agentName) async {
+    if (widget.onOpenRemoteAgent case final external?) {
+      external(agentName);
+      return;
+    }
+    final chat = controller.current?.chat;
+    final injected =
+        chat != null ? widget.createRemoteAgentsSession?.call(chat) : null;
+    final session = injected ?? _ensureHostRemoteAgents();
+    if (session == null) return;
+    final ownsSession = injected != null;
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => RemoteAgentDetailScreen(
+            agentName: agentName,
+            session: session,
+            onConfigureHostCallback: _openWingCompanionHostSettings,
+            onOpenDeployWing: _openDeployWingForProfile,
+            onEnableToolsetForProfile: _enableWingToolsetForProfile,
+            onDelegateVia: _delegateViaRemoteAgent,
+            onOpenDelegationChat: _openRemoteDelegationChat,
+          ),
+        ),
+      );
+    } finally {
+      if (ownsSession) session.dispose();
+    }
+  }
+
+  void _openWingCompanionHostSettings() {
+    _unwindCoveringRoutes();
+    unawaited(
+      _run(() async {
+        if (controller.current?.scope.profileName != 'default') {
+          await controller.switchProfile('default');
+        }
+        if (mounted) {
+          _selectDestination(AppDestination.administration);
+        }
+      }),
+    );
+  }
+
+  void _openDeployWingForProfile(String profileName) {
+    _unwindCoveringRoutes();
+    unawaited(
+      _run(() async {
+        if (controller.current?.scope.profileName != profileName) {
+          await controller.switchProfile(profileName);
+        }
+        if (mounted) {
+          _selectDestination(AppDestination.administration);
+        }
+      }),
+    );
+  }
+
+  Future<bool> _enableWingToolsetForProfile(
+    String profileName,
+    String toolset,
+  ) async {
+    if (!controller.hasAdministrationTransport) return false;
+    final plugins = ProfilePluginsSession(
+      controller.administration().profile(profileName),
+    );
+    try {
+      await plugins.loadWingCards(forceRefresh: true);
+      return await plugins.toggleWingToolset(toolset, true);
+    } finally {
+      plugins.dispose();
+    }
+  }
+
+  Future<void> _delegateViaRemoteAgent(
+    String profileName,
+    String agentName,
+  ) async {
+    _unwindCoveringRoutes();
+    final scope = WorkspaceScope(
+      connectionId: controller.connection.id,
+      connectionIdentity: controller.connectionIdentity,
+      profileName: profileName,
+    );
+    final token = composerAgentToken(agentName);
+    await _openDraftChat(
+      scope,
+      '$token ',
+      title: 'Delegate to $agentName',
+      label: 'Opening delegation chat',
+      recovery: 'Reopen Remote agents and try again.',
+      reference: ComposerReference(
+        kind: ComposerReferenceKind.remoteAgent,
+        token: token,
+        target: agentName,
+      ),
+    );
+  }
+
+  Future<void> _openRemoteDelegationChat(RemoteDelegation delegation) async {
+    _unwindCoveringRoutes();
+    final scope = WorkspaceScope(
+      connectionId: controller.connection.id,
+      connectionIdentity: controller.connectionIdentity,
+      profileName: delegation.originProfile,
+    );
+    final key = ProfileSessionKey(scope, delegation.sessionId);
+    await _openConversationDestination(
+      (_) async => key,
+      title: 'Delegation · ${delegation.agent}',
+      label: 'Opening conversation',
+      owner: scope,
+      resumeStoredChat: true,
+      origin: _destination,
+    );
   }
 
   Future<void> _openProfileBotChat(String profile) async {
@@ -364,6 +527,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     required String title,
     required String label,
     required String recovery,
+    ComposerReference? reference,
   }) {
     final workspace = controller;
     ProfileChat? prepared;
@@ -378,6 +542,13 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           initialDraft: prompt,
           canDispatch: current,
         );
+        if (reference != null && current()) {
+          await workspace.updateDraft(
+            prepared!,
+            prompt,
+            reference: reference,
+          );
+        }
         return prepared!.key;
       },
       title: title,
@@ -632,9 +803,106 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
   }
 
+  RemoteAgentsSession? _remoteAgents;
+  ProfileSessionKey? _remoteAgentsChat;
+  bool _remoteAgentsVisible = false;
+  Timer? _remoteAgentsConfigTimer;
+
+  void _releaseRemoteAgents() {
+    _remoteAgentsConfigTimer?.cancel();
+    _remoteAgentsConfigTimer = null;
+    _remoteAgentsVisible = false;
+    _remoteAgents?.removeListener(_remoteAgentsChanged);
+    _remoteAgents?.dispose();
+    _remoteAgents = null;
+    _remoteAgentsChat = null;
+  }
+
+  void _remoteAgentsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _bindRemoteAgents(ProfileChat chat) {
+    if (widget.createRemoteAgentsSession == null &&
+        !controller.hasAdministrationTransport) {
+      _releaseRemoteAgents();
+      return;
+    }
+    if (_remoteAgentsChat != chat.key || _remoteAgents == null) {
+      _releaseRemoteAgents();
+      _remoteAgentsChat = chat.key;
+      final session =
+          (widget.createRemoteAgentsSession?.call(chat) ??
+                RemoteAgentsSession(
+                  repository: RemoteAgentsRepository.forServer(
+                    controller.administration(),
+                  ),
+                  profile: chat.key.workspace.profileName,
+                ))
+            ..addListener(_remoteAgentsChanged);
+      _remoteAgents = session;
+      _remoteAgentsConfigTimer = Timer(Duration.zero, () {
+        _remoteAgentsConfigTimer = null;
+        if (!mounted ||
+            !identical(_remoteAgents, session) ||
+            session.disposed ||
+            session.pluginUnavailable ||
+            session.config != null) {
+          return;
+        }
+        unawaited(session.refreshConfig(explicit: false));
+      });
+    }
+    _syncRemoteAgentsPolling();
+  }
+
+  void _syncRemoteAgentsPolling() {
+    final session = _remoteAgents;
+    if (session == null) return;
+    final chat = controller.notificationChat ?? controller.current?.chat;
+    final shouldPoll =
+        _hasChatFocus &&
+        chat != null &&
+        chat.key == _remoteAgentsChat &&
+        !chat.runtime.offline &&
+        !chat.runtime.opening &&
+        !chat.runtime.reconnecting &&
+        !session.pluginUnavailable;
+    if (shouldPoll && !_remoteAgentsVisible) {
+      _remoteAgentsVisible = true;
+      session.startPolling(
+        originProfile: chat.key.workspace.profileName,
+        sessionId: chat.key.sessionId,
+        activeOnly: true,
+      );
+    } else if (!shouldPoll && _remoteAgentsVisible) {
+      _remoteAgentsVisible = false;
+      session.stopPolling();
+    }
+  }
+
+  RemoteAgentAppearance? _remoteAppearanceFor(String agent) {
+    final agents = _remoteAgents?.config?.agents;
+    if (agents == null) return null;
+    for (final item in agents) {
+      if (item.agent == agent) return item.appearance;
+    }
+    return null;
+  }
+
+  Uint8List? _remoteAvatarBytesFor(String agent) =>
+      _remoteAgents?.avatarFor(agent);
+
+  void _stageRemoteFollowUp(ProfileChat chat, RemoteFollowUpContext followUp) {
+    unawaited(controller.setRemoteFollowUp(chat, followUp));
+    _liveWorkDock.currentState?.dismiss();
+    _composerFocus.requestFocus();
+  }
+
   void _syncRouteVisibility() {
     controller.setRouteVisibility(this, _hasChatFocus);
     _syncDeliveriesVisibility();
+    _syncRemoteAgentsPolling();
     _schedulePendingIntelligenceConfirmation();
   }
 
@@ -731,6 +999,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   void _supervisionWorkspaceChanged() {
     _syncDeliveriesVisibility();
+    _syncRemoteAgentsPolling();
+    if (_hostRemoteAgents != null &&
+        (!controller.hasAdministrationTransport ||
+            _hostRemoteAgentsIdentity != controller.connectionIdentity)) {
+      _releaseHostRemoteAgents();
+    }
     final current = controller.notificationChat ?? controller.current?.chat;
     if (_supervision != null &&
         (!identical(current, _supervisionChat) || !_supervision!.active)) {
@@ -929,6 +1203,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           onCaptureGroupPhoto: widget.onCaptureGroupPhoto,
           voiceDevice: widget.voiceDevice,
           createBotsSession: widget.createBotsSession,
+          createRemoteAgentsSession: widget.createRemoteAgentsSession,
+          onOpenRemoteAgent: _openRemoteAgentDetail,
           onOpenBotChat: widget.onOpenBotChat,
         ),
       ),
@@ -1430,6 +1706,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   void dispose() {
     _disposeLibrarySession();
     _releaseDeliveries();
+    _releaseRemoteAgents();
+    _releaseHostRemoteAgents();
     _disposeRecentVisit();
     _recentsOwner?.dispose();
     _botsOwner?.dispose();
@@ -1586,6 +1864,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       final changedChat = _composerKey != chat?.key;
       if (changedChat) {
         _releaseDeliveries();
+        _releaseRemoteAgents();
         _clearConversationRendering();
         _liveWorkDock = GlobalKey();
         _conversationBot = null;
@@ -1908,6 +2187,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               ? candidate
               : null;
           _bindDeliveries(chat, bot);
+          _bindRemoteAgents(chat);
           return _conversationPage(context, chat, bot);
         },
       ),
@@ -3260,6 +3540,18 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     final onOpenReplyTarget = ProfileTranscript.onOpenReplyTargetOf(
       itemContext,
     );
+    final onFollowUpRemoteReport = ProfileTranscript.onFollowUpRemoteReportOf(
+      itemContext,
+    );
+    final onOpenRemoteAgent = ProfileTranscript.onOpenRemoteAgentOf(
+      itemContext,
+    );
+    final remoteAvatarBytesFor = ProfileTranscript.remoteAvatarBytesForOf(
+      itemContext,
+    );
+    final remoteAppearanceFor = ProfileTranscript.remoteAppearanceForOf(
+      itemContext,
+    );
     final body = ProfileMessage(
       key: ValueKey(entry.presentationId),
       message: entry.message,
@@ -3269,6 +3561,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           ? () => onReplyHandler(replyQuote)
           : null,
       onOpenReplyTarget: onOpenReplyTarget,
+      onFollowUpRemoteReport: onFollowUpRemoteReport,
+      onOpenRemoteAgent: onOpenRemoteAgent,
+      remoteAvatarBytesFor: remoteAvatarBytesFor,
+      remoteAppearanceFor: remoteAppearanceFor,
       onReadAloud: entry.message.role == 'assistant'
           ? () => _run(() => _requestReadAloud(chat, message))
           : null,
@@ -3698,6 +3994,21 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           },
           onOpenReplyTarget: (quote) =>
               unawaited(_openReplyTarget(chat, quote)),
+          onFollowUpRemoteReport: chat.readOnlyReason == null
+              ? (report) => _stageRemoteFollowUp(
+                  chat,
+                  RemoteFollowUpContext(
+                    agent: report.agent,
+                    requestId: report.contextId,
+                    preview: report.previewLine.isNotEmpty
+                        ? report.previewLine
+                        : report.headline,
+                  ),
+                )
+              : null,
+          onOpenRemoteAgent: _openRemoteAgentDetail,
+          remoteAvatarBytesFor: _remoteAvatarBytesFor,
+          remoteAppearanceFor: _remoteAppearanceFor,
           focusedMessageId: focus?.rowId,
           focusLabel: switch (focus?.origin) {
             ChatReadingOrigin.item => 'Source message',
@@ -3957,69 +4268,104 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     List<ChatActivityEntry>? entries,
     Object? beforeMessagePresentationId,
     bool hasSavedLiveActivity = false,
-  }) => ConversationActivity(
-    runtime: chat.runtime,
-    entries: entries ?? chat.runtime.activityEntries,
-    beforeMessagePresentationId: beforeMessagePresentationId,
-    hasSavedLiveActivity: hasSavedLiveActivity,
-    goal: chat.sessionControl?.goal,
-    activeSubagentCount: chat.currentSubagents
-        .where(
-          (s) =>
-              s.status == GatewaySubagentStatus.running ||
-              s.status == GatewaySubagentStatus.queued,
-        )
-        .length,
-    worktrees: chat.worktrees,
-    todos: chat.currentTodos,
-    inspection: _supervisionFor(chat),
-    agentsBuilder: () => ProfileSubagentPanel(
-      session: _supervisionFor(chat),
-      createResources: controller.traceResources,
-    ),
-    live: _liveAnswering(chat),
-    taskCount: chat.todoRevision == null ? null : chat.currentTodos.length,
-    agentCount: chat.subagentsAvailable ? chat.currentSubagents.length : null,
-    processCount:
-        chat.currentProcesses.isNotEmpty ||
-            chat.processesError != null ||
-            (_deliveries?.state.visible ?? false)
-        ? chat.currentProcesses.length +
-              (_deliveries?.state.deliveries.length ?? 0)
-        : null,
-    processes: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (_deliveries case final deliveries?)
-          BotDeliveriesPanel(
-            session: deliveries,
-            onOpen: (delivery) =>
-                unawaited(_openTeammateChat(deliveries, delivery)),
-          ),
-        ProfileProcessPanel(session: _supervisionFor(chat)),
-      ],
-    ),
-    processSummary: ListenableBuilder(
-      listenable: _supervisionFor(chat),
-      builder: (context, _) {
-        final summary = [
-          _supervisionFor(chat).state.processSummary,
-          _deliveries?.state.summary ?? '',
-        ].where((text) => text.isNotEmpty).join(' · ');
-        return summary.isEmpty
-            ? const SizedBox.shrink()
-            : ActivityDetailFacts(facts: [summary]);
+  }) {
+    final remoteAgents = _remoteAgents;
+    final remoteAvailable = remoteAgents != null && !remoteAgents.pluginUnavailable;
+    final remoteDelegationsVisible =
+        remoteAvailable &&
+        (remoteAgents.delegations.isNotEmpty ||
+            remoteAgents.delegationsError != null ||
+            remoteAgents.loadingDelegations);
+    final remoteDelegationCount = remoteAvailable
+        ? remoteAgents.delegations.length
+        : 0;
+    return ConversationActivity(
+      runtime: chat.runtime,
+      entries: entries ?? chat.runtime.activityEntries,
+      beforeMessagePresentationId: beforeMessagePresentationId,
+      hasSavedLiveActivity: hasSavedLiveActivity,
+      goal: chat.sessionControl?.goal,
+      activeSubagentCount: chat.currentSubagents
+          .where(
+            (s) =>
+                s.status == GatewaySubagentStatus.running ||
+                s.status == GatewaySubagentStatus.queued,
+          )
+          .length,
+      worktrees: chat.worktrees,
+      todos: chat.currentTodos,
+      inspection: _supervisionFor(chat),
+      agentsBuilder: () => ProfileSubagentPanel(
+        session: _supervisionFor(chat),
+        createResources: controller.traceResources,
+      ),
+      live: _liveAnswering(chat),
+      taskCount: chat.todoRevision == null ? null : chat.currentTodos.length,
+      agentCount: chat.subagentsAvailable ? chat.currentSubagents.length : null,
+      processCount:
+          chat.currentProcesses.isNotEmpty ||
+              chat.processesError != null ||
+              (_deliveries?.state.visible ?? false) ||
+              remoteDelegationsVisible
+          ? chat.currentProcesses.length +
+                (_deliveries?.state.deliveries.length ?? 0) +
+                remoteDelegationCount
+          : null,
+      processes: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_deliveries case final deliveries?)
+            BotDeliveriesPanel(
+              session: deliveries,
+              onOpen: (delivery) =>
+                  unawaited(_openTeammateChat(deliveries, delivery)),
+            ),
+          if (remoteAvailable)
+            RemoteDelegationsPanel(
+              session: remoteAgents,
+              onFollowUp: chat.readOnlyReason == null
+                  ? (followUp) => _stageRemoteFollowUp(chat, followUp)
+                  : null,
+              onOpenAgent: _openRemoteAgentDetail,
+            ),
+          ProfileProcessPanel(session: _supervisionFor(chat)),
+        ],
+      ),
+      processSummary: ListenableBuilder(
+        listenable: Listenable.merge([
+          _supervisionFor(chat),
+          ?_deliveries,
+          ?remoteAgents,
+        ]),
+        builder: (context, _) {
+          final remoteSummary = remoteAvailable
+              ? remoteDelegationsSummary(
+                  remoteAgents.delegations,
+                  error: remoteAgents.delegationsError,
+                )
+              : '';
+          final summary = [
+            _supervisionFor(chat).state.processSummary,
+            _deliveries?.state.summary ?? '',
+            remoteSummary,
+          ].where((text) => text.isNotEmpty).join(' · ');
+          return summary.isEmpty
+              ? const SizedBox.shrink()
+              : ActivityDetailFacts(facts: [summary]);
+        },
+      ),
+      onProcessesSelected: () async {
+        await Future.wait([
+          _supervisionFor(chat).refreshProcesses(),
+          // The dock owns explicit selection feedback for this combined read.
+          if (_deliveries case final deliveries?)
+            deliveries.refresh(explicit: false),
+          if (remoteAvailable)
+            remoteAgents.refreshDelegations(explicit: false),
+        ]);
       },
-    ),
-    onProcessesSelected: () async {
-      await Future.wait([
-        _supervisionFor(chat).refreshProcesses(),
-        // The dock owns explicit selection feedback for this combined read.
-        if (_deliveries case final deliveries?)
-          deliveries.refresh(explicit: false),
-      ]);
-    },
-  );
+    );
+  }
 
   bool _showLiveWorkDock(ProfileChat chat) =>
       _conversationActivity(chat).hasDock;
@@ -4039,12 +4385,17 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   Widget? _workDock;
   Widget _composerWorkDock(ProfileChat chat) {
     final session = _supervisionFor(chat);
+    final remoteAgents = _remoteAgents;
     final inputs = (
       chat,
       chat.workRevision,
       session,
       _liveWorkDock,
       _deliveries?.state,
+      remoteAgents?.delegations,
+      remoteAgents?.delegationsError,
+      remoteAgents?.loadingDelegations,
+      remoteAgents?.pluginUnavailable,
     );
     if (_workDockInputs == inputs) return _workDock!;
     _workDockInputs = inputs;
@@ -4382,6 +4733,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   directory: directory,
                   bots: _bots,
                   canRead: canRead,
+                  remoteAvatarBytesForAgent: _remoteAvatarBytesFor,
                 ),
                 select: (text, reference) async {
                   if (chat.composer.observation.editing != referenceEdit) {
@@ -4454,6 +4806,13 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 replyingTo: controller.replyingTo(chat),
                 onClearReply: () => controller.clearReplyingTo(chat),
                 beforeField: [
+                  if (chat.composer.observation.editingEntry == null &&
+                      controller.remoteFollowUp(chat) != null)
+                    _ComposerRemoteFollowUpBar(
+                      followUp: controller.remoteFollowUp(chat)!,
+                      onClear: () =>
+                          unawaited(controller.clearRemoteFollowUp(chat)),
+                    ),
                   if (chat.composer.observation.editingEntry != null)
                     Row(
                       children: [
@@ -5649,6 +6008,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                     AppDestination.bots => BotsContent(
                       onOpenConnectionDraft: _openConnectionDraft,
                       session: _bots,
+                      activeServerIdentity: controller.connectionIdentity,
+                      remoteAgentsSession: _ensureHostRemoteAgents(),
                       instanceHeader: _instanceHeader(),
                       viewState: _botsView,
                       onViewChanged: (view) => setState(() => _botsView = view),
@@ -5664,6 +6025,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                           ),
                       onOpenRoutines: (profileName) =>
                           _openRoutines(profileName: profileName),
+                      onOpenWingCompanionSettings:
+                          _openWingCompanionHostSettings,
+                      onOpenDeployWing: _openDeployWingForProfile,
+                      onEnableToolsetForProfile: _enableWingToolsetForProfile,
+                      onDelegateViaRemoteAgent: _delegateViaRemoteAgent,
+                      onOpenDelegationChat: _openRemoteDelegationChat,
                       onOpenAdministration: (profileName) {
                         unawaited(
                           _run(() async {
@@ -5858,6 +6225,88 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           ),
         );
       },
+    );
+  }
+}
+
+class _ComposerRemoteFollowUpBar extends StatelessWidget {
+  const _ComposerRemoteFollowUpBar({
+    required this.followUp,
+    required this.onClear,
+  });
+
+  final RemoteFollowUpContext followUp;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Padding(
+      key: const ValueKey('composer-remote-follow-up-bar'),
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+      child: ClipRRect(
+        borderRadius: WingRadius.control,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHighest.withValues(alpha: 0.45),
+            border: BorderDirectional(
+              start: BorderSide(color: colors.primary, width: 2.5),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(10, 4, 2, 4),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.reply_outlined,
+                  size: 16,
+                  color: colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Follow up · ${followUp.agent}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                      if (followUp.preview.isNotEmpty)
+                        Text(
+                          followUp.preview,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurface,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                StudioButtonPress(
+                  child: IconButton(
+                    key: const ValueKey('composer-remote-follow-up-cancel'),
+                    tooltip: 'Cancel follow-up',
+                    onPressed: onClear,
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                      maximumSize: const Size(48, 48),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

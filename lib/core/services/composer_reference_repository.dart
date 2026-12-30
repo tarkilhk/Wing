@@ -1,6 +1,9 @@
-import '../models/server_reference.dart';
+import 'dart:typed_data';
 
 import '../models/hermes_profile.dart';
+import '../models/remote_agent.dart';
+import '../models/server_reference.dart';
+import 'connection_manager.dart' show DashboardHttpException;
 import 'server_files_repository.dart';
 
 typedef ReferenceCall =
@@ -9,14 +12,27 @@ typedef ReferenceCall =
       Map<String, dynamic> params,
     );
 
+typedef RemoteAgentsLoader = Future<List<RemoteAgentConfig>> Function();
+typedef RemoteAgentAvatarLoader = Future<Uint8List?> Function(String agent);
+
 /// Composer roster and bounded shell enumeration. The preparation owner decides
 /// timing, budgets, cancellation and whole-message failure.
 final class ComposerReferenceRepository {
-  ComposerReferenceRepository({required this.read, required this.call})
-    : files = ServerFilesRepository(read: read, write: null);
+  ComposerReferenceRepository({
+    required this.read,
+    required this.call,
+    this.loadRemoteAgents,
+    this.loadRemoteAvatar,
+  }) : files = ServerFilesRepository(read: read, write: null);
+
+  static const String remoteAgentsConfigEndpoint = 'plugins/wing/a2a/v1/config';
+
   final ServerFilesRead read;
   final ServerFilesRepository files;
   final ReferenceCall call;
+  final RemoteAgentsLoader? loadRemoteAgents;
+  final RemoteAgentAvatarLoader? loadRemoteAvatar;
+
   Future<List<HermesProfile>> agents() async {
     final response = await read('profiles', const {});
     final rows = response['profiles'];
@@ -31,6 +47,54 @@ final class ComposerReferenceRepository {
       throw const FormatException('Duplicate agent identity.');
     }
     return List.unmodifiable(agents);
+  }
+
+  Future<List<RemoteAgentConfig>> remoteAgents() async {
+    final loader = loadRemoteAgents;
+    if (loader == null) return const [];
+    final list = List<RemoteAgentConfig>.from(await loader())
+      ..sort(
+        (a, b) => a.agent.toLowerCase().compareTo(b.agent.toLowerCase()),
+      );
+    return List.unmodifiable(list);
+  }
+
+  Future<Uint8List?> remoteAvatar(String agent) async {
+    final loader = loadRemoteAvatar;
+    if (loader == null) return null;
+    return loader(agent);
+  }
+
+  /// Reads the active profile's allowed remote agents from Wing Companion A2A.
+  /// Returns an empty list cleanly when the A2A endpoint is not installed
+  /// (HTTP 404/405).
+  static Future<List<RemoteAgentConfig>> readAllowedRemoteAgents(
+    ServerFilesRead read, {
+    required String profileName,
+    required void Function() requireCurrent,
+  }) async {
+    requireCurrent();
+    Map<String, dynamic> payload;
+    try {
+      payload = await read(remoteAgentsConfigEndpoint, const {});
+    } on DashboardHttpException catch (error) {
+      requireCurrent();
+      if (error.statusCode == 404 || error.statusCode == 405) {
+        return const [];
+      }
+      rethrow;
+    }
+    requireCurrent();
+    final snapshot = RemoteAgentsConfigSnapshot.fromJson(payload);
+    final allowed = snapshot.agents
+        .where(
+          (agent) => snapshot.isHostScope
+              ? agent.allowedProfiles.contains(profileName)
+              : (agent.allowedProfiles.isEmpty ||
+                    agent.allowedProfiles.contains(profileName)),
+        )
+        .toList();
+    return List.unmodifiable(allowed);
   }
 
   Future<List<String>?> ignoredFilePaths(

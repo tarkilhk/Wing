@@ -25,20 +25,31 @@ extension WorkspaceReferences on ProfileWorkspaceController {
     void Function() requireCurrent,
   ) {
     final gateway = _owned(chat).gateway;
+    Future<Map<String, dynamic>> readGateway(
+      String endpoint,
+      Map<String, String> query,
+    ) async {
+      requireCurrent();
+      final result = await gateway.read(endpoint, query);
+      requireCurrent();
+      return result;
+    }
+
     return ComposerReferencePreparation(
       ComposerReferenceRepository(
-        read: (endpoint, query) async {
-          requireCurrent();
-          final result = await gateway.read(endpoint, query);
-          requireCurrent();
-          return result;
-        },
+        read: readGateway,
         call: (method, params) async {
           requireCurrent();
           final result = await gateway.call(method, params);
           requireCurrent();
           return result;
         },
+        loadRemoteAgents: () =>
+            ComposerReferenceRepository.readAllowedRemoteAgents(
+              readGateway,
+              profileName: chat.key.workspace.profileName,
+              requireCurrent: requireCurrent,
+            ),
       ),
     );
   }
@@ -49,6 +60,7 @@ extension WorkspaceReferences on ProfileWorkspaceController {
     required BotsSession bots,
     required bool Function() canRead,
     String? directory,
+    Uint8List? Function(String agent)? remoteAvatarBytesForAgent,
   }) async {
     final resource = _owned(chat), runtime = chat.runtime.runtimeId;
     void requireCurrent() {
@@ -94,15 +106,23 @@ extension WorkspaceReferences on ProfileWorkspaceController {
     final profiles = completion.items
         .where((item) => item.reference.kind == ComposerReferenceKind.agent)
         .map((item) => scope(item.reference.target));
-    if (profiles.isEmpty) return completion;
-    final appearances = await bots.appearancesForProfiles(
-      profiles,
-      canRead: () =>
-          !_closed &&
-          canRead() &&
-          identical(_owned(chat), resource) &&
-          chat.runtime.runtimeId == runtime,
+    final hasRemote = completion.items.any(
+      (item) => item.reference.kind == ComposerReferenceKind.remoteAgent,
     );
+    if (profiles.isEmpty &&
+        (!hasRemote || remoteAvatarBytesForAgent == null)) {
+      return completion;
+    }
+    final appearances = profiles.isEmpty
+        ? const <WorkspaceScope, BotRecord>{}
+        : await bots.appearancesForProfiles(
+            profiles,
+            canRead: () =>
+                !_closed &&
+                canRead() &&
+                identical(_owned(chat), resource) &&
+                chat.runtime.runtimeId == runtime,
+          );
     requireCurrent();
     return MentionCompletion(
       query: completion.query,
@@ -118,6 +138,13 @@ extension WorkspaceReferences on ProfileWorkspaceController {
             appearance: item.reference.kind == ComposerReferenceKind.agent
                 ? appearances[scope(item.reference.target)]
                 : null,
+            remoteAppearance: item.remoteAppearance,
+            remoteAvatarBytes:
+                item.reference.kind == ComposerReferenceKind.remoteAgent
+                ? (item.remoteAvatarBytes ??
+                      remoteAvatarBytesForAgent?.call(item.reference.target))
+                : null,
+            isCollective: item.isCollective,
           ),
       ],
     );
@@ -148,7 +175,12 @@ extension WorkspaceReferences on ProfileWorkspaceController {
     String text, {
     Iterable<ComposerReference> selected = const [],
   }) async {
-    if (!RegExp(r'(?<![\w/])@(?:file:|folder:|[a-z0-9])').hasMatch(text)) {
+    if (!text.contains('@')) return text;
+    if (selected.isEmpty &&
+        !RegExp(
+          r'''(?<![\w/])@(?:file:|folder:|[`"']|[\p{L}\p{N}_-])''',
+          unicode: true,
+        ).hasMatch(text)) {
       return text;
     }
     final resource = _commandOwner(chat), runtime = chat.runtime.runtimeId;
@@ -161,16 +193,14 @@ extension WorkspaceReferences on ProfileWorkspaceController {
       }
     }
 
-    final hasPaths = composerReferenceSpans(
-      text,
-      selected: selected,
-    ).any((span) => span.reference.kind != ComposerReferenceKind.agent);
+    final spans = composerReferenceSpans(text, selected: selected);
+    final hasPaths = spans.any((span) => span.reference.kind.isPath);
     String? cwd;
     int? limit = chat.context?.max;
     if (hasPaths) {
-      final needsCwd = composerReferenceSpans(text, selected: selected).any(
+      final needsCwd = spans.any(
         (span) =>
-            span.reference.kind != ComposerReferenceKind.agent &&
+            span.reference.kind.isPath &&
             !ServerReferencePath.pathContext.isAbsolute(span.reference.target),
       );
       if (needsCwd) cwd = await _referenceCwd(chat, requireCurrent);

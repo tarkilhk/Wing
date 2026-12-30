@@ -12,6 +12,7 @@ import '../models/deleted_draft_cleanup.dart';
 import '../models/profile_session_key.dart';
 import '../models/queued_prompt_draft.dart';
 import '../models/reading_snapshot_message.dart' show MessageReplyQuote;
+import '../models/remote_agent.dart' show RemoteFollowUpContext;
 import '../models/user_message_content.dart';
 import 'android_share_intent_service.dart';
 import 'attachment_draft_service.dart';
@@ -24,6 +25,7 @@ class _QueueEntry {
     this.value, {
     this.authoredAfterFailure = false,
     this.releasesServerHold,
+    this.remoteFollowUp,
   }) : id = ComposerQueueId();
   final ComposerQueueId id;
   // Captured ordering for this live Send; restored work still needs recovery.
@@ -31,6 +33,7 @@ class _QueueEntry {
   // Only the freshly authored Send can lift a Hermes hold. Restoration
   // retains the work but does not restore that live dispatch intent.
   final int? releasesServerHold;
+  RemoteFollowUpContext? remoteFollowUp;
   QueuedPromptDraft value;
   CanonicalAdmission? admission;
 }
@@ -42,12 +45,14 @@ class _SubmissionWork {
     required this.consume,
     this.consumeAttachments = false,
     this.durableOutbox = true,
+    this.remoteFollowUp,
   });
   QueuedPromptDraft value;
   final _QueueEntry? queue;
   final bool consume;
   final bool consumeAttachments;
   final bool durableOutbox;
+  final RemoteFollowUpContext? remoteFollowUp;
 }
 
 /// An issued capture can edit only its owning composer's exact text revision.
@@ -66,6 +71,7 @@ final class ComposerSteerCapture {
     required this.text,
     Iterable<ComposerReference> references = const [],
     Iterable<ComposerAttachmentObservation> attachments = const [],
+    this.remoteFollowUp,
   }) : references = List.unmodifiable(references),
        attachments = List.unmodifiable(attachments);
 
@@ -73,6 +79,7 @@ final class ComposerSteerCapture {
   final String text;
   final List<ComposerReference> references;
   final List<ComposerAttachmentObservation> attachments;
+  final RemoteFollowUpContext? remoteFollowUp;
 
   bool get hasAttachments => attachments.isNotEmpty;
 }
@@ -103,6 +110,7 @@ class ComposerSession {
   final void Function(ComposerChange) _onChanged;
   String _text = '', _editText = '';
   List<ComposerReference> _references = const [], _editReferences = const [];
+  RemoteFollowUpContext? _remoteFollowUp;
   bool _uncertain = false, _paused = false, _saving = false;
   bool _serverQueueHeld = false;
   int _serverHoldRevision = 0;
@@ -207,6 +215,32 @@ class ComposerSession {
   MessageReplyQuote? submissionReplyTo(ComposerSubmission ticket) =>
       _submissions[ticket]?.value.replyTo;
 
+  /// Active Wing-owned remote-agent follow-up context staged for this draft.
+  RemoteFollowUpContext? get remoteFollowUp => _remoteFollowUp;
+
+  /// Returns the remote follow-up context bound to queued entry [id], if any.
+  RemoteFollowUpContext? queuedRemoteFollowUp(ComposerQueueId id) =>
+      _findEntry(id)?.remoteFollowUp;
+
+  /// Returns the remote follow-up context bound to active submission [ticket], if any.
+  RemoteFollowUpContext? submissionRemoteFollowUp(ComposerSubmission ticket) =>
+      _submissions[ticket]?.remoteFollowUp;
+
+  Future<void> setRemoteFollowUp(RemoteFollowUpContext? followUp) {
+    _ensure();
+    if (_remoteFollowUp == followUp) return Future.value();
+    _remoteFollowUp = followUp;
+    _revision++;
+    _changed(ComposerChange.work);
+    if (_saving) {
+      _draftChanged = true;
+      return Future.value();
+    }
+    return _persist();
+  }
+
+  Future<void> clearRemoteFollowUp() => setRemoteFollowUp(null);
+
   /// A server snapshot replaces only accepted work. Local unsent preparations
   /// remain separate; matching input identity retires uncertain local copies.
   void observePending(
@@ -307,7 +341,8 @@ class ComposerSession {
       _text.isNotEmpty ||
       _files.isNotEmpty ||
       _queue.isNotEmpty ||
-      _submissions.isNotEmpty;
+      _submissions.isNotEmpty ||
+      _remoteFollowUp != null;
   bool get _occupied =>
       _saving ||
       _draining ||
@@ -366,6 +401,7 @@ class ComposerSession {
         .firstOrNull;
     final text = _text;
     final references = _references;
+    final remoteFollowUp = _remoteFollowUp;
     final files = [
       for (final file in _files)
         if (outgoing?.value.attachments.contains(file) != true) file,
@@ -379,6 +415,21 @@ class ComposerSession {
         _paused || _editing != null || queue.any((v) => v.submissionUncertain);
     Future<void> save() {
       if (_acknowledgedDeletion()) return Future.value();
+      if (remoteFollowUp != null) {
+        return _store.writeSnapshot(
+          profileName: key.workspace.profileName,
+          sessionId: key.sessionId,
+          snapshot: ComposerDraftSnapshot(
+            text: text,
+            references: references,
+            attachments: files,
+            queuedPrompts: queue,
+            submissionUncertain: uncertain,
+            queuePaused: paused,
+            remoteFollowUp: remoteFollowUp,
+          ),
+        );
+      }
       return _store.write(
         profileName: key.workspace.profileName,
         sessionId: key.sessionId,
@@ -419,6 +470,7 @@ class ComposerSession {
     _textRevision++;
     _text = '';
     _references = const [];
+    _remoteFollowUp = null;
     _uncertain = false;
     _files.clear();
     _queue.clear();
@@ -784,12 +836,14 @@ class ComposerSession {
         destination._references = _references;
         destination._textRevision = _textRevision;
         destination._uncertain = _uncertain;
+        destination._remoteFollowUp = _remoteFollowUp;
         destination._files.addAll(_files);
         destination._queue.addAll(_queue);
         destination._paused = _paused;
         destination._restored = _restored;
         destination._revision = _revision;
       }
+      _remoteFollowUp = null;
       _files.clear();
       _queue.clear();
     } finally {
@@ -868,6 +922,7 @@ class ComposerSession {
         _textRevision++;
         _text = '';
         _references = const [];
+        _remoteFollowUp = null;
         _uncertain = false;
         _files.clear();
         _queue.clear();
@@ -882,7 +937,10 @@ class ComposerSession {
     final preserveText =
         revision != _revision ||
         (preserveExisting &&
-            (_text.isNotEmpty || _files.isNotEmpty || _uncertain));
+            (_text.isNotEmpty ||
+                _files.isNotEmpty ||
+                _uncertain ||
+                _remoteFollowUp != null));
     final preserveQueue = preserveExisting && _queue.isNotEmpty;
     if (!preserveQueue) {
       _queue.clear();
@@ -908,6 +966,7 @@ class ComposerSession {
       _textRevision++;
       _text = value.text;
       _references = value.references;
+      _remoteFollowUp = value.remoteFollowUp;
       _uncertain = value.submissionUncertain;
       _files.addAll(value.attachments);
     }
@@ -1316,7 +1375,9 @@ class ComposerSession {
     }
     final original = _text, uncertain = _uncertain;
     final originalReferences = _references;
+    final originalRemoteFollowUp = _remoteFollowUp;
     final moved = consumeMatchingDraft && _text.trim() == text;
+    final itemRemoteFollowUp = moved ? originalRemoteFollowUp : null;
     final outgoing = _submissions.values
         .where((v) => v.queue == null)
         .firstOrNull;
@@ -1350,6 +1411,7 @@ class ComposerSession {
       releasesServerHold: freshSend && _serverQueueHeld
           ? _serverHoldRevision
           : null,
+      remoteFollowUp: itemRemoteFollowUp,
     );
     _saving = true;
     if (freshSend) {
@@ -1361,6 +1423,7 @@ class ComposerSession {
       _textRevision++;
       _text = '';
       _references = const [];
+      _remoteFollowUp = null;
       _uncertain = false;
       _revision++;
     }
@@ -1380,6 +1443,7 @@ class ComposerSession {
             ...originalReferences,
             ..._references,
           ]);
+          _remoteFollowUp ??= originalRemoteFollowUp;
           _uncertain = uncertain;
         }
         for (final file in files.reversed) {
@@ -1637,6 +1701,8 @@ class ComposerSession {
       item?.value.references ?? _references,
     );
     final effectiveReplyTo = replyTo ?? item?.value.replyTo;
+    final effectiveRemoteFollowUp =
+        item != null ? item.remoteFollowUp : (!preserveComposer ? _remoteFollowUp : null);
     final submissionId = item?.value.submissionId ?? const Uuid().v4();
     final ticket = ComposerSubmission(
       submissionId: submissionId,
@@ -1659,11 +1725,13 @@ class ComposerSession {
       consumeAttachments:
           queued == null && (!preserveComposer || captureAttachments),
       durableOutbox: durableOutbox,
+      remoteFollowUp: effectiveRemoteFollowUp,
     );
     if (queued == null && !preserveComposer) {
       _textRevision++;
       _text = '';
       _references = const [];
+      _remoteFollowUp = null;
       _uncertain = false;
       _revision++;
     }
@@ -1819,15 +1887,24 @@ class ComposerSession {
         if (delivery == ComposerDelivery.uncertain) {
           _uncertain = true;
         }
+        if (work.consume && work.remoteFollowUp != null && _remoteFollowUp == null) {
+          _remoteFollowUp = work.remoteFollowUp;
+        }
       } else if (work.consume) {
         _files.removeWhere(value.attachments.contains);
-        _queue.insert(0, _QueueEntry(value));
+        _queue.insert(
+          0,
+          _QueueEntry(value, remoteFollowUp: work.remoteFollowUp),
+        );
         _paused = true;
       } else if (work.queue != null) {
         work.queue!.value = value;
       } else if (delivery == ComposerDelivery.uncertain &&
           !work.consumeAttachments) {
-        _queue.insert(0, _QueueEntry(value));
+        _queue.insert(
+          0,
+          _QueueEntry(value, remoteFollowUp: work.remoteFollowUp),
+        );
         _paused = true;
       }
     }
@@ -1876,12 +1953,14 @@ class ComposerSession {
     final capturedRevision = _revision;
     final capturedTextRevision = _textRevision;
     final consumesDraft = text == _text.trim();
+    final capturedRemoteFollowUp = consumesDraft ? _remoteFollowUp : null;
     final capturedReferences = retainComposerReferences(text, _references);
     final capture = ComposerSteerCapture(
       revision: capturedRevision,
       text: text,
       references: capturedReferences,
       attachments: capturedFiles.map(_file),
+      remoteFollowUp: capturedRemoteFollowUp,
     );
     _steering = true;
     _changed();
@@ -1890,17 +1969,23 @@ class ComposerSession {
       if (accepted) {
         final shouldClearText =
             consumesDraft && capturedTextRevision == _textRevision;
+        final shouldClearFollowUp =
+            capturedRemoteFollowUp != null &&
+            _remoteFollowUp == capturedRemoteFollowUp;
         final remainingFiles = [
           for (final file in capturedFiles)
             if (_files.contains(file)) file,
         ];
         final shouldClearFiles = remainingFiles.isNotEmpty;
-        if (shouldClearText || shouldClearFiles) {
+        if (shouldClearText || shouldClearFiles || shouldClearFollowUp) {
           if (shouldClearText) {
             _textRevision++;
             _text = '';
             _references = const [];
             _uncertain = false;
+          }
+          if (shouldClearFollowUp) {
+            _remoteFollowUp = null;
           }
           if (shouldClearFiles) {
             _files.removeWhere(remainingFiles.contains);

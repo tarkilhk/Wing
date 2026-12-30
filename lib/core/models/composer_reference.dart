@@ -1,8 +1,18 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'bots.dart';
+import 'remote_agent.dart';
 
-enum ComposerReferenceKind { agent, file, folder }
+enum ComposerReferenceKind {
+  agent,
+  remoteAgent,
+  file,
+  folder;
+
+  bool get isAgentLike => this == agent || this == remoteAgent;
+  bool get isPath => this == file || this == folder;
+}
 
 /// An identity selected in authored text. Editing the token retires the claim.
 final class ComposerReference {
@@ -31,9 +41,13 @@ final class ComposerReference {
             row['target'] is! String) {
           throw const FormatException('Invalid reference identity');
         }
-        final kind = ComposerReferenceKind.values
-            .where((kind) => kind.name == row['kind'])
-            .firstOrNull;
+        final kind =
+            ComposerReferenceKind.values
+                .where((kind) => kind.name == row['kind'])
+                .firstOrNull ??
+            (row['kind'] == 'remote_agent'
+                ? ComposerReferenceKind.remoteAgent
+                : null);
         final token = row['token'] as String, target = row['target'] as String;
         if (kind == null || token.isEmpty || target.isEmpty) {
           throw const FormatException('Invalid reference identity');
@@ -59,11 +73,13 @@ final class ComposerReferenceSpan {
   final int? lastLine;
 }
 
-// Prose punctuation delimits names as it does slash skills. Hyphens and
-// underscores remain part of names; paths and URLs stay literal.
+// Prose punctuation delimits names as it does slash skills. Hyphens,
+// underscores, and internal periods (e.g. `@ops.bot`) remain part of names;
+// trailing sentence periods, paths, and URLs stay delimited/literal.
 const _mentionNameCharacter = r'[\p{L}\p{M}\p{N}_-]';
+const _mentionName = '$_mentionNameCharacter+(?:\\.$_mentionNameCharacter+)*';
 const _mentionSeparator =
-    '(?![-_/@\\\\]|:$_mentionNameCharacter)[\\s\\p{P}\\p{S}]';
+    '(?![-_/@\\\\]|[:.]$_mentionNameCharacter)[\\s\\p{P}\\p{S}]';
 final _mentionPrefixSeparator = RegExp('$_mentionSeparator\$', unicode: true);
 final _mentionUrlPrefix = RegExp(r'(?:^|\s)[^\s]*://[^\s]*$');
 
@@ -76,7 +92,7 @@ bool _mentionHasBoundary(String text, int start) {
 const _quotedAgentName = r'''(?:`[^`\n]+`|"(?:\\.|[^"\\\n])+"|'[^'\n]+')''';
 final _referencePattern = RegExp(
   r'''@(?:(file|folder):((?:`[^`\n]+`|"[^"\n]+"|'[^'\n]+')(?::\d+(?:-\d+)?)?|\S+)|'''
-  '($_mentionNameCharacter+|$_quotedAgentName))'
+  '($_mentionName|$_quotedAgentName))'
   '(?=$_mentionSeparator|\$)',
   unicode: true,
 );
@@ -86,9 +102,11 @@ List<ComposerReferenceSpan> composerReferenceSpans(
   String text, {
   Iterable<ComposerReference> selected = const [],
   Iterable<String> agentNames = const [],
+  Iterable<String> remoteAgentNames = const [],
 }) {
   final known = {for (final ref in selected) ref.token: ref};
   final names = agentNames.toSet();
+  final remoteNames = remoteAgentNames.toSet();
   final spans = <ComposerReferenceSpan>[];
   for (final match in _referencePattern.allMatches(text)) {
     if (!_mentionHasBoundary(text, match.start) ||
@@ -99,21 +117,48 @@ List<ComposerReferenceSpan> composerReferenceSpans(
     var token = match.group(0)!;
     if (match.group(3) case final String name) {
       final chosen = known[token];
-      if (chosen?.kind != ComposerReferenceKind.agent &&
-          !names.contains(name)) {
+      if (chosen != null && chosen.kind.isAgentLike) {
+        spans.add(
+          ComposerReferenceSpan(
+            match.start,
+            match.end,
+            ComposerReference(
+              kind: chosen.kind,
+              token: token,
+              target: chosen.target,
+            ),
+          ),
+        );
         continue;
       }
-      spans.add(
-        ComposerReferenceSpan(
-          match.start,
-          match.end,
-          ComposerReference(
-            kind: ComposerReferenceKind.agent,
-            token: token,
-            target: chosen?.target ?? name,
+      if (names.contains(name)) {
+        spans.add(
+          ComposerReferenceSpan(
+            match.start,
+            match.end,
+            ComposerReference(
+              kind: ComposerReferenceKind.agent,
+              token: token,
+              target: name,
+            ),
           ),
-        ),
-      );
+        );
+        continue;
+      }
+      if (remoteNames.contains(name)) {
+        spans.add(
+          ComposerReferenceSpan(
+            match.start,
+            match.end,
+            ComposerReference(
+              kind: ComposerReferenceKind.remoteAgent,
+              token: token,
+              target: name,
+            ),
+          ),
+        );
+        continue;
+      }
       continue;
     }
     var value = match.group(2)!;
@@ -192,24 +237,28 @@ String composerAgentToken(
   String name, {
   String? qualifier,
   String? target,
+  ComposerReferenceKind? kind,
   Iterable<ComposerReference> claimed = const [],
 }) {
   final label = name.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (label.isEmpty) throw const FormatException('Missing agent display name.');
   var value = qualifier == null ? label : '$label ($qualifier)';
-  String token() =>
-      RegExp('^$_mentionNameCharacter+\$', unicode: true).hasMatch(value)
+  String token() => RegExp('^$_mentionName\$', unicode: true).hasMatch(value)
       ? '@$value'
       : '@${value.contains('`') ? jsonEncode(value) : '`$value`'}';
   while (target != null &&
-      claimed.any((ref) => ref.token == token() && ref.target != target)) {
+      claimed.any(
+        (ref) =>
+            ref.token == token() &&
+            (ref.target != target || (kind != null && ref.kind != kind)),
+      )) {
     value = '$value (${qualifier ?? target})';
   }
   return token();
 }
 
 String composerPathToken(ComposerReferenceKind kind, String path) {
-  if (kind == ComposerReferenceKind.agent) return '@$path';
+  if (kind.isAgentLike) return '@$path';
   if (path.isEmpty || path.contains(RegExp(r'[\r\n\x00]'))) {
     throw const FormatException('This path cannot be inserted as a reference.');
   }
@@ -276,7 +325,7 @@ final class MentionQuery {
     final prefix = text.substring(0, cursor);
     final match = RegExp(
       r'''@(?:(?:file|folder):(?:[^\s`"']*|`[^`\n]*|"[^"\n]*|'[^'\n]*)|`[^`\n]*|"(?:\\.|[^"\\\n])*|'[^'\n]*|'''
-      '$_mentionNameCharacter*)\$',
+      '(?:$_mentionName)?)\$',
       unicode: true,
     ).firstMatch(prefix);
     if (match == null) return null;
@@ -333,15 +382,22 @@ final class MentionCandidate {
     required this.label,
     this.detail = '',
     this.appearance,
+    this.remoteAppearance,
+    this.remoteAvatarBytes,
     this.isCollective = false,
   });
+
   final ComposerReference reference;
   final String label;
   final String detail;
 
   /// Detached display facts; they never replace the selected target or token.
   final BotRecord? appearance;
+  final RemoteAgentAppearance? remoteAppearance;
+  final Uint8List? remoteAvatarBytes;
   final bool isCollective;
+
+  bool get isRemoteAgent => reference.kind == ComposerReferenceKind.remoteAgent;
 }
 
 final class MentionCompletion {

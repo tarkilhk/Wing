@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/answer_versions.dart';
+import '../models/chat_list_view.dart' show sanitizeRemoteReportPreview;
 import '../models/chat_reading.dart';
+import '../models/transcript_message.dart';
 import '../models/transcript_notice.dart';
 import 'chat_reading_source.dart';
 
@@ -176,22 +178,36 @@ final class _ReadingRow {
 
   _ReadingRow._(Map<String, dynamic> row, this.position)
     : id = row['id'],
-      match = ChatReadingMatch(
-        text: _searchText(row),
-        role: transcriptUserDelivery(row)?.kind == 'agent_message'
-            ? transcriptUserDelivery(row)!.sender!
-            : transcriptNoticeKind(row) != null
-            ? 'system'
-            : answerMessageDisplayRole(row) ?? 'message',
-        canSelect: position != null,
-      );
+      match = _buildMatch(row, position != null);
 
   final ChatReadingPosition? position;
   final Object? id;
   final ChatReadingMatch match;
 }
 
-String _searchText(Map<String, dynamic> row) {
+ChatReadingMatch _buildMatch(Map<String, dynamic> row, bool canSelect) {
+  final userMessage = row['role'] == 'user' && !isHiddenAnswerMessage(row)
+      ? TranscriptMessage.fromRow(row)
+      : null;
+  final isRemoteReport =
+      userMessage?.kind == TranscriptMessageKind.remoteReport;
+  return ChatReadingMatch(
+    text: _searchText(row, userMessage: userMessage),
+    role: isRemoteReport && userMessage!.sender != null
+        ? userMessage.sender!
+        : transcriptUserDelivery(row)?.kind == 'agent_message'
+        ? transcriptUserDelivery(row)!.sender!
+        : transcriptNoticeKind(row) != null
+        ? 'system'
+        : answerMessageDisplayRole(row) ?? 'message',
+    canSelect: canSelect,
+  );
+}
+
+String _searchText(
+  Map<String, dynamic> row, {
+  TranscriptMessage? userMessage,
+}) {
   if (isHiddenAnswerMessage(row)) {
     return '';
   }
@@ -200,7 +216,11 @@ String _searchText(Map<String, dynamic> row) {
     return [notice, ?transcriptNoticeResult(row)].join('\n\n');
   }
   if (row['role'] == 'user') {
-    return answerMessageDisplayText(row);
+    final message = userMessage ?? TranscriptMessage.fromRow(row);
+    if (message.kind == TranscriptMessageKind.remoteReport) {
+      return message.copyText;
+    }
+    return sanitizeRemoteReportPreview(answerMessageDisplayText(row));
   }
   final content = row['content'] ?? row['text'] ?? row['message'];
   return content is String ? content : content?.toString() ?? '';

@@ -1,0 +1,1863 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/hermes_profile.dart';
+import 'package:wing/core/models/remote_agent.dart';
+import 'package:wing/core/models/wing_plugin.dart';
+import 'package:wing/core/screens/administration/admin_plugin_detail_page.dart';
+import 'package:wing/core/screens/bots/bots_content.dart';
+import 'package:wing/core/screens/bots/remote_agent_add_screen.dart';
+import 'package:wing/core/screens/bots/remote_agent_detail_screen.dart';
+import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/bots_preferences.dart';
+import 'package:wing/core/services/bots_session.dart';
+import 'package:wing/core/services/connection_manager.dart';
+import 'package:wing/core/services/profile_gateway.dart';
+import 'package:wing/core/services/profile_plugins_session.dart';
+import 'package:wing/core/services/remote_agents_repository.dart';
+import 'package:wing/core/services/remote_agents_session.dart';
+import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/remote_agent_avatar.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
+
+final Uint8List _validPngBytes = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
+);
+
+typedef _RecordedCall = ({
+  String method,
+  String endpoint,
+  Map<String, String> query,
+  Map<String, dynamic>? body,
+});
+
+class _FakeRemoteAgentsTransport implements RemoteAgentsTransport {
+  final List<_RecordedCall> calls = [];
+
+  Future<Map<String, dynamic>> Function(
+    String endpoint,
+    Map<String, String> query,
+  )?
+  onGetJson;
+
+  Future<Map<String, dynamic>> Function(
+    String endpoint,
+    Map<String, dynamic> body,
+    Map<String, String> query,
+  )?
+  onPutJson;
+
+  Future<Map<String, dynamic>> Function(
+    String endpoint,
+    Map<String, dynamic> body,
+    Map<String, String> query,
+  )?
+  onPostJson;
+
+  Future<Map<String, dynamic>> Function(
+    String endpoint,
+    Map<String, String> query,
+  )?
+  onDeleteJson;
+
+  Future<Uint8List?> Function(String endpoint, Map<String, String> query)?
+  onGetBytes;
+
+  @override
+  Future<Map<String, dynamic>> getJson(
+    String endpoint, {
+    Map<String, String> query = const {},
+  }) async {
+    calls.add((
+      method: 'GET',
+      endpoint: endpoint,
+      query: Map<String, String>.from(query),
+      body: null,
+    ));
+    return onGetJson!(endpoint, query);
+  }
+
+  @override
+  Future<Map<String, dynamic>> putJson(
+    String endpoint,
+    Map<String, dynamic> body, {
+    Map<String, String> query = const {},
+  }) async {
+    calls.add((
+      method: 'PUT',
+      endpoint: endpoint,
+      query: Map<String, String>.from(query),
+      body: Map<String, dynamic>.from(body),
+    ));
+    return onPutJson!(endpoint, body, query);
+  }
+
+  @override
+  Future<Map<String, dynamic>> postJson(
+    String endpoint,
+    Map<String, dynamic> body, {
+    Map<String, String> query = const {},
+  }) async {
+    calls.add((
+      method: 'POST',
+      endpoint: endpoint,
+      query: Map<String, String>.from(query),
+      body: Map<String, dynamic>.from(body),
+    ));
+    return onPostJson!(endpoint, body, query);
+  }
+
+  @override
+  Future<Map<String, dynamic>> deleteJson(
+    String endpoint, {
+    Map<String, String> query = const {},
+  }) async {
+    calls.add((
+      method: 'DELETE',
+      endpoint: endpoint,
+      query: Map<String, String>.from(query),
+      body: null,
+    ));
+    return onDeleteJson!(endpoint, query);
+  }
+
+  @override
+  Future<Uint8List?> getBytes(
+    String endpoint, {
+    Map<String, String> query = const {},
+  }) async {
+    calls.add((
+      method: 'GET_BYTES',
+      endpoint: endpoint,
+      query: Map<String, String>.from(query),
+      body: null,
+    ));
+    return onGetBytes?.call(endpoint, query);
+  }
+}
+
+Map<String, dynamic> _configJson({
+  String revision = 'rev-1',
+  String callbackBaseUrl = 'https://gateway.example.org',
+  bool receiverReady = true,
+  String? receiverError,
+  bool writable = true,
+  List<Map<String, dynamic>>? profiles,
+  List<Map<String, dynamic>>? agents,
+}) => {
+  'revision': revision,
+  'scope': 'host',
+  'profile': 'default',
+  'writable': writable,
+  'callback_base_url': callbackBaseUrl,
+  'receiver': {'ready': receiverReady, 'error': receiverError},
+  'profiles':
+      profiles ??
+      const [
+        {'profile': 'default', 'wing_installed': true},
+        {'profile': 'ops-bot', 'wing_installed': true},
+        {'profile': 'research', 'wing_installed': false},
+      ],
+  'agents':
+      agents ??
+      [
+        {
+          'agent': 'pi-sre',
+          'url': 'https://pi-sre.internal:9000',
+          'has_secret': true,
+          'allowed_profiles': ['default'],
+          'appearance': {'shape': 'hexagon', 'color': 'teal'},
+          'card': {
+            'name': 'Pi SRE',
+            'description': 'Cluster triage and diagnostics peer',
+            'skills': ['logs', 'metrics'],
+          },
+        },
+        {
+          'agent': 'build-bot',
+          'url': 'https://build.internal:9001',
+          'has_secret': true,
+          'allowed_profiles': ['default', 'ops-bot'],
+          'appearance': {'shape': 'circle', 'color': 'violet'},
+          'card': {
+            'name': 'Build Runner',
+            'description': 'CI build and release helper',
+            'skills': ['ci', 'docker'],
+          },
+        },
+      ],
+};
+
+Map<String, dynamic> _delegationJson({
+  required String id,
+  String agent = 'pi-sre',
+  String originProfile = 'ops-bot',
+  String sessionId = 'sess-1',
+  String deliveryStatus = 'accepted',
+  String? reportOutcome,
+  String taskPreview = 'Inspect cluster disk space',
+  String summaryPreview = '',
+  String? question,
+}) => {
+  'id': id,
+  'origin_profile': originProfile,
+  'agent': agent,
+  'session': sessionId,
+  'delivery_status': deliveryStatus,
+  'report_outcome': ?reportOutcome,
+  'created_at': 1800000000,
+  'updated_at': 1800000120,
+  'expires': 1800086400,
+  'task_preview': taskPreview,
+  'summary_preview': summaryPreview,
+  'question': ?question,
+};
+
+Widget _app({
+  required Widget child,
+  Brightness brightness = Brightness.dark,
+  Size size = const Size(390, 844),
+  double textScale = 1.0,
+  bool disableAnimations = false,
+}) => MaterialApp(
+  theme: wingTheme(brightness),
+  home: MediaQuery(
+    data: MediaQueryData(
+      size: size,
+      textScaler: TextScaler.linear(textScale),
+      disableAnimations: disableAnimations,
+    ),
+    child: child,
+  ),
+);
+
+BotsSession _emptyBotsSession() {
+  SharedPreferences.setMockInitialValues({});
+  return BotsSession(
+    (_) async => const [],
+    loadPreferences: BotsPreferences.load,
+  );
+}
+
+AdministrationRepository _wingDetailServer({
+  required String profileName,
+  required bool initialA2aEnabled,
+  required void Function(String toolset, bool enabled) onToolsetWrite,
+}) {
+  var a2aEnabled = initialA2aEnabled;
+  var a2uiEnabled = true;
+  var emailEnabled = false;
+  late final AdministrationRepository server;
+  server = AdministrationRepository(
+    connectionId: 'wing-remote-fixture',
+    connectionIdentity: 'wing-remote-backend',
+    connectionLabel: 'Home Hermes',
+    request: (method, endpoint, query, body) async {
+      if (endpoint == 'profiles') {
+        return {
+          'profiles': [
+            {'name': 'default', 'is_default': true},
+            {'name': 'work', 'is_default': false},
+          ],
+        };
+      }
+      if (endpoint == 'profiles/active') return {'active': profileName};
+      if (endpoint == 'dashboard/plugins/catalog') {
+        return {
+          'entries': [
+            {
+              'name': 'wing',
+              'title': 'Wing Companion',
+              'repo': WingPluginRelease.repository,
+              'sha': 'a39afe7ae4acc2f2da50d73b6a117a5ce2f61e1a',
+              'description': 'Wing Companion plugin',
+              'tier': 'official',
+              'version': '1.2.0',
+            },
+          ],
+        };
+      }
+      if (endpoint == 'tools/toolsets') {
+        return {
+          'data': [
+            {
+              'name': 'wing_a2ui',
+              'enabled': a2uiEnabled,
+              'configured': true,
+              'platform': 'cli',
+            },
+            {
+              'name': 'wing_email',
+              'enabled': emailEnabled,
+              'configured': true,
+              'platform': 'cli',
+            },
+            {
+              'name': 'wing_a2a',
+              'enabled': a2aEnabled,
+              'configured': true,
+              'platform': 'cli',
+            },
+          ],
+        };
+      }
+      if (endpoint == 'config') {
+        return {
+          'plugins': {
+            'entries': {
+              'wing': {
+                'granted_capabilities': ['conversation.cards'],
+              },
+            },
+          },
+        };
+      }
+      return <String, dynamic>{};
+    },
+    settingsWrite: (_, _, _, _) async => <String, dynamic>{},
+    ownedMutation: (method, endpoint, query, body, canDispatch, onDispatched) async {
+      onDispatched();
+      if (endpoint.startsWith('tools/toolsets/')) {
+        final name = endpoint.substring('tools/toolsets/'.length);
+        final enabled = body['enabled'] == true;
+        onToolsetWrite(name, enabled);
+        if (name == 'wing_a2a') a2aEnabled = enabled;
+        if (name == 'wing_a2ui') a2uiEnabled = enabled;
+        if (name == 'wing_email') emailEnabled = enabled;
+        return {'ok': true};
+      }
+      return <String, dynamic>{};
+    },
+    gateway: (name) => ProfileGateway(
+      scope: WorkspaceScope(
+        connectionId: 'wing-remote-fixture',
+        profileName: name,
+      ),
+      get: (endpoint, query) async {
+        if (endpoint == 'tools/toolsets') {
+          return {
+            'data': [
+              {
+                'name': 'wing_a2ui',
+                'enabled': a2uiEnabled,
+                'configured': true,
+                'platform': 'cli',
+              },
+              {
+                'name': 'wing_email',
+                'enabled': emailEnabled,
+                'configured': true,
+                'platform': 'cli',
+              },
+              {
+                'name': 'wing_a2a',
+                'enabled': a2aEnabled,
+                'configured': true,
+                'platform': 'cli',
+              },
+            ],
+          };
+        }
+        if (endpoint == 'config') {
+          return {
+            'plugins': {
+              'entries': {
+                'wing': {
+                  'granted_capabilities': ['conversation.cards'],
+                },
+              },
+            },
+          };
+        }
+        return <String, dynamic>{};
+      },
+      ownedPut: (endpoint, body, canDispatch, onDispatched) async {
+        onDispatched();
+        final path = Uri.parse(endpoint).path;
+        if (path.startsWith('tools/toolsets/')) {
+          final toolName = path.substring('tools/toolsets/'.length);
+          final enabled = body['enabled'] == true;
+          onToolsetWrite(toolName, enabled);
+          if (toolName == 'wing_a2a') a2aEnabled = enabled;
+          if (toolName == 'wing_a2ui') a2uiEnabled = enabled;
+          if (toolName == 'wing_email') emailEnabled = enabled;
+          return {'ok': true};
+        }
+        return <String, dynamic>{};
+      },
+      discover: () => server.discover(),
+      connect: () async {},
+      rpc: (method, params) async {
+        if (method == 'plugins.manage' && params['action'] == 'list') {
+          return {
+            'plugins': [
+              {
+                'key': 'wing',
+                'name': 'wing',
+                'description': 'Wing Companion features',
+                'source': 'user',
+                'version': '1.2.0',
+                'status': 'enabled',
+                'catalog_name': 'wing',
+              },
+            ],
+          };
+        }
+        return {'ok': true};
+      },
+    ),
+  );
+  return server;
+}
+
+void main() {
+  group('Bots → Remote tab', () {
+    testWidgets(
+      'renders configured list, receiver strip, search filter, pull-to-refresh, and floating +',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final transport = _FakeRemoteAgentsTransport();
+        var configFetches = 0;
+        var requestsFetches = 0;
+        transport.onGetJson = (endpoint, query) async {
+          if (endpoint == RemoteAgentsRepository.configEndpoint) {
+            configFetches++;
+            return _configJson();
+          }
+          requestsFetches++;
+          return {
+            'requests': [
+              _delegationJson(
+                id: 'req-working',
+                agent: 'pi-sre',
+                deliveryStatus: 'accepted',
+              ),
+              _delegationJson(
+                id: 'req-input',
+                agent: 'build-bot',
+                deliveryStatus: 'delivered',
+                reportOutcome: 'needs_input',
+                question: 'Promote build 42 to prod?',
+              ),
+            ],
+          };
+        };
+
+        final remoteSession = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        final botsSession = _emptyBotsSession();
+        addTearDown(() {
+          remoteSession.dispose();
+          botsSession.dispose();
+        });
+
+        await remoteSession.refreshConfig(explicit: true);
+        await remoteSession.refreshDelegations(explicit: true);
+        configFetches = 0;
+        requestsFetches = 0;
+
+        var viewState = const BotsViewState(tab: 2);
+        var openedWingSettings = 0;
+
+        await tester.pumpWidget(
+          _app(
+            disableAnimations: true,
+            child: StatefulBuilder(
+              builder: (context, setState) => BotsContent(
+                session: botsSession,
+                remoteAgentsSession: remoteSession,
+                instanceHeader: const Text('Home Hermes'),
+                viewState: viewState,
+                onViewChanged: (next) => setState(() => viewState = next),
+                onOpenMenu: () {},
+                onOpenChat: (_) async {},
+                onOpenGroupMemberChat: (_, _) async {},
+                onOpenGroup: (_) async {},
+                onOpenWingCompanionSettings: () => openedWingSettings++,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Bots'), findsWidgets);
+        expect(find.text('Groups'), findsOneWidget);
+        expect(find.text('Remote'), findsOneWidget);
+
+        // Host receiver strip + settings shortcut.
+        expect(
+          find.byKey(const ValueKey('remote-agents-receiver-strip')),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Receiver ready · gateway.example.org'),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agents-host-settings-button')),
+        );
+        await tester.pump();
+        expect(openedWingSettings, 1);
+
+        // Remote agent cards with active status pills and avatars.
+        expect(find.byKey(const ValueKey('remote-agent-row-pi-sre')), findsOneWidget);
+        expect(find.byKey(const ValueKey('remote-agent-row-build-bot')), findsOneWidget);
+        expect(find.text('Working'), findsOneWidget);
+        expect(find.text('Needs input'), findsOneWidget);
+        expect(find.text('Allowed: default'), findsOneWidget);
+        expect(find.text('Allowed: default, ops-bot'), findsOneWidget);
+        expect(find.byType(RemoteAgentAvatar), findsNWidgets(2));
+
+        // Search filters over agent name / description.
+        await tester.enterText(find.byKey(const ValueKey('bots-search')), 'triage');
+        await tester.pump();
+        expect(find.byKey(const ValueKey('remote-agent-row-pi-sre')), findsOneWidget);
+        expect(find.byKey(const ValueKey('remote-agent-row-build-bot')), findsNothing);
+
+        await tester.enterText(find.byKey(const ValueKey('bots-search')), '');
+        await tester.pump();
+        expect(find.byKey(const ValueKey('remote-agent-row-build-bot')), findsOneWidget);
+
+        // Pull-to-refresh triggers explicit config + delegations refresh.
+        await tester.drag(find.byType(ListView).first, const Offset(0, 320));
+        await tester.pumpAndSettle();
+        expect(configFetches, greaterThanOrEqualTo(1));
+        expect(requestsFetches, greaterThanOrEqualTo(1));
+
+        // Floating + opens RemoteAgentAddScreen.
+        await tester.tap(find.byKey(const ValueKey('bots-create')));
+        await tester.pumpAndSettle();
+        expect(find.byType(RemoteAgentAddScreen), findsOneWidget);
+        expect(find.text('New remote agent'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'shows unconfigured onboarding state and opens Wing Companion settings',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final transport = _FakeRemoteAgentsTransport()
+          ..onGetJson = (_, _) async =>
+              throw const DashboardHttpException(404, 'plugins/wing/a2a/v1/config');
+        final remoteSession = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        final botsSession = _emptyBotsSession();
+        addTearDown(() {
+          remoteSession.dispose();
+          botsSession.dispose();
+        });
+
+        await remoteSession.refreshConfig(explicit: true);
+        var openedWingSettings = 0;
+
+        await tester.pumpWidget(
+          _app(
+            child: BotsContent(
+              session: botsSession,
+              remoteAgentsSession: remoteSession,
+              instanceHeader: const Text('Home Hermes'),
+              viewState: const BotsViewState(tab: 2),
+              onViewChanged: (_) {},
+              onOpenMenu: () {},
+              onOpenChat: (_) async {},
+              onOpenGroupMemberChat: (_, _) async {},
+              onOpenGroup: (_) async {},
+              onOpenWingCompanionSettings: () => openedWingSettings++,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('remote-agents-onboarding-card')),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Set up Remote agents on default in Wing Companion'),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agents-open-wing-settings')),
+        );
+        await tester.pump();
+        expect(openedWingSettings, 1);
+      },
+    );
+  });
+
+  group('RemoteAgentAddScreen', () {
+    testWidgets(
+      'live avatar, callback warning, pre-save test connection, default-only profile access, Deploy button, and pending save lock',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final transport = _FakeRemoteAgentsTransport();
+        final testGate = Completer<Map<String, dynamic>>();
+        final saveGate = Completer<Map<String, dynamic>>();
+        var failTest = false;
+
+        transport.onGetJson = (_, _) async => _configJson(
+          callbackBaseUrl: '',
+          agents: const [],
+        );
+        transport.onPostJson = (_, _, _) async {
+          if (failTest) {
+            return {
+              'ok': false,
+              'message': 'Unauthorized bearer token.',
+            };
+          }
+          return testGate.future;
+        };
+        transport.onPutJson = (_, _, _) => saveGate.future;
+
+        final session = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        addTearDown(session.dispose);
+        await session.refreshConfig(explicit: true);
+
+        var configuredCallback = 0;
+        String? deployedProfile;
+        var pickOversized = true;
+
+        await tester.pumpWidget(
+          _app(
+            child: RemoteAgentAddScreen(
+              session: session,
+              onConfigureHostCallback: () => configuredCallback++,
+              onOpenDeployWing: (profile) => deployedProfile = profile,
+              onPickAvatar: () async => pickOversized
+                  ? (contentType: 'image/png', bytes: Uint8List(46 * 1024))
+                  : (contentType: 'image/png', bytes: _validPngBytes),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Empty callbackBaseUrl shows warning banner with Configure button.
+        expect(
+          find.byKey(const ValueKey('remote-agent-callback-warning')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-configure-callback')),
+        );
+        await tester.pump();
+        expect(configuredCallback, 1);
+
+        // Live avatar reacts to agent name, swatch, and shape.
+        await tester.enterText(
+          find.byKey(const ValueKey('remote-agent-name-field')),
+          'net-ops',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('remote-agent-color-violet')));
+        await tester.tap(find.byKey(const ValueKey('remote-agent-shape-circle')));
+        await tester.pump();
+        final liveAvatar = tester.widget<RemoteAgentAvatar>(
+          find.byKey(const ValueKey('remote-agent-live-avatar')),
+        );
+        expect(liveAvatar.name, 'net-ops');
+        expect(liveAvatar.color, 'violet');
+        expect(liveAvatar.shape, 'circle');
+        expect(
+          find.byKey(const ValueKey('remote-agent-avatar-badge')),
+          findsWidgets,
+        );
+
+        // Oversized avatar rejected with clear message; valid PNG accepted.
+        await tester.tap(find.byKey(const ValueKey('remote-agent-upload-avatar')));
+        await tester.pump();
+        expect(find.text('Avatar image must be 45 KB or smaller.'), findsOneWidget);
+
+        pickOversized = false;
+        await tester.tap(find.byKey(const ValueKey('remote-agent-upload-avatar')));
+        await tester.pump();
+        expect(find.text('Avatar image must be 45 KB or smaller.'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('remote-agent-remove-avatar')),
+          findsOneWidget,
+        );
+        // Remove staged avatar so save focuses on saveConfig payload.
+        await tester.tap(find.byKey(const ValueKey('remote-agent-remove-avatar')));
+        await tester.pump();
+
+        // Enter URL and shared secret.
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('remote-agent-test-button')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('remote-agent-url-field')),
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('remote-agent-url-field')),
+          'https://net-ops.internal:9000',
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('remote-agent-secret-field')),
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('remote-agent-secret-field')),
+          'super-secret-bearer',
+        );
+        await tester.pump();
+
+        // Test connection failure renders error clearly.
+        failTest = true;
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('remote-agent-test-button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('remote-agent-test-button')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('remote-agent-test-error')),
+          findsOneWidget,
+        );
+        expect(find.text('Unauthorized bearer token.'), findsOneWidget);
+
+        // Held Test connection shows pending spinner, then discovered Agent Card.
+        failTest = false;
+        await tester.tap(find.byKey(const ValueKey('remote-agent-test-button')));
+        await tester.pump();
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('remote-agent-test-button')),
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsOneWidget,
+        );
+        testGate.complete({
+          'ok': true,
+          'message': 'Connected to A2A peer.',
+          'card': {
+            'name': 'NetOps Peer',
+            'description': 'Network diagnostics',
+            'skills': ['bgp', 'dns'],
+          },
+        });
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(
+          find.byKey(const ValueKey('remote-agent-test-result')),
+          findsOneWidget,
+        );
+        expect(find.text('NetOps Peer'), findsOneWidget);
+        expect(find.text('Network diagnostics'), findsOneWidget);
+        expect(find.text('bgp'), findsOneWidget);
+        expect(find.text('dns'), findsOneWidget);
+
+        // Profile access defaults to ['default'] only; non-Wing profile shows Deploy.
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('remote-agent-deploy-research')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        final defaultSwitch = tester.widget<Switch>(
+          find.descendant(
+            of: find.byKey(const ValueKey('remote-agent-profile-default')),
+            matching: find.byType(Switch),
+          ),
+        );
+        final opsSwitch = tester.widget<Switch>(
+          find.descendant(
+            of: find.byKey(const ValueKey('remote-agent-profile-ops-bot')),
+            matching: find.byType(Switch),
+          ),
+        );
+        expect(defaultSwitch.value, isTrue);
+        expect(opsSwitch.value, isFalse);
+        expect(find.text('Install Wing Companion first'), findsOneWidget);
+
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('remote-agent-deploy-research')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-deploy-research')),
+        );
+        await tester.pump();
+        expect(deployedProfile, 'research');
+
+        // Tap Create (✓): pending save locks StudioFormActions and PopScope.
+        await tester.tap(find.byKey(const ValueKey('remote-agent-form-confirm')));
+        await tester.pump();
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('remote-agent-form-confirm')),
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsOneWidget,
+        );
+        final cancelBtn = tester.widget<IconButton>(
+          find.byKey(const ValueKey('remote-agent-form-cancel')),
+        );
+        expect(cancelBtn.onPressed, isNull);
+        final popScope = tester.widget<PopScope>(find.byType(PopScope));
+        expect(popScope.canPop, isFalse);
+
+        // Verify payload defaulted allowed_profiles to ['default'] only.
+        final putCall = transport.calls.last;
+        expect(putCall.method, 'PUT');
+        final savedAgents = putCall.body!['agents'] as List;
+        expect(savedAgents, hasLength(1));
+        expect((savedAgents.single as Map)['allowed_profiles'], ['default']);
+        expect((savedAgents.single as Map)['token'], 'super-secret-bearer');
+
+        saveGate.complete(_configJson(revision: 'rev-2'));
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'edit mode requires a fresh shared secret whenever URL changes',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final transport = _FakeRemoteAgentsTransport();
+        transport.onGetJson = (_, _) async => _configJson();
+        transport.onPutJson = (_, _, _) async => _configJson(revision: 'rev-2');
+
+        final session = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        addTearDown(session.dispose);
+        await session.refreshConfig(explicit: true);
+        final editing = session.config!.agents.first;
+
+        await tester.pumpWidget(
+          _app(
+            child: RemoteAgentAddScreen(
+              session: session,
+              editingAgent: editing,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('remote-agent-callback-banner')),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Callbacks → https://gateway.example.org/a2a/notifications'),
+          findsOneWidget,
+        );
+
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('remote-agent-url-field')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('remote-agent-url-field')),
+          'https://pi-sre-v2.internal:9443',
+        );
+        await tester.pump();
+
+        // Attempting to save without a fresh secret must block and show explicit error.
+        await tester.tap(find.byKey(const ValueKey('remote-agent-form-confirm')));
+        await tester.pump();
+        expect(
+          find.text('Enter a fresh shared secret when changing the agent URL.'),
+          findsOneWidget,
+        );
+        expect(
+          transport.calls.where((c) => c.method == 'PUT'),
+          isEmpty,
+        );
+
+        // Entering a fresh secret allows save.
+        await tester.enterText(
+          find.byKey(const ValueKey('remote-agent-secret-field')),
+          'fresh-rotated-secret',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('remote-agent-form-confirm')));
+        await tester.pumpAndSettle();
+        final putCall = transport.calls.last;
+        expect(putCall.method, 'PUT');
+        final agents = putCall.body!['agents'] as List;
+        final piSre = agents.cast<Map>().firstWhere((m) => m['agent'] == 'pi-sre');
+        expect(piSre['url'], 'https://pi-sre-v2.internal:9443');
+        expect(piSre['token'], 'fresh-rotated-secret');
+      },
+    );
+
+    testWidgets(
+      'create mode partial-failure retry resumes step 2 without duplicate-name rejection',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final transport = _FakeRemoteAgentsTransport();
+        var serverAgents = <Map<String, dynamic>>[];
+        var serverRevision = 'rev-1';
+        var failAvatarUploadOnce = true;
+        var failToolsetOnce = true;
+        var saveConfigCount = 0;
+        var uploadAvatarCount = 0;
+        final toolsetCalls = <(String, String)>[];
+
+        transport.onGetJson = (_, _) async => _configJson(
+          revision: serverRevision,
+          agents: serverAgents,
+        );
+        transport.onPutJson = (endpoint, body, query) async {
+          if (endpoint.endsWith('/avatar')) {
+            uploadAvatarCount++;
+            if (failAvatarUploadOnce) {
+              failAvatarUploadOnce = false;
+              throw DashboardHttpException(
+                503,
+                endpoint,
+                responseDetail: 'Avatar storage temporarily unavailable.',
+              );
+            }
+            serverRevision = 'rev-3';
+            return {'avatar_hash': 'a' * 64, 'revision': serverRevision};
+          }
+          saveConfigCount++;
+          serverRevision = 'rev-2';
+          serverAgents = (body['agents'] as List)
+              .cast<Map<String, dynamic>>();
+          return _configJson(revision: serverRevision, agents: serverAgents);
+        };
+
+        final session = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        addTearDown(session.dispose);
+        await session.refreshConfig(explicit: true);
+
+        RemoteAgentConfig? poppedResult;
+        await tester.pumpWidget(
+          _app(
+            child: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () async {
+                      poppedResult = await Navigator.of(context)
+                          .push<RemoteAgentConfig?>(
+                            MaterialPageRoute(
+                              builder: (_) => RemoteAgentAddScreen(
+                                session: session,
+                                onPickAvatar: () async => (
+                                  contentType: 'image/png',
+                                  bytes: _validPngBytes,
+                                ),
+                                onEnableToolsetForProfile:
+                                    (profile, toolset) async {
+                                      toolsetCalls.add((profile, toolset));
+                                      if (profile == 'ops-bot' &&
+                                          failToolsetOnce) {
+                                        failToolsetOnce = false;
+                                        return false;
+                                      }
+                                      return true;
+                                    },
+                              ),
+                            ),
+                          );
+                    },
+                    child: const Text('Open create'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open create'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey('remote-agent-name-field')),
+          'retry-peer',
+        );
+        await tester.tap(find.byKey(const ValueKey('remote-agent-upload-avatar')));
+        await tester.pump();
+
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('remote-agent-secret-field')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('remote-agent-url-field')),
+          'https://retry-peer.internal:9000',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('remote-agent-secret-field')),
+          'secret-token',
+        );
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('remote-agent-profile-ops-bot')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-profile-ops-bot')),
+        );
+        await tester.pump();
+
+        // Attempt 1: step 1 (saveConfig) succeeds, step 2a (uploadAvatar) fails.
+        await tester.tap(find.byKey(const ValueKey('remote-agent-form-confirm')));
+        await tester.pumpAndSettle();
+        expect(saveConfigCount, 1);
+        expect(uploadAvatarCount, 1);
+        expect(find.byType(RemoteAgentAddScreen), findsOneWidget);
+        expect(
+          find.text('Avatar storage temporarily unavailable.'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('A remote agent named "retry-peer" already exists.'),
+          findsNothing,
+        );
+
+        // Attempt 2: resumes step 2a (succeeds) -> step 2b fails on ops-bot only.
+        await tester.tap(find.byKey(const ValueKey('remote-agent-form-confirm')));
+        await tester.pumpAndSettle();
+        expect(saveConfigCount, 1); // Step 1 NOT re-run!
+        expect(uploadAvatarCount, 2);
+        expect(toolsetCalls, [
+          ('default', 'wing_a2a'),
+          ('ops-bot', 'wing_a2a'),
+        ]);
+        expect(find.byType(RemoteAgentAddScreen), findsOneWidget);
+        expect(
+          find.textContaining('wing_a2a could not be enabled on ops-bot'),
+          findsOneWidget,
+        );
+
+        // Attempt 3: resumes ONLY failed ops-bot toolset (no duplicate save or avatar re-upload).
+        await tester.tap(find.byKey(const ValueKey('remote-agent-form-confirm')));
+        await tester.pumpAndSettle();
+        expect(saveConfigCount, 1);
+        expect(uploadAvatarCount, 2);
+        expect(toolsetCalls, [
+          ('default', 'wing_a2a'),
+          ('ops-bot', 'wing_a2a'),
+          ('ops-bot', 'wing_a2a'),
+        ]);
+        expect(find.byType(RemoteAgentAddScreen), findsNothing);
+        expect(poppedResult?.agent, 'retry-peer');
+      },
+    );
+
+    testWidgets(
+      'edit mode confirms secret rotation via adminConfirmAction when pending delegations exist',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final transport = _FakeRemoteAgentsTransport();
+        transport.onGetJson = (endpoint, query) async {
+          if (endpoint == RemoteAgentsRepository.configEndpoint) {
+            return _configJson();
+          }
+          return {
+            'requests': [
+              _delegationJson(
+                id: 'req-inflight',
+                agent: 'pi-sre',
+                deliveryStatus: 'accepted',
+              ),
+            ],
+          };
+        };
+        transport.onPutJson = (_, _, _) async => _configJson(revision: 'rev-2');
+
+        final session = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        addTearDown(session.dispose);
+        await session.refreshConfig(explicit: true);
+        await session.refreshDelegations(explicit: true);
+
+        await tester.pumpWidget(
+          _app(
+            child: RemoteAgentAddScreen(
+              session: session,
+              editingAgent: session.config!.agents.first,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('remote-agent-secret-field')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('remote-agent-secret-field')),
+          'new-rotated-secret',
+        );
+        await tester.pump();
+
+        // Tapping Save opens adminConfirmAction warning about in-flight callbacks.
+        await tester.tap(find.byKey(const ValueKey('remote-agent-form-confirm')));
+        await tester.pumpAndSettle();
+        expect(find.text('Rotate shared secret for pi-sre?'), findsOneWidget);
+        expect(
+          find.textContaining(
+            'stops accepting callbacks signed with the previous secret for in-flight tasks',
+          ),
+          findsOneWidget,
+        );
+        expect(transport.calls.where((c) => c.method == 'PUT'), isEmpty);
+
+        // Cancel keeps form open without saving.
+        await tester.tap(find.byTooltip('Cancel').last);
+        await tester.pumpAndSettle();
+        expect(transport.calls.where((c) => c.method == 'PUT'), isEmpty);
+
+        // Confirm saves rotated secret.
+        await tester.tap(find.byKey(const ValueKey('remote-agent-form-confirm')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Rotate secret and save').last);
+        await tester.pumpAndSettle();
+        final putCall = transport.calls.lastWhere((c) => c.method == 'PUT');
+        final agents = putCall.body!['agents'] as List;
+        final piSre = agents.cast<Map>().firstWhere(
+          (m) => m['agent'] == 'pi-sre',
+        );
+        expect(piSre['token'], 'new-rotated-secret');
+      },
+    );
+  });
+
+  group('RemoteAgentDetailScreen', () {
+    testWidgets(
+      'held two-step profile grant under one loading cue, partial-failure recovery, Test connection, Remove confirm, Delegations tap, and Delegate via sheet',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final transport = _FakeRemoteAgentsTransport();
+        var allowedProfiles = ['default'];
+        Completer<Map<String, dynamic>>? saveGate;
+        var failRemoveOnce = true;
+
+        transport.onGetJson = (endpoint, query) async {
+          if (endpoint == RemoteAgentsRepository.configEndpoint) {
+            return _configJson(
+              agents: [
+                {
+                  'agent': 'pi-sre',
+                  'url': 'https://pi-sre.internal:9000',
+                  'has_secret': true,
+                  'allowed_profiles': allowedProfiles,
+                  'appearance': {'shape': 'hexagon', 'color': 'teal'},
+                  'card': {
+                    'name': 'Pi SRE',
+                    'description': 'Cluster triage peer',
+                    'skills': ['logs', 'metrics'],
+                  },
+                },
+              ],
+            );
+          }
+          return {
+            'requests': [
+              _delegationJson(
+                id: 'req-1',
+                agent: 'pi-sre',
+                originProfile: 'ops-bot',
+                deliveryStatus: 'accepted',
+                taskPreview: 'Audit node memory',
+              ),
+              _delegationJson(
+                id: 'req-2',
+                agent: 'pi-sre',
+                originProfile: 'default',
+                deliveryStatus: 'delivered',
+                reportOutcome: 'needs_input',
+                question: 'Should I drain node-02?',
+              ),
+            ],
+          };
+        };
+
+        transport.onPutJson = (endpoint, body, query) async {
+          if (saveGate != null) {
+            final gate = saveGate!;
+            saveGate = null;
+            return gate.future;
+          }
+          final agents = body['agents'] as List;
+          if (agents.isEmpty && failRemoveOnce) {
+            failRemoveOnce = false;
+            throw const DashboardHttpException(
+              409,
+              'plugins/wing/a2a/v1/config',
+              responseDetail: 'Revision mismatch',
+            );
+          }
+          return _configJson(
+            revision: 'rev-next',
+            agents: agents.cast<Map<String, dynamic>>(),
+          );
+        };
+
+        transport.onPostJson = (_, _, _) async => {
+          'ok': true,
+          'message': 'Peer healthy.',
+          'card': {
+            'name': 'Pi SRE',
+            'description': 'Cluster triage peer',
+            'skills': ['logs', 'metrics', 'alerts'],
+          },
+        };
+
+        final session = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        addTearDown(session.dispose);
+        await session.refreshConfig(explicit: true);
+        await session.refreshDelegations(agent: 'pi-sre', explicit: true);
+
+        Completer<bool>? toolsetGate;
+        final toolsetCalls = <(String, String)>[];
+        (String, String)? delegatedVia;
+        RemoteDelegation? openedDelegation;
+
+        await tester.pumpWidget(
+          _app(
+            child: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => RemoteAgentDetailScreen(
+                            session: session,
+                            agentName: 'pi-sre',
+                            onEnableToolsetForProfile: (profile, toolset) {
+                              toolsetCalls.add((profile, toolset));
+                              return toolsetGate!.future;
+                            },
+                            onDelegateVia: (profile, agent) async {
+                              delegatedVia = (profile, agent);
+                            },
+                            onOpenDelegationChat: (delegation) async {
+                              openedDelegation = delegation;
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('Open detail'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open detail'));
+        await tester.pumpAndSettle();
+        expect(find.byType(RemoteAgentDetailScreen), findsOneWidget);
+
+        // 1. Test connection button refreshes card and shows confirmation.
+        await tester.tap(find.byKey(const ValueKey('remote-agent-detail-test')));
+        await tester.pumpAndSettle();
+        expect(find.text('Peer healthy.'), findsOneWidget);
+        expect(find.text('alerts'), findsOneWidget);
+
+        // 2. Delegate via… opens bottom sheet listing allowed profiles.
+        await tester.tap(find.byKey(const ValueKey('remote-agent-delegate-via')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('delegate-via-profile-default')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('delegate-via-profile-default')));
+        await tester.pumpAndSettle();
+        expect(delegatedVia, ('default', 'pi-sre'));
+
+        // 3. Held two-step profile grant under ONE header loading cue + partial-failure recovery.
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('detail-profile-switch-ops-bot')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        final grantSaveGate = Completer<Map<String, dynamic>>();
+        saveGate = grantSaveGate;
+        toolsetGate = Completer<bool>();
+
+        await tester.tap(
+          find.byKey(const ValueKey('detail-profile-switch-ops-bot')),
+        );
+        await tester.pump();
+
+        // Step 1 held: header StudioPageLoading active, no duplicate spinner in profile card.
+        final step1Loading = tester.widget<StudioPageLoading>(
+          find.byKey(const ValueKey('remote-agent-detail-page-loading')),
+        );
+        expect(step1Loading.active, isTrue);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('remote-agent-profile-access-card')),
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsNothing,
+        );
+
+        // Complete step 1 -> step 2 (wing_a2a enable) still held under same single loading cue.
+        allowedProfiles = ['default', 'ops-bot'];
+        grantSaveGate.complete(
+          _configJson(
+            revision: 'rev-2',
+            agents: [
+              {
+                'agent': 'pi-sre',
+                'url': 'https://pi-sre.internal:9000',
+                'has_secret': true,
+                'allowed_profiles': allowedProfiles,
+                'appearance': {'shape': 'hexagon', 'color': 'teal'},
+              },
+            ],
+          ),
+        );
+        await tester.pump();
+        expect(toolsetCalls, [('ops-bot', 'wing_a2a')]);
+        final step2Loading = tester.widget<StudioPageLoading>(
+          find.byKey(const ValueKey('remote-agent-detail-page-loading')),
+        );
+        expect(step2Loading.active, isTrue);
+
+        // Step 2 fails -> honest partial-failure recovery with Retry button.
+        toolsetGate.complete(false);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('remote-agent-profile-access-error')),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Allowed ops-bot on default, but wing_a2a could not be enabled'),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('remote-agent-profile-retry-toolset')),
+          findsOneWidget,
+        );
+
+        // Retry step 2 succeeds and clears partial failure cleanly.
+        toolsetGate = Completer<bool>()..complete(true);
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-profile-retry-toolset')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('remote-agent-profile-access-error')),
+          findsNothing,
+        );
+        expect(toolsetCalls, [('ops-bot', 'wing_a2a'), ('ops-bot', 'wing_a2a')]);
+
+        // 4. Delegations card shows rows & tap opens originating chat.
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('remote-delegation-req-2')),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('Working'), findsOneWidget);
+        expect(find.text('Needs input'), findsOneWidget);
+        expect(find.text('Should I drain node-02?'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('remote-delegation-req-2')));
+        await tester.pump();
+        expect(openedDelegation?.id, 'req-2');
+        expect(openedDelegation?.sessionId, 'sess-1');
+
+        // 5. Remove via adminConfirmAction warns on pending delegations, accurately
+        // describes api.py removal semantics without promising .env deletion, holds
+        // busy lock, keeps dialog open on failure with inline error, and pops on retry success.
+        await tester.tap(find.byKey(const ValueKey('remote-agent-detail-remove')));
+        await tester.pumpAndSettle();
+        expect(find.text('Remove pi-sre?'), findsOneWidget);
+        expect(find.textContaining('2 active delegations pending'), findsOneWidget);
+        expect(
+          find.textContaining(
+            'Its .env credential remains in default until rotated or removed manually.',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('clears its stored secret'),
+          findsNothing,
+        );
+
+        // First attempt fails -> dialog stays open with inline error.
+        await tester.tap(find.byTooltip('Remove remote agent').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Remove pi-sre?'), findsOneWidget);
+        expect(find.text('Revision mismatch'), findsOneWidget);
+
+        // Retry held -> dialog stays mounted with busy spinner & PopScope(canPop: false).
+        final removeSaveGate = Completer<Map<String, dynamic>>();
+        saveGate = removeSaveGate;
+        await tester.tap(find.byTooltip('Remove remote agent').last);
+        await tester.pump();
+        expect(find.text('Remove pi-sre?'), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        final dialogPopScope = tester.widget<PopScope>(find.byType(PopScope).last);
+        expect(dialogPopScope.canPop, isFalse);
+
+        removeSaveGate.complete(_configJson(revision: 'rev-3', agents: const []));
+        await tester.pumpAndSettle();
+        expect(find.byType(RemoteAgentDetailScreen), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'retires safely when user departs while two-step profile grant is held',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final saveGate = Completer<Map<String, dynamic>>();
+        final transport = _FakeRemoteAgentsTransport()
+          ..onGetJson = (endpoint, query) async {
+            if (endpoint == RemoteAgentsRepository.configEndpoint) {
+              return _configJson();
+            }
+            return {'requests': const <Map<String, dynamic>>[]};
+          }
+          ..onPutJson = (_, _, _) => saveGate.future;
+
+        final session = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        addTearDown(session.dispose);
+        await session.refreshConfig(explicit: true);
+
+        await tester.pumpWidget(
+          _app(
+            child: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => RemoteAgentDetailScreen(
+                            session: session,
+                            agentName: 'pi-sre',
+                            onEnableToolsetForProfile: (_, _) async => true,
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('Go detail'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Go detail'));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('detail-profile-switch-ops-bot')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('detail-profile-switch-ops-bot')),
+        );
+        await tester.pump();
+
+        // Depart while step 1 is still held.
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+        navigator.pop();
+        await tester.pumpAndSettle();
+        expect(find.byType(RemoteAgentDetailScreen), findsNothing);
+
+        // Complete held request after departure — must not throw.
+        saveGate.complete(_configJson(revision: 'rev-2'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final brightness in [Brightness.dark, Brightness.light]) {
+      for (final layout in [
+        (width: 390.0, scale: 1.0, label: '390dp/100%'),
+        (width: 320.0, scale: 2.0, label: '320dp/200%'),
+      ]) {
+        testWidgets(
+          'renders cleanly without overflow in ${brightness.name} at ${layout.label}',
+          (tester) async {
+            tester.view.physicalSize = Size(layout.width, 844);
+            tester.view.devicePixelRatio = 1;
+            addTearDown(tester.view.reset);
+
+            final transport = _FakeRemoteAgentsTransport()
+              ..onGetJson = (endpoint, query) async {
+                if (endpoint == RemoteAgentsRepository.configEndpoint) {
+                  return _configJson();
+                }
+                return {
+                  'requests': [
+                    _delegationJson(
+                      id: 'req-ok',
+                      agent: 'pi-sre',
+                      deliveryStatus: 'delivered',
+                      reportOutcome: 'completed',
+                      taskPreview: 'Verify backup snapshots across cluster',
+                    ),
+                  ],
+                };
+              };
+
+            final session = RemoteAgentsSession(
+              repository: RemoteAgentsRepository(transport: transport),
+            );
+            addTearDown(session.dispose);
+            await session.refreshConfig(explicit: true);
+            await session.refreshDelegations(agent: 'pi-sre', explicit: true);
+
+            await tester.pumpWidget(
+              _app(
+                brightness: brightness,
+                size: Size(layout.width, 844),
+                textScale: layout.scale,
+                disableAnimations: true,
+                child: RemoteAgentDetailScreen(
+                  session: session,
+                  agentName: 'pi-sre',
+                  onOpenDeployWing: (_) {},
+                  onDelegateVia: (_, _) async {},
+                  onOpenDelegationChat: (_) async {},
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+
+            expect(
+              find.byKey(const ValueKey('remote-agent-identity-card')),
+              findsOneWidget,
+            );
+            await tester.scrollUntilVisible(
+              find.byKey(const ValueKey('remote-agent-profile-access-card')),
+              250,
+              scrollable: find.byType(Scrollable).first,
+            );
+            expect(
+              find.byKey(const ValueKey('remote-agent-profile-access-card')),
+              findsOneWidget,
+            );
+            await tester.scrollUntilVisible(
+              find.byKey(const ValueKey('remote-agent-delegations-card')),
+              250,
+              scrollable: find.byType(Scrollable).first,
+            );
+            expect(
+              find.byKey(const ValueKey('remote-agent-delegations-card')),
+              findsOneWidget,
+            );
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+
+    testWidgets(
+      'agent-scoped detail refresh does not clobber other agents on shared session delegations',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final transport = _FakeRemoteAgentsTransport();
+        transport.onGetJson = (endpoint, query) async {
+          if (endpoint == RemoteAgentsRepository.configEndpoint) {
+            return _configJson();
+          }
+          if (query['agent'] == 'pi-sre') {
+            return {
+              'requests': [
+                _delegationJson(
+                  id: 'req-pi-detail',
+                  agent: 'pi-sre',
+                  deliveryStatus: 'accepted',
+                  taskPreview: 'Inspect pi-sre logs',
+                ),
+              ],
+            };
+          }
+          return {
+            'requests': [
+              _delegationJson(
+                id: 'req-pi-roster',
+                agent: 'pi-sre',
+                deliveryStatus: 'accepted',
+              ),
+              _delegationJson(
+                id: 'req-build-roster',
+                agent: 'build-bot',
+                deliveryStatus: 'delivered',
+                reportOutcome: 'needs_input',
+                question: 'Approve build release?',
+              ),
+            ],
+          };
+        };
+
+        final session = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        addTearDown(session.dispose);
+        await session.refreshConfig(explicit: true);
+        await session.refreshDelegations(explicit: true);
+        expect(session.delegations.map((r) => r.id), [
+          'req-pi-roster',
+          'req-build-roster',
+        ]);
+
+        await tester.pumpWidget(
+          _app(
+            disableAnimations: true,
+            child: RemoteAgentDetailScreen(
+              session: session,
+              agentName: 'pi-sre',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Detail screen loaded pi-sre's scoped delegations without wiping build-bot.
+        expect(session.delegationsForAgent('pi-sre').map((r) => r.id), [
+          'req-pi-detail',
+        ]);
+        expect(session.delegations.map((r) => r.id), [
+          'req-pi-roster',
+          'req-build-roster',
+        ]);
+        expect(session.delegationsForAgent('build-bot').map((r) => r.id), [
+          'req-build-roster',
+        ]);
+      },
+    );
+  });
+
+  group('AdminPluginDetailPage Remote agents (Host) section', () {
+    testWidgets(
+      'on default profile: shows receiver pill, saves Callback base URL via StudioFormActions with CAS revision and restart notice, and opens Bots → Remote',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final toolsetWrites = <(String, bool)>[];
+        final server = _wingDetailServer(
+          profileName: 'default',
+          initialA2aEnabled: false,
+          onToolsetWrite: (name, enabled) => toolsetWrites.add((name, enabled)),
+        );
+        final pluginsSession = ProfilePluginsSession(
+          server.profile('default'),
+          readWingRelease: ({bool forceRefresh = false}) async =>
+              WingPluginRelease(
+                WingPluginVersion.parse('1.2.0')!,
+                'a39afe7ae4acc2f2da50d73b6a117a5ce2f61e1a',
+              ),
+        );
+        await pluginsSession.refresh();
+
+        final remoteTransport = _FakeRemoteAgentsTransport();
+        remoteTransport.onGetJson = (_, _) async => _configJson(
+          revision: 'rev-10',
+          callbackBaseUrl: 'https://old.example.org',
+        );
+        remoteTransport.onPutJson = (_, body, _) async => _configJson(
+          revision: 'rev-11',
+          callbackBaseUrl: body['callback_base_url'] as String,
+        );
+        final remoteSession = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: remoteTransport),
+          profile: 'default',
+        );
+        await remoteSession.refreshConfig(explicit: true);
+        addTearDown(() {
+          remoteSession.dispose();
+          pluginsSession.dispose();
+          server.close();
+        });
+
+        var openedBotsRemote = 0;
+
+        await tester.pumpWidget(
+          _app(
+            child: AdminPluginDetailPage(
+              session: pluginsSession,
+              pluginKey: 'wing',
+              remoteAgentsSession: remoteSession,
+              onOpenRemoteAgents: () => openedBotsRemote++,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('wing-remote-open-bots-remote')),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('wing-remote-open-bots-remote')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Remote agents (Host)'), findsOneWidget);
+        expect(find.text('Receiver ready'), findsOneWidget);
+        expect(find.text('2 configured remote agents'), findsOneWidget);
+
+        // Toggle wing_a2a toolset on.
+        await tester.ensureVisible(find.byKey(const ValueKey('wing-toolset-a2a')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('wing-toolset-a2a')));
+        await tester.pumpAndSettle();
+        expect(toolsetWrites, [('wing_a2a', true)]);
+
+        // Edit Callback base URL and save via StudioFormActions.
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('wing-remote-callback-url')),
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('wing-remote-callback-url')),
+          'https://hermes.tailnet.ts.net',
+        );
+        await tester.pump();
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('wing-remote-callback-save')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('wing-remote-callback-save')));
+        await tester.pumpAndSettle();
+
+        final putCall = remoteTransport.calls.lastWhere((c) => c.method == 'PUT');
+        expect(putCall.body?['revision'], 'rev-10');
+        expect(putCall.body?['callback_base_url'], 'https://hermes.tailnet.ts.net');
+        expect(
+          find.byKey(const ValueKey('wing-remote-callback-restart-notice')),
+          findsOneWidget,
+        );
+
+        // Open Bots → Remote shortcut works.
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('wing-remote-open-bots-remote')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('wing-remote-open-bots-remote')));
+        await tester.pump();
+        expect(openedBotsRemote, 1);
+      },
+    );
+
+    testWidgets(
+      'on non-default profile: shows central host hint, one-tap Switch to default, and local wing_a2a toggle',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final toolsetWrites = <(String, bool)>[];
+        final server = _wingDetailServer(
+          profileName: 'work',
+          initialA2aEnabled: false,
+          onToolsetWrite: (name, enabled) => toolsetWrites.add((name, enabled)),
+        );
+        final pluginsSession = ProfilePluginsSession(
+          server.profile('work'),
+          readWingRelease: ({bool forceRefresh = false}) async =>
+              WingPluginRelease(
+                WingPluginVersion.parse('1.2.0')!,
+                'a39afe7ae4acc2f2da50d73b6a117a5ce2f61e1a',
+              ),
+        );
+        await pluginsSession.refresh();
+        addTearDown(() {
+          pluginsSession.dispose();
+          server.close();
+        });
+
+        var switchedToDefault = 0;
+
+        await tester.pumpWidget(
+          _app(
+            child: AdminPluginDetailPage(
+              session: pluginsSession,
+              pluginKey: 'wing',
+              onSwitchToDefaultProfile: () => switchedToDefault++,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('wing-remote-switch-to-default')),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('wing-remote-switch-to-default')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Remote agents (Host)'), findsOneWidget);
+        expect(
+          find.text(
+            'Host callback receiver and remote agent registry run centrally on default.',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('wing-remote-callback-url')),
+          findsNothing,
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey('wing-remote-switch-to-default')),
+        );
+        await tester.pump();
+        expect(switchedToDefault, 1);
+
+        // Local wing_a2a toggle works on the non-default profile.
+        await tester.ensureVisible(find.byKey(const ValueKey('wing-toolset-a2a')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('wing-toolset-a2a')));
+        await tester.pumpAndSettle();
+        expect(toolsetWrites, [('wing_a2a', true)]);
+      },
+    );
+  });
+}

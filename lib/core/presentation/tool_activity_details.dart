@@ -221,6 +221,8 @@ final class ToolActivityDetails {
         _todoList(p);
       case 'delegate_task':
         _delegateTask(p);
+      case 'delegate_async':
+        _delegateAsync(p);
       case 'cronjob_manage':
         _cronjobManage(p);
       case 'session_search':
@@ -276,6 +278,122 @@ void _messageAgent(_ToolProjection p) {
       markdown: true,
       copyable: true,
     );
+  }
+}
+
+void _delegateAsync(_ToolProjection p) {
+  final agent = _text(p.args['agent']);
+  final task = _text(p.args['task']);
+  final followUpTo = _text(p.args['follow_up_to']);
+  final retryId = _text(p.args['retry_id']);
+  final isList =
+      agent == null && task == null && followUpTo == null && retryId == null;
+
+  String? preview(String? value) {
+    if (value == null) return null;
+    final oneLine = value.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (oneLine.isEmpty) return null;
+    return oneLine.length <= 80
+        ? oneLine
+        : '${oneLine.substring(0, 79).trimRight()}…';
+  }
+
+  final taskPreview = preview(task);
+  if (isList) {
+    p.intent = 'List remote agents';
+  } else if (retryId != null) {
+    p.intent = agent == null ? 'Retry remote task' : '$agent · Retry';
+  } else if (followUpTo != null) {
+    p.intent = [?agent, 'Follow-up', ?taskPreview].join(' · ');
+  } else {
+    p.intent = [?agent, ?taskPreview].join(' · ');
+    if (p.intent!.isEmpty) p.intent = 'Delegate to remote agent';
+  }
+
+  p.fact('Agent', agent);
+  p.fact('Follow-up to', followUpTo);
+  p.fact('Retry of', retryId);
+  p.addRequest(
+    'Task',
+    p.args['task'],
+    role: ToolDetailRole.task,
+    markdown: true,
+    copyable: true,
+  );
+
+  final requestId = _text(p.data['request_id']);
+  p.fact('Request ID', requestId, result: true);
+
+  final status = _text(p.data['status']);
+  switch (status) {
+    case 'accepted':
+      p.status = 'Accepted';
+      p.state = ToolReceiptState.completed;
+      p.addResponse(
+        'Result',
+        'Accepted${agent == null ? '' : ' by $agent'}. '
+            'Waiting for an automatic report in this chat.',
+      );
+    case 'uncertain':
+      p.status = 'Outcome unknown';
+      p.state = ToolReceiptState.warning;
+      p.addResponse(
+        'Result',
+        'Send was not confirmed${agent == null ? '' : ' by $agent'}. '
+            'Outcome unknown — retry with the same request ID rather than sending a new task.',
+        role: ToolDetailRole.warning,
+      );
+    case 'rejected':
+      p.status = 'Rejected';
+      p.state = ToolReceiptState.error;
+      p.addResponse(
+        'Result',
+        _text(p.data['error']) ??
+            'Rejected${agent == null ? '' : ' by $agent'}. No task was accepted.',
+        role: ToolDetailRole.warning,
+      );
+    case 'pending':
+      p.status = 'Pending';
+      p.state = ToolReceiptState.completed;
+      p.addResponse('Result', 'Report received and pending delivery to this chat.');
+    case 'delivered':
+      p.status = 'Delivered';
+      p.state = ToolReceiptState.completed;
+      p.addResponse('Result', 'Report delivered to this chat.');
+    default:
+      if (p.data['agents'] is List && _text(p.data['error']) == null) {
+        final agents = (p.data['agents'] as List)
+            .whereType<String>()
+            .map((name) => name.trim())
+            .where((name) => name.isNotEmpty)
+            .toList();
+        p.addResponse(
+          'Available agents',
+          agents.isEmpty
+              ? 'No remote agents allowed for this profile.'
+              : agents.join(', '),
+        );
+        if (p.data['receiver_ready'] case final bool ready) {
+          p.fact(
+            'Callback receiver',
+            ready ? 'Ready' : 'Unavailable',
+            result: true,
+          );
+          if (!ready) {
+            p.state = ToolReceiptState.warning;
+            p.status = 'Receiver unavailable';
+          }
+        }
+      } else if (p.data['agents'] is List) {
+        final agents = (p.data['agents'] as List)
+            .whereType<String>()
+            .map((name) => name.trim())
+            .where((name) => name.isNotEmpty)
+            .toList();
+        if (agents.isNotEmpty) {
+          p.fact('Allowed agents', agents.join(', '), result: true);
+        }
+      }
   }
 }
 

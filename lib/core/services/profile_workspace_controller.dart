@@ -111,6 +111,7 @@ import 'workspace_snapshot_store.dart';
 import '../models/gateway_approval.dart';
 import '../models/gateway_sensitive_prompt.dart';
 import '../models/reading_snapshot_message.dart';
+import '../models/remote_agent.dart';
 import 'android_share_intent_service.dart';
 import 'provider_recovery.dart';
 import '../models/notification_focus.dart';
@@ -244,6 +245,7 @@ class ProfileChat {
   String? get parentSessionId => _parentSessionId;
   int? get forkAfterRowId => _forkAfterRowId;
   MessageReplyQuote? get replyingTo => _replyingTo;
+  RemoteFollowUpContext? get remoteFollowUp => _composer.remoteFollowUp;
   bool isSavingExpiredApprovalRule(String requestId) =>
       _savingExpiredApprovalRules.contains(requestId);
   String? expiredApprovalRuleError(String requestId) =>
@@ -1020,6 +1022,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat.reading.historyLoading ||
       chat._projectLoading ||
       chat.composer.observation.text.isNotEmpty ||
+      chat.remoteFollowUp != null ||
       chat.composer.observation.submissionUncertain ||
       chat.composer.observation.sending ||
       chat.composer.observation.attachments.isNotEmpty ||
@@ -1547,7 +1550,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final started = CompletionDiagnostics.start();
     final summary = (
       time: _latestMessageTime(messages),
-      preview: recentChatMessagePreview(messages) ?? '',
+      preview: sanitizeRemoteReportPreview(
+        recentChatMessagePreview(messages) ?? '',
+      ),
     );
     CompletionDiagnostics.finish('recents.reading_summary', started);
     return _recentReadingSummaries[messages] = summary;
@@ -1742,6 +1747,32 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // clear a server-confirmed unread answer.
       if (_recentUnreadAnswer(chat.reading.messages, watermark) == true) {
         return true;
+      }
+    }
+    if (row?['unread'] == true &&
+        chat != null &&
+        chat.reading.messages.isNotEmpty) {
+      final lastRead = row?['last_read_at'];
+      final explicitUnread = lastRead is num && lastRead == 0;
+      final latestRowTime = _latestMessageTime(chat.reading.messages);
+      final chatCoversLatestObservation =
+          observedAt == null ||
+          (latestRowTime != null && latestRowTime >= observedAt);
+      if (!explicitUnread && chatCoversLatestObservation) {
+        final latest = TranscriptMessage.fromRow(chat.reading.messages.last);
+        if (latest.kind == TranscriptMessageKind.remoteReport) {
+          final watermark =
+              lastRead is num && lastRead.isFinite ? lastRead : observedAt;
+          final unreadAnswer = _recentUnreadAnswer(
+            chat.reading.messages,
+            watermark,
+            readThrough: localRead,
+          );
+          if (unreadAnswer == false ||
+              (unreadAnswer == null && !chat.reading.hasOlderHistory)) {
+            return false;
+          }
+        }
       }
     }
     return row?['unread'] == true;
@@ -1994,7 +2025,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
         readThrough: localRead,
       );
     }
-    return (time: time, preview: preview ?? '', unread: unread ?? false);
+    return (
+      time: time,
+      preview: sanitizeRemoteReportPreview(preview ?? ''),
+      unread: unread ?? false,
+    );
   }
 
   /// Recency is independent of live status: completed and idle chats stay here.
@@ -5361,13 +5396,47 @@ class ProfileWorkspaceController extends ChangeNotifier {
   /// Sets or clears the quote-reply target staged for [chat]'s composer.
   void setReplyingTo(ProfileChat chat, MessageReplyQuote? quote) {
     if (_closed || !_isOwnedChat(chat)) return;
-    if (chat._replyingTo == quote) return;
+    final clearedRemote = quote != null && chat.composer.remoteFollowUp != null;
+    if (chat._replyingTo == quote && !clearedRemote) return;
     chat._replyingTo = quote;
+    if (clearedRemote && !chat.readingInboxResult) {
+      unawaited(chat.composer.clearRemoteFollowUp().catchError((Object _) {}));
+    }
     _changed(saveReading: false);
+    _composerChanges.notifyListeners();
   }
 
   /// Clears any staged quote-reply target on [chat].
   void clearReplyingTo(ProfileChat chat) => setReplyingTo(chat, null);
+
+  /// Active Wing-owned remote-agent follow-up context staged for [chat]'s
+  /// composer, if any. Never serialized into vanilla Hermes `reply_to`.
+  RemoteFollowUpContext? remoteFollowUp(ProfileChat chat) =>
+      _isOwnedChat(chat) ? chat.composer.remoteFollowUp : null;
+
+  /// Sets or clears the remote-agent follow-up context staged for [chat]'s
+  /// composer and persists it via [ComposerSession].
+  Future<void> setRemoteFollowUp(
+    ProfileChat chat,
+    RemoteFollowUpContext? followUp,
+  ) async {
+    if (_closed || !_isOwnedChat(chat)) return;
+    final clearedReply = followUp != null && chat._replyingTo != null;
+    if (chat.composer.remoteFollowUp == followUp && !clearedReply) return;
+    if (clearedReply) {
+      chat._replyingTo = null;
+    }
+    if (!chat.readingInboxResult) {
+      await chat.composer.setRemoteFollowUp(followUp);
+    }
+    if (_closed || !_isOwnedChat(chat)) return;
+    _changed(saveReading: false);
+    _composerChanges.notifyListeners();
+  }
+
+  /// Clears any staged remote-agent follow-up context on [chat].
+  Future<void> clearRemoteFollowUp(ProfileChat chat) =>
+      setRemoteFollowUp(chat, null);
 
   void _scheduleProviderAuthStatusRefresh(ProfileWorkspaceData resource) {
     if (_closed || resource._authStatusRequestedForConnection) return;
@@ -8022,6 +8091,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
         resource._recordClientName(newSessionId, replacementClient);
       }
       resource._chats[newSessionId] = chat;
+      if (!chat.readingInboxResult && chat.composer.remoteFollowUp != null) {
+        unawaited(
+          chat.composer.clearRemoteFollowUp().catchError((Object _) {}),
+        );
+      }
       _invalidateProjectMembership(resource);
       _recordLocalProjectMembership(resource, newSessionId, chat._projectId);
       _recoveredDraftTargets[oldKey] = chat;
@@ -9003,15 +9077,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileChat chat,
     String text, {
     ComposerReference? reference,
-  }) {
+  }) async {
     _commandOwner(chat);
     final replacement = chat._replacementCompletion;
     if (replacement != null) {
-      return replacement.future.then(
-        (_) => updateDraft(chat, text, reference: reference),
-      );
+      await replacement.future;
+      return updateDraft(chat, text, reference: reference);
     }
-    return chat.composer.editText(text, reference: reference);
+    await chat.composer.editText(text, reference: reference);
   }
 
   Future<void> stageSharedDraft(
@@ -9025,7 +9098,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }
 
   Future<void> _restoreDraft(ProfileChat chat) async {
-    if (!chat.readingInboxResult) await chat.composer.restore();
+    if (chat.readingInboxResult) return;
+    await chat.composer.restore();
   }
 
   Future<void> _restoreWaitingOutboxes() async {
@@ -12482,6 +12556,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       );
       final effectiveReplyTo =
           chat.composer.submissionReplyTo(ticket) ?? replyTo;
+      final remoteFollowUp = chat.composer.submissionRemoteFollowUp(ticket);
       _changed();
       _commandOwner(chat);
       if (commandPrompt != null && !commandPrompt.current) {
@@ -12526,6 +12601,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
         text,
         selected: ticket.references,
       );
+      final followUpPreparedText = remoteFollowUp == null
+          ? preparedText
+          : [
+              remoteFollowUp.promptContextPrefix(),
+              if (preparedText.isNotEmpty) preparedText,
+            ].join('\n\n');
       final partitioned = _partitionUploadedAttachments(
         chat,
         fileReferences: uploaded.fileReferences,
@@ -12535,7 +12616,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // images and staged audio/video clips travel in `attachments`.
       final promptText = [
         partitioned.plainFileRefs.join('\n'),
-        preparedText,
+        followUpPreparedText,
       ].where((v) => v.isNotEmpty).join('\n\n');
       final attachmentsPayload = partitioned.mediaAttachments;
       final submittedText = promptText.isEmpty && attachmentsPayload.isNotEmpty
@@ -12793,6 +12874,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     String text, {
     required Iterable<ComposerReference> selected,
     bool includeStagedAttachments = false,
+    RemoteFollowUpContext? remoteFollowUp,
   }) async {
     final resource = _commandOwner(chat);
     final runtime = chat.runtime.runtimeId;
@@ -12833,9 +12915,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
         expanded ?? text,
         selected: selected,
       );
+      final followUpPrepared = remoteFollowUp == null
+          ? prepared
+          : [
+              remoteFollowUp.promptContextPrefix(),
+              if (prepared.isNotEmpty) prepared,
+            ].join('\n\n');
       final steerText = [
         plainFileRefs.join('\n'),
-        prepared,
+        followUpPrepared,
       ].where((v) => v.isNotEmpty).join('\n\n');
       final current = resource.gateway.canonical.session(runtime);
       if (!identical(_commandOwner(chat), resource) ||
@@ -12909,6 +12997,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         capture.text,
         selected: capture.references,
         includeStagedAttachments: capture.hasAttachments,
+        remoteFollowUp: capture.remoteFollowUp,
       ),
     );
   }
@@ -13318,8 +13407,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
         exitEdit: true,
       );
     }
+    final remoteFollowUp = editing == null
+        ? null
+        : chat.composer.queuedRemoteFollowUp(editing);
     final accepted = await chat.composer.steerEdit(
-      (text, references) => _steerRuntime(chat, text, selected: references),
+      (text, references) => _steerRuntime(
+        chat,
+        text,
+        selected: references,
+        remoteFollowUp: remoteFollowUp,
+      ),
     );
     await _drainQueuedPrompts(chat);
     return accepted;
@@ -13331,9 +13428,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (!chat.composer.queueActions(id).canSteer) return false;
       return _serverQueueControl(chat, id, 'prompt.steer_queued');
     }
+    final remoteFollowUp = chat.composer.queuedRemoteFollowUp(id);
     final accepted = await chat.composer.steerQueued(
       id,
-      (text, references) => _steerRuntime(chat, text, selected: references),
+      (text, references) => _steerRuntime(
+        chat,
+        text,
+        selected: references,
+        remoteFollowUp: remoteFollowUp,
+      ),
     );
     await _drainQueuedPrompts(chat);
     return accepted;
@@ -16235,6 +16338,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final runtime = result['session_id'] as String;
     if (chat.runtime.runtimeId != runtime) {
       chat._replyingTo = null;
+      if (!chat.readingInboxResult && chat.composer.remoteFollowUp != null) {
+        unawaited(
+          chat.composer.clearRemoteFollowUp().catchError((Object _) {}),
+        );
+      }
       chat._submissionReplyQuotes.clear();
       chat._stagedMediaByRef.clear();
       chat._savingExpiredApprovalRules.clear();

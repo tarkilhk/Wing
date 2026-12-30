@@ -5,6 +5,7 @@ import 'bots.dart';
 import 'answer_versions.dart';
 import 'email_draft.dart';
 import 'gateway_activity.dart';
+import 'remote_agent.dart';
 import 'review_notice.dart';
 import 'transcript_notice.dart';
 import 'user_message_content.dart';
@@ -20,6 +21,7 @@ enum TranscriptMessageKind {
   dialogue,
   voice,
   botMessage,
+  remoteReport,
   discussion,
   discussionPass,
 }
@@ -48,8 +50,11 @@ final class TranscriptMessage {
     this.tool,
     this.groupTools = const [],
     this.groupToolsOmitted = 0,
+    Iterable<RemoteReportEnvelope> remoteReports = const [],
+    this.remainingHumanText,
     Iterable<UserMessageAttachment> attachments = const [],
-  }) : attachments = List.unmodifiable([
+  }) : remoteReports = List.unmodifiable(remoteReports),
+       attachments = List.unmodifiable([
          for (final attachment in attachments)
            UserMessageAttachment(
              name: attachment.name,
@@ -80,6 +85,8 @@ final class TranscriptMessage {
   final TranscriptToolResult? tool;
   final List<BotGroupToolRecord> groupTools;
   final int groupToolsOmitted;
+  final List<RemoteReportEnvelope> remoteReports;
+  final String? remainingHumanText;
   final List<UserMessageAttachment> attachments;
 
   /// Hosted discussion events already carry validated sender/time facts.
@@ -153,6 +160,43 @@ final class TranscriptMessage {
         role: role,
         id: id,
       );
+    }
+    if (role == 'user' && row['display_kind'] == null) {
+      final initialBatch = parseRemoteReportMessage(
+        row,
+        displayText: answerMessageDisplayText(row),
+      );
+      if (initialBatch != null && initialBatch.hasReports) {
+        final user = UserMessageContent.fromMessage(row);
+        final remoteBatch =
+            parseRemoteReportMessage(row, displayText: user.text) ??
+            initialBatch;
+        final reportCopy =
+            remoteBatch.reports.map((r) => r.copyText).join('\n\n');
+        final text = remoteBatch.hasHumanText
+            ? remoteBatch.remainingHumanText!
+            : remoteBatch.reports
+                  .map((r) => '${r.headline} · ${r.outcomeLabel}')
+                  .join('\n');
+        final copyText = remoteBatch.hasHumanText
+            ? '${remoteBatch.remainingHumanText!.trim()}\n\n$reportCopy'
+            : reportCopy;
+        return TranscriptMessage._(
+          streaming: streaming,
+          kind: TranscriptMessageKind.remoteReport,
+          role: role,
+          id: id,
+          text: text,
+          copyText: copyText,
+          sender: remoteBatch.reports.first.agent,
+          remoteReports: remoteBatch.reports,
+          remainingHumanText: remoteBatch.hasHumanText
+              ? remoteBatch.remainingHumanText
+              : null,
+          attachments: user.attachments,
+          timestamp: _timestamp(row['timestamp']),
+        );
+      }
     }
     final delivery = transcriptUserDelivery(row);
     if (delivery?.kind == 'agent_message') {

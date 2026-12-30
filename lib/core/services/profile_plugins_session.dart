@@ -1574,6 +1574,7 @@ class ProfilePluginsSession extends ChangeNotifier {
             granted: setup.granted,
             a2uiTool: setup.tool,
             emailTool: setup.emailTool,
+            a2aTool: setup.a2aTool,
           ),
           wingCardsLoading: false,
           clearWingCardsError: true,
@@ -1622,6 +1623,8 @@ class ProfilePluginsSession extends ChangeNotifier {
           ? fresh.tool
           : toolsetName == WingCardsSetup.emailToolset
           ? fresh.emailTool
+          : toolsetName == WingCardsSetup.a2aToolset
+          ? fresh.a2aTool
           : null;
       if (current == null) {
         _publish(
@@ -1630,6 +1633,7 @@ class ProfilePluginsSession extends ChangeNotifier {
               granted: fresh.granted,
               a2uiTool: fresh.tool,
               emailTool: fresh.emailTool,
+              a2aTool: fresh.a2aTool,
             ),
             clearBusyWingToolset: true,
             wingCardsError:
@@ -1656,7 +1660,11 @@ class ProfilePluginsSession extends ChangeNotifier {
       final checked = WingCardsSetup.decode(checkedValues[1], checkedValues[0]);
       final after = toolsetName == WingCardsSetup.toolset
           ? checked.tool
-          : checked.emailTool;
+          : toolsetName == WingCardsSetup.emailToolset
+          ? checked.emailTool
+          : toolsetName == WingCardsSetup.a2aToolset
+          ? checked.a2aTool
+          : null;
       if (after?.enabled != enabled) {
         throw const FormatException('Toolset change was not verified');
       }
@@ -1666,6 +1674,7 @@ class ProfilePluginsSession extends ChangeNotifier {
             granted: checked.granted,
             a2uiTool: checked.tool,
             emailTool: checked.emailTool,
+            a2aTool: checked.a2aTool,
           ),
           clearBusyWingToolset: true,
           clearWingCardsError: true,
@@ -1968,6 +1977,13 @@ class ProfilePluginsSession extends ChangeNotifier {
         refreshed?.emailTool != null &&
         !refreshed!.emailTool!.enabled) {
       await toggleWingToolset(WingCardsSetup.emailToolset, true);
+      if (_disposed) return;
+    }
+    final refreshedAfterEmail = _state.wingCards;
+    if (previous.a2aTool?.enabled == true &&
+        refreshedAfterEmail?.a2aTool != null &&
+        !refreshedAfterEmail!.a2aTool!.enabled) {
+      await toggleWingToolset(WingCardsSetup.a2aToolset, true);
     }
   }
 

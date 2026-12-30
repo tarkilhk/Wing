@@ -19,6 +19,7 @@ import 'support/composer_fixture.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
+import 'package:wing/core/services/server_connection_status.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
@@ -2467,4 +2468,91 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'ProfileTranscriptOpening stays empty with header pulse while connected, and shows fallback only when disconnected or failed (${brightness.name})',
+      (tester) async {
+        final status = ServerConnectionStatus('Claw');
+        addTearDown(status.dispose);
+        status.accessAvailable();
+        status.liveChanged('butler', true);
+        expect(status.phase, ServerConnectionPhase.connected);
+        var retries = 0;
+
+        Future<void> pumpOpening({String? error}) async {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(brightness),
+              home: Scaffold(
+                appBar: AppBar(actions: const [StudioLoadingSlot()]),
+                body: Center(
+                  child: ProfileTranscriptOpening(
+                    status: status,
+                    error: error,
+                    onRetry: () => retries++,
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.pump();
+        }
+
+        // Connected without error: empty viewport + top-right pulsating Wing.
+        await pumpOpening();
+        expect(find.text('Waiting for connection'), findsNothing);
+        expect(find.byTooltip('Retry'), findsNothing);
+        expect(find.byIcon(Icons.refresh), findsNothing);
+        expect(find.byType(StudioLoading), findsOneWidget);
+        expect(
+          tester.widget<StudioLoading>(find.byType(StudioLoading)).label,
+          'Opening conversation',
+        );
+
+        // Reconnecting without error: empty viewport, yields header slot to WorkspaceConnectionStatus.
+        status.beginRecovery('notification');
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Waiting for connection'), findsNothing);
+        expect(find.byTooltip('Retry'), findsNothing);
+        expect(find.byType(StudioLoading), findsNothing);
+
+        // Disconnected without error: fallback message + morph Retry button.
+        status.endRecovery('notification');
+        status.liveChanged('butler', false);
+        status.accessFailed(const SocketException('offline'));
+        expect(status.phase, ServerConnectionPhase.disconnected);
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Waiting for connection'), findsOneWidget);
+        expect(find.byType(StudioRefreshMorphButton), findsOneWidget);
+        expect(find.byTooltip('Retry'), findsOneWidget);
+        await tester.tap(find.byTooltip('Retry'));
+        await tester.pump();
+        expect(retries, 1);
+
+        // Connected with an opening error: keeps error copy and Retry button.
+        status.accessAvailable();
+        status.liveChanged('butler', true);
+        expect(status.phase, ServerConnectionPhase.connected);
+        await pumpOpening(error: 'This conversation is no longer available.');
+        expect(
+          find.text('This conversation is no longer available.'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('You can retry or return to your chats.'),
+          findsOneWidget,
+        );
+        expect(find.byType(StudioRefreshMorphButton), findsOneWidget);
+        await tester.tap(find.byTooltip('Retry'));
+        await tester.pump();
+        expect(retries, 2);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 }

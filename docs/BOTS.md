@@ -382,3 +382,29 @@ Successful deliveries leave this current list. Failed reads preserve last
 received status and stop polling until Retry or reopening Background. Automatic
 refresh runs only while this Bot Chat is visible and connected. Receipt time
 does not measure how long the teammate has been working.
+
+## Remote agents (Async A2A)
+
+Open **Bots → Remote** to manage external A2A agents configured through **Wing
+Companion** on your Hermes server. Remote agents stay distinct from local
+Hermes profiles with a persistent external badge on every avatar (including
+server-synced custom avatars) and their own detail/configuration screens.
+
+- **Add or edit a remote agent:** Tap `+` on **Bots → Remote** to set the
+  agent name, appearance, A2A agent URL, write-only shared secret (stored in
+  `default`'s `.env`), pre-save **Test connection** (verifying A2A push support
+  and previewing Agent Card metadata), and per-profile access toggles (defaulting
+  to `default` only; enabling a sibling profile auto-enables `wing_a2a` when
+  Wing Companion is installed or links to **Deploy Wing**). Changing an agent's
+  URL requires entering a fresh shared secret.
+- **Host callback setup:** Configure the server's **Callback base URL** once on
+  `default` under **Hermes administration → Agent plugins → Wing Companion** (or
+  in Hermes Desktop under **Settings → Plugins → Wing Companion**). A single
+  host broker on `default` routes signed callbacks back to whichever allowed
+  profile originated each delegation.
+- **In conversation:** Type `@` in an ordinary chat or Bot Chat with `wing_a2a`
+  enabled to reference allowed remote agents. Incoming remote reports appear in
+  Wing's floating-avatar bot-bubble design—collapsed by default for `Completed`
+  and showing an inline preview for `Needs input` and `Failed`—with icon-only
+  Copy and Follow-up (`follow_up_to`) controls. Active, uncertain and
+  `Needs input` delegations also appear in the chat's **Background** drawer.

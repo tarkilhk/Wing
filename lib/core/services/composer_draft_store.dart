@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/attachment_draft.dart';
 import '../models/queued_prompt_draft.dart';
 import '../models/reading_snapshot_message.dart' show MessageReplyQuote;
+import '../models/remote_agent.dart' show RemoteFollowUpContext;
 
 class _DraftWrites {
   final tails = <String, Future<void>>{};
@@ -21,6 +22,7 @@ class ComposerDraftSnapshot {
   final bool submissionUncertain;
   final List<QueuedPromptDraft> queuedPrompts;
   final bool queuePaused;
+  final RemoteFollowUpContext? remoteFollowUp;
 
   const ComposerDraftSnapshot({
     required this.text,
@@ -29,6 +31,7 @@ class ComposerDraftSnapshot {
     required this.submissionUncertain,
     this.queuedPrompts = const [],
     this.queuePaused = false,
+    this.remoteFollowUp,
   });
 }
 
@@ -110,13 +113,54 @@ class ComposerDraftStore {
     bool submissionUncertain = false,
     Iterable<QueuedPromptDraft> queuedPrompts = const [],
     bool queuePaused = false,
+  }) => _writeRecord(
+    profileName: profileName,
+    sessionId: sessionId,
+    text: text,
+    references: references,
+    attachments: attachments,
+    submissionUncertain: submissionUncertain,
+    queuedPrompts: queuedPrompts,
+    queuePaused: queuePaused,
+  );
+
+  Future<void> writeSnapshot({
+    required String profileName,
+    required String sessionId,
+    required ComposerDraftSnapshot snapshot,
+  }) => _writeRecord(
+    profileName: profileName,
+    sessionId: sessionId,
+    text: snapshot.text,
+    references: snapshot.references,
+    attachments: snapshot.attachments,
+    submissionUncertain: snapshot.submissionUncertain,
+    queuedPrompts: snapshot.queuedPrompts,
+    queuePaused: snapshot.queuePaused,
+    remoteFollowUp: snapshot.remoteFollowUp,
+  );
+
+  Future<void> _writeRecord({
+    required String profileName,
+    required String sessionId,
+    required String text,
+    Iterable<ComposerReference> references = const [],
+    required Iterable<AttachmentDraft> attachments,
+    bool submissionUncertain = false,
+    Iterable<QueuedPromptDraft> queuedPrompts = const [],
+    bool queuePaused = false,
+    RemoteFollowUpContext? remoteFollowUp,
   }) {
     final key = _recordKey(profileName, sessionId);
     final files = attachments.toList(growable: false);
     final queue = queuedPrompts.toList(growable: false);
     // Capture mutable attachment/queue state before waiting for an older write.
     // Typing in one conversation never reads or encodes another conversation.
-    final encoded = text.isNotEmpty || files.isNotEmpty || queue.isNotEmpty
+    final encoded =
+        text.isNotEmpty ||
+            files.isNotEmpty ||
+            queue.isNotEmpty ||
+            remoteFollowUp != null
         ? jsonEncode(
             _encodeRecord(
               profileName: profileName,
@@ -127,6 +171,7 @@ class ComposerDraftStore {
               submissionUncertain: submissionUncertain,
               queuedPrompts: queue,
               queuePaused: queuePaused,
+              remoteFollowUp: remoteFollowUp,
             ),
           )
         : null;
@@ -169,6 +214,7 @@ class ComposerDraftStore {
               submissionUncertain: snapshot.submissionUncertain,
               queuedPrompts: snapshot.queuedPrompts,
               queuePaused: true,
+              remoteFollowUp: snapshot.remoteFollowUp,
             );
       // Save before removing the source. Preferences cannot atomically move
       // two keys: an interrupted transfer can leave two recoverable copies.
@@ -264,6 +310,9 @@ class ComposerDraftStore {
         forNewSession: forNewSession,
       ),
       queuePaused: forNewSession || record['queue_paused'] == true,
+      remoteFollowUp: forNewSession
+          ? null
+          : RemoteFollowUpContext.fromJson(record['remote_follow_up']),
     );
   }
 
@@ -276,6 +325,7 @@ class ComposerDraftStore {
     required Iterable<ComposerReference> references,
     required Iterable<QueuedPromptDraft> queuedPrompts,
     required bool queuePaused,
+    RemoteFollowUpContext? remoteFollowUp,
   }) => {
     'profile': profileName,
     'session': sessionId,
@@ -285,6 +335,7 @@ class ComposerDraftStore {
     'queue': queuedPrompts.map(_encodeQueuedPrompt).toList(),
     'queue_paused': queuePaused,
     'attachments': attachments.map(_encodeAttachment).toList(),
+    if (remoteFollowUp != null) 'remote_follow_up': remoteFollowUp.toJson(),
   };
 
   Map<String, dynamic>? _readRecord(String key) {

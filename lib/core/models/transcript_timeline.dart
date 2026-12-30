@@ -2,6 +2,7 @@ import 'chat_runtime.dart';
 import 'live_voice_turn.dart';
 import 'hermes_question.dart';
 import 'answer_versions.dart';
+import 'remote_agent.dart';
 import 'review_notice.dart';
 import 'transcript_message.dart';
 import 'transcript_notice.dart';
@@ -192,8 +193,10 @@ final class TranscriptTimeline {
       final readingRow = exchanges.remaining[index] ?? readingRows[index];
       final hidden = isHiddenAnswerMessage(row);
       if (!hidden && row['role'] == 'user') {
+        final remoteBatch = parseRemoteReportMessage(row);
         if (transcriptUserDelivery(row)?.kind == 'agent_message' ||
-            _isProcessReceipt(row)) {
+            _isProcessReceipt(row) ||
+            (remoteBatch != null && !remoteBatch.hasHumanText)) {
           humanReplay = false;
         } else if (isAnswerPrompt(row)) {
           humanReplay = isHumanAnswerPrompt(row);
@@ -494,7 +497,8 @@ final class TranscriptTimelineEntry {
   bool get _startsReply =>
       role == 'user' &&
       (isHumanAnswerPrompt(_row) ||
-          transcriptUserDelivery(_row)?.kind == 'agent_message');
+          transcriptUserDelivery(_row)?.kind == 'agent_message' ||
+          parseRemoteReportMessage(_row) != null);
   final bool branchAnswer;
 
   /// Lightweight presentation role for timeline indexing without full message
@@ -513,6 +517,9 @@ final class TranscriptTimelineEntry {
     if (question != null) return TranscriptMessageKind.notice;
     if (isHiddenAnswerMessage(_row)) return TranscriptMessageKind.hidden;
     if (role == 'tool') return TranscriptMessageKind.tool;
+    if (parseRemoteReportMessage(_row) != null) {
+      return TranscriptMessageKind.remoteReport;
+    }
     final delivery = transcriptUserDelivery(_row);
     if (delivery?.kind == 'agent_message') {
       return TranscriptMessageKind.botMessage;
@@ -538,6 +545,12 @@ final class TranscriptTimelineEntry {
   String get timelinePreviewText {
     if (_voiceText != null) return _voiceText;
     if (messageProjection != null) return message.text;
+    final remoteBatch = parseRemoteReportMessage(_row);
+    if (remoteBatch != null && remoteBatch.hasReports) {
+      return remoteBatch.hasHumanText
+          ? remoteBatch.remainingHumanText!
+          : remoteBatch.reports.first.previewLine;
+    }
     final delivery = transcriptUserDelivery(_row);
     if (delivery?.kind == 'agent_message') return delivery!.detail;
     final steering = steeringMessageText(_row);
@@ -568,6 +581,10 @@ final class TranscriptTimelineEntry {
   String? get timelineSender {
     if (_voiceText != null) return null;
     if (messageProjection != null) return message.sender;
+    final remoteBatch = parseRemoteReportMessage(_row);
+    if (remoteBatch != null && remoteBatch.hasReports) {
+      return remoteBatch.reports.first.agent;
+    }
     final delivery = transcriptUserDelivery(_row);
     if (delivery?.kind == 'agent_message') return delivery!.sender;
     return _row['sender']?.toString();

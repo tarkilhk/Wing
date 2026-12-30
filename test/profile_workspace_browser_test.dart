@@ -1409,6 +1409,66 @@ void main() {
   }
 
   testWidgets(
+    'opening an uncached chat while connected keeps transcript empty with header pulse',
+    (tester) async {
+      fixture.recoveryHistory = [
+        {'id': 1, 'role': 'assistant', 'content': 'Madarao hotel confirmed'},
+      ];
+      await show(tester);
+      await tester.pumpAndSettle();
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+
+      final historyGate = Completer<void>();
+      fixture.historyDelays[('newest', 0)] = historyGate;
+      addTearDown(() {
+        if (!historyGate.isCompleted) historyGate.complete();
+      });
+
+      final row = find.byKey(const ValueKey('chat-personal-newest'));
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(controller.notificationChat, isNotNull);
+      expect(controller.notificationChat!.runtime.opening, isTrue);
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(find.text('Waiting for connection'), findsNothing);
+      expect(find.byTooltip('Retry'), findsNothing);
+      expect(find.byIcon(Icons.refresh), findsNothing);
+      expect(find.byType(StudioLoading), findsOneWidget);
+
+      historyGate.complete();
+      final answer = find.textContaining(
+        'Madarao hotel confirmed',
+        findRichText: true,
+      );
+      for (
+        var attempt = 0;
+        attempt < 100 &&
+            (controller.notificationChat != null || answer.evaluate().isEmpty);
+        attempt++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.pump();
+      expect(answer, findsOneWidget);
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'context ring has its own target beside the model inside the composer',
     (tester) async {
       await controller.createChat(canDispatch: () => true);

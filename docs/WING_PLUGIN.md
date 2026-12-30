@@ -104,6 +104,23 @@ renders seven-day allowance trends alongside live provider limits under
 **Usage → Providers** and **Chat actions → Account usage**. Charts populate as
 samples arrive.
 
+## Connect remote A2A agents
+
+On Hermes 1.1.2+, Wing Companion (`0.7.0+`) includes an opt-in **Remote agents**
+module (`wing_a2a` toolset and `async` skill) for delegating long-running tasks
+to external A2A v1.0 push agents:
+
+1. Open **Hermes administration → Agent plugins → Wing Companion** on the
+   **`default`** profile and enter the host **Callback base URL** (once per
+   server; route `/a2a/notifications` to port `8644` on `default`).
+2. Add remote agents from **Bots → Remote** on Android (or **Settings → Plugins
+   → Wing Companion** in Hermes Desktop), test each agent's A2A push Agent Card,
+   and choose which local profiles may delegate to it. Shared secrets are saved
+   write-only in `default`'s `.env` and never written to `config.yaml`.
+3. Any allowed profile with Wing Companion and `wing_a2a` enabled can call
+   `delegate_async`; signed callbacks route back through the `default` host
+   broker strictly to the originating profile and chat.
+
 ## Update and recover
 
 Pull down to refresh in **Agent plugins** or on the **Wing Companion** detail

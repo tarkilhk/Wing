@@ -1,0 +1,583 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../models/remote_agent.dart';
+import 'connection_manager.dart';
+import 'remote_agents_repository.dart';
+
+/// Single state owner for Wing Companion Remote Agents configuration, avatars,
+/// and live delegation polling. Mirrors [BotDeliveriesSession] discipline:
+/// - Quiet automatic background polling every 5s while visible & connected.
+/// - Stops polling on error until explicit refresh or reopen (`startPolling`).
+/// - Preserves last received config & delegation rows on failure.
+/// - Generation counters discard stale responses after dispose or newer calls.
+class RemoteAgentsSession extends ChangeNotifier {
+  RemoteAgentsSession({
+    required this.repository,
+    this.profile,
+  }) {
+    repository.retain();
+  }
+
+  final RemoteAgentsRepository repository;
+  final String? profile;
+
+  RemoteAgentsConfigSnapshot? _config;
+  RemoteAgentsConfigSnapshot? get config => _config;
+
+  bool _pluginUnavailable = false;
+  bool get pluginUnavailable => _pluginUnavailable;
+
+  bool _loadingConfig = false;
+  bool get loadingConfig => _loadingConfig;
+
+  String? _configError;
+  String? get configError => _configError;
+
+  final Map<String, Uint8List> _avatars = {};
+  final Map<String, String?> _avatarHashes = {};
+  Map<String, Uint8List> get avatars => Map<String, Uint8List>.unmodifiable(_avatars);
+  Uint8List? avatarFor(String agent) => _avatars[agent];
+
+  List<RemoteDelegation> _delegations = const [];
+  List<RemoteDelegation> get delegations => _delegations;
+
+  final Map<String, List<RemoteDelegation>> _agentDelegations = {};
+  final Map<String, int> _agentDelegationsGeneration = {};
+
+  /// Whether a dedicated per-agent delegations snapshot has been fetched for
+  /// [agent] since the last unfiltered host refresh.
+  bool hasAgentDelegations(String agent) =>
+      _agentDelegations.containsKey(agent.trim());
+
+  /// Returns known delegations for [agent], preferring a dedicated per-agent
+  /// snapshot when present and falling back to filtering [delegations].
+  List<RemoteDelegation> delegationsForAgent(String agent) {
+    final key = agent.trim();
+    if (key.isEmpty) return const [];
+    final scoped = _agentDelegations[key];
+    if (scoped != null) return scoped;
+    return List<RemoteDelegation>.unmodifiable(
+      _delegations.where((row) => row.agent == key),
+    );
+  }
+
+  bool _loadingDelegations = false;
+  bool get loadingDelegations => _loadingDelegations;
+
+  String? _delegationsError;
+  String? get delegationsError => _delegationsError;
+
+  bool _saving = false;
+  bool get saving => _saving;
+
+  String? _saveError;
+  String? get saveError => _saveError;
+
+  bool _disposed = false;
+  bool get disposed => _disposed;
+
+  bool _pollingActive = false;
+  bool get polling => _pollingActive && !_disposed;
+
+  Duration _pollInterval = const Duration(seconds: 5);
+  String? _pollOriginProfile;
+  String? _pollSessionId;
+  String? _pollAgent;
+  bool _pollActiveOnly = false;
+  int _pollLimit = 50;
+  bool _pollConfig = false;
+
+  Timer? _pollTimer;
+  int _configGeneration = 0;
+  int _delegationsGeneration = 0;
+  int _avatarGeneration = 0;
+
+  void _notify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  /// Starts quiet automatic polling for delegations (and optionally config).
+  /// Safe to call when becoming visible or reconnecting; resets any prior
+  /// stopped-on-error pause so reopening resumes polling cleanly.
+  void startPolling({
+    Duration interval = const Duration(seconds: 5),
+    String? originProfile,
+    String? sessionId,
+    String? agent,
+    bool activeOnly = false,
+    int limit = 50,
+    bool pollConfig = false,
+    bool immediate = true,
+  }) {
+    if (_disposed || _pluginUnavailable) return;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _pollingActive = true;
+    _pollInterval = interval;
+    _pollOriginProfile = originProfile;
+    _pollSessionId = sessionId;
+    _pollAgent = agent;
+    _pollActiveOnly = activeOnly;
+    _pollLimit = limit;
+    _pollConfig = pollConfig;
+
+    if (immediate) {
+      // Schedule asynchronously so calling startPolling during widget lifecycle
+      // setup never notifies listeners synchronously during build.
+      _pollTimer = Timer(Duration.zero, () {
+        _pollTimer = null;
+        if (!_pollingActive || _disposed) return;
+        unawaited(_runQuietPollCycle());
+      });
+    } else {
+      _scheduleNextPoll();
+    }
+  }
+
+  /// Stops automatic polling (for hide, disconnect, or dispose).
+  void stopPolling() {
+    _pollingActive = false;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _pollOriginProfile = null;
+    _pollSessionId = null;
+    _pollAgent = null;
+    _pollActiveOnly = false;
+    _pollLimit = 50;
+    _pollConfig = false;
+  }
+
+  void _scheduleNextPoll() {
+    if (_disposed || !_pollingActive || _pluginUnavailable) return;
+    if (_delegationsError != null || (_pollConfig && _configError != null)) {
+      return;
+    }
+    _pollTimer?.cancel();
+    _pollTimer = Timer(_pollInterval, () {
+      _pollTimer = null;
+      if (!_pollingActive || _disposed) return;
+      unawaited(_runQuietPollCycle());
+    });
+  }
+
+  Future<void> _runQuietPollCycle() async {
+    if (_disposed || !_pollingActive) return;
+    if (_pollConfig) {
+      await refreshConfig(explicit: false);
+      if (_disposed || !_pollingActive || _pluginUnavailable || _configError != null) {
+        return;
+      }
+    }
+    await refreshDelegations(explicit: false);
+  }
+
+  /// Explicitly or quietly refreshes Remote Agents configuration.
+  Future<RemoteAgentsConfigSnapshot?> refreshConfig({
+    String? profile,
+    bool explicit = true,
+    bool loadAvatars = true,
+  }) async {
+    if (_disposed) return _config;
+    final generation = ++_configGeneration;
+    if (explicit) {
+      _loadingConfig = true;
+      _configError = null;
+      _notify();
+    }
+    try {
+      final snapshot = await repository.fetchConfig(
+        profile: profile ?? this.profile,
+      );
+      if (_disposed || generation != _configGeneration) return _config;
+      if (snapshot == null) {
+        _pluginUnavailable = true;
+        _config = null;
+        _configError = null;
+        _loadingConfig = false;
+        _avatars.clear();
+        _avatarHashes.clear();
+        stopPolling();
+        _notify();
+        return null;
+      }
+      _pluginUnavailable = false;
+      _config = snapshot;
+      _configError = null;
+      _loadingConfig = false;
+      _reconcileAvatars(snapshot, loadMissing: loadAvatars);
+      _notify();
+      return snapshot;
+    } catch (error) {
+      if (_disposed || generation != _configGeneration) return _config;
+      _loadingConfig = false;
+      _configError = _friendlyError(
+        error,
+        fallback: _config == null
+            ? 'Remote agents could not be loaded.'
+            : 'Remote agents could not be refreshed. Showing last received configuration.',
+      );
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      _notify();
+      return _config;
+    }
+  }
+
+  /// Explicitly or quietly refreshes remote delegations.
+  /// Preserves last received rows on failure and halts polling until an
+  /// explicit refresh succeeds or polling is restarted.
+  ///
+  /// When [agent] (or the active poll's agent filter) is set, rows are stored
+  /// in the per-agent cache read by [delegationsForAgent] without clobbering
+  /// the unfiltered host [delegations] list for other agents.
+  Future<List<RemoteDelegation>> refreshDelegations({
+    String? originProfile,
+    String? sessionId,
+    String? agent,
+    bool? activeOnly,
+    int? limit,
+    bool explicit = true,
+  }) async {
+    final effectiveOriginProfile = originProfile ?? _pollOriginProfile;
+    final effectiveSessionId = sessionId ?? _pollSessionId;
+    final rawAgent = (agent ?? _pollAgent)?.trim();
+    final scopedAgent = (rawAgent != null && rawAgent.isNotEmpty)
+        ? rawAgent
+        : null;
+    final effectiveActiveOnly = activeOnly ?? _pollActiveOnly;
+    final effectiveLimit = limit ?? _pollLimit;
+
+    if (_disposed) {
+      return scopedAgent != null
+          ? delegationsForAgent(scopedAgent)
+          : _delegations;
+    }
+    _pollTimer?.cancel();
+    _pollTimer = null;
+
+    final int generation;
+    if (scopedAgent != null) {
+      generation = (_agentDelegationsGeneration[scopedAgent] ?? 0) + 1;
+      _agentDelegationsGeneration[scopedAgent] = generation;
+    } else {
+      generation = ++_delegationsGeneration;
+    }
+
+    bool isCurrent() {
+      if (_disposed) return false;
+      if (scopedAgent != null) {
+        return _agentDelegationsGeneration[scopedAgent] == generation;
+      }
+      return _delegationsGeneration == generation;
+    }
+
+    List<RemoteDelegation> currentRows() =>
+        scopedAgent != null ? delegationsForAgent(scopedAgent) : _delegations;
+
+    if (explicit) {
+      _loadingDelegations = true;
+      _delegationsError = null;
+      _notify();
+    }
+
+    try {
+      final rows = await repository.fetchRequests(
+        originProfile: effectiveOriginProfile,
+        sessionId: effectiveSessionId,
+        agent: scopedAgent,
+        activeOnly: effectiveActiveOnly,
+        limit: effectiveLimit,
+      );
+      if (!isCurrent()) {
+        return currentRows();
+      }
+      _pluginUnavailable = false;
+      if (scopedAgent != null) {
+        _agentDelegations[scopedAgent] = rows;
+      } else {
+        _delegations = rows;
+        if (effectiveOriginProfile == null &&
+            effectiveSessionId == null &&
+            !effectiveActiveOnly) {
+          _agentDelegations.clear();
+        }
+      }
+      _delegationsError = null;
+      _loadingDelegations = false;
+      _notify();
+      _scheduleNextPoll();
+      return rows;
+    } on DashboardHttpException catch (error) {
+      if (!isCurrent()) {
+        return currentRows();
+      }
+      if (error.statusCode == 404 || error.statusCode == 405) {
+        _pluginUnavailable = true;
+        _loadingDelegations = false;
+        _delegationsError = null;
+        stopPolling();
+        _notify();
+        return currentRows();
+      }
+      _loadingDelegations = false;
+      _delegationsError = _friendlyError(
+        error,
+        fallback: currentRows().isEmpty
+            ? 'Remote delegations could not be loaded.'
+            : 'Remote delegations could not be refreshed. Showing last received status.',
+      );
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      _notify();
+      return currentRows();
+    } catch (error) {
+      if (!isCurrent()) {
+        return currentRows();
+      }
+      _loadingDelegations = false;
+      _delegationsError = _friendlyError(
+        error,
+        fallback: currentRows().isEmpty
+            ? 'Remote delegations could not be loaded.'
+            : 'Remote delegations could not be refreshed. Showing last received status.',
+      );
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      _notify();
+      return currentRows();
+    }
+  }
+
+  /// Loads and caches the custom avatar bytes for [agent].
+  Future<Uint8List?> loadAvatar(String agent, {bool force = false}) async {
+    if (_disposed) return null;
+    if (!force && _avatars.containsKey(agent)) {
+      return _avatars[agent];
+    }
+    final generation = _avatarGeneration;
+    try {
+      final bytes = await repository.fetchAvatar(agent);
+      if (_disposed || generation != _avatarGeneration) return null;
+      if (bytes == null) {
+        final removed = _avatars.remove(agent) != null;
+        if (removed) _notify();
+        return null;
+      }
+      _avatars[agent] = bytes;
+      _notify();
+      return bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _reconcileAvatars(
+    RemoteAgentsConfigSnapshot snapshot, {
+    required bool loadMissing,
+  }) {
+    final validAgents = {for (final item in snapshot.agents) item.agent};
+    _avatars.removeWhere((agent, _) => !validAgents.contains(agent));
+    _avatarHashes.removeWhere((agent, _) => !validAgents.contains(agent));
+
+    for (final item in snapshot.agents) {
+      final hash = item.appearance.avatarHash;
+      if (hash == null || hash.isEmpty) {
+        _avatars.remove(item.agent);
+        _avatarHashes.remove(item.agent);
+        continue;
+      }
+      final cachedHash = _avatarHashes[item.agent];
+      if (cachedHash != hash || !_avatars.containsKey(item.agent)) {
+        _avatarHashes[item.agent] = hash;
+        if (loadMissing) {
+          unawaited(loadAvatar(item.agent, force: true));
+        }
+      }
+    }
+  }
+
+  /// Saves host-scoped Remote Agents configuration with CAS revision checking.
+  Future<RemoteAgentsConfigSnapshot?> saveConfig({
+    required String revision,
+    required String callbackBaseUrl,
+    required List<Map<String, dynamic>> agents,
+  }) async {
+    if (_disposed) return null;
+    final generation = ++_configGeneration;
+    _saving = true;
+    _saveError = null;
+    _notify();
+    try {
+      final updated = await repository.saveConfig(
+        revision: revision,
+        callbackBaseUrl: callbackBaseUrl,
+        agents: agents,
+      );
+      if (_disposed || generation != _configGeneration) return null;
+      _pluginUnavailable = false;
+      _config = updated;
+      _configError = null;
+      _saving = false;
+      _saveError = null;
+      _reconcileAvatars(updated, loadMissing: true);
+      _notify();
+      return updated;
+    } catch (error) {
+      if (_disposed || generation != _configGeneration) return null;
+      _saving = false;
+      _saveError = _friendlyError(
+        error,
+        fallback: 'Remote agent settings could not be saved.',
+      );
+      _notify();
+      return null;
+    }
+  }
+
+  /// Tests connectivity to a remote agent. Does not mutate saved state except
+  /// refreshing cached Agent Card metadata in memory when the tested agent
+  /// matches an existing saved config entry.
+  Future<({bool ok, String message, RemoteAgentCard? card})> testConnection({
+    required String agent,
+    required String url,
+    String token = '',
+  }) async {
+    final result = await repository.testConnection(
+      agent: agent,
+      url: url,
+      token: token,
+    );
+    if (!_disposed && result.ok && result.card != null && _config != null) {
+      final current = _config!;
+      final index = current.agents.indexWhere(
+        (item) => item.agent == agent && item.url == url,
+      );
+      if (index != -1) {
+        final existing = current.agents[index];
+        final updatedAgents = List<RemoteAgentConfig>.of(current.agents);
+        updatedAgents[index] = RemoteAgentConfig(
+          agent: existing.agent,
+          url: existing.url,
+          hasSecret: existing.hasSecret,
+          allowedProfiles: existing.allowedProfiles,
+          appearance: existing.appearance,
+          card: result.card,
+        );
+        _config = RemoteAgentsConfigSnapshot(
+          revision: current.revision,
+          scope: current.scope,
+          profile: current.profile,
+          writable: current.writable,
+          callbackBaseUrl: current.callbackBaseUrl,
+          receiver: current.receiver,
+          profiles: current.profiles,
+          agents: List<RemoteAgentConfig>.unmodifiable(updatedAgents),
+        );
+        _notify();
+      }
+    }
+    return result;
+  }
+
+  /// Uploads a custom avatar for [agent] using CAS revision checking, then
+  /// refreshes authoritative host config instead of stamping a new revision
+  /// onto a potentially stale local snapshot.
+  Future<({String avatarHash, String revision})?> uploadAvatar(
+    String agent, {
+    required String contentType,
+    required Uint8List bytes,
+  }) async {
+    if (_disposed) return null;
+    final generation = ++_avatarGeneration;
+    final expectedRevision = _config?.revision;
+    _saving = true;
+    _saveError = null;
+    _notify();
+    try {
+      final result = await repository.uploadAvatar(
+        agent,
+        contentType: contentType,
+        bytes: bytes,
+        revision: expectedRevision,
+      );
+      if (_disposed || generation != _avatarGeneration) return null;
+      _avatars[agent] = bytes;
+      _avatarHashes[agent] = result.avatarHash;
+      await refreshConfig(explicit: false);
+      if (_disposed || generation != _avatarGeneration) return null;
+      _saving = false;
+      _saveError = null;
+      _notify();
+      return result;
+    } catch (error) {
+      if (_disposed || generation != _avatarGeneration) return null;
+      _saving = false;
+      _saveError = _friendlyError(
+        error,
+        fallback: 'Avatar could not be uploaded.',
+      );
+      _notify();
+      return null;
+    }
+  }
+
+  /// Deletes the custom avatar for [agent] using CAS revision checking, then
+  /// refreshes authoritative host config.
+  Future<String?> deleteAvatar(String agent) async {
+    if (_disposed) return null;
+    final generation = ++_avatarGeneration;
+    final expectedRevision = _config?.revision;
+    _saving = true;
+    _saveError = null;
+    _notify();
+    try {
+      final revision = await repository.deleteAvatar(
+        agent,
+        revision: expectedRevision,
+      );
+      if (_disposed || generation != _avatarGeneration) return null;
+      _avatars.remove(agent);
+      _avatarHashes.remove(agent);
+      await refreshConfig(explicit: false);
+      if (_disposed || generation != _avatarGeneration) return null;
+      _saving = false;
+      _saveError = null;
+      _notify();
+      return revision;
+    } catch (error) {
+      if (_disposed || generation != _avatarGeneration) return null;
+      _saving = false;
+      _saveError = _friendlyError(
+        error,
+        fallback: 'Avatar could not be removed.',
+      );
+      _notify();
+      return null;
+    }
+  }
+
+  String _friendlyError(Object error, {required String fallback}) {
+    if (error is DashboardHttpException) {
+      final serverMessage = error.serverMessage;
+      if (serverMessage != null && serverMessage.isNotEmpty) {
+        return serverMessage;
+      }
+    }
+    return fallback;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _configGeneration++;
+    _delegationsGeneration++;
+    _avatarGeneration++;
+    stopPolling();
+    repository.release();
+    super.dispose();
+  }
+}

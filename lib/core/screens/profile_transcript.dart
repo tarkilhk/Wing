@@ -26,6 +26,7 @@ import '../models/transcript_presentation.dart';
 import '../models/transcript_position.dart';
 import '../models/transcript_message.dart';
 import '../models/reading_snapshot_message.dart';
+import '../models/remote_agent.dart';
 import '../services/transcript_reading.dart';
 import '../services/completion_diagnostics.dart';
 import '../utils/expansion_scroll_controller.dart';
@@ -90,6 +91,10 @@ class ProfileTranscript extends StatefulWidget {
   final int? timelineBusyRowId;
   final ValueChanged<MessageReplyQuote>? onReply;
   final ValueChanged<MessageReplyQuote>? onOpenReplyTarget;
+  final ValueChanged<RemoteReportEnvelope>? onFollowUpRemoteReport;
+  final ValueChanged<String>? onOpenRemoteAgent;
+  final Uint8List? Function(String agent)? remoteAvatarBytesFor;
+  final RemoteAgentAppearance? Function(String agent)? remoteAppearanceFor;
   const ProfileTranscript({
     super.key,
     required this.presentation,
@@ -124,6 +129,10 @@ class ProfileTranscript extends StatefulWidget {
     this.timelineBusyRowId,
     this.onReply,
     this.onOpenReplyTarget,
+    this.onFollowUpRemoteReport,
+    this.onOpenRemoteAgent,
+    this.remoteAvatarBytesFor,
+    this.remoteAppearanceFor,
   }) : assert(focusedMessageId == null || onBackToLatest != null);
 
   static ValueChanged<MessageReplyQuote>? onReplyOf(BuildContext context) =>
@@ -136,6 +145,29 @@ class ProfileTranscript extends StatefulWidget {
   ) => context
       .dependOnInheritedWidgetOfExactType<_TranscriptReplyScope>()
       ?.onOpenReplyTarget;
+
+  static ValueChanged<RemoteReportEnvelope>? onFollowUpRemoteReportOf(
+    BuildContext context,
+  ) => context
+      .dependOnInheritedWidgetOfExactType<_TranscriptReplyScope>()
+      ?.onFollowUpRemoteReport;
+
+  static ValueChanged<String>? onOpenRemoteAgentOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<_TranscriptReplyScope>()
+          ?.onOpenRemoteAgent;
+
+  static Uint8List? Function(String agent)? remoteAvatarBytesForOf(
+    BuildContext context,
+  ) => context
+      .dependOnInheritedWidgetOfExactType<_TranscriptReplyScope>()
+      ?.remoteAvatarBytesFor;
+
+  static RemoteAgentAppearance? Function(String agent)? remoteAppearanceForOf(
+    BuildContext context,
+  ) => context
+      .dependOnInheritedWidgetOfExactType<_TranscriptReplyScope>()
+      ?.remoteAppearanceFor;
 
   static MessageReplyQuote? replyQuoteFor(
     timeline_facts.TranscriptTimelineEntry entry,
@@ -1209,6 +1241,10 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
       return _TranscriptReplyScope(
         onReply: widget.onReply,
         onOpenReplyTarget: widget.onOpenReplyTarget,
+        onFollowUpRemoteReport: widget.onFollowUpRemoteReport,
+        onOpenRemoteAgent: widget.onOpenRemoteAgent,
+        remoteAvatarBytesFor: widget.remoteAvatarBytesFor,
+        remoteAppearanceFor: widget.remoteAppearanceFor,
         child: _nearbyMessages(context),
       );
     }
@@ -1805,6 +1841,10 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     return _TranscriptReplyScope(
       onReply: widget.onReply,
       onOpenReplyTarget: widget.onOpenReplyTarget,
+      onFollowUpRemoteReport: widget.onFollowUpRemoteReport,
+      onOpenRemoteAgent: widget.onOpenRemoteAgent,
+      remoteAvatarBytesFor: widget.remoteAvatarBytesFor,
+      remoteAppearanceFor: widget.remoteAppearanceFor,
       child: StudioPageLoading(
       active:
           _historyBlocksReading ||
@@ -2150,8 +2190,15 @@ class ProfileTranscriptOpening extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: status,
     builder: (context, _) {
-      final waiting = status.phase == ServerConnectionPhase.reconnecting;
-      if (waiting && error == null) return const SizedBox.shrink();
+      final reconnecting = status.phase == ServerConnectionPhase.reconnecting;
+      final disconnected = status.phase == ServerConnectionPhase.disconnected;
+      if (error == null && !disconnected) {
+        return StudioPageLoading(
+          active: !reconnecting,
+          label: 'Opening conversation',
+          child: const SizedBox.shrink(),
+        );
+      }
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -2167,14 +2214,8 @@ class ProfileTranscriptOpening extends StatelessWidget {
               textAlign: TextAlign.center,
             ),
           ],
-          if (!waiting)
-            StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Retry',
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh),
-              ),
-            ),
+          if (!reconnecting)
+            StudioRefreshMorphButton(tooltip: 'Retry', onPressed: onRetry),
         ],
       );
     },
@@ -2185,14 +2226,26 @@ class _TranscriptReplyScope extends InheritedWidget {
   const _TranscriptReplyScope({
     required this.onReply,
     required this.onOpenReplyTarget,
+    required this.onFollowUpRemoteReport,
+    required this.onOpenRemoteAgent,
+    required this.remoteAvatarBytesFor,
+    required this.remoteAppearanceFor,
     required super.child,
   });
 
   final ValueChanged<MessageReplyQuote>? onReply;
   final ValueChanged<MessageReplyQuote>? onOpenReplyTarget;
+  final ValueChanged<RemoteReportEnvelope>? onFollowUpRemoteReport;
+  final ValueChanged<String>? onOpenRemoteAgent;
+  final Uint8List? Function(String agent)? remoteAvatarBytesFor;
+  final RemoteAgentAppearance? Function(String agent)? remoteAppearanceFor;
 
   @override
   bool updateShouldNotify(_TranscriptReplyScope oldWidget) =>
       onReply != oldWidget.onReply ||
-      onOpenReplyTarget != oldWidget.onOpenReplyTarget;
+      onOpenReplyTarget != oldWidget.onOpenReplyTarget ||
+      onFollowUpRemoteReport != oldWidget.onFollowUpRemoteReport ||
+      onOpenRemoteAgent != oldWidget.onOpenRemoteAgent ||
+      remoteAvatarBytesFor != oldWidget.remoteAvatarBytesFor ||
+      remoteAppearanceFor != oldWidget.remoteAppearanceFor;
 }

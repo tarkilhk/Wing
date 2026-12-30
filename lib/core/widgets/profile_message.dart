@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 
 import '../models/chat_output.dart';
 import '../models/reading_snapshot_message.dart';
+import '../models/remote_agent.dart';
 import '../models/user_message_content.dart';
 import '../models/bots.dart';
 import '../models/transcript_message.dart';
@@ -22,6 +23,7 @@ import 'interactive_answer_card.dart';
 import 'markdown_message_content.dart';
 import 'profile_tool_activity.dart';
 import 'profile_review_notice_card.dart';
+import 'remote_report_card.dart';
 import 'user_message_attachment.dart';
 import 'bot_avatar.dart';
 
@@ -93,6 +95,10 @@ class ProfileMessage extends StatelessWidget {
   final bool showRestoreAction;
   final VoidCallback? onRestore;
   final String? restoreDisabledReason;
+  final ValueChanged<RemoteReportEnvelope>? onFollowUpRemoteReport;
+  final ValueChanged<String>? onOpenRemoteAgent;
+  final Uint8List? Function(String agent)? remoteAvatarBytesFor;
+  final RemoteAgentAppearance? Function(String agent)? remoteAppearanceFor;
   const ProfileMessage({
     super.key,
     required this.message,
@@ -121,6 +127,10 @@ class ProfileMessage extends StatelessWidget {
     this.showRestoreAction = false,
     this.onRestore,
     this.restoreDisabledReason,
+    this.onFollowUpRemoteReport,
+    this.onOpenRemoteAgent,
+    this.remoteAvatarBytesFor,
+    this.remoteAppearanceFor,
   });
 
   static Widget copyAction(BuildContext context, TranscriptMessage message) =>
@@ -225,8 +235,11 @@ class ProfileMessage extends StatelessWidget {
   Widget _userBubble(
     BuildContext context,
     String content,
-    ({Widget widget, double width})? timestamp,
-  ) {
+    ({Widget widget, double width})? timestamp, {
+    bool allowSavedPromptActions = true,
+    bool allowReplyAction = true,
+    String? copyTextOverride,
+  }) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final footerColor = Color.lerp(
@@ -319,6 +332,9 @@ class ProfileMessage extends StatelessWidget {
                             timestamp,
                             true,
                             userWidth: bubbleWidth - 12,
+                            allowSavedPromptActions: allowSavedPromptActions,
+                            allowReplyAction: allowReplyAction,
+                            copyTextOverride: copyTextOverride,
                           ),
                         ),
                       ),
@@ -627,6 +643,9 @@ class ProfileMessage extends StatelessWidget {
     bool user, {
     double userWidth = 0,
     bool botBubble = false,
+    bool allowSavedPromptActions = true,
+    bool allowReplyAction = true,
+    String? copyTextOverride,
   }) {
     final compactActionStyle = IconButton.styleFrom(
       minimumSize: const Size(48, 32),
@@ -637,7 +656,7 @@ class ProfileMessage extends StatelessWidget {
       foregroundColor: Theme.of(context).colorScheme.onSurface,
     );
     final controls = [
-      if (onReply != null)
+      if (allowReplyAction && onReply != null)
         StudioButtonPress(
           child: IconButton(
             key: message.id != null
@@ -649,7 +668,7 @@ class ProfileMessage extends StatelessWidget {
             icon: const Icon(Icons.reply_outlined, size: 18),
           ),
         ),
-      if (user && showEditAction)
+      if (user && allowSavedPromptActions && showEditAction)
         _savedPromptActionButton(
           context,
           key: message.id != null
@@ -662,7 +681,7 @@ class ProfileMessage extends StatelessWidget {
           onPressed: onEdit,
           disabledReason: editDisabledReason,
         ),
-      if (user && showRestoreAction)
+      if (user && allowSavedPromptActions && showRestoreAction)
         _savedPromptActionButton(
           context,
           key: ValueKey('restore-message-${message.id}'),
@@ -692,6 +711,7 @@ class ProfileMessage extends StatelessWidget {
           message: message,
           compact: true,
           disabled: streaming,
+          copyTextOverride: copyTextOverride,
         ),
     ];
     final enlarged = MediaQuery.textScalerOf(context).scale(12) > 18;
@@ -766,6 +786,9 @@ class ProfileMessage extends StatelessWidget {
   Widget build(BuildContext context) {
     if (message.kind == TranscriptMessageKind.hidden) {
       return const SizedBox.shrink();
+    }
+    if (message.kind == TranscriptMessageKind.remoteReport) {
+      return _remoteReportMessage(context);
     }
     if (message.interactiveAnswerId case final id?
         when InteractiveAnswerScope.maybeOf(context)?.enabled == true) {
@@ -968,6 +991,63 @@ class ProfileMessage extends StatelessWidget {
     return _dialogue(context, content, role);
   }
 
+  Widget _remoteReportMessage(BuildContext context) {
+    final reports = message.remoteReports;
+    final humanText = message.remainingHumanText?.trim() ?? '';
+    if (reports.isEmpty && humanText.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final appearances = <String, RemoteAgentAppearance>{
+      if (remoteAppearanceFor case final appearanceFor?)
+        for (final report in reports) report.agent: ?appearanceFor(report.agent),
+    };
+    final avatars = <String, Uint8List>{
+      if (remoteAvatarBytesFor case final avatarFor?)
+        for (final report in reports) report.agent: ?avatarFor(report.agent),
+    };
+    final batch = reports.isEmpty
+        ? null
+        : RemoteReportBatchView(
+            reports: reports,
+            timestamp: message.timestamp,
+            appearances: appearances,
+            avatars: avatars,
+            onFollowUp: onFollowUpRemoteReport,
+            onOpenAgent: onOpenRemoteAgent,
+          );
+    if (humanText.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: WingSpacing.md),
+        child: batch!,
+      );
+    }
+    final timestamp = _timestamp(
+      context,
+      color: Theme.of(context).colorScheme.onSurface,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: WingSpacing.md),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _userBubble(
+            context,
+            humanText,
+            timestamp,
+            allowSavedPromptActions: false,
+            allowReplyAction: false,
+            copyTextOverride: humanText,
+          ),
+          if (batch != null) ...[
+            const SizedBox(height: WingSpacing.sm),
+            batch,
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _dialogue(BuildContext context, String content, String role) {
     final theme = Theme.of(context);
     final user = role == 'user';
@@ -1158,9 +1238,11 @@ class _MessageCopyButton extends StatefulWidget {
     required this.message,
     required this.compact,
     this.disabled = false,
+    this.copyTextOverride,
   });
   final TranscriptMessage message;
   final bool compact, disabled;
+  final String? copyTextOverride;
   @override
   State<_MessageCopyButton> createState() => _MessageCopyButtonState();
 }
@@ -1177,7 +1259,9 @@ class _MessageCopyButtonState extends State<_MessageCopyButton> {
       _copied = false;
     });
     try {
-      await Clipboard.setData(ClipboardData(text: widget.message.copyText));
+      await Clipboard.setData(
+        ClipboardData(text: widget.copyTextOverride ?? widget.message.copyText),
+      );
       if (!mounted) return;
       setState(() {
         _busy = false;
