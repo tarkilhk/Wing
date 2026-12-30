@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0c304a">
-  <meta name="description" content="See Wing 2.0 in action. Try interactive A2UI cards, reply to a scheduled report, check your usage, and discover 18 Android shortcuts.">
-  <meta property="og:title" content="What’s new in Wing 2.0">
-  <meta property="og:description" content="See Wing 2.0 in action. Try interactive A2UI cards, reply to a scheduled report, check your usage, and discover 18 Android shortcuts.">
+  <meta name="description" content="See Wing 2.1 in action. Delegate to async A2A remote agents, follow live work in the chronological Focus Stage, try A2UI cards, and discover 18 Android shortcuts.">
+  <meta property="og:title" content="What’s new in Wing 2.1">
+  <meta property="og:description" content="See Wing 2.1 in action. Delegate to async A2A remote agents, follow live work in the chronological Focus Stage, try A2UI cards, and discover 18 Android shortcuts.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
-  <title>What’s new in Wing 2.0</title>
+  <title>What’s new in Wing 2.1</title>
   <link rel="icon" type="image/png" href="assets/wing.png">
   <link rel="preload" href="assets/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/source-sans-3.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,7 +37,7 @@
         <img class="brand-wordmark" src="assets/wordmark.svg" width="104" height="52" alt="Wing">
       </a>
       <nav aria-label="Main navigation">
-<a class="nav-link" href="wing-2.html" aria-current="page">Wing 2.0</a>
+<a class="nav-link" href="wing-2.html" aria-current="page">Wing 2.1</a>
 <a class="nav-link" href="index.html#guides">Guides</a>
 <a class="nav-link" href="get-started.html">Get connected</a>
 <a class="icon-button source-link" href="https://github.com/tarkilhk/Wing" aria-label="Wing source code on GitHub" title="Source code on GitHub"><svg><use href="#github"/></svg></a>
@@ -47,10 +47,10 @@
 <main id="main">
 <div class="opening">
 <div class="page-width tour-head">
-<h1>What’s new in <span>Wing 2.0</span></h1>
+<h1>What’s new in <span>Wing 2.1</span></h1>
 <div>
-<p>Pick a hotel right in the chat. Reply to a briefing that arrived overnight. Read a run beside its schedule on a bigger screen.</p>
-<nav aria-label="Skip ahead"><a href="#upgrade">Before you update</a><a href="#shortcuts">18 shortcuts</a><a href="https://github.com/tarkilhk/Wing/compare/v1.4.2...v2.0.0">All 222 commits since 1.4.2</a></nav>
+<p>Delegate long-running work to external A2A remote agents. Follow live reasoning and tools chronologically in the Focus Stage. Restore a single file from history or quote-reply in any chat.</p>
+<nav aria-label="Skip ahead"><a href="#upgrade">Before you update</a><a href="#shortcuts">18 shortcuts</a><a href="https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0">All 62 commits since 2.0.0</a></nav>
 </div>
 </div>
 </div>
@@ -58,6 +58,8 @@
 <section class="upgrade" id="upgrade" aria-labelledby="upgrade-title">
 <h2 id="upgrade-title">Before you update</h2>
 <nav class="tour-contents" aria-label="Explore the changes">
+<a href="#remote-agents">Remote A2A</a>
+<a href="#focus-stage">Focus Stage</a>
 <a href="#forms">A2UI &amp; Companion</a>
 <a href="#usage">Quotas</a>
 <a href="#desktop">Large screens</a>
@@ -68,10 +70,28 @@
 <a href="#groups">Bot groups</a>
 </nav>
 <div>
-<p><strong>GPT Live now works without a plugin.</strong> Check your <a href="voice.html#voices">profile’s voice settings</a> before calling. Auto can switch from your ChatGPT subscription to a paid OpenAI API key or Nous credits.</p>
-<p>Use Android 10 or newer and a current Hermes gateway Webapp. Update <a href="wing-plugin.html">Wing Companion</a> separately for interactive cards, email drafts, and seven-day quota history.</p>
+<p><strong>Update Wing Companion for Remote A2A agents.</strong> Install <a href="wing-plugin.html#remote-agents">Wing Companion 0.7.1+</a> on Hermes 1.1.2+ and set the server’s <strong>Callback base URL</strong> once on <code>default</code> to enable asynchronous A2A delegations.</p>
+<p>Use Android 10 or newer and a current Hermes gateway Webapp. <strong>GPT Live</strong> runs directly on stock Hermes without a plugin; check your <a href="voice.html#voices">profile’s voice settings</a> before calling.</p>
 </div>
 </section>
+<article class="tour-story" id="remote-agents">
+<div><h2>Delegate to external A2A remote agents</h2>
+<p>Open <strong>Bots → Remote</strong> to connect external A2A v1.0 push agents through Wing Companion. Test each agent’s Agent Card before saving, upload a server-synced avatar, store its shared secret write-only in <code>default</code>’s <code>.env</code>, and pick which profiles can delegate to it.</p>
+<p>Mention allowed remote agents with <code>@</code> in chat. Signed replies arrive automatically in floating-avatar report bubbles with icon-only <strong>Copy</strong> and <strong>Follow-up</strong> controls, while active and pending delegations stay tracked in <strong>Background</strong>.</p>
+<a class="text-link" href="bots.html#remote">Set up Remote A2A agents</a></div>
+<figure class="guide-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/bots-dark.png" aria-label="Enlarge screenshot: Wing Bots roster with avatars, status filters, and quick switching"><img src="assets/screenshots/bots-dark.png" width="780" height="1688" alt="Wing Bots roster with avatars, status filters, and quick switching" loading="lazy"></a>
+</figure>
+</article>
+<article class="tour-story" id="focus-stage">
+<div><h2>Follow live work chronologically</h2>
+<p>While Hermes streams a reply, the <strong>Focus Stage</strong> keeps completed phases on a quiet vertical rail above one active Focus Card with a 3-line reasoning preview and live tool rows—then folds cleanly into saved <strong>Activity</strong> tabs when the reply finishes.</p>
+<p>Wing 2.1 also adds <strong>Quote-reply</strong>, one-tap <strong>Copy quote</strong> on Markdown blockquotes, <strong>Interrupt and run next</strong> in the queue, single-file <strong>History</strong> restore in Chat items, multi-photo share mosaics, and pending memory review.</p>
+<a class="text-link" href="live-work.html#activity">Live Focus Stage and queues</a></div>
+<figure class="guide-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/activity-dark.png" aria-label="Enlarge screenshot: Wing Activity with Timeline, Tasks and Agents tabs, showing expanded tool output"><img src="assets/screenshots/activity-dark.png" width="780" height="1688" alt="Wing Activity with Timeline, Tasks and Agents tabs, showing expanded tool output" loading="lazy"></a>
+</figure>
+</article>
 <section class="tour-a2ui" id="forms" aria-labelledby="forms-title">
 <div class="tour-a2ui-head">
 <div>
@@ -165,7 +185,7 @@
 <section id="shortcuts" class="tour-tips" aria-labelledby="short-title">
 <div class="tour-tips-head">
 <h2 id="short-title">18 shortcuts worth knowing</h2>
-<p>Look for the <span class="badge-new">2.0</span> badge to spot what’s new.</p>
+<p>Look for the <span class="badge-new">2.1</span> and <span class="badge-new">2.0</span> badges to spot what’s new.</p>
 </div>
 <div class="shortcut-grid">
 <div class="shortcut-group">
@@ -183,16 +203,16 @@
 <dt>Hold + and slide to capture <span class="badge-new">2.0</span></dt><dd>Slide directly to Camera, Photo library, or Files. Slide away to cancel.</dd>
 <dt>Send photos in order <span class="badge-new">2.0</span></dt><dd>Hold the first media thumbnail, tap the rest in sequence, and confirm.</dd>
 <dt>Edit a prompt mid-answer <span class="badge-new">2.0</span></dt><dd>Wing stops the active reply, shows which later turns will be removed, and waits before resending.</dd>
-<dt>Refresh the skill list <span class="badge-new">2.0</span></dt><dd>Type <code>/</code> and tap refresh to reload skills. File paths like <code>/tmp/report.md</code> stay plain text.</dd>
-<dt>Pause and resume Hermes queues <span class="badge-new">2.0</span></dt><dd>Stop holds accepted server follow-ups too. Open a paused message and tap <strong>Resume queued messages</strong>.</dd>
+<dt>Mention a remote A2A agent <span class="badge-new">2.1</span></dt><dd>Type <code>@</code> in a chat with <code>wing_a2a</code> enabled to pick an allowed remote agent alongside local bots.</dd>
+<dt>Pause or jump the queue <span class="badge-new">2.1</span></dt><dd>Stop holds accepted server follow-ups. Tap a queued message to <strong>Resume</strong> or <strong>Interrupt and run next</strong> with its original attachments.</dd>
 </dl>
 </div>
 <div class="shortcut-group">
 <h3>Reading and review <span>4</span></h3>
 <dl>
 <dt>Load full saved tool output <span class="badge-new">2.0</span></dt><dd>Expand a saved tool call in Activity. Choose Load full output to read the rest without running it again.</dd>
-<dt>Copy a link without opening it <span class="badge-new">2.0</span></dt><dd>Hold or right-click a web link and choose <strong>Copy URL</strong>. Select text lets you copy its label instead.</dd>
-<dt>Export chat with tool summaries <span class="badge-new">2.0</span></dt><dd>Choose <strong>Chat actions → Export chat</strong> for Markdown or plain text, with inline refresh if the chat changed.</dd>
+<dt>Copy a blockquote <span class="badge-new">2.1</span></dt><dd>Tap <strong>Copy quote</strong> beside any Markdown blockquote to copy clean text with paragraph and list breaks preserved.</dd>
+<dt>Restore one file from history <span class="badge-new">2.1</span></dt><dd>Open <strong>Chat actions → Chat items</strong>, tap a file’s History icon to compare checkpoints, and restore that file alone.</dd>
 <dt>Stacked tables &amp; reading mode</dt><dd>Switch wide tables to stacked rows or tap full-screen to hide the composer without losing your draft.</dd>
 </dl>
 </div>
@@ -211,7 +231,7 @@
 </div>
 <div class="connect-section">
 <div class="page-width tour-end">
-<p>Read the <a href="https://github.com/tarkilhk/Wing/blob/v2.0.0/CHANGELOG.md">2.0 changelog</a> for the full list of changes and fixes.</p>
+<p>Read the <a href="https://github.com/tarkilhk/Wing/blob/v2.1.0/CHANGELOG.md">2.1 changelog</a> for the full list of changes and fixes.</p>
 <a class="button button-navy" href="https://github.com/tarkilhk/Wing/releases/latest">Download APK</a>
 <a class="text-link" href="get-started.html">Connection guide</a>
 </div>

@@ -34,7 +34,7 @@
 <header class="site-header page-width">
 <a class="brand" href="index.html" aria-label="Wing home"><img class="brand-portrait" src="assets/wing.png" width="48" height="48" alt=""><img class="brand-wordmark" src="assets/wordmark.svg" width="104" height="52" alt="Wing"></a>
 <nav aria-label="Main navigation">
-<a class="nav-link" href="wing-2.html">Wing 2.0</a>
+<a class="nav-link" href="wing-2.html">Wing 2.1</a>
 <a class="nav-link" href="index.html#guides">Guides</a>
 <a class="nav-link" href="get-started.html">Get connected</a>
 <a class="icon-button source-link" href="https://github.com/tarkilhk/Wing" aria-label="Wing source code on GitHub" title="Source code on GitHub">
@@ -84,13 +84,13 @@
 <p>You can open the same editors from <strong>Bot settings</strong>.</p>
 <p>Under <strong>Models and reasoning</strong>, review the profile default, fallback chain, delegation and helper models separately. A chat can still override the default. Star a favorite on your phone, or pick from the last five confirmed choices.</p>
 <p>During a run, a switch can appear as <strong>Next turn</strong>. If Hermes requests confirmation when the turn ends, review the warning. Cancelling keeps the current model.</p>
-<p>Choose a built-in or custom <strong>Conversation style</strong> for the profile. Open <strong>Voice</strong> to configure stock Hermes GPT-Live billing mode, voice, model, instructions, and greeting, or open <strong>Memory</strong> to inspect retained information and review the available memory provider settings.</p>
+<p>Choose a built-in or custom <strong>Conversation style</strong> for the profile. Open <strong>Voice</strong> to configure stock Hermes GPT-Live billing mode, voice, model, instructions, and greeting, or open <strong>Memory</strong> to inspect retained information, review and approve or discard <strong>Pending memory changes</strong>, and adjust memory provider settings.</p>
 <a class="text-link" href="bots.html">Bots and group discussions</a>
 </section>
 <section id="connections" aria-labelledby="connections-title">
 <h2 id="connections-title">Connect an app or account</h2>
-<p>Open <strong>Connections</strong> for the selected profile. In Providers, pick the provider to sign in through its supported browser or device-code flow, or enter an API key. For providers that support a credential pool, manage individual keys there.</p>
-<p>In <strong>Apps</strong>, open a suggested task and check which accounts it needs. Connect a missing app, then use <strong>Open in chat</strong>. Wing creates an editable draft. Read it and send it when ready.</p>
+<p>Open <strong>Connections</strong> for the selected profile. In Providers, sign in through supported browser, device-code, or CLI-backed flows, manage pooled multi-account logins or API keys, and recover stale logins with one-tap refresh when alerted.</p>
+<p>In <strong>Apps</strong>, toggle per-agent app availability, open a suggested task to check which accounts it needs, connect a missing app, and use <strong>Open in chat</strong> for an editable draft.</p>
 <p>For messaging channels, review pending direct-message requests, approve by pairing code or revoke access for a paired user.</p>
 <figure class="guide-shot guide-inline-shot">
   <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/connections-dark.png" aria-label="Enlarge screenshot: Unified Connections screen with OAuth providers, connected MCP servers, and messaging status"><img src="assets/screenshots/connections-dark.png" width="780" height="1688" alt="Unified Connections screen with OAuth providers, connected MCP servers, and messaging status" loading="lazy"></a>
@@ -113,7 +113,7 @@
 <figcaption>Edit your local or learned skills from your phone.</figcaption>
 </figure>
 </div>
-<p>Lock a skill to prevent agent edits while keeping your own editing rights. Open <strong>Skill Hub</strong> and pull down to refresh the catalog and check for reported updates. Review the result of a group update. An unreachable source can be missing from the report.</p>
+<p>Lock a skill to prevent agent edits while keeping your own editing rights; revoked skills display full notices and cannot be edited or enabled. Open <strong>Skill Hub</strong> and pull down to refresh the catalog, inspect pre-install security scan verdicts and findings, and check for reported updates. Review the result of a group update. An unreachable source can be missing from the report.</p>
 <p>In <strong>Connections → MCP connectors</strong>, choose a connector and open <strong>Tool access</strong>. All tools includes future additions. Selected tools lets you choose a subset, including none. Reconnect MCP tools to apply your choices to existing chats. Toggling a connector reloads its tools for this profile.</p>
 <p>A chat can request sign-in, enablement of an MCP server or connector installation. Review the command or address in its card, then use the browser, power or download icon for the requested action. Enter credentials only when requested by Hermes. Check status, retry or skip a target, or close the request with the results so far.</p>
 </section>
@@ -121,7 +121,7 @@
 <h2 id="wing-plugin-title">Manage plugins across profiles</h2>
 <p>Open <strong>Agent plugins</strong> in Hermes administration or Bot settings. Search Installed, filter for Custom or Updates, or browse the Market. The plus icon opens installation from a Git URL. Check the source, bundled skills, requested capabilities and any scan findings before installing.</p>
 <p>Tap Install / update or Remove to start with the current profile selected. Hold the same control to preselect all eligible profiles. Check the list before confirming. If you leave the screen, tap the floating progress card to see results or review a pending request.</p>
-<p>For native A2UI forms, email draft cards, and 7-day provider quota history, <a href="wing-plugin.html">set up Wing Companion</a>.</p>
+<p>For native A2UI forms, email draft cards, 7-day provider quota history, and async A2A remote agents, <a href="wing-plugin.html">set up Wing Companion</a>.</p>
 <figure class="guide-shot guide-inline-shot">
   <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/plugins-dark.png" aria-label="Enlarge screenshot: Agent plugins list with Wing Companion, custom plugins, update badge, and bundled plugins"><img src="assets/screenshots/plugins-dark.png" width="780" height="1688" alt="Agent plugins list with Wing Companion, custom plugins, update badge, and bundled plugins" loading="lazy"></a>
 </figure>
@@ -130,7 +130,7 @@
 <h2 id="find-title">Find a setting and review changes</h2>
 <p>Search Administration to jump to a setting. Editors show the profile you are changing and keep unsaved edits if a save fails or its outcome is uncertain.</p>
 <p>Wing reads back settings to confirm changes. A definite refusal shows the server's explanation and keeps your edits available. After an uncertain response, refresh and review before saving again. Controls depend on what the connected Hermes server makes available.</p>
-<p>For a self-hosted instance, open <strong>Versions &amp; updates</strong> in connection details to check Hermes updates. Use the tune icon to choose Stable releases or Main branch, then review the target before updating. Main follows the latest commit on the approved branch. A changed release target or channel needs a new review.</p>
+<p>For a self-hosted instance, open <strong>Versions &amp; updates</strong> in connection details to check Hermes updates. Use the tune icon to choose Stable releases, Canary, or Main branch, then review the target before updating. Main follows the latest commit on the approved branch. A changed release target or channel needs a new review.</p>
 <p>Cloud-managed instances show the installed version without host update controls. Where Hermes offers cancellation, you can cancel a pending update while it waits on work. Wing retains update progress and logs through disconnects, navigation and app restarts. Reopen Versions to resume tracking. The sync icon checks progress while an update is outstanding and availability otherwise. Logs show newest lines first in their own scroll area.</p>
 <p>If the server has not confirmed the outcome, Wing keeps that status and waits for a matching final result before allowing another update. An uncertain request is never submitted again automatically.</p>
 </section>

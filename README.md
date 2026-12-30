@@ -8,7 +8,7 @@
 
 Wing is a free, open-source Android app for [Hermes Agent](https://github.com/NousResearch/hermes-agent). Start a task on your phone, put it away, and let Hermes work on your server. When you come back, you can see what it tried, answer a question, or send the finished report.
 
-[**Download the signed APK**](https://github.com/tarkilhk/Wing/releases/latest) · [Explore Wing 2.0](https://tarkilhk.github.io/Wing/wing-2.html) · [Read the changelog](CHANGELOG.md) · [All 222 commits since 1.4.2](https://github.com/tarkilhk/Wing/compare/v1.4.2...v2.0.0)
+[**Download the signed APK**](https://github.com/tarkilhk/Wing/releases/latest) · [Explore Wing 2.1](https://tarkilhk.github.io/Wing/wing-2.html) · [Read the changelog](CHANGELOG.md) · [All 62 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ## Try it in one conversation
 
@@ -28,7 +28,7 @@ With **Wing Companion**, Hermes can build an interactive **A2UI** card inside a 
   <a href="https://tarkilhk.github.io/Wing/#a2ui-examples"><img src="website/assets/screenshots/a2ui-event-dark.png" width="31%" alt="A2UI surprise dinner organizer with date-and-time picker, searchable guest checklist, and multi-line invite editor"></a>
 </p>
 
-[Wing Companion](https://github.com/tarkilhk/wing-hermes-plugin) is a free plugin you install on Hermes from **Hermes administration → Agent plugins**. Alongside **interactive cards**, it adds **email drafts** you review and send in your Android mail app and **seven days of quota history** for supported providers. [Set it up for your profiles](docs/WING_PLUGIN.md).
+[Wing Companion](https://github.com/tarkilhk/wing-hermes-plugin) is a free plugin you install on Hermes from **Hermes administration → Agent plugins**. Alongside **interactive cards**, it adds **email drafts** you review and send in your Android mail app, **seven days of quota history** for supported providers, and **async A2A remote agents** you manage in **Bots → Remote**. [Set it up for your profiles](docs/WING_PLUGIN.md).
 
 ## Wake up to a report you can question
 
@@ -43,9 +43,9 @@ Schedule a weekday briefing in **Routines** and send it to **Hermes Inbox**. Ope
 ## Work across conversations
 
 - **Switch chats with two fingers.** Swipe sideways to move between recent conversations. Pinch inward to browse a [stack of chat previews](https://tarkilhk.github.io/Wing/recents.html#switch).
-- **Check the work behind an answer.** Open Activity to read tool output or a subagent’s conversation. Edit a running prompt, queue a follow-up, or answer an approval.
+- **Check the work behind an answer.** Follow live reasoning and tools chronologically in the Focus Stage, or open Activity to read tool output and subagent conversations. Quote-reply, edit a running prompt, jump a queued follow-up to the front, copy a Markdown blockquote, or answer an approval.
 - **Talk while you’re on the move.** Start [GPT Live](docs/VOICE.md) in a chat or Bot Chat and keep talking with the screen locked. Calls use your profile’s ChatGPT subscription, OpenAI API key, or paid Nous credits. No plugin is required.
-- **Get a second opinion.** Ask one bot to plan and another to check its assumptions. Hermes hosts [discussions with 2–6 bots](https://tarkilhk.github.io/Wing/bots.html). Cross-server groups need RoomLink and support text only.
+- **Get a second opinion or delegate remotely.** Ask one bot to plan and another to check its assumptions in [hosted discussions with 2–6 bots](https://tarkilhk.github.io/Wing/bots.html) (cross-server groups need RoomLink and support text only). With Wing Companion, delegate long-running tasks to external [async A2A remote agents](https://tarkilhk.github.io/Wing/bots.html#remote) and receive signed reports right in your chat.
 - **Take over a bot’s desktop.** With [Hermes Bot Screen](https://tarkilhk.github.io/Wing/bots.html#screen) configured, finish a step yourself and hand back control with a note.
 
 ## Know which account or server needs attention

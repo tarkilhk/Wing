@@ -1,7 +1,8 @@
 # Set up Wing Companion for Hermes
 
 Wing Companion (`wing`) adds interactive forms,
-email draft cards, seven-day provider quota history and Wing chat origin tags
+email draft cards, seven-day provider quota history, Wing chat origin tags and
+opt-in asynchronous A2A remote agents
 through your Hermes server. It is a separate, optional server plugin.
 Installing or updating the Android app does not install it on Hermes. Ordinary
 text chats, live GPT-Live voice conversations, dictation and read-aloud work without it.

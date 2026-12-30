@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0c304a">
-<meta name="description" content="Keep a continuing chat with each bot, personalize its appearance and bring several bots into one hosted discussion.">
+<meta name="description" content="Keep a continuing chat with each bot, personalize its appearance, bring several bots into one hosted discussion, and connect async A2A remote agents.">
 <meta property="og:title" content="Bots and discussions · Wing">
-<meta property="og:description" content="Keep a continuing chat with each bot, personalize its appearance and bring several bots into one hosted discussion.">
+<meta property="og:description" content="Keep a continuing chat with each bot, personalize its appearance, bring several bots into one hosted discussion, and connect async A2A remote agents.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -34,7 +34,7 @@
 <header class="site-header page-width">
 <a class="brand" href="index.html" aria-label="Wing home"><img class="brand-portrait" src="assets/wing.png" width="48" height="48" alt=""><img class="brand-wordmark" src="assets/wordmark.svg" width="104" height="52" alt="Wing"></a>
 <nav aria-label="Main navigation">
-<a class="nav-link" href="wing-2.html">Wing 2.0</a>
+<a class="nav-link" href="wing-2.html">Wing 2.1</a>
 <a class="nav-link" href="index.html#guides">Guides</a>
 <a class="nav-link" href="get-started.html">Get connected</a>
 <a class="icon-button source-link" href="https://github.com/tarkilhk/Wing" aria-label="Wing source code on GitHub" title="Source code on GitHub">
@@ -70,6 +70,7 @@
 <a href="#appearance">Name and configure your bots</a>
 <a href="#discussion">Ask several bots in one discussion</a>
 <a href="#members">Follow one teammate</a>
+<a href="#remote">Connect remote A2A agents</a>
 <a href="#screen">Take over a bot's desktop</a>
 </nav></aside>
 <div class="guide-copy">
@@ -116,6 +117,13 @@
 <h2 id="members-title">Follow one teammate</h2>
 <p>Expand <strong>Activity</strong> on a member’s reply to see reported tools, durations and failures. Private arguments and results stay out of the group. In an idle discussion, use <strong>Group options → Edit members</strong> to change local members. Remote members and the current lead stay in place.</p>
 <p>In a bot’s own chat, open <strong>Background</strong> for requests it sent to teammates. If someone needs your answer or approval, open the recipient’s existing Bot Chat from that row. An unknown outcome can mean the bot already acted. Check with the recipient before sending again.</p>
+</section>
+<section id="remote" aria-labelledby="remote-title">
+<h2 id="remote-title">Connect remote A2A agents</h2>
+<p>With <a href="wing-plugin.html#remote-agents">Wing Companion 0.7.1+</a> installed on Hermes 1.1.2+, open <strong>Bots → Remote</strong> to manage external A2A v1.0 push agents alongside your local bots and groups. Remote agents carry a persistent external-agent badge on every avatar so they never blend in with local Hermes profiles.</p>
+<p>Tap <strong>+</strong> to add a remote agent with its name, server-synced custom avatar (resized automatically to 256 px / 45 KB), shape, color, A2A URL, and write-only shared secret (saved in <code>default</code>’s <code>.env</code>). Run <strong>Test connection</strong> before saving to verify A2A push support and preview the Agent Card, then toggle which local profiles may delegate to it—enabling a sibling profile auto-enables <code>wing_a2a</code> or links to <strong>Deploy Wing</strong>. Tap an existing agent to edit all settings directly on its detail screen, inspect cross-profile delegations, or start a delegation via an allowed profile.</p>
+<p>In any ordinary chat or Bot Chat with <code>wing_a2a</code> enabled, type <strong>@</strong> to mention an allowed remote agent. Signed reports appear in Wing’s floating-avatar bot bubbles—collapsed by default for <strong>Completed</strong> and showing an inline preview for <strong>Needs input</strong> and <strong>Failed</strong>—with icon-only <strong>Copy</strong> and <strong>Follow-up</strong> controls. Active, uncertain, and <strong>Needs input</strong> delegations stay visible in the chat’s <strong>Background</strong> drawer.</p>
+<a class="text-link" href="wing-plugin.html#remote-agents">Configure host callback URL in Wing Companion</a>
 </section>
 <section id="screen" aria-labelledby="screen-title">
 <h2 id="screen-title">Take over a bot's desktop</h2>

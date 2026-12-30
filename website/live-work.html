@@ -34,7 +34,7 @@
 <header class="site-header page-width">
 <a class="brand" href="index.html" aria-label="Wing home"><img class="brand-portrait" src="assets/wing.png" width="48" height="48" alt=""><img class="brand-wordmark" src="assets/wordmark.svg" width="104" height="52" alt="Wing"></a>
 <nav aria-label="Main navigation">
-<a class="nav-link" href="wing-2.html">Wing 2.0</a>
+<a class="nav-link" href="wing-2.html">Wing 2.1</a>
 <a class="nav-link" href="index.html#guides">Guides</a>
 <a class="nav-link" href="get-started.html">Get connected</a>
 <a class="icon-button source-link" href="https://github.com/tarkilhk/Wing" aria-label="Wing source code on GitHub" title="Source code on GitHub">
@@ -83,7 +83,7 @@
 <div class="guide-copy">
 <section id="activity" aria-labelledby="activity-title">
 <h2 id="activity-title">Watch tools and delegated agents</h2>
-<p>As an answer streams, tap the latest reasoning row to see recent reasoning titles and expandable tool groups. Open a tool to inspect its request and result. The active run timer stops when the next reasoning block arrives.</p>
+<p>As an answer streams, the chronological <strong>Focus Stage</strong> keeps earlier completed phases on a quiet vertical rail above one active Focus Card with a 3-line reasoning preview and live tool rows. Tap any step or tool to inspect its full reasoning and result; when the reply finishes, it folds into saved <strong>Activity</strong> tabs (or starts collapsed in <strong>Minimal</strong> mode).</p>
 <p>Open <strong>Tasks</strong>, <strong>Subagents</strong> or <strong>Background</strong> above your draft when that work is available. Swipe up to open the drawer compactly, up again to expand and down to close. Tap anywhere on a task row to expand or collapse its details.</p>
 <p>In Background, read terminal output or stop a running command. Finished commands leave the drawer when their response ends, with completion updates saved in Activity. If output cannot refresh, use the Retry icon beside the error. Existing output stays readable while the retry runs.</p>
 <figure class="guide-shot guide-inline-shot">
@@ -102,9 +102,9 @@
 <section id="steer" aria-labelledby="steer-title">
 <h2 id="steer-title">Steer, queue, stop or fork</h2>
 <p>To change direction while the agent is working, type an instruction and hold the send control. Slide to <strong>Steer</strong> to send it now, or <strong>Queue</strong> to save it for later. Hermes runs accepted queued messages even after Wing disconnects.</p>
-<p>Expand the queued count above the composer. Tap or hold a message to read and copy its full text or use its available Edit, Steer and Cancel actions. Editing a still-queued message moves it to the tail. Unconfirmed delivery and failed steering remain visible even when the queue is collapsed. Tapping a temporarily unavailable action explains the restriction.</p>
+<p>Expand the queued count above the composer. Tap or hold a message to read and copy its full text or use its available Edit, Steer, <strong>Interrupt and run next</strong> and Cancel actions. Choosing <strong>Interrupt and run next</strong> interrupts the current turn and runs that queued message ahead of the others with its original attachments and quote. Editing a still-queued message moves it to the tail. Unconfirmed delivery and failed steering remain visible even when the queue is collapsed. Tapping a temporarily unavailable action explains the restriction.</p>
 <p><strong>Stop</strong> interrupts the current answer and pauses queued follow-ups. Open a paused row and choose <strong>Resume queued messages</strong> to continue in order. Hermes can also release its hold when it accepts a new prompt or its gateway restarts. Work queued only on your phone needs a connection to reach Hermes.</p>
-<p>To fix the original request, edit the prompt even while the answer is streaming. Review which later turns will be removed. Wing stops the current answer before resending. A refused request and the reason for refusal stay in history without a replay action.</p>
+<p>To fix the original request, edit the prompt even while the answer is streaming. Review which later turns will be removed. Wing stops the current answer before resending. You can also quote any message into your draft with <strong>Quote-reply</strong>. A refused request and the reason for refusal stay in history without a replay action.</p>
 <figure class="guide-shot guide-inline-shot ">
 <div class="app-frame">
 <a class="screenshot-link" data-screenshot href="assets/screenshots/steer-dark.png" aria-label="Enlarge screenshot: Wing held composer menu with Steer selected during live work"><img src="assets/screenshots/steer-dark.png" width="780" height="1688" alt="Wing held composer menu with Steer selected during live work" loading="lazy"></a>

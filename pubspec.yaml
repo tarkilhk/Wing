@@ -1,7 +1,7 @@
 name: wing
 description: "Wing, a mobile client for Hermes profiles, conversations and agent work."
 publish_to: 'none'
-version: 2.0.0+2588
+version: 2.1.0+2589
 
 environment:
   sdk: ^3.12.0
