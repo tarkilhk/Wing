@@ -2782,4 +2782,275 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'failed steer error stays visible when turn ends and clears immediately on Send',
+    (tester) async {
+      fixture.steerReply = Completer<Map<String, dynamic>>();
+      final chat = await show(
+        tester,
+        status: ChatExecution.running,
+        draft: 'Take that one',
+      );
+
+      await tester.tap(find.byTooltip('Steer'));
+      await pumpFrames(tester, count: 2);
+      fixture.steerReply!.completeError(
+        JsonRpcError('session.steer', 'Rejected'),
+      );
+      await pumpFrames(tester, count: 4);
+
+      expect(find.text('Couldn’t steer this turn. Try again.'), findsOneWidget);
+      expect(chat.composer.observation.text, 'Take that one');
+
+      // Turn finishing right after the failed steer keeps the failure visible
+      // so the user still sees why steering did not apply.
+      emitChatEvent(controller, chat, 'message.complete');
+      await pumpFrames(tester, count: 4);
+      expect(find.text('Couldn’t steer this turn. Try again.'), findsOneWidget);
+
+      // Resending the same preserved draft clears the stale steer error on
+      // frame 0 while the send is held, and keeps it gone after completion.
+      fixture.submitReply = Completer<Map<String, dynamic>>();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      expect(find.text('Couldn’t steer this turn. Try again.'), findsNothing);
+
+      for (var i = 0; i < 40 && fixture.heldSubmission == null; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(fixture.heldSubmission, isNotNull);
+      expect(find.text('Couldn’t steer this turn. Try again.'), findsNothing);
+
+      fixture.submitReply!.complete(
+        canonicalReceipt(
+          fixture.heldSubmission!,
+          admissionId: 'resent-1',
+          status: 'started',
+        ),
+      );
+      await pumpFrames(tester, count: 6);
+      expect(chat.composer.observation.text, isEmpty);
+      expect(find.text('Couldn’t steer this turn. Try again.'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'failed attachment-only steer clears on attachment removal',
+    (tester) async {
+      final bytes = raster.encodePng(
+        raster.Image(width: 3, height: 2)
+          ..clear(raster.ColorRgb8(39, 127, 137)),
+      );
+      final file = File('${attachmentCache.path}/rice-remove.png');
+      await tester.runAsync(() => file.writeAsBytes(bytes));
+      final image = AttachmentDraft(
+        id: 'steer-retry-img-1',
+        cachedPath: file.path,
+        name: 'rice-remove.png',
+        byteLength: bytes.length,
+        mediaType: 'image/png',
+        kind: AttachmentDraftKind.image,
+        sanitized: true,
+      );
+
+      fixture.steerReply = Completer<Map<String, dynamic>>();
+      final chat = await show(
+        tester,
+        status: ChatExecution.running,
+        attachments: [image],
+      );
+
+      await tester.tap(find.byTooltip('Steer'));
+      for (var i = 0; i < 40 && fixture.steerRequests.isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      fixture.steerReply!.completeError(
+        JsonRpcError('session.steer', 'Rejected'),
+      );
+      await pumpFrames(tester, count: 4);
+      expect(find.text('Couldn’t steer this turn. Try again.'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Remove rice-remove.png'));
+      for (
+        var i = 0;
+        i < 40 && chat.composer.observation.attachments.isNotEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await pumpFrames(tester, count: 4);
+      expect(find.text('Couldn’t steer this turn. Try again.'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'failed attachment-only steer clears immediately on Send',
+    (tester) async {
+      final bytes = raster.encodePng(
+        raster.Image(width: 3, height: 2)
+          ..clear(raster.ColorRgb8(39, 127, 137)),
+      );
+      final file = File('${attachmentCache.path}/rice-send.png');
+      await tester.runAsync(() => file.writeAsBytes(bytes));
+      final image = AttachmentDraft(
+        id: 'steer-retry-img-2',
+        cachedPath: file.path,
+        name: 'rice-send.png',
+        byteLength: bytes.length,
+        mediaType: 'image/png',
+        kind: AttachmentDraftKind.image,
+        sanitized: true,
+      );
+
+      fixture.steerReply = Completer<Map<String, dynamic>>();
+      final chat = await show(
+        tester,
+        status: ChatExecution.running,
+        attachments: [image],
+      );
+
+      await tester.tap(find.byTooltip('Steer'));
+      for (var i = 0; i < 40 && fixture.steerRequests.isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      fixture.steerReply!.completeError(
+        JsonRpcError('session.steer', 'Rejected'),
+      );
+      await pumpFrames(tester, count: 4);
+      expect(find.text('Couldn’t steer this turn. Try again.'), findsOneWidget);
+
+      emitChatEvent(controller, chat, 'message.complete');
+      await pumpFrames(tester, count: 4);
+      expect(find.text('Couldn’t steer this turn. Try again.'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      expect(find.text('Couldn’t steer this turn. Try again.'), findsNothing);
+      for (
+        var i = 0;
+        i < 40 && chat.composer.observation.attachments.isNotEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await pumpFrames(tester, count: 6);
+      expect(chat.composer.observation.attachments, isEmpty);
+      expect(find.text('Couldn’t steer this turn. Try again.'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('failed steer error clears on Queue', (tester) async {
+    fixture.steerResult = {'status': 'rejected'};
+    final chat = await show(
+      tester,
+      status: ChatExecution.running,
+      draft: 'Queue this instead',
+    );
+
+    await tester.tap(find.byTooltip('Steer'));
+    await pumpFrames(tester, count: 4);
+    expect(find.text('Hermes rejected the steering message.'), findsOneWidget);
+
+    await choose(tester, 'queue');
+    expect(find.text('Hermes rejected the steering message.'), findsNothing);
+    expect(chat.composer.observation.text, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('failed steer error clears on Stop and when switching chats', (
+    tester,
+  ) async {
+    fixture.steerResult = {'status': 'rejected'};
+    final chat = await show(
+      tester,
+      status: ChatExecution.running,
+      draft: 'Stop instead',
+    );
+
+    await tester.tap(find.byTooltip('Steer'));
+    await pumpFrames(tester, count: 4);
+    expect(find.text('Hermes rejected the steering message.'), findsOneWidget);
+
+    await choose(tester, 'stop');
+    expect(find.text('Hermes rejected the steering message.'), findsNothing);
+
+    // Fail steer again on a fresh running turn, then switch chats and return.
+    emitChatEvent(controller, chat, 'message.start');
+    await pumpFrames(tester, count: 4);
+    await tester.tap(find.byTooltip('Steer'));
+    await pumpFrames(tester, count: 4);
+    expect(find.text('Hermes rejected the steering message.'), findsOneWidget);
+
+    final other = await controller.createChat(canDispatch: () => true);
+    await pumpFrames(tester, count: 4);
+    expect(controller.current?.chat, same(other));
+    expect(find.text('Hermes rejected the steering message.'), findsNothing);
+
+    await controller.openSession(chat.key);
+    await pumpFrames(tester, count: 4);
+    expect(controller.current?.chat?.key, chat.key);
+    expect(find.text('Hermes rejected the steering message.'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'queued steer error survives main draft edits and clears on queued edit',
+    (tester) async {
+      fixture.steerResult = {'status': 'rejected'};
+      await show(
+        tester,
+        status: ChatExecution.running,
+        queued: ['Queued task'],
+        draft: 'Separate draft',
+        paused: true,
+      );
+
+      await tester.tap(find.text('Queued task'));
+      await pumpFrames(tester, count: 4);
+      await tester.tap(find.byTooltip('Steer queued message'));
+      await pumpFrames(tester, count: 4);
+      expect(
+        find.text('Hermes rejected the steering message.'),
+        findsOneWidget,
+      );
+
+      // Editing the unrelated main draft does not dismiss the queued error.
+      await tester.enterText(
+        find.byKey(const Key('profile-message-composer')),
+        'Separate draft updated',
+      );
+      await pumpFrames(tester, count: 4);
+      expect(
+        find.text('Hermes rejected the steering message.'),
+        findsOneWidget,
+      );
+
+      // Acting on that queued message clears its steer error immediately.
+      await tester.tap(find.text('Queued task'));
+      await pumpFrames(tester, count: 4);
+      await tester.tap(find.byTooltip('Edit queued message').hitTestable());
+      await pumpFrames(tester, count: 4);
+      expect(find.text('Hermes rejected the steering message.'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

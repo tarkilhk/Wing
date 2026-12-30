@@ -712,7 +712,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   final _profileNavigation = WorkspaceProfileNavigation();
   final _composerFocus = FocusNode();
   final _chatSearchFocus = FocusNode();
-  (ProfileSessionKey, ComposerQueueId?, String)? _steerError;
+  _SteerError? _steerError;
   final _queuedEditErrors = <ProfileSessionKey, String>{};
   final _traceResources = <TranscriptResourceSession>{};
   final _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -1862,6 +1862,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         _composer.text != (chat?.composer.observation.displayedText ?? '')) {
       final changedChat = _composerKey != chat?.key;
       if (changedChat) {
+        _steerError = null;
         _releaseDeliveries();
         _releaseRemoteAgents();
         _clearConversationRendering();
@@ -4597,9 +4598,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           controller.updateQueuedPromptEdit(chat, value);
           return;
         }
-        if (_steerError case (final key, null, _) when key == chat.key) {
-          setState(() => _steerError = null);
-        }
+        _clearSteerError(chat, composerOnly: true);
         unawaited(_saveComposerDraft(chat, value));
       },
       onHardwareSend: () => _handleHardwareSend(chat),
@@ -4774,10 +4773,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 work: chat.composer.observation,
                 steerErrorFor: (id) {
                   final failure = _steerError;
-                  return failure != null &&
-                          failure.$1 == chat.key &&
-                          failure.$2 == id
-                      ? failure.$3
+                  return failure != null && failure.matchesQueued(chat, id)
+                      ? failure.message
                       : null;
                 },
                 onOpenActions: (prompt) => _showQueuedActions(chat, prompt),
@@ -4785,10 +4782,13 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                     ? null
                     : (prompt) => _deleteQueuedPrompt(chat, prompt),
                 onResumePaused: chat.composer.actions().canResumeQueue
-                    ? () => _runQueueControl(
-                        chat,
-                        () => controller.resumeQueue(chat),
-                      )
+                    ? () {
+                        _clearSteerError(chat, queuedOnly: true);
+                        _runQueueControl(
+                          chat,
+                          () => controller.resumeQueue(chat),
+                        );
+                      }
                     : null,
                 resumingPaused:
                     chat.composer.observation.queueControl ==
@@ -4852,12 +4852,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                       ],
                     ),
                   _voiceActivity(),
-                  if (_steerError case (
-                    final key,
-                    null,
-                    final error,
-                  ) when key == chat.key)
-                    StudioError(error, icon: WingIcons.steer),
+                  if (_steerError case final failure?
+                      when failure.matchesComposer(
+                        chat,
+                        controller.remoteFollowUp(chat),
+                      ))
+                    StudioError(failure.message, icon: WingIcons.steer),
                   if (_composerSaveFailedFor == chat.key)
                     const StudioError(
                       'Could not save draft',
@@ -5297,6 +5297,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     final text = chat.composer.observation.text.trim();
     switch (action) {
       case ComposerAction.send:
+        _clearSteerError(chat, composerOnly: true);
         final notification = await _runValue(
           () => controller.send(
             chat,
@@ -5317,8 +5318,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             );
         }
       case ComposerAction.stop:
+        _clearSteerError(chat);
         await _runQueueControl(chat, () => controller.stop(chat));
       case ComposerAction.queue:
+        _clearSteerError(chat, composerOnly: true);
         await _run(() => controller.queuePrompt(chat, text));
       case ComposerAction.steer:
         await _steer(chat, () => controller.steer(chat, text));
@@ -5355,6 +5358,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     ProfileChat chat,
     ComposerQueueObservation prompt,
   ) => _run(() async {
+    _clearSteerError(chat, queued: prompt.id);
     _queuedEditErrors.remove(chat.key);
     await controller.beginQueuedPromptEdit(chat, prompt.id);
     if (mounted && controller.current?.chat == chat) {
@@ -5507,6 +5511,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       ),
     );
     if (confirmed == true && mounted) {
+      _clearSteerError(chat, queued: prompt.id);
       await _run(() => controller.removeQueuedPrompt(chat, prompt.id));
     }
   }
@@ -5691,6 +5696,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             if (!mounted || controller.current?.chat != chat) {
               return const AdminActionResult.failed('This chat changed.');
             }
+            _clearSteerError(chat, queued: prompt.id);
             // The confirmation owns progress until the receipt settles.
             _promotingMessage = chat;
             try {
@@ -5706,6 +5712,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       case 'delete':
         await _deleteQueuedPrompt(chat, prompt);
       case 'resume':
+        _clearSteerError(chat, queuedOnly: true);
         await _runQueueControl(chat, () => controller.resumeQueue(chat));
     }
   }
@@ -5723,6 +5730,20 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       }
     },
   );
+
+  void _clearSteerError(
+    ProfileChat chat, {
+    bool composerOnly = false,
+    bool queuedOnly = false,
+    ComposerQueueId? queued,
+  }) {
+    final failure = _steerError;
+    if (!mounted || failure == null || failure.key != chat.key) return;
+    if (composerOnly && failure.queued != null) return;
+    if (queuedOnly && failure.queued == null) return;
+    if (queued != null && !identical(failure.queued, queued)) return;
+    setState(() => _steerError = null);
+  }
 
   Future<void> _steer(
     ProfileChat chat,
@@ -5742,8 +5763,21 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       };
     }
     if (error != null && mounted && controller.current?.chat == chat) {
-      final message = error;
-      setState(() => _steerError = (chat.key, queued, message));
+      final observation = chat.composer.observation;
+      setState(
+        () => _steerError = _SteerError(
+          key: chat.key,
+          queued: queued,
+          message: error!,
+          textRevision: queued == null ? observation.textRevision : null,
+          attachmentIds: queued == null
+              ? [for (final file in observation.attachments) file.id]
+              : const [],
+          remoteFollowUp: queued == null
+              ? controller.remoteFollowUp(chat)
+              : null,
+        ),
+      );
     }
   }
 
@@ -6308,4 +6342,43 @@ class _ComposerRemoteFollowUpBar extends StatelessWidget {
       ),
     );
   }
+}
+
+final class _SteerError {
+  const _SteerError({
+    required this.key,
+    required this.message,
+    this.queued,
+    this.textRevision,
+    this.attachmentIds = const [],
+    this.remoteFollowUp,
+  });
+
+  final ProfileSessionKey key;
+  final ComposerQueueId? queued;
+  final String message;
+  final int? textRevision;
+  final List<String> attachmentIds;
+  final RemoteFollowUpContext? remoteFollowUp;
+
+  bool matchesComposer(
+    ProfileChat chat,
+    RemoteFollowUpContext? currentRemoteFollowUp,
+  ) {
+    if (key != chat.key || queued != null) return false;
+    final observation = chat.composer.observation;
+    if (observation.editingEntry != null) return false;
+    if (observation.textRevision != textRevision) return false;
+    if (currentRemoteFollowUp != remoteFollowUp) return false;
+    if (observation.attachments.length != attachmentIds.length) return false;
+    for (var i = 0; i < attachmentIds.length; i++) {
+      if (observation.attachments[i].id != attachmentIds[i]) return false;
+    }
+    return true;
+  }
+
+  bool matchesQueued(ProfileChat chat, ComposerQueueId id) =>
+      key == chat.key &&
+      identical(queued, id) &&
+      chat.composer.observation.queue.any((row) => identical(row.id, id));
 }
