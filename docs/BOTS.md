@@ -390,13 +390,16 @@ Companion** on your Hermes server. Remote agents stay distinct from local
 Hermes profiles with a persistent external badge on every avatar (including
 server-synced custom avatars) and their own detail/configuration screens.
 
-- **Add or edit a remote agent:** Tap `+` on **Bots → Remote** to set the
-  agent name, appearance, A2A agent URL, write-only shared secret (stored in
-  `default`'s `.env`), pre-save **Test connection** (verifying A2A push support
-  and previewing Agent Card metadata), and per-profile access toggles (defaulting
-  to `default` only; enabling a sibling profile auto-enables `wing_a2a` when
-  Wing Companion is installed or links to **Deploy Wing**). Changing an agent's
-  URL requires entering a fresh shared secret.
+- **Add or edit a remote agent:** Tap `+` on **Bots → Remote** to add a new
+  remote agent with its name, appearance (custom avatar resized automatically to
+  256 px / 45 KB, shape, and color), A2A agent URL, write-only shared secret
+  (stored in `default`'s `.env`), pre-save **Test connection** (verifying A2A
+  push support and previewing Agent Card metadata), and per-profile access
+  toggles (defaulting to `default` only; enabling a sibling profile auto-enables
+  `wing_a2a` when Wing Companion is installed or links to **Deploy Wing**). Tap
+  an existing remote agent to edit its avatar, shape, color, A2A URL/secret, and
+  profile access directly on its detail screen. Changing an agent's URL requires
+  entering a fresh shared secret.
 - **Host callback setup:** Configure the server's **Callback base URL** once on
   `default` under **Hermes administration → Agent plugins → Wing Companion** (or
   in Hermes Desktop under **Settings → Plugins → Wing Companion**). A single

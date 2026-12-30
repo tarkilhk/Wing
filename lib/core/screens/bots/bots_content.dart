@@ -317,7 +317,6 @@ class _BotsContentState extends State<BotsContent> {
       session: remote,
       agentName: agent.agent,
       initialAgent: agent,
-      onConfigureHostCallback: _openWingCompanionSettings,
       onOpenDeployWing: _handleDeployWing,
       onEnableToolsetForProfile: _handleEnableToolset,
       onDelegateVia: widget.onDelegateViaRemoteAgent,

@@ -5,7 +5,7 @@ import 'attachment_image_preflight.dart';
 /// Streams native selections through a bounded image preflight before Flutter
 /// or Hermes decodes them. Provider-reported file sizes are not trusted.
 class BotAvatarIo {
-  Future<Uint8List?> pick() async {
+  Future<Uint8List?> pick({int maxBytes = 2000000}) async {
     final file = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
@@ -15,8 +15,9 @@ class BotAvatarIo {
     var size = 0;
     await for (final chunk in file.readAsByteStream()) {
       size += chunk.length;
-      if (size > 2000000) {
-        throw StateError('Choose a PNG, JPEG or WebP smaller than 2 MB.');
+      if (size > maxBytes) {
+        final mb = (maxBytes / 1000000).round();
+        throw StateError('Choose a PNG, JPEG or WebP smaller than $mb MB.');
       }
       bytes.add(chunk);
     }

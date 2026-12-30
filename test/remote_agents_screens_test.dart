@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/hermes_profile.dart';
@@ -23,6 +26,44 @@ import 'package:wing/core/services/remote_agents_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/remote_agent_avatar.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
+
+const _captureRemoteAgentDetail = bool.fromEnvironment(
+  'CAPTURE_REMOTE_AGENT_DETAIL',
+);
+const _captureFontDir = String.fromEnvironment('CAPTURE_FONT_DIR');
+
+bool _captureFontsLoaded = false;
+
+Future<void> _ensureCaptureFonts() async {
+  if (!_captureRemoteAgentDetail || _captureFontsLoaded) return;
+  _captureFontsLoaded = true;
+  if (_captureFontDir.isEmpty) return;
+  for (final entry in const {
+    'Roboto': 'Roboto-Regular.ttf',
+    'MaterialIcons': 'MaterialIcons-Regular.otf',
+  }.entries) {
+    final file = File('$_captureFontDir/${entry.value}');
+    if (!file.existsSync()) continue;
+    final bytes = file.readAsBytesSync();
+    final loader = FontLoader(entry.key)
+      ..addFont(Future.value(ByteData.sublistView(bytes)));
+    await loader.load();
+  }
+}
+
+Future<void> _captureBoundary(WidgetTester tester, String name) async {
+  if (!_captureRemoteAgentDetail) return;
+  final boundary = tester.renderObject<RenderRepaintBoundary>(
+    find.byKey(const ValueKey('capture-remote-agent-detail')),
+  );
+  await tester.runAsync(() async {
+    final image = await boundary.toImage(pixelRatio: 1.5);
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    final file = File('build/design-previews/remote-agent-detail/$name.png');
+    file.parent.createSync(recursive: true);
+    file.writeAsBytesSync(data!.buffer.asUint8List());
+  });
+}
 
 final Uint8List _validPngBytes = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
@@ -827,83 +868,6 @@ void main() {
     );
 
     testWidgets(
-      'edit mode requires a fresh shared secret whenever URL changes',
-      (tester) async {
-        tester.view.physicalSize = const Size(390, 844);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-
-        final transport = _FakeRemoteAgentsTransport();
-        transport.onGetJson = (_, _) async => _configJson();
-        transport.onPutJson = (_, _, _) async => _configJson(revision: 'rev-2');
-
-        final session = RemoteAgentsSession(
-          repository: RemoteAgentsRepository(transport: transport),
-        );
-        addTearDown(session.dispose);
-        await session.refreshConfig(explicit: true);
-        final editing = session.config!.agents.first;
-
-        await tester.pumpWidget(
-          _app(
-            child: RemoteAgentAddScreen(
-              session: session,
-              editingAgent: editing,
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        expect(
-          find.byKey(const ValueKey('remote-agent-callback-banner')),
-          findsOneWidget,
-        );
-        expect(
-          find.text('Callbacks → https://gateway.example.org/a2a/notifications'),
-          findsOneWidget,
-        );
-
-        await tester.scrollUntilVisible(
-          find.byKey(const ValueKey('remote-agent-url-field')),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.enterText(
-          find.byKey(const ValueKey('remote-agent-url-field')),
-          'https://pi-sre-v2.internal:9443',
-        );
-        await tester.pump();
-
-        // Attempting to save without a fresh secret must block and show explicit error.
-        await tester.tap(find.byKey(const ValueKey('remote-agent-form-confirm')));
-        await tester.pump();
-        expect(
-          find.text('Enter a fresh shared secret when changing the agent URL.'),
-          findsOneWidget,
-        );
-        expect(
-          transport.calls.where((c) => c.method == 'PUT'),
-          isEmpty,
-        );
-
-        // Entering a fresh secret allows save.
-        await tester.enterText(
-          find.byKey(const ValueKey('remote-agent-secret-field')),
-          'fresh-rotated-secret',
-        );
-        await tester.pump();
-        await tester.tap(find.byKey(const ValueKey('remote-agent-form-confirm')));
-        await tester.pumpAndSettle();
-        final putCall = transport.calls.last;
-        expect(putCall.method, 'PUT');
-        final agents = putCall.body!['agents'] as List;
-        final piSre = agents.cast<Map>().firstWhere((m) => m['agent'] == 'pi-sre');
-        expect(piSre['url'], 'https://pi-sre-v2.internal:9443');
-        expect(piSre['token'], 'fresh-rotated-secret');
-      },
-    );
-
-    testWidgets(
       'create mode partial-failure retry resumes step 2 without duplicate-name rejection',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
@@ -1067,61 +1031,282 @@ void main() {
         expect(poppedResult?.agent, 'retry-peer');
       },
     );
+  });
 
+  group('RemoteAgentDetailScreen', () {
     testWidgets(
-      'edit mode confirms secret rotation via adminConfirmAction when pending delegations exist',
+      'edits avatar, shape, URL, and secret directly on the landing screen without a duplicate edit route',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
 
         final transport = _FakeRemoteAgentsTransport();
+        var serverRevision = 'rev-1';
+        var serverUrl = 'https://pi-sre.internal:9000';
+        var serverShape = 'hexagon';
+        var serverColor = 'teal';
+        String? serverAvatarHash;
+        var activeDelegations = <Map<String, dynamic>>[];
+        Completer<Map<String, dynamic>>? saveGate;
+        var failConnectionOnce = true;
+
         transport.onGetJson = (endpoint, query) async {
           if (endpoint == RemoteAgentsRepository.configEndpoint) {
-            return _configJson();
+            return _configJson(
+              revision: serverRevision,
+              agents: [
+                {
+                  'agent': 'pi-sre',
+                  'url': serverUrl,
+                  'has_secret': true,
+                  'allowed_profiles': ['default'],
+                  'appearance': {
+                    'shape': serverShape,
+                    'color': serverColor,
+                    'avatar_hash': ?serverAvatarHash,
+                  },
+                  'card': {
+                    'name': 'Pi SRE',
+                    'description': 'Cluster triage peer',
+                    'skills': ['logs'],
+                  },
+                },
+              ],
+            );
           }
-          return {
-            'requests': [
-              _delegationJson(
-                id: 'req-inflight',
-                agent: 'pi-sre',
-                deliveryStatus: 'accepted',
-              ),
-            ],
-          };
+          return {'requests': activeDelegations};
         };
-        transport.onPutJson = (_, _, _) async => _configJson(revision: 'rev-2');
+
+        transport.onPutJson = (endpoint, body, query) async {
+          if (endpoint.endsWith('/avatar')) {
+            serverRevision = 'rev-avatar';
+            serverAvatarHash = 'a' * 64;
+            return {'avatar_hash': serverAvatarHash!, 'revision': serverRevision};
+          }
+          if (saveGate != null) {
+            final gate = saveGate!;
+            saveGate = null;
+            return gate.future;
+          }
+          final agents = (body['agents'] as List).cast<Map<String, dynamic>>();
+          final updated = agents.firstWhere((m) => m['agent'] == 'pi-sre');
+          if (updated['url'] == 'https://pi-sre-v2.internal:9443' &&
+              failConnectionOnce) {
+            failConnectionOnce = false;
+            throw const DashboardHttpException(
+              409,
+              'plugins/wing/a2a/v1/config',
+              responseDetail: 'Settings changed. Reload before saving.',
+            );
+          }
+          serverUrl = updated['url'] as String;
+          final appearance = updated['appearance'] as Map<String, dynamic>;
+          serverShape = appearance['shape'] as String? ?? serverShape;
+          serverColor = appearance['color'] as String? ?? serverColor;
+          serverRevision = 'rev-${transport.calls.length}';
+          return _configJson(revision: serverRevision, agents: agents);
+        };
+
+        transport.onDeleteJson = (endpoint, query) async {
+          serverAvatarHash = null;
+          serverRevision = 'rev-avatar-deleted';
+          return {'revision': serverRevision};
+        };
+
+        transport.onPostJson = (_, body, _) async => {
+          'ok': true,
+          'message': 'Tested ${body['url']}',
+        };
 
         final session = RemoteAgentsSession(
           repository: RemoteAgentsRepository(transport: transport),
         );
         addTearDown(session.dispose);
         await session.refreshConfig(explicit: true);
-        await session.refreshDelegations(explicit: true);
+        await session.refreshDelegations(agent: 'pi-sre', explicit: true);
 
         await tester.pumpWidget(
           _app(
-            child: RemoteAgentAddScreen(
+            child: RemoteAgentDetailScreen(
               session: session,
-              editingAgent: session.config!.agents.first,
+              agentName: 'pi-sre',
+              onPickAvatar: () async => (
+                contentType: 'image/png',
+                bytes: _validPngBytes,
+              ),
             ),
           ),
         );
         await tester.pumpAndSettle();
 
-        await tester.scrollUntilVisible(
-          find.byKey(const ValueKey('remote-agent-secret-field')),
-          200,
-          scrollable: find.byType(Scrollable).first,
+        // No duplicate edit pen icon in the AppBar.
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-edit')),
+          findsNothing,
         );
+        // Upload avatar and shape controls are directly available on landing screen.
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-upload-avatar')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('detail-shape-circle')),
+          findsOneWidget,
+        );
+
+        // 1. Tapping avatar uploads custom image and shows Remove avatar action.
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-detail-avatar-button')),
+        );
+        await tester.pumpAndSettle();
+        expect(session.avatarFor('pi-sre'), _validPngBytes);
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-remove-avatar')),
+          findsOneWidget,
+        );
+
+        // 2. Changing shape directly saves to host config.
+        await tester.tap(find.byKey(const ValueKey('detail-shape-circle')));
+        await tester.pumpAndSettle();
+        expect(session.config!.agents.single.appearance.shape, 'circle');
+
+        // 3. Removing custom avatar clears it cleanly.
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-detail-remove-avatar')),
+        );
+        await tester.pumpAndSettle();
+        expect(session.avatarFor('pi-sre'), isNull);
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-remove-avatar')),
+          findsNothing,
+        );
+
+        // 4. Inline URL & secret editing directly inside the landing card.
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-detail-edit-connection')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-connection-editor')),
+          findsOneWidget,
+        );
+
+        // Changing URL without a fresh secret blocks save.
         await tester.enterText(
-          find.byKey(const ValueKey('remote-agent-secret-field')),
-          'new-rotated-secret',
+          find.byKey(const ValueKey('remote-agent-detail-url-field')),
+          'https://pi-sre-v2.internal:9443',
+        );
+        await tester.pump();
+        final putsBefore = transport.calls.where((c) => c.method == 'PUT').length;
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-detail-connection-save')),
+        );
+        await tester.pump();
+        expect(
+          find.text('Enter a fresh shared secret when changing the agent URL.'),
+          findsOneWidget,
+        );
+        expect(
+          transport.calls.where((c) => c.method == 'PUT').length,
+          putsBefore,
+        );
+
+        // Entering a fresh secret enables Test connection against edited URL & secret.
+        await tester.enterText(
+          find.byKey(const ValueKey('remote-agent-detail-secret-field')),
+          'fresh-rotated-secret',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('remote-agent-detail-test')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Tested https://pi-sre-v2.internal:9443'),
+          findsOneWidget,
+        );
+
+        // First save fails -> inline editor stays open with error & draft preserved.
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-detail-connection-save')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-connection-error')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-connection-editor')),
+          findsOneWidget,
+        );
+
+        // Retry save held -> busy progress indicator and PopScope(canPop: false).
+        final retryGate = Completer<Map<String, dynamic>>();
+        saveGate = retryGate;
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-detail-connection-save')),
+        );
+        await tester.pump();
+        expect(
+          find.descendant(
+            of: find.byKey(
+              const ValueKey('remote-agent-detail-connection-editor'),
+            ),
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsOneWidget,
+        );
+        final popScope = tester.widget<PopScope>(find.byType(PopScope).first);
+        expect(popScope.canPop, isFalse);
+
+        serverUrl = 'https://pi-sre-v2.internal:9443';
+        retryGate.complete(
+          _configJson(
+            revision: 'rev-saved',
+            agents: [
+              {
+                'agent': 'pi-sre',
+                'url': serverUrl,
+                'has_secret': true,
+                'allowed_profiles': ['default'],
+                'appearance': {'shape': serverShape, 'color': serverColor},
+              },
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-connection-editor')),
+          findsNothing,
+        );
+        expect(find.text('https://pi-sre-v2.internal:9443'), findsOneWidget);
+
+        // 5. Rotating shared secret with active delegations confirms via adminConfirmAction.
+        activeDelegations = [
+          _delegationJson(
+            id: 'req-inflight',
+            agent: 'pi-sre',
+            deliveryStatus: 'accepted',
+          ),
+        ];
+        await session.refreshDelegations(agent: 'pi-sre', explicit: true);
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-detail-edit-connection')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('remote-agent-detail-secret-field')),
+          'second-rotated-secret',
         );
         await tester.pump();
 
-        // Tapping Save opens adminConfirmAction warning about in-flight callbacks.
-        await tester.tap(find.byKey(const ValueKey('remote-agent-form-confirm')));
+        final putsBeforeRotate = transport.calls
+            .where((c) => c.method == 'PUT')
+            .length;
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-detail-connection-save')),
+        );
         await tester.pumpAndSettle();
         expect(find.text('Rotate shared secret for pi-sre?'), findsOneWidget);
         expect(
@@ -1130,29 +1315,77 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(transport.calls.where((c) => c.method == 'PUT'), isEmpty);
+        expect(
+          transport.calls.where((c) => c.method == 'PUT').length,
+          putsBeforeRotate,
+        );
 
-        // Cancel keeps form open without saving.
+        // Cancel leaves editor open without saving.
         await tester.tap(find.byTooltip('Cancel').last);
         await tester.pumpAndSettle();
-        expect(transport.calls.where((c) => c.method == 'PUT'), isEmpty);
+        expect(
+          transport.calls.where((c) => c.method == 'PUT').length,
+          putsBeforeRotate,
+        );
 
-        // Confirm saves rotated secret.
-        await tester.tap(find.byKey(const ValueKey('remote-agent-form-confirm')));
+        // Confirm saves rotated secret and closes inline editor.
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-detail-connection-save')),
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Rotate secret and save').last);
         await tester.pumpAndSettle();
         final putCall = transport.calls.lastWhere((c) => c.method == 'PUT');
-        final agents = putCall.body!['agents'] as List;
-        final piSre = agents.cast<Map>().firstWhere(
-          (m) => m['agent'] == 'pi-sre',
+        final savedAgents = (putCall.body!['agents'] as List).cast<Map>();
+        final piSre = savedAgents.firstWhere((m) => m['agent'] == 'pi-sre');
+        expect(piSre['token'], 'second-rotated-secret');
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-connection-editor')),
+          findsNothing,
         );
-        expect(piSre['token'], 'new-rotated-secret');
       },
     );
-  });
 
-  group('RemoteAgentDetailScreen', () {
+    testWidgets(
+      'shows Upload avatar button by default even when onPickAvatar is omitted',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final transport = _FakeRemoteAgentsTransport()
+          ..onGetJson = (endpoint, _) async =>
+              endpoint == RemoteAgentsRepository.configEndpoint
+              ? _configJson()
+              : {'requests': const <Map<String, dynamic>>[]};
+
+        final session = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        addTearDown(session.dispose);
+        await session.refreshConfig(explicit: true);
+        await session.refreshDelegations(agent: 'pi-sre', explicit: true);
+
+        await tester.pumpWidget(
+          _app(
+            child: RemoteAgentDetailScreen(
+              session: session,
+              agentName: 'pi-sre',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-upload-avatar')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-avatar-button')),
+          findsOneWidget,
+        );
+      },
+    );
     testWidgets(
       'held two-step profile grant under one loading cue, partial-failure recovery, Test connection, Remove confirm, Delegations tap, and Delegate via sheet',
       (tester) async {
@@ -1545,25 +1778,48 @@ void main() {
             await session.refreshConfig(explicit: true);
             await session.refreshDelegations(agent: 'pi-sre', explicit: true);
 
+            await _ensureCaptureFonts();
             await tester.pumpWidget(
-              _app(
-                brightness: brightness,
-                size: Size(layout.width, 844),
-                textScale: layout.scale,
-                disableAnimations: true,
-                child: RemoteAgentDetailScreen(
-                  session: session,
-                  agentName: 'pi-sre',
-                  onOpenDeployWing: (_) {},
-                  onDelegateVia: (_, _) async {},
-                  onOpenDelegationChat: (_) async {},
+              RepaintBoundary(
+                key: const ValueKey('capture-remote-agent-detail'),
+                child: _app(
+                  brightness: brightness,
+                  size: Size(layout.width, 844),
+                  textScale: layout.scale,
+                  disableAnimations: true,
+                  child: RemoteAgentDetailScreen(
+                    session: session,
+                    agentName: 'pi-sre',
+                    onOpenDeployWing: (_) {},
+                    onDelegateVia: (_, _) async {},
+                    onOpenDelegationChat: (_) async {},
+                  ),
                 ),
               ),
             );
             await tester.pumpAndSettle();
 
+            final tag =
+                '${brightness.name}-${layout.width.toInt()}-${(layout.scale * 100).toInt()}';
+            await _captureBoundary(tester, 'landing-$tag');
+
             expect(
               find.byKey(const ValueKey('remote-agent-identity-card')),
+              findsOneWidget,
+            );
+            // Open inline connection editor and verify zero overflow at this width/scale too.
+            await tester.ensureVisible(
+              find.byKey(const ValueKey('remote-agent-detail-edit-connection')),
+            );
+            await tester.tap(
+              find.byKey(const ValueKey('remote-agent-detail-edit-connection')),
+            );
+            await tester.pumpAndSettle();
+            await _captureBoundary(tester, 'inline-edit-$tag');
+            expect(
+              find.byKey(
+                const ValueKey('remote-agent-detail-connection-editor'),
+              ),
               findsOneWidget,
             );
             await tester.scrollUntilVisible(

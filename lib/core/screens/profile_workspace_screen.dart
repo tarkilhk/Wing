@@ -325,7 +325,6 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           builder: (_) => RemoteAgentDetailScreen(
             agentName: agentName,
             session: session,
-            onConfigureHostCallback: _openWingCompanionHostSettings,
             onOpenDeployWing: _openDeployWingForProfile,
             onEnableToolsetForProfile: _enableWingToolsetForProfile,
             onDelegateVia: _delegateViaRemoteAgent,

@@ -12,24 +12,27 @@ import '../../widgets/remote_agent_avatar.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_error.dart';
+import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_loading.dart';
 import '../../widgets/wing_app_bar.dart';
 import '../administration/admin_widgets.dart';
 import 'remote_agent_add_screen.dart';
 
-/// Dedicated Remote Agent detail & management screen.
+/// Dedicated Remote Agent detail & direct-edit screen.
 ///
 /// Mounts immediately on frame 0 with loading feedback if config is still
-/// loading, uses pull-to-refresh ([StudioRefresh]), keeps two-step profile
-/// access grants under one header loading cue with honest partial-failure
-/// recovery, and uses [adminConfirmAction] for destructive removal.
+/// loading, lets the user directly update avatar image, shape, color, A2A
+/// connection URL/secret, and profile access without pushing a duplicate edit
+/// screen, uses pull-to-refresh ([StudioRefresh]) when not editing text fields,
+/// keeps two-step profile access grants under one header loading cue with
+/// honest partial-failure recovery, and uses [adminConfirmAction] for
+/// destructive removal and secret rotation during active delegations.
 class RemoteAgentDetailScreen extends StatefulWidget {
   const RemoteAgentDetailScreen({
     super.key,
     required this.session,
     required this.agentName,
     this.initialAgent,
-    this.onConfigureHostCallback,
     this.onOpenDeployWing,
     this.onEnableToolsetForProfile,
     this.onDelegateVia,
@@ -40,7 +43,6 @@ class RemoteAgentDetailScreen extends StatefulWidget {
   final RemoteAgentsSession session;
   final String agentName;
   final RemoteAgentConfig? initialAgent;
-  final VoidCallback? onConfigureHostCallback;
   final ValueChanged<String>? onOpenDeployWing;
   final Future<bool> Function(String profileName, String toolset)?
   onEnableToolsetForProfile;
@@ -56,8 +58,14 @@ class RemoteAgentDetailScreen extends StatefulWidget {
 }
 
 class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
+  final TextEditingController _urlController = TextEditingController();
+  final TextEditingController _secretController = TextEditingController();
+
   bool _refreshing = false;
   bool _savingAppearance = false;
+  bool _editingConnection = false;
+  bool _savingConnection = false;
+  bool _obscureSecret = true;
   bool _testing = false;
   bool _testConfirmed = false;
   Timer? _testConfirmTimer;
@@ -66,6 +74,9 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   String? _partialToolsetProfile;
   String? _profileAccessError;
   String? _appearanceError;
+  String? _urlError;
+  String? _secretError;
+  String? _connectionError;
   String? _testMessage;
   String? _testError;
   RemoteAgentCard? _testedCard;
@@ -88,18 +99,31 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.session != widget.session) {
       oldWidget.session.stopPolling();
+      _resetInlineConnectionEditor();
       _startDetailPolling(
         immediate:
             !widget.session.hasAgentDelegations(widget.agentName) &&
             !widget.session.loadingDelegations,
       );
     } else if (oldWidget.agentName != widget.agentName) {
+      _resetInlineConnectionEditor();
       _startDetailPolling(
         immediate:
             !widget.session.hasAgentDelegations(widget.agentName) &&
             !widget.session.loadingDelegations,
       );
     }
+  }
+
+  void _resetInlineConnectionEditor() {
+    _editingConnection = false;
+    _savingConnection = false;
+    _obscureSecret = true;
+    _urlError = null;
+    _secretError = null;
+    _connectionError = null;
+    _urlController.clear();
+    _secretController.clear();
   }
 
   void _startDetailPolling({bool immediate = true}) {
@@ -113,6 +137,8 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   @override
   void dispose() {
     _testConfirmTimer?.cancel();
+    _urlController.dispose();
+    _secretController.dispose();
     widget.session.stopPolling();
     super.dispose();
   }
@@ -142,7 +168,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   }
 
   Future<void> _refresh() async {
-    if (_refreshing) return;
+    if (_refreshing || _editingConnection || _savingConnection) return;
     setState(() => _refreshing = true);
     try {
       await Future.wait([
@@ -159,31 +185,178 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     }
   }
 
-  Future<void> _openEdit(RemoteAgentConfig agent) async {
-    widget.session.stopPolling();
-    try {
-      await Navigator.of(context).push<RemoteAgentConfig?>(
-        MaterialPageRoute(
-          builder: (_) => RemoteAgentAddScreen(
-            session: widget.session,
-            editingAgent: agent,
-            onConfigureHostCallback: widget.onConfigureHostCallback,
-            onOpenDeployWing: widget.onOpenDeployWing,
-            onEnableToolsetForProfile: widget.onEnableToolsetForProfile,
-            onPickAvatar: widget.onPickAvatar,
-          ),
-        ),
-      );
-    } finally {
-      if (mounted) {
-        _startDetailPolling(immediate: false);
-      }
+  bool _urlChangedFrom(RemoteAgentConfig agent) =>
+      _urlController.text.trim() != (agent.url?.trim() ?? '');
+
+  void _beginEditingConnection(RemoteAgentConfig agent) {
+    if (_headerOperationBusy || _savingConnection) return;
+    _urlController.text = agent.url?.trim() ?? '';
+    _secretController.clear();
+    setState(() {
+      _editingConnection = true;
+      _obscureSecret = true;
+      _urlError = null;
+      _secretError = null;
+      _connectionError = null;
+    });
+  }
+
+  void _cancelEditingConnection() {
+    if (_savingConnection) return;
+    _secretController.clear();
+    setState(() {
+      _editingConnection = false;
+      _obscureSecret = true;
+      _urlError = null;
+      _secretError = null;
+      _connectionError = null;
+    });
+  }
+
+  List<Map<String, dynamic>> _replaceAgentPayload(
+    RemoteAgentsConfigSnapshot config,
+    RemoteAgentConfig updatedAgent, {
+    String? token,
+  }) => [
+    for (final item in config.agents)
+      item.agent == updatedAgent.agent
+          ? remoteAgentConfigToSavePayload(updatedAgent, token: token)
+          : remoteAgentConfigToSavePayload(item),
+  ];
+
+  Future<void> _saveConnection(RemoteAgentConfig agent) async {
+    if (_savingConnection || _headerOperationBusy) return;
+    final config = widget.session.config;
+    if (config == null || !config.writable) {
+      setState(() {
+        _connectionError =
+            'Remote agent changes must be saved on the default host profile.';
+      });
+      return;
     }
+
+    final url = _urlController.text.trim();
+    final secret = _secretController.text.trim();
+    final urlChanged = url != (agent.url?.trim() ?? '');
+
+    if (!urlChanged && secret.isEmpty) {
+      _cancelEditingConnection();
+      return;
+    }
+
+    final urlError = validateRemoteAgentUrl(url);
+    final secretError = urlChanged && secret.isEmpty
+        ? 'Enter a fresh shared secret when changing the agent URL.'
+        : null;
+    if (urlError != null || secretError != null) {
+      setState(() {
+        _urlError = urlError;
+        _secretError = secretError;
+        _connectionError = null;
+      });
+      return;
+    }
+
+    final nextAgent = agent.copyWith(
+      url: url,
+      hasSecret: secret.isNotEmpty || agent.hasSecret,
+      card: _testedCard ?? agent.card,
+    );
+
+    final activePendingCount = _agentDelegations()
+        .where(
+          (row) => row.isWorking || row.needsInput || row.isUnknownOutcome,
+        )
+        .length;
+
+    if (secret.isNotEmpty && activePendingCount > 0) {
+      setState(() {
+        _urlError = null;
+        _secretError = null;
+        _connectionError = null;
+      });
+      final rotated = await adminConfirmAction<RemoteAgentsConfigSnapshot>(
+        context,
+        'Rotate shared secret for ${agent.agent}?',
+        '${agent.agent} has $activePendingCount active '
+        '${activePendingCount == 1 ? 'delegation' : 'delegations'} pending. '
+        'Rotating the shared secret stops accepting callbacks signed with the '
+        'previous secret for in-flight tasks.',
+        action: 'Rotate secret and save',
+        actionIcon: Icons.vpn_key_outlined,
+        destructive: true,
+        progressLabel: 'Rotating secret for ${agent.agent}',
+        onConfirm: () async {
+          final latestConfig = widget.session.config ?? config;
+          final saved = await widget.session.saveConfig(
+            revision: latestConfig.revision,
+            callbackBaseUrl: latestConfig.callbackBaseUrl,
+            agents: _replaceAgentPayload(
+              latestConfig,
+              nextAgent,
+              token: secret,
+            ),
+          );
+          if (saved == null) {
+            return AdminActionResult.failed(
+              widget.session.saveError ?? 'Connection settings could not be saved.',
+            );
+          }
+          return AdminActionResult.completed(saved);
+        },
+      );
+      if (!mounted || rotated == null) return;
+      _secretController.clear();
+      setState(() {
+        _editingConnection = false;
+        _obscureSecret = true;
+        _urlError = null;
+        _secretError = null;
+        _connectionError = null;
+      });
+      return;
+    }
+
+    setState(() {
+      _savingConnection = true;
+      _urlError = null;
+      _secretError = null;
+      _connectionError = null;
+    });
+
+    final saved = await widget.session.saveConfig(
+      revision: config.revision,
+      callbackBaseUrl: config.callbackBaseUrl,
+      agents: _replaceAgentPayload(
+        config,
+        nextAgent,
+        token: secret.isNotEmpty ? secret : null,
+      ),
+    );
+    if (!mounted) return;
+    if (saved == null) {
+      setState(() {
+        _savingConnection = false;
+        _connectionError =
+            widget.session.saveError ?? 'Connection settings could not be saved.';
+      });
+      return;
+    }
+
+    _secretController.clear();
+    setState(() {
+      _savingConnection = false;
+      _editingConnection = false;
+      _obscureSecret = true;
+      _urlError = null;
+      _secretError = null;
+      _connectionError = null;
+    });
   }
 
   Future<void> _confirmRemove(RemoteAgentConfig agent) async {
     final config = widget.session.config;
-    if (config == null || !config.writable) return;
+    if (config == null || !config.writable || _savingConnection) return;
     final activeCount = _agentDelegations()
         .where(
           (row) => row.isWorking || row.needsInput || row.isUnknownOutcome,
@@ -237,23 +410,18 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     if (config == null ||
         !config.writable ||
         _headerOperationBusy ||
-        agent.appearance.color == color) {
+        _savingConnection ||
+        agent.appearance.color.toLowerCase() == color) {
       return;
     }
     setState(() {
       _savingAppearance = true;
       _appearanceError = null;
     });
-    final updatedAgents = [
-      for (final item in config.agents)
-        item.agent == agent.agent
-            ? remoteAgentConfigToSavePayload(
-                item.copyWith(
-                  appearance: item.appearance.copyWith(color: color),
-                ),
-              )
-            : remoteAgentConfigToSavePayload(item),
-    ];
+    final updatedAgents = _replaceAgentPayload(
+      config,
+      agent.copyWith(appearance: agent.appearance.copyWith(color: color)),
+    );
     final saved = await widget.session.saveConfig(
       revision: config.revision,
       callbackBaseUrl: config.callbackBaseUrl,
@@ -269,24 +437,72 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     });
   }
 
-  Future<void> _uploadAvatar(RemoteAgentConfig agent) async {
-    final picker = widget.onPickAvatar;
-    if (picker == null || _headerOperationBusy) return;
-    setState(() => _appearanceError = null);
-    final picked = await picker();
-    if (!mounted || picked == null) return;
-    final problem = validateRemoteAgentAvatarSelection(
-      contentType: picked.contentType,
-      bytes: picked.bytes,
-    );
-    if (problem != null) {
-      setState(() => _appearanceError = problem);
+  Future<void> _updateShape(RemoteAgentConfig agent, String shape) async {
+    final config = widget.session.config;
+    if (config == null ||
+        !config.writable ||
+        _headerOperationBusy ||
+        _savingConnection ||
+        agent.appearance.shape.toLowerCase() == shape) {
       return;
     }
     setState(() {
       _savingAppearance = true;
       _appearanceError = null;
     });
+    final updatedAgents = _replaceAgentPayload(
+      config,
+      agent.copyWith(appearance: agent.appearance.copyWith(shape: shape)),
+    );
+    final saved = await widget.session.saveConfig(
+      revision: config.revision,
+      callbackBaseUrl: config.callbackBaseUrl,
+      agents: updatedAgents,
+    );
+    if (!mounted) return;
+    setState(() {
+      _savingAppearance = false;
+      if (saved == null) {
+        _appearanceError =
+            widget.session.saveError ?? 'Could not update avatar shape.';
+      }
+    });
+  }
+
+  Future<void> _uploadAvatar(RemoteAgentConfig agent) async {
+    if (_headerOperationBusy || _savingConnection) return;
+    final picker = widget.onPickAvatar ?? widget.session.pickAvatar;
+    setState(() {
+      _savingAppearance = true;
+      _appearanceError = null;
+    });
+    ({String contentType, Uint8List bytes})? picked;
+    try {
+      picked = await picker();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _savingAppearance = false;
+        _appearanceError = formatRemoteAgentAvatarError(error);
+      });
+      return;
+    }
+    if (!mounted) return;
+    if (picked == null) {
+      setState(() => _savingAppearance = false);
+      return;
+    }
+    final problem = validateRemoteAgentAvatarSelection(
+      contentType: picked.contentType,
+      bytes: picked.bytes,
+    );
+    if (problem != null) {
+      setState(() {
+        _savingAppearance = false;
+        _appearanceError = problem;
+      });
+      return;
+    }
     final uploaded = await widget.session.uploadAvatar(
       agent.agent,
       contentType: picked.contentType,
@@ -303,7 +519,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   }
 
   Future<void> _removeAvatar(RemoteAgentConfig agent) async {
-    if (_headerOperationBusy) return;
+    if (_headerOperationBusy || _savingConnection) return;
     setState(() {
       _savingAppearance = true;
       _appearanceError = null;
@@ -320,25 +536,49 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   }
 
   Future<void> _runTestConnection(RemoteAgentConfig agent) async {
-    if (_testing) return;
-    final url = agent.url?.trim() ?? '';
-    if (url.isEmpty) {
+    if (_testing || _savingConnection) return;
+    final url = _editingConnection
+        ? _urlController.text.trim()
+        : (agent.url?.trim() ?? '');
+    final secret = _editingConnection ? _secretController.text.trim() : '';
+
+    if (_editingConnection) {
+      final urlError = validateRemoteAgentUrl(url);
+      if (urlError != null) {
+        setState(() {
+          _urlError = urlError;
+          _testError = null;
+        });
+        return;
+      }
+      if (_urlChangedFrom(agent) && secret.isEmpty) {
+        setState(() {
+          _secretError =
+              'Enter a fresh shared secret when changing the agent URL.';
+          _testError = null;
+        });
+        return;
+      }
+    } else if (url.isEmpty) {
       setState(() {
         _testError = 'This remote agent does not have a URL configured.';
       });
       return;
     }
+
     _testConfirmTimer?.cancel();
     setState(() {
       _testing = true;
       _testConfirmed = false;
       _testError = null;
       _testMessage = null;
+      _urlError = null;
     });
     try {
       final result = await widget.session.testConnection(
         agent: agent.agent,
         url: url,
+        token: secret,
       );
       if (!mounted) return;
       if (result.ok) {
@@ -383,7 +623,12 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     bool allow,
   ) async {
     final config = widget.session.config;
-    if (config == null || !config.writable || _headerOperationBusy) return;
+    if (config == null ||
+        !config.writable ||
+        _headerOperationBusy ||
+        _savingConnection) {
+      return;
+    }
 
     final nextAllowed = List<String>.of(agent.allowedProfiles);
     if (allow) {
@@ -400,14 +645,10 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
       }
     });
 
-    final updatedAgents = [
-      for (final item in config.agents)
-        item.agent == agent.agent
-            ? remoteAgentConfigToSavePayload(
-                item.copyWith(allowedProfiles: nextAllowed),
-              )
-            : remoteAgentConfigToSavePayload(item),
-    ];
+    final updatedAgents = _replaceAgentPayload(
+      config,
+      agent.copyWith(allowedProfiles: nextAllowed),
+    );
 
     final saved = await widget.session.saveConfig(
       revision: config.revision,
@@ -459,7 +700,10 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   Future<void> _retryEnableToolsetForPartialProfile() async {
     final profile = _partialToolsetProfile;
     final enableToolset = widget.onEnableToolsetForProfile;
-    if (profile == null || enableToolset == null || _headerOperationBusy) {
+    if (profile == null ||
+        enableToolset == null ||
+        _headerOperationBusy ||
+        _savingConnection) {
       return;
     }
     setState(() {
@@ -595,85 +839,84 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
       final loadingInitial =
           agent == null && widget.session.loadingConfig;
       final pageBusy = loadingInitial || _headerOperationBusy;
+      final controlsLocked = pageBusy || _savingConnection;
       final delegations = _agentDelegations();
 
-      return Scaffold(
-        appBar: WingAppBar(
-          context: context,
-          title: Text(agent?.agent ?? widget.agentName),
-          actions: [
-            if (agent != null && writable) ...[
-              StudioButtonPress(
-                child: IconButton(
-                  key: const ValueKey('remote-agent-detail-edit'),
-                  tooltip: 'Edit remote agent',
-                  onPressed: pageBusy ? null : () => _openEdit(agent),
-                  icon: const Icon(Icons.edit_outlined),
-                ),
-              ),
-              StudioButtonPress(
-                child: IconButton(
-                  key: const ValueKey('remote-agent-detail-remove'),
-                  tooltip: 'Remove remote agent',
-                  onPressed: pageBusy ? null : () => _confirmRemove(agent),
-                  icon: Icon(
-                    Icons.delete_outline,
-                    color: pageBusy
-                        ? Theme.of(context).disabledColor
-                        : WingTokens.of(context).danger,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-        body: StudioPageLoading(
-          key: const ValueKey('remote-agent-detail-page-loading'),
-          active: pageBusy,
-          label: _headerLoadingLabel,
-          child: StudioRefresh(
-            available: agent != null,
-            enabled: !pageBusy,
-            label: 'Refreshing ${widget.agentName}',
-            onRefresh: _refresh,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(WingSpacing.lg),
-              children: [
-                if (loadingInitial)
-                  const _RemoteAgentDetailSkeleton()
-                else if (agent == null)
-                  _buildMissingOrError(context)
-                else ...[
-                  if (widget.session.configError != null) ...[
-                    StudioRetryNotice(
-                      message: widget.session.configError!,
-                      busy: _refreshing,
-                      onRetry: pageBusy ? null : _refresh,
+      return PopScope(
+        canPop: !_savingConnection,
+        child: Scaffold(
+          appBar: WingAppBar(
+            context: context,
+            title: Text(agent?.agent ?? widget.agentName),
+            actions: [
+              if (agent != null && writable)
+                StudioButtonPress(
+                  child: IconButton(
+                    key: const ValueKey('remote-agent-detail-remove'),
+                    tooltip: 'Remove remote agent',
+                    onPressed: controlsLocked
+                        ? null
+                        : () => _confirmRemove(agent),
+                    icon: Icon(
+                      Icons.delete_outline,
+                      color: controlsLocked
+                          ? Theme.of(context).disabledColor
+                          : WingTokens.of(context).danger,
                     ),
-                    const SizedBox(height: WingSpacing.md),
+                  ),
+                ),
+            ],
+          ),
+          body: StudioPageLoading(
+            key: const ValueKey('remote-agent-detail-page-loading'),
+            active: pageBusy,
+            label: _headerLoadingLabel,
+            child: StudioRefresh(
+              available: agent != null,
+              enabled: !controlsLocked && !_editingConnection,
+              label: 'Refreshing ${widget.agentName}',
+              onRefresh: _refresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.all(WingSpacing.lg),
+                children: [
+                  if (loadingInitial)
+                    const _RemoteAgentDetailSkeleton()
+                  else if (agent == null)
+                    _buildMissingOrError(context)
+                  else ...[
+                    if (widget.session.configError != null) ...[
+                      StudioRetryNotice(
+                        message: widget.session.configError!,
+                        busy: _refreshing,
+                        onRetry: controlsLocked ? null : _refresh,
+                      ),
+                      const SizedBox(height: WingSpacing.md),
+                    ],
+                    _buildIdentityCard(
+                      context,
+                      agent: agent,
+                      writable: writable,
+                      controlsLocked: controlsLocked,
+                    ),
+                    const SizedBox(height: WingSpacing.lg),
+                    _buildProfileAccessSection(
+                      context,
+                      config: config,
+                      agent: agent,
+                      writable: writable,
+                      controlsLocked: controlsLocked,
+                    ),
+                    const SizedBox(height: WingSpacing.lg),
+                    _buildDelegationsSection(
+                      context,
+                      delegations: delegations,
+                    ),
                   ],
-                  _buildIdentityCard(
-                    context,
-                    agent: agent,
-                    writable: writable,
-                    pageBusy: pageBusy,
-                  ),
-                  const SizedBox(height: WingSpacing.lg),
-                  _buildProfileAccessSection(
-                    context,
-                    config: config,
-                    agent: agent,
-                    writable: writable,
-                    pageBusy: pageBusy,
-                  ),
-                  const SizedBox(height: WingSpacing.lg),
-                  _buildDelegationsSection(
-                    context,
-                    delegations: delegations,
-                  ),
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -699,7 +942,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     BuildContext context, {
     required RemoteAgentConfig agent,
     required bool writable,
-    required bool pageBusy,
+    required bool controlsLocked,
   }) {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
@@ -709,7 +952,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     final card = _testedCard ?? agent.card;
     final endpoint = agent.url?.trim() ?? '';
 
-    final avatar = RemoteAgentAvatar(
+    final rawAvatar = RemoteAgentAvatar(
       key: const ValueKey('remote-agent-detail-avatar'),
       name: agent.agent,
       appearance: agent.appearance,
@@ -717,6 +960,24 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
       size: 56,
       badgeSurfaceColor: tokens.raised,
     );
+    final avatar = writable
+        ? Tooltip(
+            message: 'Upload avatar',
+            child: StudioButtonPress(
+              child: Semantics(
+                button: true,
+                enabled: !controlsLocked,
+                label: 'Upload avatar',
+                child: InkWell(
+                  key: const ValueKey('remote-agent-detail-avatar-button'),
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: controlsLocked ? null : () => _uploadAvatar(agent),
+                  child: rawAvatar,
+                ),
+              ),
+            ),
+          )
+        : rawAvatar;
 
     final headingColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -801,7 +1062,10 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                 ],
               ),
             ],
-            if (endpoint.isNotEmpty) ...[
+            if (_editingConnection && writable) ...[
+              const SizedBox(height: WingSpacing.md),
+              _buildInlineConnectionEditor(context, agent: agent),
+            ] else if (endpoint.isNotEmpty || writable) ...[
               const SizedBox(height: WingSpacing.md),
               Container(
                 padding: const EdgeInsets.fromLTRB(
@@ -818,25 +1082,46 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: viewportSelection(
-                        SelectableText(
-                          endpoint,
-                          key: const ValueKey('remote-agent-detail-url'),
-                          style: tokens.typography.mono.copyWith(
-                            color: tokens.muted,
-                          ),
-                          selectionWidthStyle: .tight,
+                      child: endpoint.isNotEmpty
+                          ? viewportSelection(
+                              SelectableText(
+                                endpoint,
+                                key: const ValueKey('remote-agent-detail-url'),
+                                style: tokens.typography.mono.copyWith(
+                                  color: tokens.muted,
+                                ),
+                                selectionWidthStyle: .tight,
+                              ),
+                            )
+                          : Text(
+                              'No endpoint URL configured',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: tokens.muted,
+                              ),
+                            ),
+                    ),
+                    if (endpoint.isNotEmpty)
+                      StudioButtonPress(
+                        child: IconButton(
+                          tooltip: 'Copy endpoint URL',
+                          onPressed: () =>
+                              Clipboard.setData(ClipboardData(text: endpoint)),
+                          icon: const Icon(Icons.copy, size: 18),
                         ),
                       ),
-                    ),
-                    StudioButtonPress(
-                      child: IconButton(
-                        tooltip: 'Copy endpoint URL',
-                        onPressed: () =>
-                            Clipboard.setData(ClipboardData(text: endpoint)),
-                        icon: const Icon(Icons.copy, size: 18),
+                    if (writable)
+                      StudioButtonPress(
+                        child: IconButton(
+                          key: const ValueKey(
+                            'remote-agent-detail-edit-connection',
+                          ),
+                          tooltip: 'Edit URL & secret',
+                          onPressed: controlsLocked
+                              ? null
+                              : () => _beginEditingConnection(agent),
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -851,26 +1136,45 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                       style: theme.textTheme.labelMedium,
                     ),
                   ),
-                  if (widget.onPickAvatar != null)
-                    StudioButtonPress(
-                      child: IconButton(
-                        key: const ValueKey('remote-agent-detail-upload-avatar'),
-                        tooltip: 'Upload avatar',
-                        onPressed: pageBusy ? null : () => _uploadAvatar(agent),
-                        icon: const Icon(Icons.upload_outlined),
-                      ),
+                  StudioButtonPress(
+                    child: IconButton(
+                      key: const ValueKey('remote-agent-detail-upload-avatar'),
+                      tooltip: 'Upload avatar',
+                      onPressed: controlsLocked
+                          ? null
+                          : () => _uploadAvatar(agent),
+                      icon: const Icon(Icons.upload_outlined),
                     ),
+                  ),
                   if (hasCustomAvatar)
                     StudioButtonPress(
                       child: IconButton(
                         key: const ValueKey('remote-agent-detail-remove-avatar'),
                         tooltip: 'Remove avatar',
-                        onPressed: pageBusy ? null : () => _removeAvatar(agent),
+                        onPressed: controlsLocked
+                            ? null
+                            : () => _removeAvatar(agent),
                         icon: const Icon(Icons.image_not_supported_outlined),
                       ),
                     ),
                 ],
               ),
+              const SizedBox(height: WingSpacing.xs),
+              Wrap(
+                spacing: WingSpacing.sm,
+                runSpacing: WingSpacing.xs,
+                children: [
+                  for (final choice in remoteAgentShapeChoices)
+                    _buildDetailShapeChoice(
+                      context,
+                      agent: agent,
+                      choice: choice,
+                      avatarBytes: avatarBytes,
+                      enabled: !controlsLocked,
+                    ),
+                ],
+              ),
+              const SizedBox(height: WingSpacing.xs),
               Wrap(
                 spacing: 4,
                 runSpacing: 4,
@@ -880,13 +1184,16 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                       context,
                       agent: agent,
                       swatch: swatch,
-                      enabled: !pageBusy,
+                      enabled: !controlsLocked,
                     ),
                 ],
               ),
               if (_appearanceError != null) ...[
                 const SizedBox(height: WingSpacing.sm),
-                StudioError(_appearanceError!),
+                StudioError(
+                  _appearanceError!,
+                  key: const ValueKey('remote-agent-detail-appearance-error'),
+                ),
               ],
             ],
             const SizedBox(height: WingSpacing.md),
@@ -898,7 +1205,8 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                   StudioButtonPress(
                     child: FilledButton.tonal(
                       key: const ValueKey('remote-agent-delegate-via'),
-                      onPressed: agent.allowedProfiles.isEmpty
+                      onPressed:
+                          agent.allowedProfiles.isEmpty || _savingConnection
                           ? null
                           : () => _openDelegateViaSheet(agent),
                       child: const Text('Delegate via…'),
@@ -907,7 +1215,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                 StudioButtonPress(
                   child: OutlinedButton(
                     key: const ValueKey('remote-agent-detail-test'),
-                    onPressed: _testing
+                    onPressed: _testing || _savingConnection
                         ? null
                         : () => _runTestConnection(agent),
                     child: StudioActionLabel(
@@ -965,6 +1273,161 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     );
   }
 
+  Widget _buildInlineConnectionEditor(
+    BuildContext context, {
+    required RemoteAgentConfig agent,
+  }) {
+    final tokens = WingTokens.of(context);
+    final urlChanged = _urlChangedFrom(agent);
+    return Container(
+      key: const ValueKey('remote-agent-detail-connection-editor'),
+      padding: const EdgeInsets.all(WingSpacing.md),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: WingRadius.control,
+        border: Border.all(color: tokens.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          viewportSelection(
+            TextField(
+              key: const ValueKey('remote-agent-detail-url-field'),
+              controller: _urlController,
+              enabled: !_savingConnection,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              style: tokens.typography.mono,
+              decoration: InputDecoration(
+                labelText: 'A2A agent URL',
+                hintText: 'https://pi-sre.internal:9000',
+                errorText: _urlError,
+                errorMaxLines: 3,
+              ),
+              onChanged: (_) {
+                setState(() {
+                  _urlError = null;
+                  _connectionError = null;
+                  if (_urlChangedFrom(agent) &&
+                      _secretController.text.trim().isEmpty) {
+                    _secretError =
+                        'Enter a fresh shared secret when changing the agent URL.';
+                  } else if (!_urlChangedFrom(agent) &&
+                      _secretError ==
+                          'Enter a fresh shared secret when changing the agent URL.') {
+                    _secretError = null;
+                  }
+                });
+              },
+              selectionWidthStyle: .tight,
+            ),
+          ),
+          const SizedBox(height: WingSpacing.md),
+          viewportSelection(
+            TextField(
+              key: const ValueKey('remote-agent-detail-secret-field'),
+              controller: _secretController,
+              enabled: !_savingConnection,
+              obscureText: _obscureSecret,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                labelText: 'Shared secret',
+                helperText: urlChanged
+                    ? 'URL changed — enter a fresh shared secret.'
+                    : 'Leave blank to keep the saved secret.',
+                helperMaxLines: 5,
+                errorText: _secretError,
+                errorMaxLines: 5,
+                suffixIcon: StudioButtonPress(
+                  child: IconButton(
+                    tooltip: _obscureSecret
+                        ? 'Show shared secret'
+                        : 'Hide shared secret',
+                    onPressed: _savingConnection
+                        ? null
+                        : () =>
+                              setState(() => _obscureSecret = !_obscureSecret),
+                    icon: Icon(
+                      _obscureSecret
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                    ),
+                  ),
+                ),
+              ),
+              onChanged: (_) {
+                if (_secretError != null || _connectionError != null) {
+                  setState(() {
+                    _secretError = null;
+                    _connectionError = null;
+                  });
+                }
+              },
+              selectionWidthStyle: .tight,
+            ),
+          ),
+          if (_connectionError != null) ...[
+            const SizedBox(height: WingSpacing.sm),
+            StudioError(
+              _connectionError!,
+              key: const ValueKey('remote-agent-detail-connection-error'),
+            ),
+          ],
+          const SizedBox(height: WingSpacing.md),
+          StudioFormActions(
+            cancelKey: const ValueKey('remote-agent-detail-connection-cancel'),
+            confirmKey: const ValueKey('remote-agent-detail-connection-save'),
+            onCancel: _savingConnection ? null : _cancelEditingConnection,
+            onConfirm: _savingConnection ? null : () => _saveConnection(agent),
+            confirmLabel: 'Save connection',
+            busy: _savingConnection,
+            progressLabel: 'Saving connection',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDetailShapeChoice(
+    BuildContext context, {
+    required RemoteAgentConfig agent,
+    required ({String value, String label}) choice,
+    required Uint8List? avatarBytes,
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final selected = agent.appearance.shape.toLowerCase() == choice.value;
+    return Semantics(
+      selected: selected,
+      child: StudioButtonPress(
+        child: IconButton(
+          key: ValueKey('detail-shape-${choice.value}'),
+          tooltip: choice.label,
+          isSelected: selected,
+          style: IconButton.styleFrom(
+            minimumSize: const Size.square(48),
+            backgroundColor: selected
+                ? theme.colorScheme.primaryContainer
+                : null,
+          ),
+          onPressed: enabled ? () => _updateShape(agent, choice.value) : null,
+          icon: RemoteAgentAvatar(
+            name: agent.agent,
+            color: agent.appearance.color,
+            shape: choice.value,
+            imageBytes: avatarBytes,
+            size: 28,
+            badgeSurfaceColor: selected
+                ? theme.colorScheme.primaryContainer
+                : tokens.raised,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildDetailSwatch(
     BuildContext context, {
     required RemoteAgentConfig agent,
@@ -1005,7 +1468,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     required RemoteAgentsConfigSnapshot? config,
     required RemoteAgentConfig agent,
     required bool writable,
-    required bool pageBusy,
+    required bool controlsLocked,
   }) {
     final theme = Theme.of(context);
     final profiles = _effectiveProfiles(config, agent);
@@ -1024,7 +1487,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                 ? StudioRefreshMorphButton(
                     key: const ValueKey('remote-agent-profile-retry-toolset'),
                     tooltip: 'Retry enabling wing_a2a',
-                    onPressed: pageBusy
+                    onPressed: controlsLocked
                         ? null
                         : _retryEnableToolsetForPartialProfile,
                   )
@@ -1049,7 +1512,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                         : 'Enables wing_a2a when allowed',
                   ),
                   value: agent.allowedProfiles.contains(eligibility.profile),
-                  onChanged: writable && !pageBusy
+                  onChanged: writable && !controlsLocked
                       ? (allow) => unawaited(
                           _toggleProfileAccess(
                             agent,
@@ -1074,7 +1537,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                             key: ValueKey(
                               'detail-profile-deploy-${eligibility.profile}',
                             ),
-                            onPressed: pageBusy
+                            onPressed: controlsLocked
                                 ? null
                                 : () => widget.onOpenDeployWing!(
                                     eligibility.profile,

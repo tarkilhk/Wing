@@ -14,15 +14,13 @@ import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/wing_app_bar.dart';
-import '../administration/admin_widgets.dart'
-    show AdminActionResult, adminConfirmAction;
 
 /// Optional image picker callback returning PNG/JPEG/WebP avatar bytes (<= 45 KB).
 typedef RemoteAgentAvatarPicker =
     Future<({String contentType, Uint8List bytes})?> Function();
 
 /// Maximum avatar payload size enforced by Wing Companion's A2A avatar store.
-const int remoteAgentMaxAvatarBytes = 45 * 1024;
+const int remoteAgentMaxAvatarBytes = RemoteAgentsSession.maxAvatarBytes;
 
 /// Allowed MIME types for server-synced remote agent avatars.
 const Set<String> remoteAgentAllowedAvatarMimeTypes = {
@@ -55,6 +53,19 @@ const List<({String value, String label})> remoteAgentShapeChoices = [
 final RegExp _remoteAgentNamePattern = RegExp(
   r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$',
 );
+
+/// Validates an A2A remote agent endpoint URL.
+String? validateRemoteAgentUrl(String value) {
+  final trimmed = value.trim();
+  if (trimmed.isEmpty) return 'Enter the A2A agent URL.';
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null ||
+      !(uri.scheme == 'http' || uri.scheme == 'https') ||
+      uri.host.trim().isEmpty) {
+    return 'Enter a valid http:// or https:// URL.';
+  }
+  return null;
+}
 
 /// Serializes [agent] into the host `PUT /api/plugins/wing/a2a/v1/config`
 /// agent payload format, optionally including a write-only [token].
@@ -97,6 +108,17 @@ String? validateRemoteAgentAvatarSelection({
   return null;
 }
 
+/// Formats an avatar picker/preparation failure into a concise user message.
+String formatRemoteAgentAvatarError(Object error) {
+  if (error is StateError && error.message.trim().isNotEmpty) {
+    return error.message.trim();
+  }
+  if (error is FormatException && error.message.trim().isNotEmpty) {
+    return error.message.trim();
+  }
+  return 'Avatar image could not be prepared. Choose a PNG, JPEG, or WebP image.';
+}
+
 /// Normalizes a callback base URL into the host A2A notification endpoint.
 String remoteAgentCallbackNotificationsUrl(String callbackBaseUrl) {
   final trimmed = callbackBaseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
@@ -105,12 +127,13 @@ String remoteAgentCallbackNotificationsUrl(String callbackBaseUrl) {
   return '$trimmed/a2a/notifications';
 }
 
-/// Dedicated full-screen create/edit screen for a Remote A2A agent.
+/// Dedicated full-screen create screen for a new Remote A2A agent.
+///
+/// Editing existing remote agents lives directly on [RemoteAgentDetailScreen].
 class RemoteAgentAddScreen extends StatefulWidget {
   const RemoteAgentAddScreen({
     super.key,
     required this.session,
-    this.editingAgent,
     this.onConfigureHostCallback,
     this.onOpenDeployWing,
     this.onEnableToolsetForProfile,
@@ -118,7 +141,6 @@ class RemoteAgentAddScreen extends StatefulWidget {
   });
 
   final RemoteAgentsSession session;
-  final RemoteAgentConfig? editingAgent;
   final VoidCallback? onConfigureHostCallback;
   final ValueChanged<String>? onOpenDeployWing;
   final Future<bool> Function(String profileName, String toolset)?
@@ -130,16 +152,17 @@ class RemoteAgentAddScreen extends StatefulWidget {
 }
 
 class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
-  late final TextEditingController _nameController;
-  late final TextEditingController _urlController;
-  late final TextEditingController _secretController;
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _urlController = TextEditingController();
+  final TextEditingController _secretController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
-  late String _color;
-  late String _shape;
-  late Set<String> _allowedProfiles;
+  String _color = 'teal';
+  String _shape = 'hexagon';
+  final Set<String> _allowedProfiles = <String>{'default'};
 
   bool _obscureSecret = true;
+  bool _preparingAvatar = false;
   bool _saving = false;
   bool _testing = false;
   bool _testConfirmed = false;
@@ -155,42 +178,20 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
   RemoteAgentCard? _discoveredCard;
 
   ({String contentType, Uint8List bytes})? _stagedAvatar;
-  bool _removeExistingAvatar = false;
 
-  /// Set after step 1 (`saveConfig`) succeeds in Create mode so retrying a
-  /// failed step 2 (avatar upload or sibling `wing_a2a` activation) resumes
-  /// only the remaining step(s) instead of failing duplicate-name validation.
+  /// Set after step 1 (`saveConfig`) succeeds so retrying a failed step 2
+  /// (avatar upload or sibling `wing_a2a` activation) resumes only the
+  /// remaining step(s) instead of failing duplicate-name validation.
   String? _createdAgentName;
   bool _avatarStepPending = false;
   List<String> _pendingToolsetProfiles = const [];
   RemoteAgentConfig? _savedAgentFallback;
 
-  bool get _isEditing => widget.editingAgent != null;
   bool get _configLocked => _createdAgentName != null;
-
-  bool get _urlChangedFromOriginal {
-    final original = widget.editingAgent?.url?.trim() ?? '';
-    return _isEditing && _urlController.text.trim() != original;
-  }
 
   @override
   void initState() {
     super.initState();
-    final editing = widget.editingAgent;
-    _nameController = TextEditingController(text: editing?.agent ?? '');
-    _urlController = TextEditingController(text: editing?.url ?? '');
-    _secretController = TextEditingController();
-    _color = editing?.appearance.color.trim().isNotEmpty == true
-        ? editing!.appearance.color.trim()
-        : 'teal';
-    _shape = editing?.appearance.shape.trim().isNotEmpty == true
-        ? editing!.appearance.shape.trim()
-        : 'hexagon';
-    _allowedProfiles = editing != null
-        ? Set<String>.from(editing.allowedProfiles)
-        : <String>{'default'};
-    _discoveredCard = editing?.card;
-
     if (widget.session.config == null && !widget.session.loadingConfig) {
       unawaited(widget.session.refreshConfig(explicit: true));
     }
@@ -220,23 +221,6 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
     });
   }
 
-  Uint8List? _effectiveAvatarBytes() {
-    if (_stagedAvatar != null) return _stagedAvatar!.bytes;
-    if (_removeExistingAvatar) return null;
-    final editing = widget.editingAgent;
-    if (editing == null) return null;
-    return widget.session.avatarFor(editing.agent);
-  }
-
-  bool get _hasVisibleCustomAvatar {
-    if (_stagedAvatar != null) return true;
-    if (_removeExistingAvatar) return false;
-    final editing = widget.editingAgent;
-    if (editing == null) return false;
-    return widget.session.avatarFor(editing.agent) != null ||
-        (editing.appearance.avatarHash?.isNotEmpty ?? false);
-  }
-
   List<RemoteProfileEligibility> _effectiveProfiles(
     RemoteAgentsConfigSnapshot? config,
   ) {
@@ -262,35 +246,43 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
     return profiles;
   }
 
-  String? _validateUrl(String value) {
-    final trimmed = value.trim();
-    if (trimmed.isEmpty) return 'Enter the A2A agent URL.';
-    final uri = Uri.tryParse(trimmed);
-    if (uri == null ||
-        !(uri.scheme == 'http' || uri.scheme == 'https') ||
-        uri.host.trim().isEmpty) {
-      return 'Enter a valid http:// or https:// URL.';
-    }
-    return null;
-  }
-
   Future<void> _pickAvatar() async {
-    final picker = widget.onPickAvatar;
-    if (picker == null || _saving) return;
-    setState(() => _avatarError = null);
-    final picked = await picker();
-    if (!mounted || picked == null) return;
+    if (_saving || _preparingAvatar) return;
+    final picker = widget.onPickAvatar ?? widget.session.pickAvatar;
+    setState(() {
+      _preparingAvatar = true;
+      _avatarError = null;
+    });
+    ({String contentType, Uint8List bytes})? picked;
+    try {
+      picked = await picker();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _preparingAvatar = false;
+        _avatarError = formatRemoteAgentAvatarError(error);
+      });
+      return;
+    }
+    if (!mounted) return;
+    if (picked == null) {
+      setState(() => _preparingAvatar = false);
+      return;
+    }
     final problem = validateRemoteAgentAvatarSelection(
       contentType: picked.contentType,
       bytes: picked.bytes,
     );
     if (problem != null) {
-      setState(() => _avatarError = problem);
+      setState(() {
+        _preparingAvatar = false;
+        _avatarError = problem;
+      });
       return;
     }
     setState(() {
+      _preparingAvatar = false;
       _stagedAvatar = picked;
-      _removeExistingAvatar = false;
       _avatarError = null;
       if (_createdAgentName != null) {
         _avatarStepPending = true;
@@ -299,10 +291,9 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
   }
 
   void _clearAvatar() {
-    if (_saving) return;
+    if (_saving || _preparingAvatar) return;
     setState(() {
       _stagedAvatar = null;
-      _removeExistingAvatar = true;
       _avatarError = null;
       if (_createdAgentName != null) {
         _avatarStepPending = false;
@@ -313,20 +304,13 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
   Future<void> _runTestConnection() async {
     if (_testing || _saving) return;
     final url = _urlController.text.trim();
-    final urlError = _validateUrl(url);
+    final urlError = validateRemoteAgentUrl(url);
     final agentName = _nameController.text.trim();
     final secret = _secretController.text.trim();
 
     if (urlError != null) {
       setState(() {
         _urlError = urlError;
-        _testError = null;
-      });
-      return;
-    }
-    if (_urlChangedFromOriginal && secret.isEmpty) {
-      setState(() {
-        _secretError = 'Enter a fresh shared secret when changing the agent URL.';
         _testError = null;
       });
       return;
@@ -384,44 +368,9 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
     }
   }
 
-  List<Map<String, dynamic>> _buildSaveAgentsPayload(
-    RemoteAgentsConfigSnapshot config, {
-    required String agentName,
-    required RemoteAgentConfig nextAgent,
-    required String secret,
-  }) {
-    final nextAgentsPayload = <Map<String, dynamic>>[];
-    var replaced = false;
-    for (final existing in config.agents) {
-      if (_isEditing && existing.agent == agentName) {
-        nextAgentsPayload.add(
-          remoteAgentConfigToSavePayload(
-            nextAgent,
-            token: secret.isNotEmpty ? secret : null,
-            omitAvatarHash: _removeExistingAvatar,
-          ),
-        );
-        replaced = true;
-      } else {
-        nextAgentsPayload.add(remoteAgentConfigToSavePayload(existing));
-      }
-    }
-    if (!replaced) {
-      nextAgentsPayload.add(
-        remoteAgentConfigToSavePayload(
-          nextAgent,
-          token: secret.isNotEmpty ? secret : null,
-          omitAvatarHash: _removeExistingAvatar,
-        ),
-      );
-    }
-    return nextAgentsPayload;
-  }
-
   Future<void> _resumePendingSteps({
     required String agentName,
     required RemoteAgentConfig fallbackAgent,
-    required bool deleteExistingAvatar,
   }) async {
     if (_avatarStepPending && _stagedAvatar != null) {
       final uploaded = await widget.session.uploadAvatar(
@@ -439,17 +388,6 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
       }
       _avatarStepPending = false;
       _stagedAvatar = null;
-    } else if (deleteExistingAvatar) {
-      final deleted = await widget.session.deleteAvatar(agentName);
-      if (!mounted) return;
-      if (deleted == null) {
-        _setFormError(
-          widget.session.saveError ??
-              'Remote agent was saved, but removing the avatar failed.',
-        );
-        return;
-      }
-      _removeExistingAvatar = false;
     }
 
     final enableToolset = widget.onEnableToolsetForProfile;
@@ -481,10 +419,10 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
   }
 
   Future<void> _save() async {
-    if (_saving) return;
+    if (_saving || _preparingAvatar) return;
 
-    // If step 1 already succeeded in Create mode, resume only the failed step(s)
-    // without re-running duplicate-name validation or saveConfig.
+    // If step 1 already succeeded, resume only the failed step(s) without
+    // re-running duplicate-name validation or saveConfig.
     if (_createdAgentName case final createdName?) {
       setState(() {
         _saving = true;
@@ -499,7 +437,6 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
       await _resumePendingSteps(
         agentName: createdName,
         fallbackAgent: fallback,
-        deleteExistingAvatar: false,
       );
       return;
     }
@@ -520,32 +457,24 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
       return;
     }
 
-    final agentName = _isEditing
-        ? widget.editingAgent!.agent
-        : _nameController.text.trim();
+    final agentName = _nameController.text.trim();
     final url = _urlController.text.trim();
     final secret = _secretController.text.trim();
 
     String? nameError;
-    if (!_isEditing) {
-      if (agentName.isEmpty) {
-        nameError = 'Enter an agent name.';
-      } else if (!_remoteAgentNamePattern.hasMatch(agentName)) {
-        nameError =
-            'Use letters, numbers, hyphens, underscores, or dots (starting with a letter or number).';
-      } else if (config.agents.any((existing) => existing.agent == agentName)) {
-        nameError = 'A remote agent named "$agentName" already exists.';
-      }
+    if (agentName.isEmpty) {
+      nameError = 'Enter an agent name.';
+    } else if (!_remoteAgentNamePattern.hasMatch(agentName)) {
+      nameError =
+          'Use letters, numbers, hyphens, underscores, or dots (starting with a letter or number).';
+    } else if (config.agents.any((existing) => existing.agent == agentName)) {
+      nameError = 'A remote agent named "$agentName" already exists.';
     }
 
-    final urlError = _validateUrl(url);
-
-    String? secretError;
-    if (!_isEditing && secret.isEmpty) {
-      secretError = 'Enter the shared secret for this remote agent.';
-    } else if (_urlChangedFromOriginal && secret.isEmpty) {
-      secretError = 'Enter a fresh shared secret when changing the agent URL.';
-    }
+    final urlError = validateRemoteAgentUrl(url);
+    final secretError = secret.isEmpty
+        ? 'Enter the shared secret for this remote agent.'
+        : null;
 
     if (nameError != null || urlError != null || secretError != null) {
       setState(() {
@@ -571,121 +500,53 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
           extra,
     ];
 
-    final existingAvatarHash = widget.editingAgent?.appearance.avatarHash;
     final nextAgent = RemoteAgentConfig(
       agent: agentName,
       url: url,
-      hasSecret: secret.isNotEmpty || (widget.editingAgent?.hasSecret ?? false),
+      hasSecret: true,
       allowedProfiles: orderedAllowed,
       appearance: RemoteAgentAppearance(
         shape: _shape,
         color: _color,
-        avatarHash: _removeExistingAvatar ? null : existingAvatarHash,
       ),
-      card: _discoveredCard ?? widget.editingAgent?.card,
+      card: _discoveredCard,
     );
 
-    final previouslyAllowed = Set<String>.from(
-      widget.editingAgent?.allowedProfiles ?? const [],
-    );
-    final newlyAddedProfiles = [
-      for (final profile in orderedAllowed)
-        if (!previouslyAllowed.contains(profile)) profile,
+    final nextAgentsPayload = [
+      for (final existing in config.agents)
+        remoteAgentConfigToSavePayload(existing),
+      remoteAgentConfigToSavePayload(nextAgent, token: secret),
     ];
 
-    final activePendingCount = _isEditing
-        ? widget.session
-              .delegationsForAgent(agentName)
-              .where(
-                (row) =>
-                    row.isWorking || row.needsInput || row.isUnknownOutcome,
-              )
-              .length
-        : 0;
+    setState(() {
+      _saving = true;
+      _nameError = null;
+      _urlError = null;
+      _secretError = null;
+      _formError = null;
+    });
 
-    RemoteAgentsConfigSnapshot? saved;
-    if (_isEditing && secret.isNotEmpty && activePendingCount > 0) {
-      setState(() {
-        _nameError = null;
-        _urlError = null;
-        _secretError = null;
-        _formError = null;
-      });
-      saved = await adminConfirmAction<RemoteAgentsConfigSnapshot>(
-        context,
-        'Rotate shared secret for $agentName?',
-        '$agentName has $activePendingCount active '
-        '${activePendingCount == 1 ? 'delegation' : 'delegations'} pending. '
-        'Rotating the shared secret stops accepting callbacks signed with the '
-        'previous secret for in-flight tasks.',
-        action: 'Rotate secret and save',
-        actionIcon: Icons.vpn_key_outlined,
-        destructive: true,
-        progressLabel: 'Rotating secret for $agentName',
-        onConfirm: () async {
-          final latestConfig = widget.session.config ?? config;
-          final payload = _buildSaveAgentsPayload(
-            latestConfig,
-            agentName: agentName,
-            nextAgent: nextAgent,
-            secret: secret,
-          );
-          final updated = await widget.session.saveConfig(
-            revision: latestConfig.revision,
-            callbackBaseUrl: latestConfig.callbackBaseUrl,
-            agents: payload,
-          );
-          if (updated == null) {
-            return AdminActionResult.failed(
-              widget.session.saveError ?? 'Remote agent could not be saved.',
-            );
-          }
-          return AdminActionResult.completed(updated);
-        },
+    final saved = await widget.session.saveConfig(
+      revision: config.revision,
+      callbackBaseUrl: config.callbackBaseUrl,
+      agents: nextAgentsPayload,
+    );
+    if (!mounted) return;
+    if (saved == null) {
+      _setFormError(
+        widget.session.saveError ?? 'Remote agent could not be saved.',
       );
-      if (!mounted || saved == null) return;
-      _secretController.clear();
-      setState(() => _saving = true);
-    } else {
-      final nextAgentsPayload = _buildSaveAgentsPayload(
-        config,
-        agentName: agentName,
-        nextAgent: nextAgent,
-        secret: secret,
-      );
-      setState(() {
-        _saving = true;
-        _nameError = null;
-        _urlError = null;
-        _secretError = null;
-        _formError = null;
-      });
-      saved = await widget.session.saveConfig(
-        revision: config.revision,
-        callbackBaseUrl: config.callbackBaseUrl,
-        agents: nextAgentsPayload,
-      );
-      if (!mounted) return;
-      if (saved == null) {
-        _setFormError(
-          widget.session.saveError ?? 'Remote agent could not be saved.',
-        );
-        return;
-      }
+      return;
     }
 
-    if (!_isEditing) {
-      _createdAgentName = agentName;
-    }
+    _createdAgentName = agentName;
     _savedAgentFallback = nextAgent;
     _avatarStepPending = _stagedAvatar != null;
-    _pendingToolsetProfiles = List<String>.of(newlyAddedProfiles);
+    _pendingToolsetProfiles = List<String>.of(orderedAllowed);
 
     await _resumePendingSteps(
       agentName: agentName,
       fallbackAgent: nextAgent,
-      deleteExistingAvatar:
-          _removeExistingAvatar && (existingAvatarHash?.isNotEmpty ?? false),
     );
   }
 
@@ -697,9 +558,9 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
       final tokens = WingTokens.of(context);
       final config = widget.session.config;
       final profiles = _effectiveProfiles(config);
-      final avatarBytes = _effectiveAvatarBytes();
+      final avatarBytes = _stagedAvatar?.bytes;
       final previewName = _nameController.text.trim().isEmpty
-          ? (widget.editingAgent?.agent ?? 'ra')
+          ? 'ra'
           : _nameController.text.trim();
 
       return PopScope(
@@ -707,9 +568,7 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
         child: Scaffold(
           appBar: WingAppBar(
             context: context,
-            title: Text(
-              _isEditing ? 'Edit remote agent' : 'New remote agent',
-            ),
+            title: const Text('New remote agent'),
           ),
           bottomNavigationBar: DecoratedBox(
             decoration: BoxDecoration(
@@ -729,17 +588,13 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
                   cancelKey: const ValueKey('remote-agent-form-cancel'),
                   confirmKey: const ValueKey('remote-agent-form-confirm'),
                   onCancel: _saving ? null : () => Navigator.maybePop(context),
-                  onConfirm: _saving ? null : _save,
+                  onConfirm: _saving || _preparingAvatar ? null : _save,
                   confirmLabel: _configLocked
                       ? 'Retry remaining steps'
-                      : _isEditing
-                      ? 'Save remote agent'
                       : 'Create remote agent',
                   busy: _saving,
                   progressLabel: _configLocked
                       ? 'Retrying remaining steps'
-                      : _isEditing
-                      ? 'Saving remote agent'
                       : 'Creating remote agent',
                 ),
               ),
@@ -793,25 +648,28 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
                               style: theme.textTheme.labelMedium,
                             ),
                           ),
-                          if (widget.onPickAvatar != null)
-                            StudioButtonPress(
-                              child: IconButton(
-                                key: const ValueKey(
-                                  'remote-agent-upload-avatar',
-                                ),
-                                tooltip: 'Upload avatar',
-                                onPressed: _saving ? null : _pickAvatar,
-                                icon: const Icon(Icons.upload_outlined),
+                          StudioButtonPress(
+                            child: IconButton(
+                              key: const ValueKey(
+                                'remote-agent-upload-avatar',
                               ),
+                              tooltip: 'Upload avatar',
+                              onPressed: _saving || _preparingAvatar
+                                  ? null
+                                  : _pickAvatar,
+                              icon: const Icon(Icons.upload_outlined),
                             ),
-                          if (_hasVisibleCustomAvatar)
+                          ),
+                          if (_stagedAvatar != null)
                             StudioButtonPress(
                               child: IconButton(
                                 key: const ValueKey(
                                   'remote-agent-remove-avatar',
                                 ),
                                 tooltip: 'Remove avatar',
-                                onPressed: _saving ? null : _clearAvatar,
+                                onPressed: _saving || _preparingAvatar
+                                    ? null
+                                    : _clearAvatar,
                                 icon: const Icon(
                                   Icons.image_not_supported_outlined,
                                 ),
@@ -848,6 +706,7 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
                                     name: previewName,
                                     color: _color,
                                     shape: choice.value,
+                                    imageBytes: avatarBytes,
                                     size: 28,
                                     badgeSurfaceColor: _shape == choice.value
                                         ? theme.colorScheme.primaryContainer
@@ -858,13 +717,11 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
                             ),
                         ],
                       ),
-                      if (widget.onPickAvatar != null) ...[
-                        const SizedBox(height: WingSpacing.xs),
-                        Text(
-                          'Optional custom avatar: PNG, JPEG, or WebP up to 45 KB.',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ],
+                      const SizedBox(height: WingSpacing.xs),
+                      Text(
+                        'PNG, JPEG, or WebP. Resized automatically to fit.',
+                        style: theme.textTheme.bodySmall,
+                      ),
                       if (_avatarError != null) ...[
                         const SizedBox(height: WingSpacing.sm),
                         StudioError(_avatarError!),
@@ -897,18 +754,9 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
                             errorText: _urlError,
                           ),
                           onChanged: (_) {
-                            setState(() {
-                              _urlError = null;
-                              if (_urlChangedFromOriginal &&
-                                  _secretController.text.trim().isEmpty) {
-                                _secretError =
-                                    'Enter a fresh shared secret when changing the agent URL.';
-                              } else if (!_urlChangedFromOriginal &&
-                                  _secretError ==
-                                      'Enter a fresh shared secret when changing the agent URL.') {
-                                _secretError = null;
-                              }
-                            });
+                            if (_urlError != null) {
+                              setState(() => _urlError = null);
+                            }
                           },
                           selectionWidthStyle: .tight,
                         ),
@@ -924,11 +772,8 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
                           enableSuggestions: false,
                           decoration: InputDecoration(
                             labelText: 'Shared secret',
-                            helperText: _isEditing
-                                ? _urlChangedFromOriginal
-                                      ? 'URL changed — a fresh shared secret is required.'
-                                      : 'Write-only. Leave blank to keep the secret stored in default .env.'
-                                : 'Write-only. Stored in default .env and never returned in config.',
+                            helperText:
+                                'Write-only. Stored in default .env and never returned in config.',
                             helperMaxLines: 3,
                             errorText: _secretError,
                             errorMaxLines: 3,
@@ -1140,25 +985,40 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
     required Uint8List? avatarBytes,
   }) {
     final tokens = WingTokens.of(context);
-    final avatar = RemoteAgentAvatar(
-      key: const ValueKey('remote-agent-live-avatar'),
-      name: previewName,
-      color: _color,
-      shape: _shape,
-      imageBytes: avatarBytes,
-      size: 56,
-      badgeSurfaceColor: tokens.raised,
+    final canPick = !_saving && !_preparingAvatar;
+    final avatar = Tooltip(
+      message: 'Upload avatar',
+      child: StudioButtonPress(
+        child: Semantics(
+          button: true,
+          enabled: canPick,
+          label: 'Upload avatar',
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: canPick ? _pickAvatar : null,
+            child: RemoteAgentAvatar(
+              key: const ValueKey('remote-agent-live-avatar'),
+              name: previewName,
+              color: _color,
+              shape: _shape,
+              imageBytes: avatarBytes,
+              size: 56,
+              badgeSurfaceColor: tokens.raised,
+            ),
+          ),
+        ),
+      ),
     );
     final nameField = viewportSelection(
       TextField(
         key: const ValueKey('remote-agent-name-field'),
         controller: _nameController,
-        enabled: !_saving && !_isEditing && !_configLocked,
+        enabled: !_saving && !_configLocked,
         autocorrect: false,
         decoration: InputDecoration(
           labelText: 'Agent name',
           hintText: 'pi-sre',
-          helperText: _isEditing || _configLocked
+          helperText: _configLocked
               ? 'Agent ID is fixed after creation.'
               : 'Used for @mentions and default .env secret key.',
           helperMaxLines: 3,

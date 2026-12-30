@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../models/remote_agent.dart';
+import 'attachment_image_preflight.dart';
+import 'attachment_image_worker.dart';
+import 'bot_avatar_io.dart';
 import 'connection_manager.dart';
 import 'remote_agents_repository.dart';
 
@@ -16,12 +19,17 @@ class RemoteAgentsSession extends ChangeNotifier {
   RemoteAgentsSession({
     required this.repository,
     this.profile,
-  }) {
+    BotAvatarIo? avatarIo,
+  }) : _avatarIo = avatarIo ?? BotAvatarIo() {
     repository.retain();
   }
 
+  /// Maximum avatar payload size enforced by Wing Companion's A2A avatar store.
+  static const int maxAvatarBytes = 45 * 1024;
+
   final RemoteAgentsRepository repository;
   final String? profile;
+  final BotAvatarIo _avatarIo;
 
   RemoteAgentsConfigSnapshot? _config;
   RemoteAgentsConfigSnapshot? get config => _config;
@@ -481,6 +489,65 @@ class RemoteAgentsSession extends ChangeNotifier {
       }
     }
     return result;
+  }
+
+  /// Detects PNG, JPEG, or WebP MIME type from image magic headers.
+  static String? detectAvatarMimeType(Uint8List bytes) {
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47 &&
+        bytes[4] == 0x0D &&
+        bytes[5] == 0x0A &&
+        bytes[6] == 0x1A &&
+        bytes[7] == 0x0A) {
+      return 'image/png';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return 'image/jpeg';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return 'image/webp';
+    }
+    return null;
+  }
+
+  /// Crops, strips metadata, and compresses [rawBytes] into a <= 256 px and
+  /// <= 45 KB PNG or JPEG ready for Wing Companion's A2A avatar store.
+  Future<({String contentType, Uint8List bytes})> prepareAvatar(
+    Uint8List rawBytes,
+  ) async {
+    final encoded = await compute(encodeRoomThumbnail, (
+      rawBytes,
+      maxAvatarBytes,
+    ));
+    final contentType = detectAvatarMimeType(encoded);
+    if (contentType == null) {
+      throw const FormatException(
+        'Prepared avatar image format is unsupported.',
+      );
+    }
+    return (contentType: contentType, bytes: encoded);
+  }
+
+  /// Opens the native file picker for PNG, JPEG, or WebP and prepares a
+  /// server-ready <= 256 px / <= 45 KB avatar payload.
+  Future<({String contentType, Uint8List bytes})?> pickAvatar() async {
+    final rawBytes = await _avatarIo.pick(maxBytes: maxRoomPictureInputBytes);
+    if (rawBytes == null || _disposed) return null;
+    return prepareAvatar(rawBytes);
   }
 
   /// Uploads a custom avatar for [agent] using CAS revision checking, then

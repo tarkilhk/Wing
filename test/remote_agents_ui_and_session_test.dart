@@ -1,10 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:wing/core/models/remote_agent.dart';
+import 'package:wing/core/services/attachment_image_preflight.dart';
+import 'package:wing/core/services/bot_avatar_io.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/remote_agents_repository.dart';
 import 'package:wing/core/services/remote_agents_session.dart';
@@ -13,6 +17,14 @@ import 'package:wing/core/widgets/remote_agent_avatar.dart';
 import 'package:wing/core/widgets/remote_report_card.dart';
 
 // 1x1 transparent PNG bytes for custom avatar rendering tests.
+class _FakeBotAvatarIo extends BotAvatarIo {
+  _FakeBotAvatarIo(this._onPick);
+  final Future<Uint8List?> Function() _onPick;
+
+  @override
+  Future<Uint8List?> pick({int maxBytes = 2000000}) => _onPick();
+}
+
 final Uint8List _testPngBytes = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
 );
@@ -662,6 +674,39 @@ void main() {
       expect(session.delegationsForAgent('build-bot').map((r) => r.id), [
         'req-build-1',
       ]);
+    });
+
+    test('pickAvatar and prepareAvatar crop oversized photos to <= 256 px and <= 45 KB', () async {
+      final rng = math.Random(42);
+      final large = img.Image(width: 640, height: 480);
+      for (var y = 0; y < large.height; y++) {
+        for (var x = 0; x < large.width; x++) {
+          large.setPixelRgb(x, y, rng.nextInt(256), rng.nextInt(256), rng.nextInt(256));
+        }
+      }
+      final largePng = Uint8List.fromList(img.encodePng(large));
+      expect(largePng.length, greaterThan(RemoteAgentsSession.maxAvatarBytes));
+
+      Uint8List? nextPick = largePng;
+      final session = RemoteAgentsSession(
+        repository: RemoteAgentsRepository(
+          transport: _FakeRemoteAgentsTransport(),
+        ),
+        avatarIo: _FakeBotAvatarIo(() async => nextPick),
+      );
+      addTearDown(session.dispose);
+
+      final picked = await session.pickAvatar();
+      expect(picked, isNotNull);
+      expect(picked!.bytes.length, lessThanOrEqualTo(RemoteAgentsSession.maxAvatarBytes));
+      expect(picked.contentType, anyOf('image/png', 'image/jpeg'));
+      final inspected = inspectAttachmentImage(picked.bytes);
+      expect(inspected.width, lessThanOrEqualTo(256));
+      expect(inspected.height, lessThanOrEqualTo(256));
+
+      // Cancelled picker returns null cleanly.
+      nextPick = null;
+      expect(await session.pickAvatar(), isNull);
     });
   });
 
