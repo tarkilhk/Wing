@@ -123,6 +123,20 @@
 <p>With <a href="wing-plugin.html#remote-agents">Wing Companion 0.7.1+</a> installed on Hermes 1.1.2+, open <strong>Bots → Remote</strong> to manage external A2A v1.0 push agents alongside your local bots and groups. Remote agents carry a persistent external-agent badge on every avatar so they never blend in with local Hermes profiles.</p>
 <p>Tap <strong>+</strong> to add a remote agent with its name, server-synced custom avatar (resized automatically to 256 px / 45 KB), shape, color, A2A URL, and write-only shared secret (saved in <code>default</code>’s <code>.env</code>). Run <strong>Test connection</strong> before saving to verify A2A push support and preview the Agent Card, then toggle which local profiles may delegate to it—enabling a sibling profile auto-enables <code>wing_a2a</code> or links to <strong>Deploy Wing</strong>. Tap an existing agent to edit all settings directly on its detail screen, inspect cross-profile delegations, or start a delegation via an allowed profile.</p>
 <p>In any ordinary chat or Bot Chat with <code>wing_a2a</code> enabled, type <strong>@</strong> to mention an allowed remote agent. Signed reports appear in Wing’s floating-avatar bot bubbles—collapsed by default for <strong>Completed</strong> and showing an inline preview for <strong>Needs input</strong> and <strong>Failed</strong>—with icon-only <strong>Copy</strong> and <strong>Follow-up</strong> controls. Active, uncertain, and <strong>Needs input</strong> delegations stay visible in the chat’s <strong>Background</strong> drawer.</p>
+<div class="setup-gallery">
+<figure class="guide-shot guide-inline-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agents-dark.png" aria-label="Enlarge screenshot: Wing Bots Remote tab showing Receiver ready and external A2A agents with status badges"><img src="assets/screenshots/remote-agents-dark.png" width="780" height="1688" alt="Wing Bots Remote tab showing Receiver ready and external A2A agents with status badges" loading="lazy"></a>
+  <figcaption>Bots → Remote with host receiver status and external-agent badges.</figcaption>
+</figure>
+<figure class="guide-shot guide-inline-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agent-detail-dark.png" aria-label="Enlarge screenshot: Remote agent detail screen with Agent Card skills, inline URL and appearance controls, profile access toggles, and delegations"><img src="assets/screenshots/remote-agent-detail-dark.png" width="780" height="1688" alt="Remote agent detail screen with Agent Card skills, inline URL and appearance controls, profile access toggles, and delegations" loading="lazy"></a>
+  <figcaption>Direct inline editing, Test connection, and per-profile access controls.</figcaption>
+</figure>
+<figure class="guide-shot guide-inline-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-report-dark.png" aria-label="Enlarge screenshot: In-chat signed Remote Agent report bubble with Needs input status, question, Follow-up, and Copy controls"><img src="assets/screenshots/remote-report-dark.png" width="780" height="1688" alt="In-chat signed Remote Agent report bubble with Needs input status, question, Follow-up, and Copy controls" loading="lazy"></a>
+  <figcaption>Signed remote report bubble in chat with Copy and Follow-up controls.</figcaption>
+</figure>
+</div>
 <a class="text-link" href="wing-plugin.html#remote-agents">Configure host callback URL in Wing Companion</a>
 </section>
 <section id="screen" aria-labelledby="screen-title">

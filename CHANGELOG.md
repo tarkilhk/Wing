@@ -11,7 +11,7 @@ chronological live Focus Stage while replies stream, quote-reply, single-file
 history restore, multi-photo sharing improvements, and expanded Hermes 1.1+
 administration controls.
 
-[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2.html#shortcuts) · [Browse all 62 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
+[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2.html#shortcuts) · [Browse all 63 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ### Before you update
 

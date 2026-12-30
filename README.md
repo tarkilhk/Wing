@@ -8,7 +8,7 @@
 
 Wing is a free, open-source Android app for [Hermes Agent](https://github.com/NousResearch/hermes-agent). Start a task on your phone, put it away, and let Hermes work on your server. When you come back, you can see what it tried, answer a question, or send the finished report.
 
-[**Download the signed APK**](https://github.com/tarkilhk/Wing/releases/latest) · [Explore Wing 2.1](https://tarkilhk.github.io/Wing/wing-2.html) · [Read the changelog](CHANGELOG.md) · [All 62 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
+[**Download the signed APK**](https://github.com/tarkilhk/Wing/releases/latest) · [Explore Wing 2.1](https://tarkilhk.github.io/Wing/wing-2.html) · [Read the changelog](CHANGELOG.md) · [All 63 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ## Try it in one conversation
 
@@ -29,6 +29,16 @@ With **Wing Companion**, Hermes can build an interactive **A2UI** card inside a 
 </p>
 
 [Wing Companion](https://github.com/tarkilhk/wing-hermes-plugin) is a free plugin you install on Hermes from **Hermes administration → Agent plugins**. Alongside **interactive cards**, it adds **email drafts** you review and send in your Android mail app, **seven days of quota history** for supported providers, and **async A2A remote agents** you manage in **Bots → Remote**. [Set it up for your profiles](docs/WING_PLUGIN.md).
+
+## Delegate to remote A2A agents
+
+With **Wing Companion**, connect external A2A v1.0 push agents from **Bots → Remote**, test each Agent Card, and choose which profiles can reach them. Mention an allowed agent with `@` in chat and receive signed reports right back in your conversation with icon-only **Copy** and **Follow-up** controls.
+
+<p align="center">
+  <a href="https://tarkilhk.github.io/Wing/bots.html#remote"><img src="website/assets/screenshots/remote-agents-dark.png" width="30%" alt="Bots Remote tab with Receiver ready and configured external A2A agents"></a>
+  <a href="https://tarkilhk.github.io/Wing/bots.html#remote"><img src="website/assets/screenshots/remote-agent-detail-dark.png" width="30%" alt="Remote agent detail screen with Agent Card skills, inline editing, and profile access toggles"></a>
+  <a href="https://tarkilhk.github.io/Wing/bots.html#remote"><img src="website/assets/screenshots/remote-report-dark.png" width="30%" alt="In-chat signed Remote Agent report bubble with Needs input status, Copy, and Follow-up controls"></a>
+</p>
 
 ## Wake up to a report you can question
 

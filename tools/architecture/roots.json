@@ -3283,6 +3283,15 @@
       "selector": "main"
     },
     {
+      "id": "website-v21-capture",
+      "kind": "manual-or-ci-cli",
+      "path": "tools/website/capture_v21_test.dart",
+      "purpose": "Export Wing 2.1 Remote Agents and Focus Stage production-widget screenshots for website and README",
+      "source": "internal/docs/WEBSITE.md",
+      "status": "supported",
+      "selector": "main"
+    },
+    {
       "id": "website-browser-review",
       "kind": "manual-or-ci-cli",
       "path": "tools/website/review.cjs",
@@ -4769,6 +4778,11 @@
     },
     {
       "path": "integration_test/remaining_product_live_test.dart",
+      "area": "integration_test",
+      "provenance": "tracked"
+    },
+    {
+      "path": "integration_test/remote_agents_live_test.dart",
       "area": "integration_test",
       "provenance": "tracked"
     },
@@ -8416,6 +8430,11 @@
       "path": "scripts/test_nightly_native.py",
       "area": "scripts",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "scripts/test_remote_agents_live.py",
+      "area": "scripts",
+      "provenance": "tracked"
     },
     {
       "path": "scripts/test_vanilla_hermes.py",
@@ -12487,6 +12506,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "tools/website/capture_v21_test.dart",
+      "area": "tools",
+      "provenance": "tracked"
+    },
+    {
       "path": "tools/website/review.cjs",
       "area": "tools",
       "provenance": "tracked"
@@ -12672,6 +12696,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "website/assets/screenshots/focus-stage-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
       "path": "website/assets/screenshots/health-alerts-light.png",
       "area": "website",
       "provenance": "tracked"
@@ -12753,6 +12782,21 @@
     },
     {
       "path": "website/assets/screenshots/recents-stack-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/assets/screenshots/remote-agent-detail-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/assets/screenshots/remote-agents-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/assets/screenshots/remote-report-dark.png",
       "area": "website",
       "provenance": "tracked"
     },
@@ -12899,16 +12943,6 @@
     {
       "path": "website/workspaces.html",
       "area": "website",
-      "provenance": "tracked"
-    },
-    {
-      "path": "integration_test/remote_agents_live_test.dart",
-      "area": "integration_test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "scripts/test_remote_agents_live.py",
-      "area": "scripts",
       "provenance": "tracked"
     }
   ],

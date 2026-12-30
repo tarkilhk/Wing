@@ -132,6 +132,9 @@
 <li>Add trusted A2A v1.0 push agents in <a href="bots.html#remote">Bots → Remote</a> on Android (or <strong>Settings → Plugins → Wing Companion</strong> in Hermes Desktop), test each agent’s Agent Card, and choose which local profiles may delegate to it. Shared secrets are saved write-only in <code>default</code>’s <code>.env</code> and never written to <code>config.yaml</code>.</li>
 <li>Any allowed profile with Wing Companion and <code>wing_a2a</code> enabled can call <code>delegate_async</code>; signed callbacks return through the <code>default</code> host broker strictly to the originating profile and chat.</li>
 </ol>
+<figure class="guide-shot guide-inline-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agents-dark.png" aria-label="Enlarge screenshot: Wing Bots Remote tab with Receiver ready and configured external A2A agents"><img src="assets/screenshots/remote-agents-dark.png" width="780" height="1688" alt="Wing Bots Remote tab with Receiver ready and configured external A2A agents" loading="lazy"></a>
+</figure>
 <a class="text-link" href="bots.html#remote">Manage remote agents in Bots</a>
 </section>
 <section id="voice" aria-labelledby="voice-title">
