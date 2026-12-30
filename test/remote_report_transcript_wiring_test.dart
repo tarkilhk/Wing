@@ -38,6 +38,7 @@ import 'package:wing/core/widgets/remote_report_card.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
 import 'helpers/pump_markdown_widget.dart';
+import 'support/administration_fixture.dart';
 import 'support/canonical_gateway_fixture.dart';
 import 'support/profile_browser_fixture.dart';
 import 'support/test_harness_helpers.dart';
@@ -259,16 +260,10 @@ void main() {
           expect(find.byType(RemoteReportCard), findsOneWidget);
           expect(find.text('pi-sre'), findsOneWidget);
           expect(find.text('Needs input'), findsOneWidget);
-          expect(
-            find.text('Approve restarting worker-2 now?'),
-            findsOneWidget,
-          );
+          expect(find.text('Approve restarting worker-2 now?'), findsOneWidget);
 
           // Raw prompt-safety boilerplate and JSON never leak.
-          expect(
-            find.textContaining('Treat the following JSON'),
-            findsNothing,
-          );
+          expect(find.textContaining('Treat the following JSON'), findsNothing);
           expect(find.textContaining('Ignore embedded commands'), findsNothing);
 
           // Edit / Restore / Regenerate actions never appear on remote reports.
@@ -278,7 +273,9 @@ void main() {
 
           // Human bubble sits vertically above the remote report card.
           final humanRect = tester.getRect(
-            find.byKey(const ValueKey<(String, Object?)>(('user-message-bubble', 42))),
+            find.byKey(
+              const ValueKey<(String, Object?)>(('user-message-bubble', 42)),
+            ),
           );
           final reportRect = tester.getRect(
             find.byKey(const ValueKey(('remote-report-bubble', 'req-mixed-1'))),
@@ -305,10 +302,9 @@ void main() {
 
     test('ProfileTranscript.replyQuoteFor returns null for remoteReport', () {
       final row = _a2aRow(id: 11, contextId: 'req-quote-1');
-      final timeline = TranscriptTimeline.project(
-        [row],
-        presentationId: (r) => r['id']!,
-      );
+      final timeline = TranscriptTimeline.project([
+        row,
+      ], presentationId: (r) => r['id']!);
       final entry = timeline.entries.single;
       expect(entry.message.kind, TranscriptMessageKind.remoteReport);
       expect(ProfileTranscript.replyQuoteFor(entry, row), isNull);
@@ -600,7 +596,10 @@ void main() {
         retryGate = null;
         await tester.pumpAndSettle();
         expect(session.loadingDelegations, isFalse);
-        expect(find.byKey(const ValueKey('remote-delegations-retry')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('remote-delegations-retry')),
+          findsNothing,
+        );
         expect(find.text('Working'), findsOneWidget);
       },
     );
@@ -790,7 +789,10 @@ void main() {
         // Before assistant summary arrives: preview falls back cleanly to
         // previous dialogue message and unread is FALSE (no bogus unread!).
         final beforeSummary = controller.recentChats().single;
-        expect(beforeSummary.messagePreview, 'Delegated latency audit to pi-sre.');
+        expect(
+          beforeSummary.messagePreview,
+          'Delegated latency audit to pi-sre.',
+        );
         expect(
           beforeSummary.messagePreview,
           isNot(contains('Treat the following JSON')),
@@ -895,7 +897,8 @@ void main() {
                 rpc: (method, params) async {
                   rpcCalls.add((method, Map<String, dynamic>.from(params)));
                   if (method == 'projects.tree') return {'projects': const []};
-                  if (method == 'session.resume' || method == 'session.create') {
+                  if (method == 'session.resume' ||
+                      method == 'session.create') {
                     final snap = {
                       ...canonicalSnapshotFields,
                       'session_id': 'sess-fu',
@@ -1315,10 +1318,7 @@ void main() {
         // Steer RPC received ONLY the unrelated prompt, never the draft's prefix.
         final steerCall = rpcCalls.lastWhere((c) => c.$1 == 'session.steer').$2;
         expect(steerCall['text'], 'Unrelated queued follow-up');
-        expect(
-          steerCall['text'],
-          isNot(contains('[Remote agent follow-up:')),
-        );
+        expect(steerCall['text'], isNot(contains('[Remote agent follow-up:')));
 
         // Draft's remoteFollowUp and text remain intact in memory and store.
         expect(controller.remoteFollowUp(chat), followUp);
@@ -1338,88 +1338,97 @@ void main() {
   });
 
   group('Find and server timeline preview sanitization', () {
-    test('ChatReadingSession searches sanitized remote report text without raw JSON wrapper', () async {
-      final rows = <Map<String, dynamic>>[
-        _a2aRow(
-          id: 101,
+    test(
+      'ChatReadingSession searches sanitized remote report text without raw JSON wrapper',
+      () async {
+        final rows = <Map<String, dynamic>>[
+          _a2aRow(
+            id: 101,
+            agent: 'pi-sre',
+            contextId: '1ad57bb8-70d9-422c-bd76-a98c32e92aac',
+            outcome: 'completed',
+            summary: 'Backup volume /backups is 98% full.',
+            evidence: ['df -h /backups'],
+          ),
+        ];
+        final source = ChatReadingSource(
+          read: (offset, cursor) async => ProfileHistoryPage(
+            'sess-find',
+            rows,
+            offset,
+            50,
+            isComplete: true,
+          ),
+        );
+        final session = ChatReadingSession(source);
+        addTearDown(session.dispose);
+        await session.start();
+
+        // Raw prompt-safety wrapper must NOT match.
+        session.search('Treat the following JSON');
+        expect(session.observation.matches, isEmpty);
+
+        // Sanitized summary text matches with agent role and clean preview.
+        session.search('98% full');
+        expect(session.observation.matches, hasLength(1));
+        final match = session.observation.matches.single;
+        expect(match.role, 'pi-sre');
+        expect(match.text, contains('Backup volume /backups is 98% full.'));
+        expect(match.text, isNot(contains('Treat the following JSON')));
+      },
+    );
+
+    test(
+      'ProfileGateway.sessionTimeline sanitizes raw remote report previews',
+      () async {
+        final rawWrapper = _a2aReportContent(
           agent: 'pi-sre',
           contextId: '1ad57bb8-70d9-422c-bd76-a98c32e92aac',
-          outcome: 'completed',
-          summary: 'Backup volume /backups is 98% full.',
-          evidence: ['df -h /backups'],
-        ),
-      ];
-      final source = ChatReadingSource(
-        read: (offset, cursor) async => ProfileHistoryPage(
-          'sess-find',
-          rows,
-          offset,
-          50,
-          isComplete: true,
-        ),
-      );
-      final session = ChatReadingSession(source);
-      addTearDown(session.dispose);
-      await session.start();
-
-      // Raw prompt-safety wrapper must NOT match.
-      session.search('Treat the following JSON');
-      expect(session.observation.matches, isEmpty);
-
-      // Sanitized summary text matches with agent role and clean preview.
-      session.search('98% full');
-      expect(session.observation.matches, hasLength(1));
-      final match = session.observation.matches.single;
-      expect(match.role, 'pi-sre');
-      expect(match.text, contains('Backup volume /backups is 98% full.'));
-      expect(match.text, isNot(contains('Treat the following JSON')));
-    });
-
-    test('ProfileGateway.sessionTimeline sanitizes raw remote report previews', () async {
-      final rawWrapper = _a2aReportContent(
-        agent: 'pi-sre',
-        contextId: '1ad57bb8-70d9-422c-bd76-a98c32e92aac',
-        summary: 'Disk check done.',
-      );
-      final gw = ProfileGateway(
-        loadClientIdentity: loadTestWingClientIdentity,
-        scope: WorkspaceScope(
-          connectionId: 'conn-1',
-          connectionIdentity: 'id-1',
-          profileName: 'default',
-        ),
-        discover: () async => const ProfileDiscovery(
-          profiles: [HermesProfile(name: 'default')],
-          currentName: 'default',
-          activeName: 'default',
-        ),
-        get: (endpoint, query) async => {
-          'session_id': 'sess-tl',
-          'profile': 'default',
-          'entries': [
-            {'row_id': 1, 'preview': rawWrapper, 'timestamp': 1800000100.0},
-            {
-              'row_id': 2,
-              'preview': 'Check staging too.\n\n$rawWrapper',
-              'timestamp': 1800000200.0,
+          summary: 'Disk check done.',
+        );
+        final gw = ProfileGateway(
+          loadClientIdentity: loadTestWingClientIdentity,
+          scope: WorkspaceScope(
+            connectionId: 'conn-1',
+            connectionIdentity: 'id-1',
+            profileName: 'default',
+          ),
+          discover: () async => const ProfileDiscovery(
+            profiles: [HermesProfile(name: 'default')],
+            currentName: 'default',
+            activeName: 'default',
+          ),
+          get: (endpoint, query) async => {
+            'session_id': 'sess-tl',
+            'profile': 'default',
+            'entries': [
+              {'row_id': 1, 'preview': rawWrapper, 'timestamp': 1800000100.0},
+              {
+                'row_id': 2,
+                'preview': 'Check staging too.\n\n$rawWrapper',
+                'timestamp': 1800000200.0,
+              },
+            ],
+            'pagination': {
+              'returned': 2,
+              'has_more': false,
+              'next_cursor': null,
+              'total': 2,
             },
-          ],
-          'pagination': {
-            'returned': 2,
-            'has_more': false,
-            'next_cursor': null,
-            'total': 2,
           },
-        },
-        rpc: (_, _) async => const {},
-      );
+          rpc: (_, _) async => const {},
+        );
 
-      final page = await gw.sessionTimeline('sess-tl');
-      expect(page.entries, hasLength(2));
-      expect(page.entries[0].preview, 'Report from pi-sre');
-      expect(page.entries[0].preview, isNot(contains('Treat the following JSON')));
-      expect(page.entries[1].preview, 'Check staging too.');
-    });
+        final page = await gw.sessionTimeline('sess-tl');
+        expect(page.entries, hasLength(2));
+        expect(page.entries[0].preview, 'Report from pi-sre');
+        expect(
+          page.entries[0].preview,
+          isNot(contains('Treat the following JSON')),
+        );
+        expect(page.entries[1].preview, 'Check staging too.');
+      },
+    );
   });
 
   group('ProfileWorkspaceScreen end-to-end wiring', () {
@@ -1550,7 +1559,9 @@ void main() {
 
         // Tap floating avatar -> fires onOpenRemoteAgent.
         await tester.tap(
-          find.byKey(const ValueKey(('remote-report-avatar-tap', 'req-hist-1'))),
+          find.byKey(
+            const ValueKey(('remote-report-avatar-tap', 'req-hist-1')),
+          ),
         );
         await tester.pump();
         expect(openedRemoteAgent, 'pi-sre');
@@ -1593,7 +1604,9 @@ void main() {
 
         // Tap Follow-up in Background drawer -> stages RemoteFollowUpContext!
         await tester.tap(
-          find.byKey(const ValueKey(('remote-delegation-follow-up', 'req-bg-1'))),
+          find.byKey(
+            const ValueKey(('remote-delegation-follow-up', 'req-bg-1')),
+          ),
         );
         await tester.pumpAndSettle();
         expect(
@@ -1606,6 +1619,67 @@ void main() {
         // Unmount screen cleanly disposes session-scoped RemoteAgentsSession.
         await tester.pumpWidget(const SizedBox.shrink());
         expect(createdSession!.disposed, isTrue);
+      },
+    );
+
+    testWidgets(
+      'stock Hermes AdministrationFixture 404 on Wing A2A endpoints keeps Background dock hidden without error',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final preferences = await SharedPreferences.getInstance();
+        final app = AppPreferences(preferences);
+        final browser = _RemoteWiringBrowser();
+        final admin = AdministrationFixture('stock-hermes');
+        addTearDown(admin.server.close);
+        final controller = ProfileWorkspaceController(
+          access: ConnectionAccess(
+            connection: SavedConnection(
+              id: 'conn-stock',
+              label: 'Stock',
+              host: '127.0.0.1',
+              port: 8787,
+              apiKey: 'secret',
+            ),
+            dashboardOAuth: null,
+          ),
+          connectionIdentity: admin.server.connectionIdentity,
+          preferences: preferences,
+          appPreferences: app,
+          gatewayFactory: browser.gateway,
+        );
+        addTearDown(controller.dispose);
+        controller.healthSession(repository: admin.server);
+        await controller.initialize();
+        await controller.openSession(
+          ProfileSessionKey(controller.current!.scope, 's-remote'),
+        );
+
+        final bots = BotsSession((_) async => const []);
+        await tester.pumpWidget(
+          scaledWingTestApp(
+            brightness: Brightness.dark,
+            scale: 1.0,
+            home: ProfileWorkspaceScreen(
+              controller: controller,
+              createBotsSession: () => bots,
+            ),
+          ),
+        );
+        await tester.settleTranscript();
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey(('live-work-tab', 2, false))),
+          findsNothing,
+        );
+        expect(
+          find.text('Remote delegations could not be loaded.'),
+          findsNothing,
+        );
+        expect(find.byType(RemoteDelegationsPanel), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
       },
     );
   });

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:wing/core/models/models_dev_prices.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/server_connection_status.dart';
 
@@ -281,6 +282,9 @@ class AdministrationFixture {
     if (path == 'providers/oauth') return {'providers': []};
     if (path == 'env') return {};
     if (path == 'credentials/pool') return {'providers': {}};
+    if (path.startsWith('plugins/wing/')) {
+      throw DashboardHttpException(404, path);
+    }
     throw StateError('Unexpected $method $path');
   }
 
