@@ -582,6 +582,113 @@ void main() {
     );
 
     testWidgets(
+      'shows Ready after a newer success clears an older failure, and Last task failed only when the most recent task failed',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final transport = _FakeRemoteAgentsTransport();
+        transport.onGetJson = (endpoint, query) async {
+          if (endpoint == RemoteAgentsRepository.configEndpoint) {
+            return _configJson();
+          }
+          return {
+            'requests': [
+              // pi-sre: older failed task first in payload, newer completed task second -> Ready.
+              {
+                ..._delegationJson(
+                  id: 'req-pi-old-fail',
+                  agent: 'pi-sre',
+                  deliveryStatus: 'delivered',
+                  reportOutcome: 'failed',
+                ),
+                'created_at': '2026-12-30T10:00:00Z',
+                'updated_at': '2026-12-30T10:01:00Z',
+              },
+              {
+                ..._delegationJson(
+                  id: 'req-pi-new-ok',
+                  agent: 'pi-sre',
+                  deliveryStatus: 'delivered',
+                  reportOutcome: 'completed',
+                ),
+                'created_at': '2026-12-30T11:00:00Z',
+                'updated_at': '2026-12-30T11:02:00Z',
+              },
+              // build-bot: older completed task, newer failed task -> Last task failed.
+              {
+                ..._delegationJson(
+                  id: 'req-build-old-ok',
+                  agent: 'build-bot',
+                  deliveryStatus: 'delivered',
+                  reportOutcome: 'completed',
+                ),
+                'created_at': '2026-12-30T09:00:00Z',
+                'updated_at': '2026-12-30T09:05:00Z',
+              },
+              {
+                ..._delegationJson(
+                  id: 'req-build-new-fail',
+                  agent: 'build-bot',
+                  deliveryStatus: 'expired',
+                ),
+                'created_at': '2026-12-30T12:00:00Z',
+                'updated_at': '2026-12-30T12:05:00Z',
+              },
+            ],
+          };
+        };
+
+        final remoteSession = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        final botsSession = _emptyBotsSession();
+        addTearDown(() {
+          remoteSession.dispose();
+          botsSession.dispose();
+        });
+
+        await remoteSession.refreshConfig(explicit: true);
+        await remoteSession.refreshDelegations(explicit: true);
+
+        await tester.pumpWidget(
+          _app(
+            disableAnimations: true,
+            child: BotsContent(
+              session: botsSession,
+              remoteAgentsSession: remoteSession,
+              instanceHeader: const Text('Home Hermes'),
+              viewState: const BotsViewState(tab: 2),
+              onViewChanged: (_) {},
+              onOpenMenu: () {},
+              onOpenChat: (_) async {},
+              onOpenGroupMemberChat: (_, _) async {},
+              onOpenGroup: (_) async {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('remote-agent-row-pi-sre')),
+            matching: find.text('Ready'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Failed'), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('remote-agent-row-build-bot')),
+            matching: find.text('Last task failed'),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
       'shows unconfigured onboarding state and opens Wing Companion settings',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);

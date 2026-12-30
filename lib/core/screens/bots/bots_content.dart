@@ -1198,8 +1198,21 @@ class _BotsContentState extends State<BotsContent> {
         working: false,
       );
     }
-    if (rows.any((row) => row.isFailed)) {
-      return (label: 'Failed', color: tokens.danger, working: false);
+    RemoteDelegation? latest;
+    for (final row in rows) {
+      if (latest == null ||
+          row.updatedAt.isAfter(latest.updatedAt) ||
+          (row.updatedAt.isAtSameMomentAs(latest.updatedAt) &&
+              row.createdAt.isAfter(latest.createdAt))) {
+        latest = row;
+      }
+    }
+    if (latest != null && latest.isFailed) {
+      return (
+        label: 'Last task failed',
+        color: tokens.danger,
+        working: false,
+      );
     }
     return (label: 'Ready', color: tokens.muted, working: false);
   }
