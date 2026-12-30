@@ -29,7 +29,8 @@ const _avatarPng =
 
 class _AvatarPicker extends BotAvatarIo {
   @override
-  Future<Uint8List?> pick() async => base64Decode(_avatarPng);
+  Future<Uint8List?> pick({int maxBytes = 2000000}) async =>
+      base64Decode(_avatarPng);
 }
 
 class _DraftStorage extends InMemorySharedPreferencesStore {

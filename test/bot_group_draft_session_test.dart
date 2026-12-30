@@ -21,7 +21,7 @@ class _Picker extends BotAvatarIo {
   _Picker(this.read);
   final Future<Uint8List?> Function() read;
   @override
-  Future<Uint8List?> pick() => read();
+  Future<Uint8List?> pick({int maxBytes = 2000000}) => read();
 }
 
 class _PromptPreferences extends BotsPreferences {

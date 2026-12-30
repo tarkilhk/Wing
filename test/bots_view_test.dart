@@ -135,7 +135,8 @@ class _BotConversationBrowser extends ProfileBrowserFixture {
 
 class _RoomPicturePicker extends BotAvatarIo {
   @override
-  Future<Uint8List?> pick() => File('assets/icon/icon.png').readAsBytes();
+  Future<Uint8List?> pick({int maxBytes = 2000000}) =>
+      File('assets/icon/icon.png').readAsBytes();
 }
 
 class _ReviewBinding extends AutomatedTestWidgetsFlutterBinding {
