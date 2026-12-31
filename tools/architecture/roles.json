@@ -1046,6 +1046,11 @@
       "feature": "administration-connectors",
       "library": "lib/core/screens/administration/connection_brand_mark.dart"
     },
+    "lib/core/screens/administration/connection_brand_vectors.dart": {
+      "role": "view",
+      "feature": "administration-connectors",
+      "library": "lib/core/screens/administration/connection_brand_vectors.dart"
+    },
     "lib/core/screens/administration/connection_scheduled_tasks_page.dart": {
       "role": "view",
       "feature": "scheduled-tasks",

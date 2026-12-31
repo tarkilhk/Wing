@@ -45,6 +45,9 @@ class ConnectionMark extends StatelessWidget {
   const ConnectionMark(this.item, {super.key});
   final AppConnectionItem item;
 
+  /// True when [slug] has a bundled full-color sprite in `assets/connections/catalog.png`.
+  static bool hasCatalogLogo(String slug) => _logoIndex.containsKey(slug);
+
   @override
   Widget build(BuildContext context) {
     final index = _logoIndex[item.targetId];

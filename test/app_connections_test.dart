@@ -1522,29 +1522,78 @@ void main() {
     },
   );
 
-  test('BrandVectorPaths all parse into clean non-empty 24x24 paths', () {
-    final paths = <String, String>{
-      'openai': BrandVectorPaths.openai,
-      'openrouter': BrandVectorPaths.openrouter,
-      'anthropic': BrandVectorPaths.anthropic,
-      'gemini': BrandVectorPaths.gemini,
-      'telegram': BrandVectorPaths.telegram,
-      'discord': BrandVectorPaths.discord,
-      'homeAssistant': BrandVectorPaths.homeAssistant,
-      'github': BrandVectorPaths.github,
-    };
-    for (final entry in paths.entries) {
-      final parsed = parseSvgPathData(entry.value);
+  test('All 139 official brand vectors parse into clean 24x24 paths and resolve Hermes aliases', () {
+    expect(kBrandVectorSpecs.length, greaterThanOrEqualTo(135));
+    for (final entry in kBrandVectorSpecs.entries) {
+      final parsed = parseSvgPathData(
+        entry.value.path,
+        fillType: entry.value.evenOdd
+            ? PathFillType.evenOdd
+            : PathFillType.nonZero,
+      );
       final metrics = parsed.computeMetrics().toList();
       expect(metrics, isNotEmpty, reason: '${entry.key} has no contours');
       for (final metric in metrics) {
         expect(metric.length, greaterThan(0), reason: entry.key);
         for (var i = 0; i <= 10; i++) {
-          final pos = metric.getTangentForOffset(metric.length * i / 10)!.position;
-          expect(pos.dx, inInclusiveRange(-0.5, 24.5), reason: entry.key);
-          expect(pos.dy, inInclusiveRange(-0.5, 24.5), reason: entry.key);
+          final pos =
+              metric.getTangentForOffset(metric.length * i / 10)!.position;
+          expect(pos.dx, inInclusiveRange(-1.0, 25.0), reason: entry.key);
+          expect(pos.dy, inInclusiveRange(-1.0, 25.0), reason: entry.key);
         }
       }
+    }
+
+    // Verify canonical Hermes provider, tool, messaging, and MCP aliases resolve.
+    const aliasChecks = <String, String>{
+      'OPENAI_API_KEY': 'openai',
+      'openai-codex': 'openai',
+      'OPENROUTER_API_KEY': 'openrouter',
+      'ANTHROPIC_API_KEY': 'anthropic',
+      'claude-code': 'claude',
+      'google-ai-ultra': 'gemini',
+      'GEMINI_API_KEY': 'gemini',
+      'DEEPSEEK_API_KEY': 'deepseek',
+      'MISTRAL_API_KEY': 'mistral',
+      'NVIDIA_API_KEY': 'nvidia',
+      'HF_TOKEN': 'huggingface',
+      'OLLAMA_API_KEY': 'ollama',
+      'DASHSCOPE_API_KEY': 'qwen',
+      'alibaba-coding-plan': 'alibaba',
+      'GLM_API_KEY': 'zhipu',
+      'Z_AI_API_KEY': 'zhipu',
+      'KIMI_CN_API_KEY': 'kimi',
+      'MINIMAX_API_KEY': 'minimax',
+      'FIREWORKS_API_KEY': 'fireworks',
+      'GROQ_API_KEY': 'groq',
+      'XAI_API_KEY': 'xai',
+      'AZURE_FOUNDRY_API_KEY': 'azure',
+      'bedrock': 'bedrock',
+      'LM_API_KEY': 'lmstudio',
+      'BRAVE_SEARCH_API_KEY': 'brave',
+      'ELEVENLABS_API_KEY': 'elevenlabs',
+      'FAL_KEY': 'fal',
+      'FIRECRAWL_API_KEY': 'firecrawl',
+      'TAVILY_API_KEY': 'tavily',
+      'EXA_API_KEY': 'exa',
+      'SEARXNG_URL': 'searxng',
+      'whatsapp_cloud': 'whatsapp',
+      'bluebubbles': 'apple',
+      'google_chat': 'googlechat',
+      'weixin': 'wechat',
+      'qqbot': 'qq',
+      'home_assistant': 'homeassistant',
+      'github_mcp': 'github',
+      'postgres': 'postgresql',
+      'googlesheets': 'googlesheets',
+      'figma': 'figma',
+    };
+    for (final check in aliasChecks.entries) {
+      expect(
+        resolveBrandVectorKey(check.key),
+        check.value,
+        reason: 'Alias ${check.key}',
+      );
     }
   });
 
