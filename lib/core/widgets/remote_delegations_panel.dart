@@ -225,6 +225,17 @@ class _RemoteDelegationRow extends StatelessWidget {
                     color: tokens.onSurface,
                   ),
                 ),
+              ] else if (delegation.isFailed &&
+                  delegation.failureDetail != null) ...[
+                const SizedBox(height: WingSpacing.xs),
+                Text(
+                  delegation.failureDetail!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: tokens.typography.label.copyWith(
+                    color: tokens.onSurface,
+                  ),
+                ),
               ] else if (delegation.taskPreview.isNotEmpty) ...[
                 const SizedBox(height: WingSpacing.xs),
                 Text(
@@ -278,8 +289,28 @@ class _RemoteDelegationRow extends StatelessWidget {
         if (delegation.summaryPreview.isNotEmpty)
           ActivityDetailSection(
             block: ToolDetailBlock(
-              label: 'Summary',
+              label: delegation.isFailed ? 'Failure' : 'Summary',
               text: delegation.summaryPreview,
+              copyable: false,
+            ),
+          ),
+        if (delegation.pollError case final pollError?
+            when pollError.trim().isNotEmpty &&
+                pollError.trim() != delegation.summaryPreview)
+          ActivityDetailSection(
+            block: ToolDetailBlock(
+              label: 'Error',
+              text: pollError.trim(),
+              copyable: false,
+            ),
+          ),
+        if (delegation.statusText case final statusText?
+            when statusText.trim().isNotEmpty &&
+                statusText.trim() != delegation.summaryPreview)
+          ActivityDetailSection(
+            block: ToolDetailBlock(
+              label: 'Last status',
+              text: statusText.trim(),
               copyable: false,
             ),
           ),

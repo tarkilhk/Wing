@@ -1927,6 +1927,8 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     final preview =
         delegation.needsInput && (delegation.question?.isNotEmpty ?? false)
         ? delegation.question!
+        : delegation.isFailed && delegation.failureDetail != null
+        ? delegation.failureDetail!
         : delegation.isPollPaused && (delegation.pollError?.isNotEmpty ?? false)
         ? delegation.pollError!
         : delegation.isWorking && (delegation.statusText?.isNotEmpty ?? false)

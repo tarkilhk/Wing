@@ -14,6 +14,7 @@ import 'package:wing/core/services/remote_agents_repository.dart';
 import 'package:wing/core/services/remote_agents_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/remote_agent_avatar.dart';
+import 'package:wing/core/widgets/remote_delegations_panel.dart';
 import 'package:wing/core/widgets/remote_report_card.dart';
 
 // 1x1 transparent PNG bytes for custom avatar rendering tests.
@@ -919,12 +920,16 @@ void main() {
       expect(find.text('Evidence'), findsOneWidget);
       expect(find.text('Request ID: req-input-1'), findsOneWidget);
 
-      // Failed report also shows inline preview when collapsed.
+      // Failed report shows inline preview when collapsed and Details section when expanded.
       final failedReport = _sampleReport(
         contextId: 'req-fail-2',
         outcome: RemoteReportOutcome.failed,
-        summary: 'SSH connection timed out to db-primary.',
-        evidence: const ['connect timeout after 10s'],
+        summary: 'Remote agent reported task failure without an error message.',
+        evidence: const [
+          'A2A state: TASK_STATE_FAILED',
+          'Received via: push callback',
+          'Remote task ID: peer-task-42',
+        ],
       );
 
       await tester.pumpWidget(
@@ -943,9 +948,103 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text('SSH connection timed out to db-primary.'),
+        find.text('Remote agent reported task failure without an error message.'),
         findsOneWidget,
       );
+
+      await tester.tap(
+        find.byKey(const ValueKey(('remote-report-header', 'req-fail-2'))),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Details'), findsOneWidget);
+      expect(find.text('Evidence'), findsNothing);
+      expect(find.text('A2A state: TASK_STATE_FAILED'), findsOneWidget);
+      expect(find.text('Received via: push callback'), findsOneWidget);
+      expect(find.text('Remote task ID: peer-task-42'), findsOneWidget);
+      expect(failedReport.copyText, contains('\n\nDetails:\n- A2A state: TASK_STATE_FAILED'));
+
+      // Uncertain sent card with error_detail stays 'Outcome unknown' (never 'Rejected').
+      const uncertainSent = RemoteDelegationSentEnvelope(
+        agent: 'researcher',
+        task: 'Check backups',
+        requestId: 'req-uncertain-detail',
+        initialStatus: 'uncertain',
+        errorMessage: 'Timed out waiting for remote agent after 300s (ReadTimeout).',
+      );
+      await tester.pumpWidget(
+        _harness(
+          brightness: Brightness.dark,
+          child: const RemoteDelegationSentCard(sent: uncertainSent),
+        ),
+      );
+      expect(find.text('Outcome unknown'), findsOneWidget);
+      expect(find.text('Rejected'), findsNothing);
+      expect(
+        find.text('Timed out waiting for remote agent after 300s (ReadTimeout).'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('RemoteDelegationsPanel surfaces failure reason, error, and last status', (tester) async {
+      final transport = _FakeRemoteAgentsTransport()
+        ..onGetJson = (endpoint, query) async {
+          if (endpoint.endsWith('/requests')) {
+            return {
+              'requests': [
+                {
+                  'id': 'req-panel-fail',
+                  'origin_profile': 'default',
+                  'agent': 'pi-sre',
+                  'session_id': 'sess-1',
+                  'delivery_status': 'delivered',
+                  'report_outcome': 'failed',
+                  'created_at': 1798620000,
+                  'updated_at': 1798620060,
+                  'expires': 1798706400,
+                  'task_preview': 'Inspect cluster alerts',
+                  'summary_preview': 'Remote agent returned HTTP 502: bad gateway',
+                  'status_text': 'Checking node-2 logs',
+                  'poll_error': 'GetTask returned HTTP 502',
+                },
+              ],
+            };
+          }
+          return _configJson();
+        };
+      final repo = RemoteAgentsRepository(transport: transport);
+      final session = RemoteAgentsSession(repository: repo);
+      addTearDown(session.dispose);
+      await session.refreshDelegations(explicit: true);
+
+      for (final brightness in [Brightness.dark, Brightness.light]) {
+        for (final (width, scale) in [(390.0, 1.0), (320.0, 2.0)]) {
+          await tester.pumpWidget(
+            _harness(
+              brightness: brightness,
+              width: width,
+              textScale: scale,
+              child: RemoteDelegationsPanel(session: session),
+            ),
+          );
+          expect(tester.takeException(), isNull);
+          expect(
+            find.text('Remote agent returned HTTP 502: bad gateway'),
+            findsOneWidget,
+          );
+        }
+      }
+
+      // Expanding reveals Task, Failure, Error, and Last status sections.
+      await tester.tap(find.text('pi-sre'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Failure'), findsOneWidget);
+      expect(find.text('Error'), findsOneWidget);
+      expect(find.text('GetTask returned HTTP 502'), findsOneWidget);
+      expect(find.text('Last status'), findsOneWidget);
+      expect(find.text('Checking node-2 logs'), findsOneWidget);
     });
 
     testWidgets('renders without overflow in light & dark themes at 100% and 200% text scale', (tester) async {

@@ -645,6 +645,13 @@ final class RemoteDelegation {
       (deliveryStatus == RemoteDelegationDeliveryStatus.delivered &&
           reportOutcome == RemoteReportOutcome.failed);
 
+  /// Best available user-facing failure reason for a failed delegation.
+  String? get failureDetail {
+    if (summaryPreview.isNotEmpty) return summaryPreview;
+    if (pollError != null && pollError!.isNotEmpty) return pollError;
+    return null;
+  }
+
   String get statusLabel => switch (deliveryStatus) {
     RemoteDelegationDeliveryStatus.uncertain => 'Outcome unknown',
     RemoteDelegationDeliveryStatus.accepted => isPollPaused
@@ -823,7 +830,9 @@ final class RemoteDelegationSentEnvelope {
         retryId;
     final initialStatus = _nonEmptyString(parsedResult?['status']);
     final initialDeliveryMode = _nonEmptyString(parsedResult?['delivery_mode']);
-    final errorMessage = _nonEmptyString(parsedResult?['error']);
+    final errorMessage =
+        _nonEmptyString(parsedResult?['error']) ??
+        _nonEmptyString(parsedResult?['error_detail']);
 
     return RemoteDelegationSentEnvelope(
       agent: agent,
@@ -866,6 +875,11 @@ final class RemoteReportEnvelope {
 
   String get outcomeLabel => outcome.label;
 
+  /// Section label for [evidence]: `Details` on failed reports, `Evidence`
+  /// on completed or input-required reports.
+  String get evidenceHeading =>
+      outcome == RemoteReportOutcome.failed ? 'Details' : 'Evidence';
+
   /// One-line clean preview: question for `needsInput`, first non-empty summary
   /// line otherwise.
   String get previewLine {
@@ -884,7 +898,7 @@ final class RemoteReportEnvelope {
         if (item.trim().isNotEmpty) item.trim(),
     ];
     if (nonEmptyEvidence.isNotEmpty) {
-      buffer.write('\n\nEvidence:\n');
+      buffer.write('\n\n$evidenceHeading:\n');
       for (var i = 0; i < nonEmptyEvidence.length; i++) {
         if (i > 0) buffer.write('\n');
         buffer.write('- ${nonEmptyEvidence[i]}');

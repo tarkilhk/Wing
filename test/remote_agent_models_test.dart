@@ -329,6 +329,53 @@ void main() {
       );
       expect(failedReport.isFailed, isTrue);
       expect(failedReport.statusLabel, 'Failed');
+      expect(failedReport.failureDetail, 'Volume /backups is at 99%');
+
+      final failedWithSummary = RemoteDelegation.fromJson({
+        'id': 'req-fail-sum',
+        'origin_profile': 'default',
+        'agent': 'researcher',
+        'session_id': 'sess-1',
+        'delivery_status': 'delivered',
+        'report_outcome': 'failed',
+        'created_at': 1798620000,
+        'updated_at': 1798620060,
+        'expires': 1798706400,
+        'task_preview': 'Check backups',
+        'summary_preview': 'Remote agent returned HTTP 502: bad gateway',
+        'poll_error': 'Transient poll timeout',
+      });
+      expect(
+        failedWithSummary.failureDetail,
+        'Remote agent returned HTTP 502: bad gateway',
+      );
+
+      final failedWithPollError = RemoteDelegation.fromJson({
+        'id': 'req-fail-poll',
+        'origin_profile': 'default',
+        'agent': 'researcher',
+        'session_id': 'sess-1',
+        'delivery_status': 'expired',
+        'created_at': 1798620000,
+        'updated_at': 1798620060,
+        'expires': 1798706400,
+        'task_preview': 'Check backups',
+        'summary_preview': '',
+        'poll_error': 'GetTask returned HTTP 503',
+      });
+      expect(failedWithPollError.failureDetail, 'GetTask returned HTTP 503');
+
+      final uncertainSent = RemoteDelegationSentEnvelope.tryParse(
+        arguments: const {'agent': 'researcher', 'task': 'Check backups'},
+        resultText:
+            '{"request_id":"req-u-1","status":"uncertain","error_detail":"Timed out waiting for remote agent after 300s (ReadTimeout)."}',
+      );
+      expect(uncertainSent, isNotNull);
+      expect(uncertainSent!.initialStatus, 'uncertain');
+      expect(
+        uncertainSent.errorMessage,
+        'Timed out waiting for remote agent after 300s (ReadTimeout).',
+      );
 
       for (final (status, label) in [
         ('rejected', 'Rejected'),

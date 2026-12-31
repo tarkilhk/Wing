@@ -497,7 +497,7 @@ class _RemoteReportCardState extends State<RemoteReportCard> {
           if (report.evidence.isNotEmpty) ...[
             const SizedBox(height: WingSpacing.md),
             Text(
-              'Evidence',
+              report.evidenceHeading,
               style: tokens.typography.label.copyWith(
                 color: mutedText,
                 fontWeight: FontWeight.w600,
@@ -1134,6 +1134,18 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
           paused: false,
           active: false,
           canCheck: false,
+          inlinePreview: d.failureDetail ?? sent.errorMessage,
+          footerStatus: null,
+        );
+      }
+      if (d.isUnknownOutcome) {
+        return (
+          label: d.statusLabel,
+          color: tokens.warning,
+          livePulse: false,
+          paused: false,
+          active: false,
+          canCheck: false,
           inlinePreview: d.pollError ?? sent.errorMessage,
           footerStatus: null,
         );
@@ -1196,6 +1208,18 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
     }
 
     // Fallback before live delegation row hydrates (or historical archived call).
+    if (sent.initialStatus == 'uncertain') {
+      return (
+        label: 'Outcome unknown',
+        color: tokens.warning,
+        livePulse: false,
+        paused: false,
+        active: false,
+        canCheck: false,
+        inlinePreview: sent.errorMessage,
+        footerStatus: null,
+      );
+    }
     if (sent.errorMessage != null || sent.initialStatus == 'rejected') {
       return (
         label: 'Rejected',
@@ -1205,18 +1229,6 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
         active: false,
         canCheck: false,
         inlinePreview: sent.errorMessage,
-        footerStatus: null,
-      );
-    }
-    if (sent.initialStatus == 'uncertain') {
-      return (
-        label: 'Outcome unknown',
-        color: tokens.warning,
-        livePulse: false,
-        paused: false,
-        active: false,
-        canCheck: false,
-        inlinePreview: null,
         footerStatus: null,
       );
     }
