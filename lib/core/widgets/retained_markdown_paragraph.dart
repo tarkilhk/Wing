@@ -62,13 +62,6 @@ Widget _retainBlock(Widget child, int index) {
 }
 
 Widget _retainInlineRun(Widget child, int index) {
-  if (child is SelectableText) {
-    return child.textSpan != null &&
-            child.textSpan!.children?.isEmpty != true &&
-            child.key is UniqueKey
-        ? _ParagraphText(key: ValueKey((index, 0)), text: child)
-        : viewportSelection(_withCiteContextMenu(child));
-  }
   if (child is! Wrap) return child;
   return Wrap(
     key: child.key,
@@ -90,37 +83,10 @@ Widget _retainInlineRun(Widget child, int index) {
             text.key is UniqueKey)
           _ParagraphText(key: ValueKey((index, position)), text: text)
         else if (text is SelectableText)
-          viewportSelection(_withCiteContextMenu(text))
+          viewportSelection(text)
         else
           text,
     ],
-  );
-}
-
-SelectableText _withCiteContextMenu(SelectableText text) {
-  if (text.textSpan != null) {
-    return SelectableText.rich(
-      text.textSpan!,
-      key: text.key,
-      style: text.style,
-      textScaler: text.textScaler,
-      textAlign: text.textAlign,
-      selectionWidthStyle: .tight,
-      contextMenuBuilder: buildCiteAwareContextMenu,
-      onSelectionChanged: text.onSelectionChanged,
-      onTap: text.onTap,
-    );
-  }
-  return SelectableText(
-    text.data ?? '',
-    key: text.key,
-    style: text.style,
-    textScaler: text.textScaler,
-    textAlign: text.textAlign,
-    selectionWidthStyle: .tight,
-    contextMenuBuilder: buildCiteAwareContextMenu,
-    onSelectionChanged: text.onSelectionChanged,
-    onTap: text.onTap,
   );
 }
 
