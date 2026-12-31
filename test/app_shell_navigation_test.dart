@@ -962,9 +962,7 @@ void main() {
                 'provider': 'example',
                 'model': 'Work model',
               },
-              '/api/skills' ||
-              '/api/tools/toolsets' ||
-              '/api/cron/jobs' => {'data': []},
+              '/api/skills' || '/api/tools/toolsets' => {'data': []},
               '/api/providers/oauth' => {'providers': []},
               '/api/mcp/servers' => {
                 'servers': [
@@ -1073,7 +1071,6 @@ void main() {
         '/api/model/info',
         '/api/skills',
         '/api/tools/toolsets',
-        '/api/cron/jobs',
         '/api/providers/oauth',
         '/api/mcp/servers',
       };
@@ -1301,6 +1298,16 @@ void main() {
     expect(tester.takeException(), isNull);
     await navigate(tester, AppDestination.administration);
     expect(find.byType(HermesAdministrationContent), findsOneWidget);
+    expect(find.text('Connections'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Models and reasoning'),
+      200,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first,
+    );
     expect(find.text('Models and reasoning'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
