@@ -1095,6 +1095,10 @@ void main() {
       expect(find.byKey(const Key('approval-audit-ready')), findsOneWidget);
       expect(find.byKey(const Key('approval-audit-mismatch')), findsOneWidget);
       expect(find.text('Reads and prints ~/.hermes/.env.'), findsOneWidget);
+      expect(find.byKey(const ValueKey('jump-to-latest')), findsNothing);
+      expect(find.text('Waiting for your approval'), findsNothing);
+      expect(_decisionButton('Approve once').hitTestable(), findsOneWidget);
+      expect(_decisionButton('Reject').hitTestable(), findsOneWidget);
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('studio-loading-slot')),

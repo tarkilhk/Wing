@@ -604,6 +604,31 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     final previous = _rowHeights[key];
     _rowHeights[key] = height;
     if (previous != null) _scroll.recordRowHeightChange(row, height - previous);
+    // Keep live approval/input buttons anchored at the bottom when the tail
+    // card grows asynchronously (for example when a background script audit
+    // resolves) while the reader is already looking at the tail.
+    if (key == _tail &&
+        previous != null &&
+        height > previous &&
+        widget.presentation.needsInput &&
+        _scroll.hasClients &&
+        !_scroll.position.isScrollingNotifier.value &&
+        _latestDistance > 0 &&
+        _latestDistance <= (height - previous) + 32) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            !_scroll.hasClients ||
+            _scroll.position.isScrollingNotifier.value) {
+          return;
+        }
+        if (widget.presentation.needsInput &&
+            _latestDistance > 0 &&
+            _latestDistance <= (height - previous) + 32) {
+          _scroll.jumpTo(0);
+          _updateJump();
+        }
+      });
+    }
   }
 
   int _layoutGeneration = 0;
@@ -961,6 +986,29 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     });
   }
 
+  bool _isTailVisible() {
+    final tailContext = _tail.currentContext;
+    final viewportContext = _viewport.currentContext;
+    if (tailContext == null || viewportContext == null) return false;
+    final tailBox = tailContext.findRenderObject();
+    final viewportBox = viewportContext.findRenderObject();
+    if (tailBox is! RenderBox ||
+        !tailBox.attached ||
+        !tailBox.hasSize ||
+        viewportBox is! RenderBox ||
+        !viewportBox.attached ||
+        !viewportBox.hasSize) {
+      return false;
+    }
+    final viewportTop = viewportBox.localToGlobal(Offset.zero).dy;
+    final viewportBottom = viewportTop + viewportBox.size.height;
+    final tailTop = tailBox.localToGlobal(Offset.zero).dy;
+    final tailBottom = tailTop + tailBox.size.height;
+    final visibleTop = math.max(viewportTop, tailTop);
+    final visibleBottom = math.min(viewportBottom, tailBottom);
+    return visibleBottom - visibleTop >= 48;
+  }
+
   void _updateJump() {
     if (!mounted || !_scroll.hasClients) return;
     _scheduleNoticeVisibility();
@@ -983,6 +1031,12 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
       }
     }
     final attention = widget.presentation.needsInput;
+    // Never replace a visible approval/input card's bottom action buttons with
+    // the separate "Input needed" jump bar while the card itself is on screen.
+    if (attention && _isTailVisible()) {
+      _jumpLabel.value = null;
+      return;
+    }
     _jumpLabel.value =
         distance <= 24 || (distance <= 48 && !_hasNewContent && !attention)
         ? null
@@ -1129,9 +1183,10 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
         !_scroll.hasClients) {
       return;
     }
+    final bottomTolerance = widget.presentation.needsInput ? 24.0 : 0.5;
     final atBottom =
         _jumping ||
-        (_latestDistance <= 0.5 &&
+        (_latestDistance <= bottomTolerance &&
             !_scroll.position.isScrollingNotifier.value);
     TranscriptAnchorBox? anchor;
     double? top;

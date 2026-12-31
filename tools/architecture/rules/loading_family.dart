@@ -9,6 +9,11 @@ import '../rule_helpers.dart';
 const id = 'ARCH_LOADING_FAMILY';
 const owner = 'lib/core/widgets/studio_loading.dart';
 const desktopChatRows = 'lib/core/screens/profile_workspace_browser.dart';
+const workingBorderOwners = {
+  desktopChatRows,
+  'lib/core/widgets/gateway_approval_panel.dart',
+  'lib/core/widgets/chat_working_border.dart',
+};
 const workStatusOwners = {
   'lib/core/widgets/profile_chat_indicator.dart',
   'lib/core/widgets/profile_activity_status.dart',
@@ -98,8 +103,7 @@ class _References extends RecursiveAstVisitor<void> {
               path != owner &&
               !workStatusOwners.contains(path) ||
           symbol == 'ChatWorkingBorder' &&
-              path != desktopChatRows &&
-              path != 'lib/core/widgets/chat_working_border.dart');
+              !workingBorderOwners.contains(path));
   void inspect(AstNode node, String name, String? prefix, int offset) {
     if (!namespace.names.contains(name) ||
         ((node is! NamedType || node.parent is ConstructorName) &&

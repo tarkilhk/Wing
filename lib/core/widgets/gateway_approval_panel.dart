@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../models/gateway_approval.dart';
 import '../theme/wing_theme.dart';
+import 'chat_working_border.dart';
 import 'selection_viewport.dart';
 import 'source_code_text.dart';
 import 'studio_error.dart';
@@ -792,59 +793,63 @@ class _ApprovalAuditCard extends StatelessWidget {
     }
 
     if (auditState.isLoading) {
-      return Container(
-        key: const Key('approval-audit-loading'),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        decoration: BoxDecoration(
-          color: tokens.surface,
-          borderRadius: WingRadius.control,
-          border: Border.all(color: tokens.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.verified_user_outlined,
-                  size: 14,
-                  color: tokens.muted,
-                ),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    expandedDetails ? 'INDEPENDENT AUDIT' : 'SCRIPT AUDIT',
-                    style: tokens.typography.label.copyWith(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.4,
-                      color: tokens.muted,
+      return ChatWorkingBorder(
+        working: true,
+        color: tokens.accent,
+        child: Container(
+          key: const Key('approval-audit-loading'),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: BoxDecoration(
+            color: tokens.surface,
+            borderRadius: WingRadius.control,
+            border: Border.all(color: tokens.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.verified_user_outlined,
+                    size: 14,
+                    color: tokens.accent,
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      expandedDetails ? 'INDEPENDENT AUDIT' : 'SCRIPT AUDIT',
+                      style: tokens.typography.label.copyWith(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.4,
+                        color: tokens.accent,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            StudioSkeletonLine(
-              style: theme.textTheme.bodySmall,
-              widthFactor: 0.94,
-              semanticsLabel: 'Auditing command',
-            ),
-            const SizedBox(height: 6),
-            StudioSkeletonLine(
-              style: theme.textTheme.bodySmall,
-              widthFactor: 0.72,
-            ),
-            const SizedBox(height: 8),
-            const Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                StudioSkeletonBar(width: 96, height: 18, radius: 4),
-                StudioSkeletonBar(width: 82, height: 18, radius: 4),
-              ],
-            ),
-          ],
+                ],
+              ),
+              const SizedBox(height: 8),
+              StudioSkeletonLine(
+                style: theme.textTheme.bodySmall,
+                widthFactor: 0.94,
+                semanticsLabel: 'Auditing command',
+              ),
+              const SizedBox(height: 6),
+              StudioSkeletonLine(
+                style: theme.textTheme.bodySmall,
+                widthFactor: 0.72,
+              ),
+              const SizedBox(height: 8),
+              const Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  StudioSkeletonBar(width: 96, height: 18, radius: 4),
+                  StudioSkeletonBar(width: 82, height: 18, radius: 4),
+                ],
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -1003,10 +1008,14 @@ class _ApprovalAuditCard extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             result.summary,
+            maxLines: expandedDetails ? null : 3,
+            overflow: expandedDetails
+                ? TextOverflow.visible
+                : TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(
               color: tokens.onSurface,
               fontSize: 12.5,
-              height: 1.42,
+              height: 1.4,
             ),
           ),
           if (!expandedDetails && result.facts.isNotEmpty) ...[
@@ -1437,7 +1446,7 @@ class _ApprovalPanelState extends State<GatewayApprovalPanel> {
           final availableHeight =
               MediaQuery.sizeOf(context).height -
               MediaQuery.viewInsetsOf(context).bottom;
-          final preferred = availableHeight * 0.32;
+          final preferred = availableHeight * 0.30;
           final bodyMaxHeight = constraints.hasBoundedHeight
               ? math.min(
                   preferred,
@@ -1474,7 +1483,7 @@ class _ApprovalPanelState extends State<GatewayApprovalPanel> {
               ],
               Container(
                 key: const Key('approval-card'),
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: tokens.raised,
                   borderRadius: WingRadius.card,
@@ -1617,7 +1626,7 @@ class _ApprovalPanelState extends State<GatewayApprovalPanel> {
                               showDetailsDisclosure:
                                   widget.request.boundary == null &&
                                   !widget.request.hasNonLocalRunsOn,
-                              codeMaxHeight: 120,
+                              codeMaxHeight: 112,
                               beforeSubject:
                                   widget.auditState.status !=
                                       ApprovalAuditStatus.idle

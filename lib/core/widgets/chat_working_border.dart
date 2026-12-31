@@ -12,10 +12,12 @@ class ChatWorkingBorder extends StatefulWidget {
     super.key,
     required this.working,
     required this.child,
+    this.color,
   });
 
   final bool working;
   final Widget child;
+  final Color? color;
 
   @override
   State<ChatWorkingBorder> createState() => _ChatWorkingBorderState();
@@ -68,9 +70,10 @@ class _ChatWorkingBorderState extends State<ChatWorkingBorder>
                 child: CustomPaint(
                   painter: _WorkingBorderPainter(
                     _animation,
-                    Theme.of(context).brightness == Brightness.dark
-                        ? tokens.onSurface
-                        : tokens.muted,
+                    widget.color ??
+                        (Theme.of(context).brightness == Brightness.dark
+                            ? tokens.onSurface
+                            : tokens.muted),
                   ),
                 ),
               ),

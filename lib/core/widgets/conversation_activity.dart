@@ -171,6 +171,7 @@ final class ConversationActivity {
     unconfirmedSubagentIds: inspection.state.unconfirmedSubagentIds,
     saving: saving,
     executionInTranscript: _hasVisibleLiveExecution,
+    approvalInTranscript: runtime.approval != null,
   );
 
   Widget dock({

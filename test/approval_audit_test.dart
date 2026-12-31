@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/gateway_approval.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/chat_working_border.dart';
 import 'package:wing/core/widgets/gateway_approval_panel.dart';
 import 'package:wing/core/widgets/source_code_text.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
@@ -228,11 +229,18 @@ void main() {
           tokens.accent,
         );
 
-        // Post-frame auto-audit fires and drives pulsing Wing + StudioSkeletonLine.
+        // Post-frame auto-audit fires and drives pulsing Wing, ChatWorkingBorder,
+        // and StudioSkeletonLine.
         await tester.pump();
         await tester.pump();
         expect(ensureCalls, 1);
         expect(find.byKey(const Key('approval-audit-loading')), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (widget) => widget is ChatWorkingBorder && widget.working,
+          ),
+          findsOneWidget,
+        );
         expect(find.byType(StudioSkeletonLine), findsWidgets);
         expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(find.byType(StudioLoading), findsOneWidget);
@@ -271,6 +279,7 @@ void main() {
         expect(find.byKey(const Key('approval-audit-ready')), findsOneWidget);
         expect(find.byKey(const Key('approval-audit-matches')), findsOneWidget);
         expect(find.text('Matches intent'), findsOneWidget);
+        expect(find.byType(ChatWorkingBorder), findsNothing);
         expect(find.byType(StudioLoading), findsNothing);
 
         if (_capture) {

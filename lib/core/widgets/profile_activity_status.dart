@@ -21,10 +21,12 @@ class ProfileActivityStatus extends StatelessWidget {
     required this.unconfirmedSubagentIds,
     required this.saving,
     this.executionInTranscript = false,
+    this.approvalInTranscript = false,
   });
 
   final bool saving;
   final bool executionInTranscript;
+  final bool approvalInTranscript;
 
   String? get label {
     if (runtime.openingError != null) {
@@ -37,9 +39,10 @@ class ProfileActivityStatus extends StatelessWidget {
       return null;
     }
     if (runtime.needsInput) {
-      return runtime.approval != null
-          ? 'Waiting for your approval'
-          : 'Waiting for your reply';
+      if (runtime.approval != null) {
+        return approvalInTranscript ? null : 'Waiting for your approval';
+      }
+      return 'Waiting for your reply';
     }
     switch (runtime.execution) {
       case ChatExecution.submitting:
