@@ -224,6 +224,55 @@ void main() {
     },
   );
 
+  testWidgets(
+    'live voice dock renders lane and API cost estimate without cluttering subscription calls',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 720);
+      addTearDown(tester.view.reset);
+
+      for (final (protocol, expectedText, expectCost) in [
+        ('live', '1.2 · ~\$0.00', true),
+        ('frameless_bidi', 'ChatGPT', false),
+      ]) {
+        final chat = VoiceChatFixture(protocol: protocol);
+        final transport = VoiceTransportFixture();
+        final voice = LiveVoiceSession(
+          createTransport: () => transport,
+          background: VoiceBackgroundFixture(),
+        );
+        await voice.start(chat);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(2.0)),
+              child: LiveVoiceScope(
+                session: voice,
+                openChat: (_) async {},
+                child: LiveVoiceLayout(child: child!),
+              ),
+            ),
+            home: const Scaffold(body: SizedBox.shrink()),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.textContaining(expectedText), findsOneWidget);
+        if (!expectCost) {
+          expect(find.textContaining('~\$'), findsNothing);
+        }
+        await tester.pumpWidget(const SizedBox());
+        await voice.end();
+        voice.dispose();
+        chat.dispose();
+      }
+    },
+  );
+
   for (final brightness in const [Brightness.dark]) {
     for (final scale in const [1.0]) {
       for (final fail in [false, true]) {

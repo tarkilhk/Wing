@@ -652,9 +652,39 @@ void main() {
       expect(voice.identity?.lane, LiveVoiceLane.apiKey);
       expect(voice.identity?.model, 'gpt-live-1.2');
       expect(voice.identity?.wire, LiveVoiceWireProtocol.live);
-      await voice.end();
+      expect(voice.stats?.lane, LiveVoiceLane.apiKey);
+      expect(voice.stats?.model, 'gpt-live-1.2');
+      expect(voice.stats?.videoSeconds, 0);
+      expect(voice.stats?.estimatedApiCostUsd, isNotNull);
+      transport.event({
+        'type': 'session.closed',
+        'reason': 'close_requested',
+        'usage': {
+          'seconds': 45,
+          'active_seconds': 42,
+          'paused_seconds': 3,
+          'video_seconds': 0,
+        },
+      });
+      await settleVoice();
       expect(voice.capabilities, isNull);
       expect(voice.identity, isNull);
+      expect(voice.stats, isNull);
+      expect(voice.lastCallStats?.lane, LiveVoiceLane.apiKey);
+      expect(voice.lastCallStats?.model, 'gpt-live-1.2');
+      expect(voice.lastCallStats?.providerUsage?.seconds, 45);
+      expect(voice.lastCallStats?.providerUsage?.activeSeconds, 42);
+      expect(voice.lastCallStats?.providerUsage?.pausedSeconds, 3);
+      expect(voice.lastCallStats?.providerUsage?.videoSeconds, 0);
+
+      // Starting a new call clears prior lastCallStats cleanly.
+      final next = VoiceChatFixture();
+      addTearDown(next.dispose);
+      await voice.start(next);
+      expect(voice.lastCallStats, isNull);
+      expect(voice.stats?.lane, LiveVoiceLane.subscription);
+      expect(voice.stats?.estimatedApiCostUsd, isNull);
+      await voice.end();
     },
   );
 }

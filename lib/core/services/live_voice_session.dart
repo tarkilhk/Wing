@@ -10,8 +10,10 @@ import 'live_voice_protocol.dart';
 export 'live_voice_protocol.dart'
     show
         LiveVoiceCallIdentity,
+        LiveVoiceCallStats,
         LiveVoiceCapabilities,
         LiveVoiceLane,
+        LiveVoiceProviderUsage,
         LiveVoiceWireProtocol;
 
 /// The canonical conversation owner supplies all work commands and observations.
@@ -86,6 +88,19 @@ class LiveVoiceSession extends ChangeNotifier {
   DateTime? get connectedAt => _connectedAt;
   LiveVoiceCapabilities? get capabilities => _capabilities;
   LiveVoiceCallIdentity? get identity => _identity;
+  LiveVoiceCallStats? get stats {
+    final identity = _identity;
+    if (_connectedAt == null || identity == null) return null;
+    return LiveVoiceCallStats(
+      lane: identity.lane,
+      model: identity.model,
+      elapsedSeconds: _callWatch.elapsed.inSeconds.clamp(0, 864000),
+      videoSeconds: 0,
+      providerUsage: _providerUsage,
+    );
+  }
+
+  LiveVoiceCallStats? get lastCallStats => _lastCallStats;
   final _transcripts = <ProfileSessionKey, List<LiveVoiceTurn>>{};
   final _pendingSpeech = <bool, int>{};
   int _speechSequence = 0;
@@ -188,8 +203,11 @@ class LiveVoiceSession extends ChangeNotifier {
   String? _notice;
   String _caption = '';
   DateTime? _connectedAt;
+  final Stopwatch _callWatch = Stopwatch();
   LiveVoiceCapabilities? _capabilities;
   LiveVoiceCallIdentity? _identity;
+  LiveVoiceProviderUsage? _providerUsage;
+  LiveVoiceCallStats? _lastCallStats;
   String _input = '', _output = '';
   String _recentSpeech = '';
   String _greeting = '';
@@ -247,8 +265,13 @@ class LiveVoiceSession extends ChangeNotifier {
     _notice = null;
     _caption = '';
     _connectedAt = null;
+    _callWatch
+      ..stop()
+      ..reset();
     _capabilities = null;
     _identity = null;
+    _providerUsage = null;
+    _lastCallStats = null;
     _input = _output = _recentSpeech = _greeting = '';
     _releaseId = null;
     _heldWorkStatus = null;
@@ -398,6 +421,9 @@ class LiveVoiceSession extends ChangeNotifier {
         _connectTimeout?.cancel();
         _phase = LiveVoicePhase.listening;
         _connectedAt = DateTime.now();
+        _callWatch
+          ..reset()
+          ..start();
         _replies
           ..clear()
           ..addAll(_conversation!.completedReplies);
@@ -452,6 +478,7 @@ class LiveVoiceSession extends ChangeNotifier {
             'Voice rejected an update. The call is still connected; check the chat for task results.';
         _changed();
       case VoiceClosed():
+        if (parsed.usage != null) _providerUsage = parsed.usage;
         final message = switch (parsed.reason) {
           'expired' =>
             'Voice reached its session duration limit. Start a new call to continue.',
@@ -636,6 +663,9 @@ class LiveVoiceSession extends ChangeNotifier {
 
   Future<void> _close(String? failure) async {
     // Revoke dispatch immediately, then release audio before waiting for I/O.
+    _callWatch.stop();
+    final finalStats = stats;
+    if (finalStats != null) _lastCallStats = finalStats;
     final conversation = _conversation;
     final releaseId = _releaseId;
     _releaseId = null;
@@ -660,8 +690,11 @@ class LiveVoiceSession extends ChangeNotifier {
       /* Audio has already closed. */
     }
     _conversation = null;
+    _connectedAt = null;
+    _callWatch.reset();
     _capabilities = null;
     _identity = null;
+    _providerUsage = null;
     _phase = failure == null ? LiveVoicePhase.idle : LiveVoicePhase.failed;
     _error = failure;
     if (failure != null) _notice = null;

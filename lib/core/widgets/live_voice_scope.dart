@@ -445,8 +445,11 @@ class _LiveVoiceStatusState extends State<_LiveVoiceStatus> {
   @override
   Widget build(BuildContext context) {
     final voice = widget.voice;
+    final stats = voice.stats;
     final since = voice.connectedAt;
-    final seconds = since == null
+    final seconds = stats != null
+        ? stats.elapsedSeconds
+        : since == null
         ? 0
         : DateTime.now().difference(since).inSeconds.clamp(0, 864000);
     final elapsed =
@@ -454,14 +457,14 @@ class _LiveVoiceStatusState extends State<_LiveVoiceStatus> {
     final status = switch (voice.phase) {
       LiveVoicePhase.connecting => 'Connecting voice…',
       LiveVoicePhase.ending => 'Ending voice…',
-      _ => '${voice.muted ? 'Muted' : 'Voice'} · $elapsed',
+      _ => _listeningStatus(voice.muted, elapsed, stats),
     };
     final pending = voice.busy || voice.audioChanging || widget.opening;
     final label = widget.opening
         ? 'Opening voice chat'
         : voice.audioChanging
         ? 'Updating voice audio'
-        : status;
+        : _semanticStatus(status, stats, voice.phase);
     final color = Theme.of(context).colorScheme.primary;
     return Semantics(
       label: label,
@@ -495,6 +498,50 @@ class _LiveVoiceStatusState extends State<_LiveVoiceStatus> {
         ),
       ),
     );
+  }
+
+  static String _listeningStatus(
+    bool muted,
+    String elapsed,
+    LiveVoiceCallStats? stats,
+  ) {
+    final parts = <String>[muted ? 'Muted' : 'Voice', elapsed];
+    if (stats != null) {
+      switch (stats.lane) {
+        case LiveVoiceLane.apiKey:
+          parts.add(stats.shortModelLabel ?? 'API');
+          final cost = stats.formattedEstimatedCost;
+          if (cost != null) parts.add(cost);
+        case LiveVoiceLane.subscription:
+          parts.add('ChatGPT');
+        case LiveVoiceLane.nous:
+          parts.add('Nous');
+        case LiveVoiceLane.unknown:
+          break;
+      }
+    }
+    return parts.join(' · ');
+  }
+
+  static String _semanticStatus(
+    String visible,
+    LiveVoiceCallStats? stats,
+    LiveVoicePhase phase,
+  ) {
+    if (phase != LiveVoicePhase.listening || stats == null) return visible;
+    final laneText = switch (stats.lane) {
+      LiveVoiceLane.apiKey =>
+        stats.model == null ? 'OpenAI API' : 'OpenAI API ${stats.model}',
+      LiveVoiceLane.subscription => 'ChatGPT subscription',
+      LiveVoiceLane.nous => 'Nous credits',
+      LiveVoiceLane.unknown => null,
+    };
+    final cost = stats.formattedEstimatedCost;
+    return [
+      visible.split(' · ').take(2).join(' · '),
+      ?laneText,
+      if (cost != null) 'estimated $cost',
+    ].join(' · ');
   }
 }
 

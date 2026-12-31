@@ -238,6 +238,17 @@ class SettingsEditSession extends ChangeNotifier {
     _values[key] = immutableSetting(value);
     _texts[key] = field.format(value);
     _inputErrors.remove(key);
+    if (key == 'voice.gpt_live.auth' && value is String) {
+      final voiceField = _field('voice.gpt_live.voice');
+      final currentVoice = _values['voice.gpt_live.voice'];
+      if (voiceField != null &&
+          currentVoice is String &&
+          !isGptLiveVoiceCompatibleWithAuth(currentVoice, value)) {
+        _values['voice.gpt_live.voice'] = '';
+        _texts['voice.gpt_live.voice'] = '';
+        _inputErrors.remove('voice.gpt_live.voice');
+      }
+    }
     if (!_uncertain) {
       _error = null;
     }

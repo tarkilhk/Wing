@@ -376,12 +376,57 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Bailin (Mandarin) · API / Nous'), findsWidgets);
 
-      // Switching to subscription flags it as unused by ChatGPT instead of offering it.
+      // Switching to subscription auto-resets the API-only voice to Default (Sol).
       await tester.tap(find.text('Auto').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('ChatGPT subscription').last);
       await tester.pumpAndSettle();
-      expect(find.text('Bailin (not used by ChatGPT)'), findsWidgets);
+      expect(find.text('Default (Sol)'), findsWidgets);
+      expect(find.text('Bailin (not used by ChatGPT)'), findsNothing);
+
+      await tester.tap(find.byTooltip('Save changes'));
+      await tester.pumpAndSettle();
+      expect(
+        setting(f.configs['personal']!, 'voice.gpt_live.auth'),
+        'subscription',
+      );
+      expect(setting(f.configs['personal']!, 'voice.gpt_live.voice'), '');
+    },
+  );
+
+  testWidgets(
+    'switching GPT-Live auth from subscription to API key auto-resets ChatGPT-only voice',
+    (tester) async {
+      final f = ProfileVoiceFixture();
+      setSetting(f.configs['personal']!, 'voice.gpt_live.auth', 'subscription');
+      setSetting(f.configs['personal']!, 'voice.gpt_live.voice', 'sol');
+      setSetting(f.configs['personal']!, 'voice.gpt_live.model', 'gpt-live-1.2');
+      setSetting(f.configs['personal']!, 'voice.gpt_live.instructions', '');
+      setSetting(f.configs['personal']!, 'voice.greeting', true);
+      final device = VoiceDeviceFixture();
+      addTearDown(device.stream.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: profileVoicePage(f.server.profile('personal'), device: device),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Live voice (GPT-Live)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sol'), findsWidgets);
+
+      await tester.tap(find.text('ChatGPT subscription').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OpenAI API key').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Default (Cedar)'), findsWidgets);
+      expect(find.text('Sol (ChatGPT only)'), findsNothing);
+
+      await tester.tap(find.byTooltip('Save changes'));
+      await tester.pumpAndSettle();
+      expect(setting(f.configs['personal']!, 'voice.gpt_live.auth'), 'api_key');
+      expect(setting(f.configs['personal']!, 'voice.gpt_live.voice'), '');
     },
   );
 

@@ -167,14 +167,96 @@ LiveVoiceCallIdentity resolveLiveVoiceCallIdentity({
   );
 }
 
+/// Optional provider-reported usage counters from `session.closed`.
+class LiveVoiceProviderUsage {
+  const LiveVoiceProviderUsage({
+    this.seconds,
+    this.activeSeconds,
+    this.pausedSeconds,
+    this.videoSeconds,
+  });
+
+  final num? seconds;
+  final num? activeSeconds;
+  final num? pausedSeconds;
+  final num? videoSeconds;
+
+  bool get isEmpty =>
+      seconds == null &&
+      activeSeconds == null &&
+      pausedSeconds == null &&
+      videoSeconds == null;
+}
+
+/// Audio and (in later video milestones) active video call metrics and
+/// metered OpenAI API cost estimate for a single live voice call.
+class LiveVoiceCallStats {
+  const LiveVoiceCallStats({
+    required this.lane,
+    this.model,
+    this.elapsedSeconds = 0,
+    this.videoSeconds = 0,
+    this.providerUsage,
+  });
+
+  static const double apiAudioRatePerMinute = 0.05;
+  static const double apiVideoRatePerMinute = 0.07;
+
+  final LiveVoiceLane lane;
+  final String? model;
+
+  /// Monotonic elapsed seconds since `session.started` (`VoiceReady`).
+  final int elapsedSeconds;
+
+  /// Active video-streaming seconds (camera or screen share; 0 for audio-only).
+  final int videoSeconds;
+
+  /// Optional provider-reported usage from `session.closed`, when received.
+  final LiveVoiceProviderUsage? providerUsage;
+
+  int get audioOnlySeconds =>
+      (elapsedSeconds - videoSeconds.clamp(0, elapsedSeconds)).clamp(
+        0,
+        elapsedSeconds,
+      );
+
+  /// Estimated USD spend for direct OpenAI API key calls only; `null` for
+  /// ChatGPT subscription, Nous credits, or unresolved lanes.
+  double? get estimatedApiCostUsd {
+    if (lane != LiveVoiceLane.apiKey) return null;
+    final clampedVideo = videoSeconds.clamp(0, elapsedSeconds);
+    final audioOnly = elapsedSeconds - clampedVideo;
+    return ((audioOnly * apiAudioRatePerMinute) +
+            (clampedVideo * apiVideoRatePerMinute)) /
+        60.0;
+  }
+
+  /// Compact model label for the call status line (e.g. `1.2`, `1.1`).
+  String? get shortModelLabel {
+    final raw = model?.trim().toLowerCase();
+    if (raw == null || raw.isEmpty) return null;
+    final match = RegExp(r'^gpt-live-(\d+(?:\.\d+)?)').firstMatch(raw);
+    return match?.group(1) ?? model!.trim();
+  }
+
+  /// Formatted metered API estimate (e.g. `~$0.05`), or `null` when not metered
+  /// on an OpenAI API key.
+  String? get formattedEstimatedCost {
+    final cost = estimatedApiCostUsd;
+    if (cost == null) return null;
+    return '~\$${cost.toStringAsFixed(2)}';
+  }
+}
+
 sealed class VoiceProtocolEvent {}
 
 final class VoiceReady extends VoiceProtocolEvent {}
 
 final class VoiceClosed extends VoiceProtocolEvent {
-  VoiceClosed(this.reason, {this.usageSeconds});
+  VoiceClosed(this.reason, {this.usage});
   final String? reason;
-  final num? usageSeconds;
+  final LiveVoiceProviderUsage? usage;
+  num? get usageSeconds => usage?.seconds;
 }
 
 final class VoiceCommandError extends VoiceProtocolEvent {}
@@ -398,13 +480,28 @@ class LiveVoiceProtocol {
       return VoiceCommandError();
     }
     if (type == 'session.closed' || type == 'session.error') {
-      final usage = event['usage'];
-      final seconds = usage is Map && usage['seconds'] is num
-          ? usage['seconds'] as num
-          : null;
+      final rawUsage = event['usage'];
+      LiveVoiceProviderUsage? usage;
+      if (rawUsage is Map) {
+        final parsed = LiveVoiceProviderUsage(
+          seconds: rawUsage['seconds'] is num
+              ? rawUsage['seconds'] as num
+              : null,
+          activeSeconds: rawUsage['active_seconds'] is num
+              ? rawUsage['active_seconds'] as num
+              : null,
+          pausedSeconds: rawUsage['paused_seconds'] is num
+              ? rawUsage['paused_seconds'] as num
+              : null,
+          videoSeconds: rawUsage['video_seconds'] is num
+              ? rawUsage['video_seconds'] as num
+              : null,
+        );
+        if (!parsed.isEmpty) usage = parsed;
+      }
       return VoiceClosed(
         event['reason'] is String ? event['reason'] as String : null,
-        usageSeconds: seconds,
+        usage: usage,
       );
     }
     if (isLiveApi) {

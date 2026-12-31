@@ -437,4 +437,64 @@ User's preferred name is Alex.
       expect(unexplained.model, isNull);
     },
   );
+
+  test(
+    'session.closed parses rich provider usage and LiveVoiceCallStats computes API-only estimates',
+    () {
+      final protocol = LiveVoiceProtocol(LiveVoiceWireProtocol.live);
+      final closed =
+          protocol.accept({
+                'type': 'session.closed',
+                'reason': 'close_requested',
+                'usage': {
+                  'seconds': 125,
+                  'active_seconds': 120,
+                  'paused_seconds': 5,
+                  'video_seconds': 60,
+                },
+              })
+              as VoiceClosed;
+      expect(closed.usageSeconds, 125);
+      expect(closed.usage?.activeSeconds, 120);
+      expect(closed.usage?.pausedSeconds, 5);
+      expect(closed.usage?.videoSeconds, 60);
+
+      const audioApi = LiveVoiceCallStats(
+        lane: LiveVoiceLane.apiKey,
+        model: 'gpt-live-1.2',
+        elapsedSeconds: 120,
+        videoSeconds: 0,
+      );
+      expect(audioApi.shortModelLabel, '1.2');
+      expect(audioApi.audioOnlySeconds, 120);
+      expect(audioApi.estimatedApiCostUsd, closeTo(0.10, 0.0001));
+      expect(audioApi.formattedEstimatedCost, '~\$0.10');
+
+      const blendedApi = LiveVoiceCallStats(
+        lane: LiveVoiceLane.apiKey,
+        model: 'gpt-live-1.2-2026-12-18',
+        elapsedSeconds: 120,
+        videoSeconds: 60,
+      );
+      expect(blendedApi.shortModelLabel, '1.2');
+      expect(blendedApi.audioOnlySeconds, 60);
+      expect(blendedApi.estimatedApiCostUsd, closeTo(0.12, 0.0001));
+      expect(blendedApi.formattedEstimatedCost, '~\$0.12');
+
+      for (final lane in [
+        LiveVoiceLane.subscription,
+        LiveVoiceLane.nous,
+        LiveVoiceLane.unknown,
+      ]) {
+        final nonApi = LiveVoiceCallStats(
+          lane: lane,
+          model: 'gpt-live-1.2',
+          elapsedSeconds: 120,
+          videoSeconds: 30,
+        );
+        expect(nonApi.estimatedApiCostUsd, isNull);
+        expect(nonApi.formattedEstimatedCost, isNull);
+      }
+    },
+  );
 }

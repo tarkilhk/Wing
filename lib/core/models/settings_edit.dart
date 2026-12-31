@@ -311,6 +311,19 @@ const gptLiveApiVoiceRegions = <String, String>{
 };
 const gptLiveModels = <String>['gpt-live-1.2', 'gpt-live-1.1', 'gpt-live-1'];
 
+/// Whether [voice] is valid for GPT-Live [auth] (`auto`, `subscription`,
+/// `api_key`, or `nous`). An empty voice always selects the lane's default.
+bool isGptLiveVoiceCompatibleWithAuth(String voice, String auth) {
+  final lower = voice.trim().toLowerCase();
+  if (lower.isEmpty || auth == 'auto') return true;
+  final isSubscriptionVoice = gptLiveSubscriptionVoices.contains(lower);
+  return switch (auth) {
+    'subscription' => isSubscriptionVoice,
+    'api_key' || 'nous' => !isSubscriptionVoice,
+    _ => true,
+  };
+}
+
 final liveVoiceFields = List<AdminField>.unmodifiable([
   AdminField(
     'voice.gpt_live.auth',
