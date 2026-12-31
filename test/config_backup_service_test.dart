@@ -103,10 +103,10 @@ void main() {
       final (service, manager, _) = await buildService(<String, Object>{});
       await manager.saveConnection(
         'Miniserver',
-        'https://carlos-miniserver.ts.net',
+        'https://hermes-box.ts.net',
         8642,
         'sk-live-key',
-        dashboardUsername: 'carlos',
+        dashboardUsername: 'operator',
         dashboardPassword: 'dash-pass',
         dashboardPort: 9119,
       );
@@ -192,10 +192,10 @@ void main() {
       });
       await sourceManager.saveConnection(
         'Miniserver',
-        'https://carlos-miniserver.ts.net',
+        'https://hermes-box.ts.net',
         8642,
         'sk-live-key',
-        dashboardUsername: 'carlos',
+        dashboardUsername: 'operator',
         dashboardPassword: 'dash-pass',
       );
       final backup = await source.export(appVersion: 'test');
@@ -227,7 +227,7 @@ void main() {
       expect(restored, hasLength(1));
       expect(restored.single.apiKey, 'sk-live-key');
       expect(restored.single.dashboardPassword, 'dash-pass');
-      expect(restored.single.host, 'carlos-miniserver.ts.net');
+      expect(restored.single.host, 'hermes-box.ts.net');
       expect(restored.single.useHttps, isTrue);
     });
 

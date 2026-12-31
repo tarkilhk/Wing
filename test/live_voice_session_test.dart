@@ -64,13 +64,13 @@ void main() {
     final originalId = voice.transcript(key).single.id;
     done('user1', 'user', 'My name?');
     done('user1', 'user', 'My name?');
-    speech('output_transcript.added', 'a1', 'Your name is Robert.');
-    done('answer1', 'assistant', 'Robert.');
-    done('answer1', 'assistant', 'Robert.');
+    speech('output_transcript.added', 'a1', 'Your name is Alex.');
+    done('answer1', 'assistant', 'Alex.');
+    done('answer1', 'assistant', 'Alex.');
     done('user2', 'user', 'My name?');
     expect(voice.transcript(key).map((t) => t.text), [
       'What is my full name?',
-      'Your name is Robert.',
+      'Your name is Alex.',
       'My name?',
     ]);
     expect(voice.transcript(key).first.id, originalId);
@@ -94,7 +94,7 @@ void main() {
     done('user1', 'user', 'Another call');
     expect(voice.transcript(key).map((t) => t.text), [
       'What is my full name?',
-      'Your name is Robert.',
+      'Your name is Alex.',
       'My name?',
       'Another call',
     ]);

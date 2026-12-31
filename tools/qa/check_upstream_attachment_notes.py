@@ -333,7 +333,7 @@ def build_contract_payload(source: Path, revision: str) -> dict[str, Any]:
         steer_display_text = producers['steer_display_text']
 
         img1 = (
-            '/home/tarkil/.hermes/profiles/butler/cache/documents/native-inputs/'
+            '/home/hermes/.hermes/profiles/assistant/cache/documents/native-inputs/'
             'b71658fdf71a16245d44a63581306d75899dd731b0c035b9cd4cb8829cc22d41/'
             'upload_pfy8ljyb.jpg'
         )

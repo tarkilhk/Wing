@@ -208,20 +208,20 @@ Map<String, dynamic> _configJson({
       agents ??
       [
         {
-          'agent': 'pi-sre',
-          'url': 'https://pi-sre.internal:9000',
+          'agent': 'researcher',
+          'url': 'https://researcher.example.org',
           'has_secret': true,
           'allowed_profiles': ['default'],
           'appearance': {'shape': 'hexagon', 'color': 'teal'},
           'card': {
-            'name': 'Pi SRE',
+            'name': 'Researcher',
             'description': 'Cluster triage and diagnostics peer',
             'skills': ['logs', 'metrics'],
           },
         },
         {
           'agent': 'build-bot',
-          'url': 'https://build.internal:9001',
+          'url': 'https://build.example.org',
           'has_secret': true,
           'allowed_profiles': ['default', 'ops-bot'],
           'appearance': {'shape': 'circle', 'color': 'violet'},
@@ -236,7 +236,7 @@ Map<String, dynamic> _configJson({
 
 Map<String, dynamic> _delegationJson({
   required String id,
-  String agent = 'pi-sre',
+  String agent = 'researcher',
   String originProfile = 'ops-bot',
   String sessionId = 'sess-1',
   String deliveryStatus = 'accepted',
@@ -478,7 +478,7 @@ void main() {
             'requests': [
               _delegationJson(
                 id: 'req-working',
-                agent: 'pi-sre',
+                agent: 'researcher',
                 deliveryStatus: 'accepted',
               ),
               _delegationJson(
@@ -550,7 +550,7 @@ void main() {
         expect(openedWingSettings, 1);
 
         // Remote agent cards with active status pills and avatars.
-        expect(find.byKey(const ValueKey('remote-agent-row-pi-sre')), findsOneWidget);
+        expect(find.byKey(const ValueKey('remote-agent-row-researcher')), findsOneWidget);
         expect(find.byKey(const ValueKey('remote-agent-row-build-bot')), findsOneWidget);
         expect(find.text('Working'), findsOneWidget);
         expect(find.text('Needs input'), findsOneWidget);
@@ -561,7 +561,7 @@ void main() {
         // Search filters over agent name / description.
         await tester.enterText(find.byKey(const ValueKey('bots-search')), 'triage');
         await tester.pump();
-        expect(find.byKey(const ValueKey('remote-agent-row-pi-sre')), findsOneWidget);
+        expect(find.byKey(const ValueKey('remote-agent-row-researcher')), findsOneWidget);
         expect(find.byKey(const ValueKey('remote-agent-row-build-bot')), findsNothing);
 
         await tester.enterText(find.byKey(const ValueKey('bots-search')), '');
@@ -596,11 +596,11 @@ void main() {
           }
           return {
             'requests': [
-              // pi-sre: older failed task first in payload, newer completed task second -> Ready.
+              // researcher: older failed task first in payload, newer completed task second -> Ready.
               {
                 ..._delegationJson(
                   id: 'req-pi-old-fail',
-                  agent: 'pi-sre',
+                  agent: 'researcher',
                   deliveryStatus: 'delivered',
                   reportOutcome: 'failed',
                 ),
@@ -610,7 +610,7 @@ void main() {
               {
                 ..._delegationJson(
                   id: 'req-pi-new-ok',
-                  agent: 'pi-sre',
+                  agent: 'researcher',
                   deliveryStatus: 'delivered',
                   reportOutcome: 'completed',
                 ),
@@ -673,7 +673,7 @@ void main() {
 
         expect(
           find.descendant(
-            of: find.byKey(const ValueKey('remote-agent-row-pi-sre')),
+            of: find.byKey(const ValueKey('remote-agent-row-researcher')),
             matching: find.text('Ready'),
           ),
           findsOneWidget,
@@ -857,7 +857,7 @@ void main() {
         );
         await tester.enterText(
           find.byKey(const ValueKey('remote-agent-url-field')),
-          'https://net-ops.internal:9000',
+          'https://net-ops.example.org',
         );
         await tester.ensureVisible(
           find.byKey(const ValueKey('remote-agent-secret-field')),
@@ -1079,7 +1079,7 @@ void main() {
         );
         await tester.enterText(
           find.byKey(const ValueKey('remote-agent-url-field')),
-          'https://retry-peer.internal:9000',
+          'https://retry-peer.example.org',
         );
         await tester.enterText(
           find.byKey(const ValueKey('remote-agent-secret-field')),
@@ -1151,7 +1151,7 @@ void main() {
 
         final transport = _FakeRemoteAgentsTransport();
         var serverRevision = 'rev-1';
-        var serverUrl = 'https://pi-sre.internal:9000';
+        var serverUrl = 'https://researcher.example.org';
         var serverShape = 'hexagon';
         var serverColor = 'teal';
         String? serverAvatarHash;
@@ -1165,7 +1165,7 @@ void main() {
               revision: serverRevision,
               agents: [
                 {
-                  'agent': 'pi-sre',
+                  'agent': 'researcher',
                   'url': serverUrl,
                   'has_secret': true,
                   'allowed_profiles': ['default'],
@@ -1175,7 +1175,7 @@ void main() {
                     'avatar_hash': ?serverAvatarHash,
                   },
                   'card': {
-                    'name': 'Pi SRE',
+                    'name': 'Researcher',
                     'description': 'Cluster triage peer',
                     'skills': ['logs'],
                   },
@@ -1198,8 +1198,8 @@ void main() {
             return gate.future;
           }
           final agents = (body['agents'] as List).cast<Map<String, dynamic>>();
-          final updated = agents.firstWhere((m) => m['agent'] == 'pi-sre');
-          if (updated['url'] == 'https://pi-sre-v2.internal:9443' &&
+          final updated = agents.firstWhere((m) => m['agent'] == 'researcher');
+          if (updated['url'] == 'https://researcher-v2.example.org:9443' &&
               failConnectionOnce) {
             failConnectionOnce = false;
             throw const DashboardHttpException(
@@ -1232,13 +1232,13 @@ void main() {
         );
         addTearDown(session.dispose);
         await session.refreshConfig(explicit: true);
-        await session.refreshDelegations(agent: 'pi-sre', explicit: true);
+        await session.refreshDelegations(agent: 'researcher', explicit: true);
 
         await tester.pumpWidget(
           _app(
             child: RemoteAgentDetailScreen(
               session: session,
-              agentName: 'pi-sre',
+              agentName: 'researcher',
               onPickAvatar: () async => (
                 contentType: 'image/png',
                 bytes: _validPngBytes,
@@ -1268,7 +1268,7 @@ void main() {
           find.byKey(const ValueKey('remote-agent-detail-avatar-button')),
         );
         await tester.pumpAndSettle();
-        expect(session.avatarFor('pi-sre'), _validPngBytes);
+        expect(session.avatarFor('researcher'), _validPngBytes);
         expect(
           find.byKey(const ValueKey('remote-agent-detail-remove-avatar')),
           findsOneWidget,
@@ -1284,7 +1284,7 @@ void main() {
           find.byKey(const ValueKey('remote-agent-detail-remove-avatar')),
         );
         await tester.pumpAndSettle();
-        expect(session.avatarFor('pi-sre'), isNull);
+        expect(session.avatarFor('researcher'), isNull);
         expect(
           find.byKey(const ValueKey('remote-agent-detail-remove-avatar')),
           findsNothing,
@@ -1303,7 +1303,7 @@ void main() {
         // Changing URL without a fresh secret blocks save.
         await tester.enterText(
           find.byKey(const ValueKey('remote-agent-detail-url-field')),
-          'https://pi-sre-v2.internal:9443',
+          'https://researcher-v2.example.org:9443',
         );
         await tester.pump();
         final putsBefore = transport.calls.where((c) => c.method == 'PUT').length;
@@ -1331,7 +1331,7 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('remote-agent-detail-test')));
         await tester.pumpAndSettle();
         expect(
-          find.text('Tested https://pi-sre-v2.internal:9443'),
+          find.text('Tested https://researcher-v2.example.org:9443'),
           findsOneWidget,
         );
 
@@ -1368,13 +1368,13 @@ void main() {
         final popScope = tester.widget<PopScope>(find.byType(PopScope).first);
         expect(popScope.canPop, isFalse);
 
-        serverUrl = 'https://pi-sre-v2.internal:9443';
+        serverUrl = 'https://researcher-v2.example.org:9443';
         retryGate.complete(
           _configJson(
             revision: 'rev-saved',
             agents: [
               {
-                'agent': 'pi-sre',
+                'agent': 'researcher',
                 'url': serverUrl,
                 'has_secret': true,
                 'allowed_profiles': ['default'],
@@ -1388,17 +1388,17 @@ void main() {
           find.byKey(const ValueKey('remote-agent-detail-connection-editor')),
           findsNothing,
         );
-        expect(find.text('https://pi-sre-v2.internal:9443'), findsOneWidget);
+        expect(find.text('https://researcher-v2.example.org:9443'), findsOneWidget);
 
         // 5. Rotating shared secret with active delegations confirms via adminConfirmAction.
         activeDelegations = [
           _delegationJson(
             id: 'req-inflight',
-            agent: 'pi-sre',
+            agent: 'researcher',
             deliveryStatus: 'accepted',
           ),
         ];
-        await session.refreshDelegations(agent: 'pi-sre', explicit: true);
+        await session.refreshDelegations(agent: 'researcher', explicit: true);
         await tester.pumpAndSettle();
 
         await tester.tap(
@@ -1418,7 +1418,7 @@ void main() {
           find.byKey(const ValueKey('remote-agent-detail-connection-save')),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Rotate bearer token for pi-sre?'), findsOneWidget);
+        expect(find.text('Rotate bearer token for researcher?'), findsOneWidget);
         expect(
           find.textContaining(
             'Changing credentials may affect in-flight polling or signed push callbacks.',
@@ -1447,8 +1447,8 @@ void main() {
         await tester.pumpAndSettle();
         final putCall = transport.calls.lastWhere((c) => c.method == 'PUT');
         final savedAgents = (putCall.body!['agents'] as List).cast<Map>();
-        final piSre = savedAgents.firstWhere((m) => m['agent'] == 'pi-sre');
-        expect(piSre['token'], 'second-rotated-secret');
+        final researcherAgent = savedAgents.firstWhere((m) => m['agent'] == 'researcher');
+        expect(researcherAgent['token'], 'second-rotated-secret');
         expect(
           find.byKey(const ValueKey('remote-agent-detail-connection-editor')),
           findsNothing,
@@ -1474,13 +1474,13 @@ void main() {
         );
         addTearDown(session.dispose);
         await session.refreshConfig(explicit: true);
-        await session.refreshDelegations(agent: 'pi-sre', explicit: true);
+        await session.refreshDelegations(agent: 'researcher', explicit: true);
 
         await tester.pumpWidget(
           _app(
             child: RemoteAgentDetailScreen(
               session: session,
-              agentName: 'pi-sre',
+              agentName: 'researcher',
             ),
           ),
         );
@@ -1513,13 +1513,13 @@ void main() {
             return _configJson(
               agents: [
                 {
-                  'agent': 'pi-sre',
-                  'url': 'https://pi-sre.internal:9000',
+                  'agent': 'researcher',
+                  'url': 'https://researcher.example.org',
                   'has_secret': true,
                   'allowed_profiles': allowedProfiles,
                   'appearance': {'shape': 'hexagon', 'color': 'teal'},
                   'card': {
-                    'name': 'Pi SRE',
+                    'name': 'Researcher',
                     'description': 'Cluster triage peer',
                     'skills': ['logs', 'metrics'],
                   },
@@ -1531,14 +1531,14 @@ void main() {
             'requests': [
               _delegationJson(
                 id: 'req-1',
-                agent: 'pi-sre',
+                agent: 'researcher',
                 originProfile: 'ops-bot',
                 deliveryStatus: 'accepted',
                 taskPreview: 'Audit node memory',
               ),
               _delegationJson(
                 id: 'req-2',
-                agent: 'pi-sre',
+                agent: 'researcher',
                 originProfile: 'default',
                 deliveryStatus: 'delivered',
                 reportOutcome: 'needs_input',
@@ -1573,7 +1573,7 @@ void main() {
           'ok': true,
           'message': 'Peer healthy.',
           'card': {
-            'name': 'Pi SRE',
+            'name': 'Researcher',
             'description': 'Cluster triage peer',
             'skills': ['logs', 'metrics', 'alerts'],
           },
@@ -1584,7 +1584,7 @@ void main() {
         );
         addTearDown(session.dispose);
         await session.refreshConfig(explicit: true);
-        await session.refreshDelegations(agent: 'pi-sre', explicit: true);
+        await session.refreshDelegations(agent: 'researcher', explicit: true);
 
         Completer<bool>? toolsetGate;
         final toolsetCalls = <(String, String)>[];
@@ -1602,7 +1602,7 @@ void main() {
                         MaterialPageRoute<void>(
                           builder: (_) => RemoteAgentDetailScreen(
                             session: session,
-                            agentName: 'pi-sre',
+                            agentName: 'researcher',
                             onEnableToolsetForProfile: (profile, toolset) {
                               toolsetCalls.add((profile, toolset));
                               return toolsetGate!.future;
@@ -1642,7 +1642,7 @@ void main() {
         expect(find.byKey(const ValueKey('delegate-via-profile-default')), findsOneWidget);
         await tester.tap(find.byKey(const ValueKey('delegate-via-profile-default')));
         await tester.pumpAndSettle();
-        expect(delegatedVia, ('default', 'pi-sre'));
+        expect(delegatedVia, ('default', 'researcher'));
 
         // 3. Held two-step profile grant under ONE header loading cue + partial-failure recovery.
         await tester.scrollUntilVisible(
@@ -1679,8 +1679,8 @@ void main() {
             revision: 'rev-2',
             agents: [
               {
-                'agent': 'pi-sre',
-                'url': 'https://pi-sre.internal:9000',
+                'agent': 'researcher',
+                'url': 'https://researcher.example.org',
                 'has_secret': true,
                 'allowed_profiles': allowedProfiles,
                 'appearance': {'shape': 'hexagon', 'color': 'teal'},
@@ -1742,7 +1742,7 @@ void main() {
         // busy lock, keeps dialog open on failure with inline error, and pops on retry success.
         await tester.tap(find.byKey(const ValueKey('remote-agent-detail-remove')));
         await tester.pumpAndSettle();
-        expect(find.text('Remove pi-sre?'), findsOneWidget);
+        expect(find.text('Remove researcher?'), findsOneWidget);
         expect(find.textContaining('2 active delegations pending'), findsOneWidget);
         expect(
           find.textContaining(
@@ -1758,7 +1758,7 @@ void main() {
         // First attempt fails -> dialog stays open with inline error.
         await tester.tap(find.byTooltip('Remove remote agent').last);
         await tester.pumpAndSettle();
-        expect(find.text('Remove pi-sre?'), findsOneWidget);
+        expect(find.text('Remove researcher?'), findsOneWidget);
         expect(find.text('Revision mismatch'), findsOneWidget);
 
         // Retry held -> dialog stays mounted with busy spinner & PopScope(canPop: false).
@@ -1766,7 +1766,7 @@ void main() {
         saveGate = removeSaveGate;
         await tester.tap(find.byTooltip('Remove remote agent').last);
         await tester.pump();
-        expect(find.text('Remove pi-sre?'), findsOneWidget);
+        expect(find.text('Remove researcher?'), findsOneWidget);
         expect(find.byType(CircularProgressIndicator), findsOneWidget);
         final dialogPopScope = tester.widget<PopScope>(find.byType(PopScope).last);
         expect(dialogPopScope.canPop, isFalse);
@@ -1811,7 +1811,7 @@ void main() {
                         MaterialPageRoute<void>(
                           builder: (_) => RemoteAgentDetailScreen(
                             session: session,
-                            agentName: 'pi-sre',
+                            agentName: 'researcher',
                             onEnableToolsetForProfile: (_, _) async => true,
                           ),
                         ),
@@ -1872,7 +1872,7 @@ void main() {
                   'requests': [
                     _delegationJson(
                       id: 'req-ok',
-                      agent: 'pi-sre',
+                      agent: 'researcher',
                       deliveryStatus: 'delivered',
                       reportOutcome: 'completed',
                       taskPreview: 'Verify backup snapshots across cluster',
@@ -1886,7 +1886,7 @@ void main() {
             );
             addTearDown(session.dispose);
             await session.refreshConfig(explicit: true);
-            await session.refreshDelegations(agent: 'pi-sre', explicit: true);
+            await session.refreshDelegations(agent: 'researcher', explicit: true);
 
             await _ensureCaptureFonts();
             await tester.pumpWidget(
@@ -1899,7 +1899,7 @@ void main() {
                   disableAnimations: true,
                   child: RemoteAgentDetailScreen(
                     session: session,
-                    agentName: 'pi-sre',
+                    agentName: 'researcher',
                     onOpenDeployWing: (_) {},
                     onDelegateVia: (_, _) async {},
                     onOpenDelegationChat: (_) async {},
@@ -1918,9 +1918,12 @@ void main() {
               findsOneWidget,
             );
             // Open inline connection editor and verify zero overflow at this width/scale too.
-            await tester.ensureVisible(
+            await tester.scrollUntilVisible(
               find.byKey(const ValueKey('remote-agent-detail-edit-connection')),
+              250,
+              scrollable: find.byType(Scrollable).first,
             );
+            await tester.pumpAndSettle();
             await tester.tap(
               find.byKey(const ValueKey('remote-agent-detail-edit-connection')),
             );
@@ -1968,14 +1971,14 @@ void main() {
           if (endpoint == RemoteAgentsRepository.configEndpoint) {
             return _configJson();
           }
-          if (query['agent'] == 'pi-sre') {
+          if (query['agent'] == 'researcher') {
             return {
               'requests': [
                 _delegationJson(
                   id: 'req-pi-detail',
-                  agent: 'pi-sre',
+                  agent: 'researcher',
                   deliveryStatus: 'accepted',
-                  taskPreview: 'Inspect pi-sre logs',
+                  taskPreview: 'Inspect researcher logs',
                 ),
               ],
             };
@@ -1984,7 +1987,7 @@ void main() {
             'requests': [
               _delegationJson(
                 id: 'req-pi-roster',
-                agent: 'pi-sre',
+                agent: 'researcher',
                 deliveryStatus: 'accepted',
               ),
               _delegationJson(
@@ -2014,14 +2017,14 @@ void main() {
             disableAnimations: true,
             child: RemoteAgentDetailScreen(
               session: session,
-              agentName: 'pi-sre',
+              agentName: 'researcher',
             ),
           ),
         );
         await tester.pumpAndSettle();
 
-        // Detail screen loaded pi-sre's scoped delegations without wiping build-bot.
-        expect(session.delegationsForAgent('pi-sre').map((r) => r.id), [
+        // Detail screen loaded researcher's scoped delegations without wiping build-bot.
+        expect(session.delegationsForAgent('researcher').map((r) => r.id), [
           'req-pi-detail',
         ]);
         expect(session.delegations.map((r) => r.id), [
@@ -2120,7 +2123,7 @@ void main() {
         );
         await tester.enterText(
           find.byKey(const ValueKey('wing-remote-callback-url')),
-          'https://hermes.tailnet.ts.net',
+          'https://hermes.example.org',
         );
         await tester.pump();
         await tester.ensureVisible(
@@ -2132,7 +2135,7 @@ void main() {
 
         final putCall = remoteTransport.calls.lastWhere((c) => c.method == 'PUT');
         expect(putCall.body?['revision'], 'rev-10');
-        expect(putCall.body?['callback_base_url'], 'https://hermes.tailnet.ts.net');
+        expect(putCall.body?['callback_base_url'], 'https://hermes.example.org');
         expect(
           find.byKey(const ValueKey('wing-remote-callback-restart-notice')),
           findsOneWidget,
@@ -2340,7 +2343,7 @@ void main() {
                 {
                   ..._delegationJson(
                     id: 'req-active-1',
-                    agent: 'pi-sre',
+                    agent: 'researcher',
                     deliveryStatus: delegationStatus,
                   ),
                   'status_text': 'Inspecting pods',
@@ -2351,13 +2354,13 @@ void main() {
           return _configJson(
             agents: [
               {
-                'agent': 'pi-sre',
-                'url': 'https://pi-sre.internal:9000',
+                'agent': 'researcher',
+                'url': 'https://researcher.example.org',
                 'has_secret': false,
                 'allowed_profiles': ['default'],
                 'appearance': {'shape': 'hexagon', 'color': 'teal'},
                 'card': {
-                  'name': 'Pi SRE',
+                  'name': 'Researcher',
                   'description': 'Ops peer',
                   'skills': ['logs'],
                   'push_notifications': false,
@@ -2381,13 +2384,13 @@ void main() {
         );
         addTearDown(session.dispose);
         await session.refreshConfig(explicit: true);
-        await session.refreshDelegations(agent: 'pi-sre', explicit: true);
+        await session.refreshDelegations(agent: 'researcher', explicit: true);
 
         await tester.pumpWidget(
           _app(
             child: RemoteAgentDetailScreen(
               session: session,
-              agentName: 'pi-sre',
+              agentName: 'researcher',
             ),
           ),
         );
@@ -2409,7 +2412,7 @@ void main() {
 
         await tester.tap(cancelBtn);
         await tester.pumpAndSettle();
-        expect(find.text('Cancel delegation to pi-sre?'), findsOneWidget);
+        expect(find.text('Cancel delegation to researcher?'), findsOneWidget);
 
         await tester.tap(find.byTooltip('Cancel delegation').last);
         await tester.pumpAndSettle();
@@ -2437,7 +2440,7 @@ void main() {
 
         final sent = RemoteDelegationSentEnvelope.tryParse(
           arguments: const {
-            'agent': 'pi-sre',
+            'agent': 'researcher',
             'task': 'Inspect overnight backup logs and verify checksums.',
           },
           resultText:
@@ -2450,7 +2453,7 @@ void main() {
         expect(
           RemoteDelegationSentEnvelope.tryParse(
             arguments: const {},
-            resultText: '{"agents":["pi-sre"]}',
+            resultText: '{"agents":["researcher"]}',
           ),
           isNull,
         );
@@ -2459,7 +2462,7 @@ void main() {
         final pausedDelegation = RemoteDelegation(
           id: 'req-sent-1',
           originProfile: 'default',
-          agent: 'pi-sre',
+          agent: 'researcher',
           sessionId: 'sess-1',
           deliveryStatus: RemoteDelegationDeliveryStatus.accepted,
           createdAt: DateTime.now().subtract(const Duration(minutes: 35)),
@@ -2490,7 +2493,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Collapsed by default: shows agent, Auto-check paused pill, and manual Check now button.
-        expect(find.text('pi-sre'), findsOneWidget);
+        expect(find.text('researcher'), findsOneWidget);
         expect(find.text('Auto-check paused'), findsOneWidget);
         expect(find.byKey(const ValueKey(('remote-sent-body', 'req-sent-1'))), findsNothing);
         expect(find.byKey(const ValueKey(('remote-sent-preview', 'req-sent-1'))), findsOneWidget);
@@ -2592,6 +2595,77 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('remote-scenario-configure-push')));
         await tester.pump();
         expect(configuredPush, 1);
+      },
+    );
+
+    testWidgets(
+      'RemoteAgentAddScreen and RemoteAgentDetailScreen use generic placeholder hints',
+      (tester) async {
+        final transport = _FakeRemoteAgentsTransport()
+          ..onGetJson = (path, query) async {
+            if (path == 'plugins/wing/a2a/v1/config') {
+              return _configJson();
+            }
+            return {'requests': const <Map<String, dynamic>>[]};
+          };
+        final session = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        addTearDown(session.dispose);
+        await session.refreshConfig(explicit: true);
+
+        await tester.pumpWidget(_app(child: RemoteAgentAddScreen(session: session)));
+        await tester.pumpAndSettle();
+
+        final addNameField = tester.widget<TextField>(
+          find.byKey(const ValueKey('remote-agent-name-field')),
+        );
+        expect(addNameField.decoration?.hintText, 'researcher');
+
+        final addUrlFinder = find.byKey(const ValueKey('remote-agent-url-field'));
+        await tester.scrollUntilVisible(
+          addUrlFinder,
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        final addUrlField = tester.widget<TextField>(addUrlFinder);
+        expect(addUrlField.decoration?.hintText, 'https://agent.example.org');
+
+        await tester.pumpWidget(
+          _app(
+            child: RemoteAgentDetailScreen(
+              session: session,
+              agentName: 'researcher',
+              initialAgent: session.config!.agents.first,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final editConnection = find.byKey(
+          const ValueKey('remote-agent-detail-edit-connection'),
+        );
+        await tester.scrollUntilVisible(
+          editConnection,
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(editConnection);
+        await tester.pumpAndSettle();
+
+        final detailUrlFinder = find.byKey(
+          const ValueKey('remote-agent-detail-url-field'),
+        );
+        await tester.scrollUntilVisible(
+          detailUrlFinder,
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        final detailUrlField = tester.widget<TextField>(detailUrlFinder);
+        expect(detailUrlField.decoration?.hintText, 'https://agent.example.org');
       },
     );
   });

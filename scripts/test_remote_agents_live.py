@@ -171,9 +171,9 @@ class LiveA2APeerAndController:
                     self._send_json(
                         200,
                         {
-                            "name": "Pi SRE",
+                            "name": "Researcher",
                             "description": (
-                                "Homelab observability, log triage, and alert "
+                                "Observability, log triage, and alert "
                                 "verification agent."
                             ),
                             "version": "1.2.0",
@@ -234,7 +234,7 @@ class LiveA2APeerAndController:
                             break
                 if "180 recurring" in last_user or "needs_input" in last_user:
                     reply = (
-                        "**Pi SRE** found **180 recurring Home Assistant errors** "
+                        "**Researcher** found **180 recurring API worker errors** "
                         "(status code 1) across 168 log partitions.\n\n"
                         "Before continuing, it asks whether you'd like it to also "
                         "inspect container OOM logs for Home Assistant."
@@ -242,7 +242,7 @@ class LiveA2APeerAndController:
                 else:
                     reply = (
                         "### Six-hour application error summary\n\n"
-                        "**Pi SRE** verified all **168 log partitions** across 9 services. "
+                        "**Researcher** verified all **168 log partitions** across 9 services. "
                         "All 10 alert findings reproduced cleanly with zero collection failures."
                     )
                 if body.get("stream"):
@@ -354,7 +354,7 @@ class LiveA2APeerAndController:
                                 "All 10 alert findings reproduced cleanly with zero collection failures."
                             ),
                             "evidence": [
-                                "loki://app/home-assistant?window=6h",
+                                "logs://service/api-worker?window=6h",
                                 "partitions:168/168",
                             ],
                         }
@@ -362,14 +362,14 @@ class LiveA2APeerAndController:
                         state = "TASK_STATE_INPUT_REQUIRED"
                         data = {
                             "summary": (
-                                "Found 180 recurring Home Assistant status code 1 errors "
+                                "Found 180 recurring API worker status code 1 errors "
                                 "in the 6-hour window across 168 partitions."
                             ),
                             "question": (
-                                "Should I also inspect container OOM logs for Home Assistant?"
+                                "Should I also inspect container OOM logs for API worker?"
                             ),
                             "evidence": [
-                                "loki://app/home-assistant?window=6h",
+                                "logs://service/api-worker?window=6h",
                                 "count:180",
                             ],
                         }
@@ -460,7 +460,7 @@ class LiveA2APeerAndController:
                 body = self._read_json()
                 profile = str(body.get("profile") or "default")
                 session_id = str(body.get("session_id") or "")
-                agent = str(body.get("agent") or "pi-sre")
+                agent = str(body.get("agent") or "researcher")
                 task = str(body.get("task") or "")
                 follow_up_to = body.get("follow_up_to")
                 if not owner.hermes_home or not owner.hermes_client:

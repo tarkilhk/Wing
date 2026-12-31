@@ -29,9 +29,9 @@ import 'package:wing/core/widgets/profile_message.dart';
 import 'helpers/pump_markdown_widget.dart';
 
 const reportPath =
-    '/home/tarkil/projects/memory-maintenance/evaluation/FULL_BANK_ANALYSIS.md';
+    '/home/hermes/projects/sample-reports/evaluation/FULL_BANK_ANALYSIS.md';
 const htmlReportPath =
-    '/home/tarkil/projects/memory-maintenance/reports/whole-bank-visual-20260928/index.html';
+    '/home/hermes/projects/sample-reports/reports/whole-bank-visual-20260928/index.html';
 
 Widget message(
   String text, {
@@ -221,9 +221,9 @@ void main() {
     tester,
   ) async {
     const report =
-        '/home/tarkil/projects/memory-maintenance/reports/monthly-pilot-20260927/report.md';
+        '/home/hermes/projects/sample-reports/reports/monthly-pilot-20260927/report.md';
     const questions =
-        '/home/tarkil/projects/memory-maintenance/evaluation/private/monthly-pilot-20260927-151620/case-review.md';
+        '/home/hermes/projects/sample-reports/evaluation/private/monthly-pilot-20260927-151620/case-review.md';
     const source =
         '**Report**\n\nThe dashboard is here:\n\n[Report]($report)\n\n'
         'The private question sheet is here:\n\n[Questions]($questions)';
@@ -430,29 +430,29 @@ void main() {
     (tester) async {
       const cases = <(String, String, String)>[
         (
-          '::preview{file="/home/tarkil/projects/curtain-project/curtain-readings-v8.html"}',
-          '/home/tarkil/projects/curtain-project/curtain-readings-v8.html',
-          'curtain-readings-v8.html',
+          '::preview{file="/home/hermes/projects/sample-project/readings-v8.html"}',
+          '/home/hermes/projects/sample-project/readings-v8.html',
+          'readings-v8.html',
         ),
         (
-          '::preview{file="curtain-readings-v8.html"}',
-          'curtain-readings-v8.html',
-          'curtain-readings-v8.html',
+          '::preview{file="readings-v8.html"}',
+          'readings-v8.html',
+          'readings-v8.html',
         ),
         (
-          "::preview{file='/home/tarkil/curtain-readings-v8.html'}",
-          '/home/tarkil/curtain-readings-v8.html',
-          'curtain-readings-v8.html',
+          "::preview{file='/home/hermes/readings-v8.html'}",
+          '/home/hermes/readings-v8.html',
+          'readings-v8.html',
         ),
         (
-          '::preview{title="Readings" file="/srv/curtain-readings-v8.html" height="400"}',
-          '/srv/curtain-readings-v8.html',
-          'curtain-readings-v8.html',
+          '::preview{title="Readings" file="/srv/readings-v8.html" height="400"}',
+          '/srv/readings-v8.html',
+          'readings-v8.html',
         ),
         (
-          '::preview{file=/srv/curtain-readings-v8.html}',
-          '/srv/curtain-readings-v8.html',
-          'curtain-readings-v8.html',
+          '::preview{file=/srv/readings-v8.html}',
+          '/srv/readings-v8.html',
+          'readings-v8.html',
         ),
       ];
       for (final (directive, expectedPath, expectedLabel) in cases) {

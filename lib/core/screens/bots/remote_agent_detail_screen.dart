@@ -1343,7 +1343,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
               style: tokens.typography.mono,
               decoration: InputDecoration(
                 labelText: 'A2A agent URL',
-                hintText: 'https://pi-sre.internal:9000',
+                hintText: 'https://agent.example.org',
                 errorText: _urlError,
                 errorMaxLines: 3,
               ),

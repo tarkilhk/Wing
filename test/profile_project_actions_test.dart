@@ -101,7 +101,7 @@ void main() {
       await browser.refresh(archivedOnly: false);
       expect(
         controller.current!.projects.map((p) => p['id']),
-        isNot(contains('/home/tarkil/projects')),
+        isNot(contains('/home/hermes/projects')),
       );
       final projection = browser.project('');
       final rootChat = projection.entries.singleWhere(
@@ -109,7 +109,7 @@ void main() {
       );
       expect(rootChat.project, isNull);
       expect(
-        projection.groups.any((g) => g.project?.id == '/home/tarkil/projects'),
+        projection.groups.any((g) => g.project?.id == '/home/hermes/projects'),
         isFalse,
       );
       expect(
@@ -874,7 +874,7 @@ class _ProjectFixture extends ProfileBrowserFixture {
       {
         ...row,
         if (showAutomaticRoot && profile == 'personal' && row['id'] == 'newest')
-          'cwd': '/home/tarkil/projects',
+          'cwd': '/home/hermes/projects',
       },
   ];
   final personalProject = <String, dynamic>{
@@ -913,9 +913,9 @@ class _ProjectFixture extends ProfileBrowserFixture {
             Map<String, dynamic>.from(personalProject),
             if (showAutomaticRoot)
               {
-                'id': '/home/tarkil/projects',
+                'id': '/home/hermes/projects',
                 'label': 'projects',
-                'path': '/home/tarkil/projects',
+                'path': '/home/hermes/projects',
                 'lastActive': 11,
                 'isAuto': true,
                 'isNoProject': false,

@@ -74,7 +74,7 @@ def main():
     parser.add_argument("--url", required=True, help="Final dashboard URL")
     parser.add_argument("--login-file", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--hermes-directory", default="/home/tarkil/.hermes/hermes-agent")
+    parser.add_argument("--hermes-directory", default="~/.hermes/hermes-agent")
     parser.add_argument("--profile-home", required=True)
     args = parser.parse_args()
     os.environ["ANDROID_ADB_SERVER_PORT"] = str(args.adb_server_port)
@@ -201,9 +201,10 @@ def main():
 p=pathlib.Path({remote!r});p.mkdir(mode=0o700)
 (p/'recorder.py').write_text({RECORDER!r})
 env={{**os.environ, 'HERMES_HOME': {args.profile_home!r}}}
-resolver=[{args.hermes_directory!r}+'/.venv/bin/python', '-c',
+hermes_dir=os.path.expanduser({args.hermes_directory!r})
+resolver=[hermes_dir+'/.venv/bin/python', '-c',
           'import json; from tools.bot_desktop.runtime import desktop_env; print(json.dumps(desktop_env()))']
-d=json.loads(subprocess.check_output(resolver,env=env,cwd={args.hermes_directory!r}))
+d=json.loads(subprocess.check_output(resolver,env=env,cwd=hermes_dir))
 env.update(d)
 f=(p/'terminal.log').open('w')
 child=subprocess.Popen(['xfce4-terminal','--disable-server','--fullscreen',

@@ -8,17 +8,17 @@ void main() {
       final connection = SavedConnection(
         id: 'miniserver',
         label: 'Miniserver',
-        host: 'carlos-miniserver.taild544f6.ts.net',
+        host: 'hermes-box.tail000000.ts.net',
         port: 8642,
         apiKey: 'test-key',
         dashboardPortOverride: 9119,
-        dashboardUsername: 'carlos',
+        dashboardUsername: 'operator',
         dashboardPassword: 'secret',
       );
 
       expect(
         normalizedGatewayBaseUrl(connection),
-        'http://carlos-miniserver.taild544f6.ts.net:9119',
+        'http://hermes-box.tail000000.ts.net:9119',
       );
     });
 
@@ -28,16 +28,16 @@ void main() {
         final connection = SavedConnection(
           id: 'miniserver',
           label: 'Miniserver',
-          host: 'carlos-miniserver.taild544f6.ts.net',
+          host: 'hermes-box.tail000000.ts.net',
           port: 8642,
           apiKey: 'test-key',
           dashboardPortOverride: 9119,
-          desktopGatewayUrl: 'https://carlos-miniserver.taild544f6.ts.net',
+          desktopGatewayUrl: 'https://hermes-box.tail000000.ts.net',
         );
 
         expect(
           normalizedGatewayBaseUrl(connection),
-          'http://carlos-miniserver.taild544f6.ts.net:9119',
+          'http://hermes-box.tail000000.ts.net:9119',
         );
       },
     );

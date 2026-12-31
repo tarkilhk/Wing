@@ -25,7 +25,7 @@ void main() {
   setUp(() async {
     PackageInfo.setMockInitialValues(
       appName: 'Hermes',
-      packageName: 'asia.hollinger.hermes',
+      packageName: 'com.example.wing',
       version: '2.9.0',
       buildNumber: '2158',
       buildSignature: '',

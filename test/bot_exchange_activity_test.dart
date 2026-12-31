@@ -21,13 +21,13 @@ import 'helpers/pump_markdown_widget.dart';
 
 const _message =
     'Created and read back issue **#620** in the verified canonical repository '
-    '**Tarkil-Org/homelab-infra**.\n\nDeploy self-hosted Health Hub MCP for Android Health Connect ingestion '
-    'https://gitea.hollinger.asia/Tarkil-Org/homelab-infra/issues/620\n\n'
+    '**example-org/service-ops**.\n\nDeploy self-hosted Health Hub MCP for Android Health Connect ingestion '
+    'https://git.example.com/example-org/service-ops/issues/620\n\n'
     'The issue includes deployment requirements, security, backups and integration validation. '
     'No service was deployed, and no personal health data or secrets were included.';
 const _reply =
     'Default (@hermes) confirmed it created and verified issue **#620** '
-    'in the canonical private homelab-infra repository.\n\nThe issue is open and includes '
+    'in the canonical private service-ops repository.\n\nThe issue is open and includes '
     'deployment requirements, security, backups and integration validation. No service '
     'was deployed, and no personal health data or secrets were included.';
 final _queuedAt =
@@ -54,7 +54,7 @@ List<Map<String, dynamic>> _rows() => [
       'tool_call_id': 'terminal-$i',
       'args': jsonEncode({
         'command':
-            'curl -fsS https://gitea.hollinger.asia/api/v1/repos/Tarkil-Org/homelab-infra/issues${i == 0 ? '' : '/620'}',
+            'curl -fsS https://git.example.com/api/v1/repos/example-org/service-ops/issues${i == 0 ? '' : '/620'}',
       }),
       'duration_s': 8 - i,
       'content': jsonEncode({
@@ -96,7 +96,7 @@ List<Map<String, dynamic>> _rows() => [
     'role': 'assistant',
     'content':
         'Created issue **#620** in the private '
-        '**Tarkil-Org/homelab-infra** repository. The result was queued to Pace.',
+        '**example-org/service-ops** repository. The result was queued to Pace.',
     'timestamp': _queuedAt + 1,
   },
 ];

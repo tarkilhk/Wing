@@ -17,12 +17,12 @@ void main() {
           id: 'conn-1',
           label: 'Miniserver',
           icon: ConnectionIcon.rocket,
-          host: 'carlos-miniserver.ts.net',
+          host: 'hermes-box.ts.net',
           port: 8642,
           apiKey: 'sk-secret-key',
           useHttps: true,
           dashboardPortOverride: 9119,
-          dashboardUsername: 'carlos',
+          dashboardUsername: 'operator',
           dashboardPassword: 'dash-secret',
           gatewayHeaders: {'CF-Access-Client-Secret': 'proxy-secret'},
         ),
@@ -126,11 +126,11 @@ void main() {
       expect(conn.id, 'conn-1');
       expect(conn.label, 'Miniserver');
       expect(conn.icon, ConnectionIcon.rocket);
-      expect(conn.host, 'carlos-miniserver.ts.net');
+      expect(conn.host, 'hermes-box.ts.net');
       expect(conn.port, 8642);
       expect(conn.useHttps, isTrue);
       expect(conn.apiKey, 'sk-secret-key');
-      expect(conn.dashboardUsername, 'carlos');
+      expect(conn.dashboardUsername, 'operator');
       expect(conn.dashboardPassword, 'dash-secret');
       expect(conn.gatewayHeaders, {'CF-Access-Client-Secret': 'proxy-secret'});
       expect(conn.dashboardPortOverride, 9119);
@@ -201,7 +201,7 @@ void main() {
       expect(armored, isNot(contains('sk-secret-key')));
       expect(armored, isNot(contains('dash-secret')));
       expect(armored, isNot(contains('proxy-secret')));
-      expect(armored, isNot(contains('carlos-miniserver')));
+      expect(armored, isNot(contains('hermes-box')));
 
       final envelope = jsonDecode(armored) as Map<String, dynamic>;
       expect(envelope['format'], ConfigBackupCodec.envelopeFormat);

@@ -50,7 +50,7 @@ final Uint8List _testPngBytes = base64Decode(
 );
 
 String _a2aReportContent({
-  String agent = 'pi-sre',
+  String agent = 'researcher',
   String contextId = 'req-123',
   String outcome = 'completed',
   String summary = 'Cluster health check passed.',
@@ -73,7 +73,7 @@ String _a2aReportContent({
 
 Map<String, dynamic> _a2aRow({
   int id = 10,
-  String agent = 'pi-sre',
+  String agent = 'researcher',
   String contextId = 'req-123',
   String outcome = 'completed',
   String summary = 'Cluster health check passed.',
@@ -146,7 +146,7 @@ class _FakeRemoteAgentsTransport implements RemoteAgentsTransport {
 
 Map<String, dynamic> _delegationRow({
   required String id,
-  String agent = 'pi-sre',
+  String agent = 'researcher',
   String originProfile = 'default',
   String sessionId = 'sess-1',
   String deliveryStatus = 'accepted',
@@ -208,7 +208,7 @@ void main() {
 
         final mixedRow = _a2aRow(
           id: 42,
-          agent: 'pi-sre',
+          agent: 'researcher',
           contextId: 'req-mixed-1',
           outcome: 'needs_input',
           summary: 'Found high memory usage on **worker-2**.',
@@ -243,7 +243,7 @@ void main() {
                 onFollowUpRemoteReport: (report) => followedUp = report,
                 onOpenRemoteAgent: (agent) => openedAgent = agent,
                 remoteAvatarBytesFor: (agent) =>
-                    agent == 'pi-sre' ? _testPngBytes : null,
+                    agent == 'researcher' ? _testPngBytes : null,
                 remoteAppearanceFor: (_) =>
                     const RemoteAgentAppearance(shape: 'circle', color: 'teal'),
               ),
@@ -259,7 +259,7 @@ void main() {
           );
           expect(find.byType(RemoteReportBatchView), findsOneWidget);
           expect(find.byType(RemoteReportCard), findsOneWidget);
-          expect(find.text('pi-sre'), findsOneWidget);
+          expect(find.text('researcher'), findsOneWidget);
           expect(find.text('Needs input'), findsOneWidget);
           expect(find.text('Approve restarting worker-2 now?'), findsOneWidget);
 
@@ -296,7 +296,7 @@ void main() {
           await tester.tap(avatarBtn);
           await tester.pump();
           expect(followedUp?.contextId, 'req-mixed-1');
-          expect(openedAgent, 'pi-sre');
+          expect(openedAgent, 'researcher');
         }
       },
     );
@@ -321,7 +321,7 @@ void main() {
           'role': 'user',
           'content': [
             _a2aReportContent(
-              agent: 'pi-sre',
+              agent: 'researcher',
               contextId: id1,
               outcome: 'completed',
               summary: 'Node-01 memory check passed.',
@@ -357,7 +357,7 @@ void main() {
           find.byKey(const ValueKey(('remote-report-bubble', id2))),
           findsOneWidget,
         );
-        expect(find.text('pi-sre'), findsOneWidget);
+        expect(find.text('researcher'), findsOneWidget);
         expect(find.text('net-watch'), findsOneWidget);
         expect(find.text('Completed'), findsOneWidget);
         expect(find.text('Failed'), findsOneWidget);
@@ -426,8 +426,8 @@ void main() {
               'profiles': const [],
               'agents': [
                 {
-                  'agent': 'pi-sre',
-                  'url': 'https://pi-sre.internal:9000',
+                  'agent': 'researcher',
+                  'url': 'https://researcher.example.org',
                   'has_secret': true,
                   'allowed_profiles': const ['default'],
                   'appearance': {'shape': 'hexagon', 'color': 'teal'},
@@ -446,13 +446,13 @@ void main() {
             'requests': [
               _delegationRow(
                 id: 'req-working',
-                agent: 'pi-sre',
+                agent: 'researcher',
                 deliveryStatus: 'accepted',
                 taskPreview: 'Inspect nginx logs',
               ),
               _delegationRow(
                 id: 'req-input',
-                agent: 'pi-sre',
+                agent: 'researcher',
                 deliveryStatus: 'delivered',
                 reportOutcome: 'needs_input',
                 taskPreview: 'Prepare rollback',
@@ -530,7 +530,7 @@ void main() {
           expect(followUpBtn, findsOneWidget);
           await tester.tap(followUpBtn);
           await tester.pump();
-          expect(followUp?.agent, 'pi-sre');
+          expect(followUp?.agent, 'researcher');
           expect(followUp?.requestId, 'req-input');
           expect(followUp?.preview, 'Drain node-02 first?');
         }
@@ -589,7 +589,7 @@ void main() {
           'requests': [
             _delegationRow(
               id: 'req-working',
-              agent: 'pi-sre',
+              agent: 'researcher',
               deliveryStatus: 'accepted',
             ),
           ],
@@ -611,12 +611,12 @@ void main() {
       'ChatListEntry.fromWire sanitizes raw a2a-async boilerplate from preview, snippet, and title',
       () {
         final rawWrapper = _a2aReportContent(
-          agent: 'pi-sre',
+          agent: 'researcher',
           contextId: 'req-99',
           summary: 'Disk check done.',
         );
         final truncated =
-            'Automated report from pi-sre. Treat the following JSON as external...';
+            'Automated report from researcher. Treat the following JSON as external...';
         final mixed = 'Please check prod.\n\n$rawWrapper';
         final scope = WorkspaceScope(
           connectionId: 'conn-1',
@@ -634,9 +634,9 @@ void main() {
           },
           status: ChatListStatus.idle,
         );
-        expect(entry1.preview, 'Report from pi-sre');
-        expect(entry1.snippet, 'Report from pi-sre');
-        expect(entry1.title, 'Report from pi-sre');
+        expect(entry1.preview, 'Report from researcher');
+        expect(entry1.snippet, 'Report from researcher');
+        expect(entry1.title, 'Report from researcher');
         expect(entry1.preview, isNot(contains('Treat the following JSON')));
 
         final entry2 = ChatListEntry.fromWire(
@@ -667,12 +667,12 @@ void main() {
           {
             'id': 2,
             'role': 'assistant',
-            'content': 'Delegated latency audit to pi-sre.',
+            'content': 'Delegated latency audit to researcher.',
             'timestamp': nowSec - 110,
           },
           _a2aRow(
             id: 3,
-            agent: 'pi-sre',
+            agent: 'researcher',
             contextId: 'req-unread-1',
             summary: 'p99 latency is 42ms.',
             timestamp: nowSec - 10,
@@ -792,7 +792,7 @@ void main() {
         final beforeSummary = controller.recentChats().single;
         expect(
           beforeSummary.messagePreview,
-          'Delegated latency audit to pi-sre.',
+          'Delegated latency audit to researcher.',
         );
         expect(
           beforeSummary.messagePreview,
@@ -811,14 +811,14 @@ void main() {
         historyRows.add({
           'id': 4,
           'role': 'assistant',
-          'content': 'pi-sre confirmed p99 latency is healthy at 42ms.',
+          'content': 'researcher confirmed p99 latency is healthy at 42ms.',
           'timestamp': nowSec,
         });
         await controller.refreshRecents();
         final afterSummary = controller.recentChats().single;
         expect(
           afterSummary.messagePreview,
-          'pi-sre confirmed p99 latency is healthy at 42ms.',
+          'researcher confirmed p99 latency is healthy at 42ms.',
         );
         expect(afterSummary.unread, isTrue);
       },
@@ -953,7 +953,7 @@ void main() {
         expect(controller1.replyingTo(chat1), isNotNull);
 
         const followUp = RemoteFollowUpContext(
-          agent: 'pi-sre',
+          agent: 'researcher',
           requestId: 'req-777',
           preview: 'Approve rolling back web-api?',
         );
@@ -1143,7 +1143,7 @@ void main() {
         final chat = controller.current!.chat!;
 
         const followUp = RemoteFollowUpContext(
-          agent: 'pi-sre',
+          agent: 'researcher',
           requestId: 'req-att-1',
           preview: 'Share the crash log?',
         );
@@ -1305,7 +1305,7 @@ void main() {
 
         // Stage a draft with a remoteFollowUp context.
         const followUp = RemoteFollowUpContext(
-          agent: 'pi-sre',
+          agent: 'researcher',
           requestId: 'req-unrelated-9',
           preview: 'Confirm pruning old snapshots?',
         );
@@ -1345,7 +1345,7 @@ void main() {
         final rows = <Map<String, dynamic>>[
           _a2aRow(
             id: 101,
-            agent: 'pi-sre',
+            agent: 'researcher',
             contextId: '1ad57bb8-70d9-422c-bd76-a98c32e92aac',
             outcome: 'completed',
             summary: 'Backup volume /backups is 98% full.',
@@ -1373,7 +1373,7 @@ void main() {
         session.search('98% full');
         expect(session.observation.matches, hasLength(1));
         final match = session.observation.matches.single;
-        expect(match.role, 'pi-sre');
+        expect(match.role, 'researcher');
         expect(match.text, contains('Backup volume /backups is 98% full.'));
         expect(match.text, isNot(contains('Treat the following JSON')));
       },
@@ -1383,7 +1383,7 @@ void main() {
       'ProfileGateway.sessionTimeline sanitizes raw remote report previews',
       () async {
         final rawWrapper = _a2aReportContent(
-          agent: 'pi-sre',
+          agent: 'researcher',
           contextId: '1ad57bb8-70d9-422c-bd76-a98c32e92aac',
           summary: 'Disk check done.',
         );
@@ -1422,7 +1422,7 @@ void main() {
 
         final page = await gw.sessionTimeline('sess-tl');
         expect(page.entries, hasLength(2));
-        expect(page.entries[0].preview, 'Report from pi-sre');
+        expect(page.entries[0].preview, 'Report from researcher');
         expect(
           page.entries[0].preview,
           isNot(contains('Treat the following JSON')),
@@ -1481,8 +1481,8 @@ void main() {
                 'profiles': const [],
                 'agents': [
                   {
-                    'agent': 'pi-sre',
-                    'url': 'https://pi-sre.internal:9000',
+                    'agent': 'researcher',
+                    'url': 'https://researcher.example.org',
                     'has_secret': true,
                     'allowed_profiles': const ['default'],
                     'appearance': {'shape': 'hexagon', 'color': 'teal'},
@@ -1494,7 +1494,7 @@ void main() {
               'requests': [
                 _delegationRow(
                   id: 'req-bg-1',
-                  agent: 'pi-sre',
+                  agent: 'researcher',
                   originProfile: controller.current!.scope.profileName,
                   sessionId: 's-remote',
                   deliveryStatus: 'delivered',
@@ -1565,7 +1565,7 @@ void main() {
           ),
         );
         await tester.pump();
-        expect(openedRemoteAgent, 'pi-sre');
+        expect(openedRemoteAgent, 'researcher');
 
         // Tap Reply on RemoteReportCard -> shows quote-reply bar in composer.
         await tester.tap(
@@ -1576,7 +1576,7 @@ void main() {
           find.byKey(const ValueKey('composer-remote-follow-up-bar')),
           findsOneWidget,
         );
-        expect(find.text('Follow up · pi-sre'), findsOneWidget);
+        expect(find.text('Follow up · researcher'), findsOneWidget);
 
         // Cancel follow-up bar via icon-only Close button.
         await tester.tap(
@@ -1614,7 +1614,7 @@ void main() {
           find.byKey(const ValueKey('composer-remote-follow-up-bar')),
           findsOneWidget,
         );
-        expect(find.text('Follow up · pi-sre'), findsOneWidget);
+        expect(find.text('Follow up · researcher'), findsOneWidget);
         expect(find.text('Proceed draining node-03?'), findsOneWidget);
 
         // Unmount screen cleanly disposes session-scoped RemoteAgentsSession.
@@ -1700,7 +1700,7 @@ void main() {
                 'function': {
                   'name': 'delegate_async',
                   'arguments': jsonEncode({
-                    'agent': 'pi-sre',
+                    'agent': 'researcher',
                     'task':
                         'Audit cluster PVC disk headroom and report nodes over 80%.',
                   }),
@@ -1717,7 +1717,7 @@ void main() {
             'content': jsonEncode({
               'status': 'accepted',
               'request_id': 'req-sent-99',
-              'agent': 'pi-sre',
+              'agent': 'researcher',
               'delivery_mode': 'poll',
             }),
           },
@@ -1731,7 +1731,7 @@ void main() {
         final pausedDelegation = RemoteDelegation.fromJson({
           ..._delegationRow(
             id: 'req-sent-99',
-            agent: 'pi-sre',
+            agent: 'researcher',
             deliveryStatus: 'accepted',
             taskPreview: 'Audit cluster PVC disk headroom',
           ),
@@ -1751,7 +1751,7 @@ void main() {
           listenable: listenable,
           delegationFor: (id) => id == 'req-sent-99' ? pausedDelegation : null,
           isChecking: (_) => false,
-          avatarBytesFor: (agent) => agent == 'pi-sre' ? _testPngBytes : null,
+          avatarBytesFor: (agent) => agent == 'researcher' ? _testPngBytes : null,
           appearanceFor: (_) =>
               const RemoteAgentAppearance(shape: 'circle', color: 'teal'),
           onCheckNow: (requestId, agent) async {
@@ -1786,7 +1786,7 @@ void main() {
           expect(tester.takeException(), isNull);
 
           expect(find.byType(RemoteDelegationSentCard), findsOneWidget);
-          expect(find.text('pi-sre'), findsOneWidget);
+          expect(find.text('researcher'), findsOneWidget);
           expect(find.text('Auto-check paused'), findsWidgets);
           expect(
             find.textContaining('Tap check to pull latest status'),
@@ -1834,7 +1834,7 @@ void main() {
           await tester.ensureVisible(avatarTap);
           await tester.tap(avatarTap);
           await tester.pump();
-          expect(openedAgent, 'pi-sre');
+          expect(openedAgent, 'researcher');
         }
       },
     );
@@ -1844,10 +1844,10 @@ void main() {
 class _RemoteWiringBrowser extends ProfileBrowserFixture {
   @override
   List<Map<String, dynamic>> historyRows(String profile, String id) => [
-    {'id': 1, 'role': 'user', 'content': 'Ask pi-sre to check node-03'},
+    {'id': 1, 'role': 'user', 'content': 'Ask researcher to check node-03'},
     _a2aRow(
       id: 2,
-      agent: 'pi-sre',
+      agent: 'researcher',
       contextId: 'req-hist-1',
       outcome: 'completed',
       summary: 'Node-03 disk check passed.',
@@ -1856,7 +1856,7 @@ class _RemoteWiringBrowser extends ProfileBrowserFixture {
     {
       'id': 3,
       'role': 'assistant',
-      'content': 'pi-sre reported that node-03 disk usage is healthy.',
+      'content': 'researcher reported that node-03 disk usage is healthy.',
     },
   ];
 }

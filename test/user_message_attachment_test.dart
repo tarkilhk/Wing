@@ -333,7 +333,7 @@ void main() {
     'native vision strips memory-context, plugin context and gateway notes',
     () {
       const imagePath =
-          '/home/tarkil/.hermes/profiles/butler/cache/documents/native-inputs/'
+          '/home/hermes/.hermes/profiles/assistant/cache/documents/native-inputs/'
           'cac46af70a6f4e9e854ddf50965a8c1484/9bda56361b61dbdbc04911d84a1e9/'
           'upload_2cl03I_7.jpg';
       const typedAsk =
@@ -548,7 +548,7 @@ void main() {
     'steered and inbound leading media notes project cleanly across history and reading cache',
     () {
       const imagePath =
-          '/home/tarkil/.hermes/profiles/butler/cache/documents/native-inputs/'
+          '/home/hermes/.hermes/profiles/assistant/cache/documents/native-inputs/'
           'b71658fdf71a16245d44a63581306d75899dd731b0c035b9cd4cb8829cc22d41/'
           'upload_pfy8ljyb.jpg';
       final rawDisplay =
@@ -682,7 +682,7 @@ void main() {
     'steered image note renders clean message and opens thumbnail preview',
     (tester) async {
       const imagePath =
-          '/home/tarkil/.hermes/profiles/butler/cache/documents/native-inputs/'
+          '/home/hermes/.hermes/profiles/assistant/cache/documents/native-inputs/'
           'b71658fdf71a16245d44a63581306d75899dd731b0c035b9cd4cb8829cc22d41/'
           'upload_pfy8ljyb.jpg';
       final rawDisplay =

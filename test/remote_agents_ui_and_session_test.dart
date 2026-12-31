@@ -158,8 +158,8 @@ Map<String, dynamic> _configJson({
   ],
   'agents': [
     {
-      'agent': 'pi-sre',
-      'url': 'https://pi-sre.internal:9000',
+      'agent': 'researcher',
+      'url': 'https://researcher.example.org',
       'has_secret': true,
       'allowed_profiles': ['default', 'ops-bot'],
       'appearance': {
@@ -174,7 +174,7 @@ Map<String, dynamic> _configJson({
 
 Map<String, dynamic> _delegationRowJson({
   String id = 'req-1',
-  String agent = 'pi-sre',
+  String agent = 'researcher',
   String originProfile = 'ops-bot',
   String sessionId = 'sess-42',
   String deliveryStatus = 'accepted',
@@ -200,7 +200,7 @@ Map<String, dynamic> _delegationRowJson({
 };
 
 RemoteReportEnvelope _sampleReport({
-  String agent = 'pi-sre',
+  String agent = 'researcher',
   String contextId = 'req-abc-123',
   RemoteReportOutcome outcome = RemoteReportOutcome.completed,
   String summary = 'Disk usage on **node-01** is 64%.\nNo action required.',
@@ -255,7 +255,7 @@ void main() {
       final snapshot = await repo.fetchConfig(profile: 'ops-bot');
       expect(snapshot, isNotNull);
       expect(snapshot!.revision, 'rev-1');
-      expect(snapshot.agents.single.agent, 'pi-sre');
+      expect(snapshot.agents.single.agent, 'researcher');
       expect(transport.calls.last.endpoint, 'plugins/wing/a2a/v1/config');
       expect(transport.calls.last.query, {'profile': 'ops-bot'});
 
@@ -279,8 +279,8 @@ void main() {
         callbackBaseUrl: 'https://gateway.example.org',
         agents: const [
           {
-            'agent': 'pi-sre',
-            'url': 'https://pi-sre.internal:9000',
+            'agent': 'researcher',
+            'url': 'https://researcher.example.org',
             'allowed_profiles': ['default'],
           },
         ],
@@ -295,19 +295,19 @@ void main() {
         'ok': true,
         'message': 'Connected. A2A push supported.',
         'card': {
-          'name': 'Pi SRE',
+          'name': 'Researcher',
           'description': 'Cluster triage peer',
           'skills': ['logs', 'metrics'],
           'checked_at': '2026-12-30T04:00:00Z',
         },
       };
       final testResult = await repo.testConnection(
-        agent: 'pi-sre',
-        url: 'https://pi-sre.internal:9000',
+        agent: 'researcher',
+        url: 'https://researcher.example.org',
         token: 'secret-token-123456',
       );
       expect(testResult.ok, isTrue);
-      expect(testResult.card?.name, 'Pi SRE');
+      expect(testResult.card?.name, 'Researcher');
       expect(testResult.card?.skills, ['logs', 'metrics']);
       expect(transport.calls.last.endpoint, 'plugins/wing/a2a/v1/agents/test');
       expect(transport.calls.last.query, {'profile': 'default'});
@@ -325,7 +325,7 @@ void main() {
             id: 'req-9',
             originProfile: 'ops-bot',
             sessionId: 'sess-7',
-            agent: 'pi-sre',
+            agent: 'researcher',
             deliveryStatus: 'delivered',
             reportOutcome: 'needs_input',
             question: 'Should I drain node-02?',
@@ -336,7 +336,7 @@ void main() {
       final rows = await repo.fetchRequests(
         originProfile: 'ops-bot',
         sessionId: 'sess-7',
-        agent: 'pi-sre',
+        agent: 'researcher',
         activeOnly: true,
         limit: 25,
       );
@@ -349,7 +349,7 @@ void main() {
       expect(call.query, {
         'origin_profile': 'ops-bot',
         'session_id': 'sess-7',
-        'agent': 'pi-sre',
+        'agent': 'researcher',
         'active_only': 'true',
         'limit': '25',
       });
@@ -360,22 +360,22 @@ void main() {
       final repo = RemoteAgentsRepository(transport: transport);
 
       transport.onGetBytes = (endpoint, query) async => _testPngBytes;
-      expect(await repo.fetchAvatar('pi-sre'), _testPngBytes);
+      expect(await repo.fetchAvatar('researcher'), _testPngBytes);
       expect(
         transport.calls.last.endpoint,
-        'plugins/wing/a2a/v1/agents/pi-sre/avatar',
+        'plugins/wing/a2a/v1/agents/researcher/avatar',
       );
 
       transport.onGetBytes = (_, _) async =>
           throw const DashboardHttpException(404, 'avatar');
-      expect(await repo.fetchAvatar('pi-sre'), isNull);
+      expect(await repo.fetchAvatar('researcher'), isNull);
 
       transport.onPutJson = (endpoint, body, query) async => {
         'avatar_hash': 'hash-123',
         'revision': 'rev-3',
       };
       final uploaded = await repo.uploadAvatar(
-        'pi-sre',
+        'researcher',
         contentType: 'image/png',
         bytes: _testPngBytes,
         revision: 'rev-2',
@@ -390,7 +390,7 @@ void main() {
       expect(transport.calls.last.query, {'profile': 'default'});
 
       transport.onDeleteJson = (endpoint, query) async => {'revision': 'rev-4'};
-      expect(await repo.deleteAvatar('pi-sre', revision: 'rev-3'), 'rev-4');
+      expect(await repo.deleteAvatar('researcher', revision: 'rev-3'), 'rev-4');
       expect(transport.calls.last.method, 'DELETE');
       expect(transport.calls.last.query, {
         'profile': 'default',
@@ -420,8 +420,8 @@ void main() {
 
       expect(session.loadingConfig, isFalse);
       expect(session.pluginUnavailable, isFalse);
-      expect(session.config?.agents.single.agent, 'pi-sre');
-      expect(session.avatarFor('pi-sre'), _testPngBytes);
+      expect(session.config?.agents.single.agent, 'researcher');
+      expect(session.avatarFor('researcher'), _testPngBytes);
 
       transport.onGetJson = (_, _) async =>
           throw const DashboardHttpException(404, 'plugins/wing/a2a/v1/config');
@@ -600,19 +600,19 @@ void main() {
       expect(session.saveError, isNull);
 
       final uploaded = await session.uploadAvatar(
-        'pi-sre',
+        'researcher',
         contentType: 'image/png',
         bytes: _testPngBytes,
       );
       expect(uploaded?.revision, 'rev-3');
-      expect(session.avatarFor('pi-sre'), _testPngBytes);
+      expect(session.avatarFor('researcher'), _testPngBytes);
       expect(session.config?.revision, 'rev-3');
       expect(session.config?.agents.single.appearance.avatarHash, 'h' * 64);
       expect(configGetCount, 2);
 
-      final deletedRev = await session.deleteAvatar('pi-sre');
+      final deletedRev = await session.deleteAvatar('researcher');
       expect(deletedRev, 'rev-4');
-      expect(session.avatarFor('pi-sre'), isNull);
+      expect(session.avatarFor('researcher'), isNull);
       expect(session.config?.revision, 'rev-4');
       expect(session.config?.agents.single.appearance.avatarHash, isNull);
       expect(configGetCount, 3);
@@ -636,17 +636,17 @@ void main() {
     test('refreshDelegations(agent: ...) updates delegationsForAgent without clobbering other agents in delegations', () async {
       final transport = _FakeRemoteAgentsTransport();
       transport.onGetJson = (endpoint, query) async {
-        if (query['agent'] == 'pi-sre') {
+        if (query['agent'] == 'researcher') {
           return {
             'requests': [
-              _delegationRowJson(id: 'req-pi-1', agent: 'pi-sre'),
-              _delegationRowJson(id: 'req-pi-2', agent: 'pi-sre'),
+              _delegationRowJson(id: 'req-pi-1', agent: 'researcher'),
+              _delegationRowJson(id: 'req-pi-2', agent: 'researcher'),
             ],
           };
         }
         return {
           'requests': [
-            _delegationRowJson(id: 'req-pi-1', agent: 'pi-sre'),
+            _delegationRowJson(id: 'req-pi-1', agent: 'researcher'),
             _delegationRowJson(id: 'req-build-1', agent: 'build-bot'),
           ],
         };
@@ -665,8 +665,8 @@ void main() {
       ]);
 
       // Agent-scoped refresh must not wipe build-bot from shared delegations.
-      await session.refreshDelegations(agent: 'pi-sre', explicit: true);
-      expect(session.delegationsForAgent('pi-sre').map((r) => r.id), [
+      await session.refreshDelegations(agent: 'researcher', explicit: true);
+      expect(session.delegationsForAgent('researcher').map((r) => r.id), [
         'req-pi-1',
         'req-pi-2',
       ]);
@@ -718,7 +718,7 @@ void main() {
             _harness(
               brightness: brightness,
               child: RemoteAgentAvatar(
-                name: 'pi-sre',
+                name: 'research-bot',
                 appearance: const RemoteAgentAppearance(
                   shape: 'hexagon',
                   color: 'teal',
@@ -727,14 +727,14 @@ void main() {
               ),
             ),
           );
-          expect(find.text('PS'), findsOneWidget);
+          expect(find.text('RB'), findsOneWidget);
           expect(
             find.byKey(const ValueKey('remote-agent-avatar-badge')),
             findsOneWidget,
           );
           expect(find.byIcon(Icons.public), findsOneWidget);
           expect(
-            find.bySemanticsLabel('pi-sre, Remote agent'),
+            find.bySemanticsLabel('research-bot, Remote agent'),
             findsOneWidget,
           );
         }
@@ -804,7 +804,7 @@ void main() {
       );
 
       // Collapsed Completed state: header + footer only, no summary/evidence/Request ID.
-      expect(find.text('pi-sre'), findsOneWidget);
+      expect(find.text('researcher'), findsOneWidget);
       expect(find.text('Completed'), findsOneWidget);
       expect(find.text('Report'), findsOneWidget);
       expect(find.textContaining('All pods healthy'), findsNothing);
@@ -845,7 +845,7 @@ void main() {
       expect(tester.getSize(replyFinder).height, greaterThanOrEqualTo(48));
       expect(tester.getSize(copyFinder).width, greaterThanOrEqualTo(48));
       expect(tester.getSize(copyFinder).height, greaterThanOrEqualTo(48));
-      expect(find.byTooltip('Follow up with pi-sre'), findsOneWidget);
+      expect(find.byTooltip('Follow up with researcher'), findsOneWidget);
       expect(find.byTooltip('Copy report'), findsOneWidget);
 
       await tester.tap(replyFinder);
@@ -903,7 +903,7 @@ void main() {
         find.text('Approve rolling back web-api to v2.4.1?'),
         findsOneWidget,
       );
-      expect(find.text('Question from pi-sre'), findsNothing);
+      expect(find.text('Question from researcher'), findsNothing);
 
       // Expand reveals Question callout + summary + Evidence + Request ID.
       await tester.tap(
@@ -911,7 +911,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Question from pi-sre'), findsOneWidget);
+      expect(find.text('Question from researcher'), findsOneWidget);
       expect(
         find.text('Approve rolling back web-api to v2.4.1?'),
         findsOneWidget,

@@ -765,7 +765,7 @@ void main() {
   });
   testWidgets('report appendix resolves beside the document', (tester) async {
     const folder =
-        '/home/tarkil/projects/memory-maintenance/reports/monthly-pilot-20260927';
+        '/home/hermes/projects/sample-reports/reports/monthly-pilot-20260927';
     final reads = <String>[];
     await tester.pumpWidget(
       _screen(

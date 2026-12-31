@@ -126,14 +126,14 @@ class _RemoteReportBrowserFixture extends ProfileBrowserFixture {
             'role': 'user',
             'timestamp': now - 420,
             'content':
-                '@pi-sre Check cluster memory and disk before tonight’s release.',
+                '@ops-agent Check cluster memory and disk before tonight’s release.',
           },
           {
             'id': 2,
             'role': 'user',
             'timestamp': now - 180,
             'content': _a2aReportBlock(
-              agent: 'pi-sre',
+              agent: 'ops-agent',
               contextId: 'req-4821',
               outcome: 'needs_input',
               summary:
@@ -151,7 +151,7 @@ class _RemoteReportBrowserFixture extends ProfileBrowserFixture {
             'role': 'assistant',
             'timestamp': now - 170,
             'content':
-                '**worker-2** is at **91% memory** while the other three nodes have plenty of headroom. Tap Follow-up on **pi-sre**’s report to drain and restart it.',
+                '**worker-2** is at **91% memory** while the other three nodes have plenty of headroom. Tap Follow-up on **ops-agent**’s report to drain and restart it.',
           },
         ];
 
@@ -292,13 +292,13 @@ Map<String, dynamic> _demoRemoteConfig() => {
   ],
   'agents': [
     {
-      'agent': 'pi-sre',
-      'url': 'https://pi-sre.example.net:9000',
+      'agent': 'ops-agent',
+      'url': 'https://ops-agent.example.net:9000',
       'has_secret': true,
       'allowed_profiles': ['default', 'work'],
       'appearance': {'shape': 'hexagon', 'color': 'teal'},
       'card': {
-        'name': 'Pi SRE',
+        'name': 'Ops Agent',
         'description': 'Cluster health, memory triage, and incident diagnostics',
         'skills': ['cluster-health', 'log-triage', 'node-drain'],
       },
@@ -334,7 +334,7 @@ List<Map<String, dynamic>> _demoDelegations() => [
   {
     'id': 'req-4821',
     'origin_profile': 'default',
-    'agent': 'pi-sre',
+    'agent': 'ops-agent',
     'session': 'sess-release-check',
     'delivery_status': 'delivered',
     'report_outcome': 'needs_input',
@@ -487,11 +487,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(find.text('Remote'), findsWidgets);
-    expect(find.text('pi-sre'), findsOneWidget);
+    expect(find.text('ops-agent'), findsOneWidget);
     await capture(tester, 'remote-agents-dark');
 
-    // Now render RemoteAgentDetailScreen directly for pi-sre.
-    final piSre = remoteSession.config!.agents.first;
+    // Now render RemoteAgentDetailScreen directly for ops-agent.
+    final opsAgent = remoteSession.config!.agents.first;
     await tester.pumpWidget(
       MaterialApp(
         debugShowCheckedModeBanner: false,
@@ -504,8 +504,8 @@ void main() {
           ),
           child: RemoteAgentDetailScreen(
             session: remoteSession,
-            agentName: piSre.agent,
-            initialAgent: piSre,
+            agentName: opsAgent.agent,
+            initialAgent: opsAgent,
             onOpenDeployWing: (_) {},
             onDelegateVia: (_, _) async {},
             onOpenDelegationChat: (_) async {},
@@ -516,7 +516,7 @@ void main() {
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
-    expect(find.text('pi-sre'), findsWidgets);
+    expect(find.text('ops-agent'), findsWidgets);
     await capture(tester, 'remote-agent-detail-dark');
   });
 

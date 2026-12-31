@@ -430,7 +430,7 @@ void main() {
     'child trace source image loads retries and opens',
     (tester) async {
       const path =
-          '/home/tarkil/.hermes/cache/scratch/rwc-ux/390-day29.png';
+          '/home/hermes/.hermes/cache/scratch/preview/frame.png';
       fixture.childMessages = resourceRows(
         'vision_analyze',
         jsonEncode({

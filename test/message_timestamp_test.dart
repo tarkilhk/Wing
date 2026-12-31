@@ -119,7 +119,7 @@ void main() {
               'Deploy self-hosted Health Hub MCP for Android Health Connect ingestion.\n\n'
               '- Persistent storage and HTTPS\n'
               '- Backups and integration checks\n\n'
-              '[View issue #620](https://gitea.hollinger.asia/Tarkil-Org/homelab-infra/issues/620)';
+              '[View issue #620](https://git.example.com/example-org/service-ops/issues/620)';
           final text = long ? body : '**Done.** Issue #620 is open.';
           final bot = BotRecord(
     installationId: 'install:install-1',

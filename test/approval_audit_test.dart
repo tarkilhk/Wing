@@ -118,7 +118,7 @@ void main() {
         "        k, v = line.split('=', 1)\n"
         "        env[k] = v.strip().strip('\"').strip(\"'\")\n"
         "req = urllib.request.Request(\n"
-        "    f\"{env['GITEA_URL']}/api/v1/repos/tarkil/homelab-infra/pulls/1591\",\n"
+        "    f\"{env['GITEA_URL']}/api/v1/repos/example-org/service-ops/pulls/1591\",\n"
         "    headers={'Authorization': f\"token {env['GITEA_TOKEN']}\"}\n"
         ")\n"
         "with urllib.request.urlopen(req, timeout=15) as resp:\n"

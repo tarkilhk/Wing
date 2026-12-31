@@ -336,7 +336,7 @@ void main() {
 
       await tester.enterText(
         find.byKey(const ValueKey('remote-agent-name-field')),
-        'pi-sre',
+        'researcher',
       );
       await tester.enterText(
         find.byKey(const ValueKey('remote-agent-url-field')),
@@ -360,7 +360,7 @@ void main() {
         seconds: 25,
         diagnostic: () => 'Real Agent Card discovery test did not succeed',
       );
-      expect(find.textContaining('Pi SRE'), findsWidgets);
+      expect(find.textContaining('Researcher'), findsWidgets);
 
       // Select teal swatch and enable ops-bot profile access; verify travel shows Deploy Wing.
       final tealSwatch = find.byKey(const ValueKey('remote-agent-color-teal'));
@@ -381,39 +381,41 @@ void main() {
       final saveBtn = find.byKey(const ValueKey('remote-agent-form-confirm'));
       await scrollToFinder(tester, saveBtn);
       await tester.tap(saveBtn);
-      final piSreRow = find.byKey(const ValueKey('remote-agent-row-pi-sre'));
+      final researcherRow = find.byKey(
+        const ValueKey('remote-agent-row-researcher'),
+      );
       await until(
         tester,
-        () => piSreRow.evaluate().isNotEmpty,
+        () => researcherRow.evaluate().isNotEmpty,
         seconds: 30,
         diagnostic: () =>
-            'Saving pi-sre did not return to Bots → Remote list '
+            'Saving researcher did not return to Bots → Remote list '
             '(errors=${find.descendant(of: find.byType(StudioError), matching: find.byType(Text)).evaluate().map((e) => (e.widget as Text).data).toList()})',
       );
-      debugPrint('[e2e-dart] 04 pi-sre saved & ops-bot wing_a2a activated');
+      debugPrint('[e2e-dart] 04 researcher saved & ops-bot wing_a2a activated');
       await tester.pump(const Duration(milliseconds: 400));
       await captureScreen(tester, '04-bots-remote-populated');
 
       // ── 4. Upload real custom PNG avatar via live Wing Companion API + inspect Detail screen
       final beforeAvatar = await repo.fetchConfig(profile: 'default');
       expect(beforeAvatar, isNotNull);
-      expect(beforeAvatar!.agents.single.agent, 'pi-sre');
+      expect(beforeAvatar!.agents.single.agent, 'researcher');
       expect(
         beforeAvatar.agents.single.allowedProfiles,
         containsAll(['default', 'ops-bot']),
       );
       await repo.uploadAvatar(
-        'pi-sre',
+        'researcher',
         contentType: 'image/png',
         bytes: Uint8List.fromList(customAvatarPng),
         revision: beforeAvatar.revision,
       );
-      final downloadedAvatar = await repo.fetchAvatar('pi-sre');
+      final downloadedAvatar = await repo.fetchAvatar('researcher');
       expect(downloadedAvatar, isNotNull);
       expect(downloadedAvatar!.length, customAvatarPng.length);
 
-      // Open pi-sre Detail screen from Bots → Remote and pull-to-refresh to fetch custom avatar.
-      await tester.tap(piSreRow.first);
+      // Open researcher Detail screen from Bots → Remote and pull-to-refresh to fetch custom avatar.
+      await tester.tap(researcherRow.first);
       await tester.pump(const Duration(milliseconds: 600));
       await until(
         tester,
@@ -424,7 +426,7 @@ void main() {
       await tester.drag(find.byType(Scrollable).first, const Offset(0, 320));
       await tester.pump(const Duration(milliseconds: 800));
       // Tap Detail's Test connection button (uses stored .env secret on Hermes!)
-      // to persist and display the Pi SRE Agent Card + skills on Detail.
+      // to persist and display the Researcher Agent Card + skills on Detail.
       final detailTestBtn = find.byKey(const ValueKey('remote-agent-detail-test'));
       await scrollToFinder(tester, detailTestBtn);
       await tester.tap(detailTestBtn);
@@ -435,12 +437,15 @@ void main() {
                 .byKey(const ValueKey('remote-agent-detail-test-success'))
                 .evaluate()
                 .isNotEmpty &&
-            find.textContaining('Pi SRE').evaluate().isNotEmpty,
+            find.textContaining('Researcher').evaluate().isNotEmpty,
         seconds: 25,
-        diagnostic: () => 'Detail Test connection did not display Pi SRE card',
+        diagnostic: () =>
+            'Detail Test connection did not display Researcher card',
       );
       await tester.pump(const Duration(milliseconds: 500));
-      debugPrint('[e2e-dart] 05 RemoteAgentDetailScreen + custom avatar + Pi SRE card ready');
+      debugPrint(
+        '[e2e-dart] 05 RemoteAgentDetailScreen + custom avatar + Researcher card ready',
+      );
       await captureScreen(tester, '05-agent-detail-custom-avatar');
 
       // ── 5. Delegate via ops-bot → real Hermes session → real HostBroker dispatch →
@@ -488,7 +493,7 @@ void main() {
       final created = await opsGateway.createSession(
         cwdExplicit: false,
         canDispatch: () => true,
-        title: 'Talk to pi-sre',
+        title: 'Talk to researcher',
       );
       final sessionId = (created['session_id'] ?? created['id']) as String;
       expect(sessionId, isNotEmpty);
@@ -506,7 +511,7 @@ void main() {
       final completedDispatch = await e2ePost('/_e2e/dispatch', {
         'profile': 'ops-bot',
         'session_id': sessionId,
-        'agent': 'pi-sre',
+        'agent': 'researcher',
         'task': '[completed] Audit 6-hour log partitions across 9 services',
       });
       final completedId = completedDispatch['request_id'] as String;
@@ -515,8 +520,8 @@ void main() {
       final needsInputDispatch = await e2ePost('/_e2e/dispatch', {
         'profile': 'ops-bot',
         'session_id': sessionId,
-        'agent': 'pi-sre',
-        'task': 'Inspect recurring Home Assistant status code 1 errors',
+        'agent': 'researcher',
+        'task': 'Inspect recurring API worker status code 1 errors',
       });
       final needsInputId = needsInputDispatch['request_id'] as String;
       await Future<void>.delayed(const Duration(milliseconds: 1500));
@@ -538,7 +543,10 @@ void main() {
       );
       // Verify NO raw automated-report JSON wrapper leaks into the transcript!
       expect(find.textContaining('Treat the following JSON'), findsNothing);
-      expect(find.textContaining('Automated report from pi-sre'), findsNothing);
+      expect(
+        find.textContaining('Automated report from researcher'),
+        findsNothing,
+      );
       await tester.pump(const Duration(milliseconds: 500));
       debugPrint('[e2e-dart] 06 transcript RemoteReportCard rendered cleanly');
       await captureScreen(tester, '06-transcript-reports-default');
@@ -566,19 +574,19 @@ void main() {
       debugPrint('[e2e-dart] 07 composer follow-up bar verified');
       await captureScreen(tester, '07-transcript-followup-bar');
 
-      // Type @pi in the composer to verify @pi-sre mention autocomplete with custom avatar + Remote agent label!
+      // Type @re in the composer to verify @researcher mention autocomplete with custom avatar + Remote agent label!
       final composerField = find.byType(TextField).last;
       await tester.tap(composerField);
-      await tester.enterText(composerField, '@pi');
+      await tester.enterText(composerField, '@re');
       await tester.pump(const Duration(milliseconds: 500));
       await until(
         tester,
         () => find.textContaining('Remote agent').evaluate().isNotEmpty,
         seconds: 12,
         diagnostic: () =>
-            '@pi-sre mention suggestion with Remote agent badge did not appear',
+            '@researcher mention suggestion with Remote agent badge did not appear',
       );
-      debugPrint('[e2e-dart] 08 @pi-sre mention popup verified');
+      debugPrint('[e2e-dart] 08 @researcher mention popup verified');
       await captureScreen(tester, '08-transcript-mention-popup');
 
       // Clear mention input, dismiss keyboard, wait for IME close, and open Background dock!

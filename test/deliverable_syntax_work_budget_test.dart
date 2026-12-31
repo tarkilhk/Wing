@@ -210,10 +210,10 @@ void main() {
       for (final fixture in {
         'MEDIA:/srv/report.md': '/srv/report.md',
         '"media:/srv/report.md"': '/srv/report.md',
-        '::preview{file="/srv/curtain-readings-v8.html"}':
-            '/srv/curtain-readings-v8.html',
-        '::preview{file="curtain-readings-v8.html"}':
-            'curtain-readings-v8.html',
+        '::preview{file="/srv/sample-report-v8.html"}':
+            '/srv/sample-report-v8.html',
+        '::preview{file="sample-report-v8.html"}':
+            'sample-report-v8.html',
         '/srv/report.html': '/srv/report.html',
         './report.htm': './report.htm',
       }.entries) {
@@ -255,9 +255,9 @@ void main() {
     r'C:\reports\report.html',
     'c:/reports/report.htm',
     r'\\server\report.html',
-    '::preview{file="/srv/curtain-readings-v8.html"}',
-    '::preview{file="curtain-readings-v8.html"}',
-    "::preview{title='V8' file='/srv/curtain.html'}",
+    '::preview{file="/srv/sample-report-v8.html"}',
+    '::preview{file="sample-report-v8.html"}',
+    "::preview{title='V8' file='/srv/sample.html'}",
   ];
   const boundaries = [
     '',

@@ -381,8 +381,8 @@ void main() {
         String? updateTarget,
         String? catalogSha,
       }) => ProfilePlugin(
-        key: 'tarkil-agent-skills',
-        name: 'tarkil-agent-skills',
+        key: 'example-agent-skills',
+        name: 'example-agent-skills',
         source: 'git',
         description: 'Shared skills',
         status: ProfilePluginStatus.enabled,
@@ -419,8 +419,8 @@ void main() {
     const fullSha = '055c8653c7d32c616518101732e3349be3b41a95';
     final fixture = _PluginsFixture();
     fixture.row.addAll({
-      'name': 'tarkil-agent-skills',
-      'key': 'tarkil-agent-skills',
+      'name': 'example-agent-skills',
+      'key': 'example-agent-skills',
       'version': '2.5.1',
       'update_available': true,
       'update_target': fullSha,
@@ -439,7 +439,7 @@ void main() {
     expect(find.text('Update 055c8653'), findsOneWidget);
     expect(find.text('Update $fullSha'), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('plugin-row-tarkil-agent-skills')));
+    await tester.tap(find.byKey(const ValueKey('plugin-row-example-agent-skills')));
     await tester.pumpAndSettle();
 
     expect(find.text('Update available (055c8653)'), findsOneWidget);
@@ -672,8 +672,8 @@ void main() {
         reason: 'connection_closed',
       );
       final installOutcome = await session.installPlugin(
-        repo: 'http://gitea:13684/tarkil-org/agent-skills.git',
-        displayName: 'tarkil-agent-skills',
+        repo: 'https://git.example.com/example-org/agent-skills.git',
+        displayName: 'example-agent-skills',
       );
       expect(installOutcome, isNull);
       expect(session.state.error, contains('could not be confirmed'));
@@ -710,12 +710,12 @@ void main() {
       final decoded = PluginSingleUpdateOutcome.decode(
         {
           'ok': false,
-          'name': 'tarkil-agent-skills',
+          'name': 'example-agent-skills',
           'scan_blocked': true,
           'scan_verdict': 'CAUTION',
           'error': 'Requires confirmation',
         },
-        'tarkil-agent-skills',
+        'example-agent-skills',
       );
       expect(decoded.kind, PluginSingleUpdateKind.scanBlocked);
       expect(decoded.scanVerdict, 'caution');
@@ -737,7 +737,7 @@ void main() {
             throw JsonRpcError(
               'plugins.manage',
               'Security scan blocked plugin update: Requires confirmation (caution verdict, 1 findings)\n\n'
-              'Scan: review (http://gitea:13684/tarkil-org/agent-skills.git)  Verdict: CAUTION\n'
+              'Scan: review (https://git.example.com/example-org/agent-skills.git)  Verdict: CAUTION\n'
               '  HIGH     privilege_escalation skills/ops/SKILL.md:12 "sudo systemctl restart"\n\n'
               'Decision: BLOCKED — Use --force to override.',
               code: 5026,

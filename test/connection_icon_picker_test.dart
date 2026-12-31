@@ -97,7 +97,7 @@ void main() {
                         ),
                       ),
                       title: const Text('Claw'),
-                      subtitle: const Text('hermes.hollinger.asia:443'),
+                      subtitle: const Text('hermes.example.com:443'),
                       trailing: IconButton(
                         tooltip: 'Appearance',
                         icon: const Icon(Icons.more_vert),

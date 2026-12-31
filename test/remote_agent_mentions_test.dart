@@ -36,13 +36,13 @@ class _RemoteMentionWorkspaceHost extends Host {
   String a2aScope = 'host';
   List<Map<String, dynamic>> remoteAgentsPayload = [
     {
-      'agent': 'pi-sre',
-      'url': 'http://pi-sre:9000',
+      'agent': 'qa-lab',
+      'url': 'http://qa-lab:9000',
       'has_secret': true,
       'allowed_profiles': ['a', 'default'],
       'appearance': {'shape': 'hexagon', 'color': 'teal'},
       'card': {
-        'name': 'Pi SRE',
+        'name': 'QA Lab',
         'description': 'Cluster incident responder',
         'skills': ['triage'],
       },
@@ -139,23 +139,23 @@ void main() {
       expect(decoded.single.target, 'ops.bot');
 
       final aliasDecoded = ComposerReference.decode([
-        {'kind': 'remote_agent', 'token': '@pi-sre', 'target': 'pi-sre'},
+        {'kind': 'remote_agent', 'token': '@qa-lab', 'target': 'qa-lab'},
       ]);
       expect(aliasDecoded.single.kind, ComposerReferenceKind.remoteAgent);
-      expect(aliasDecoded.single.target, 'pi-sre');
+      expect(aliasDecoded.single.target, 'qa-lab');
     });
 
     test(
       'dotted remote agent names parse cleanly without consuming sentence periods',
       () {
-        expect(composerAgentToken('pi-sre'), '@pi-sre');
+        expect(composerAgentToken('qa-lab'), '@qa-lab');
         expect(composerAgentToken('ops.bot'), '@ops.bot');
         expect(composerAgentToken('backup_1'), '@backup_1');
         expect(composerAgentToken('ops.v2.bot'), '@ops.v2.bot');
 
         expect(MentionQuery.at('@ops.b', 6)!.term, 'ops.b');
         expect(MentionQuery.at('@ops.bot', 8)!.term, 'ops.bot');
-        expect(MentionQuery.at('@pi-sre', 7)!.term, 'pi-sre');
+        expect(MentionQuery.at('@qa-lab', 7)!.term, 'qa-lab');
         expect(MentionQuery.at('@backup_1', 9)!.term, 'backup_1');
         // Sentence-ending period still terminates mention query cleanly.
         expect(MentionQuery.at('Ask @ops.bot.', 13), isNull);
@@ -171,10 +171,10 @@ void main() {
         );
         const sreRef = ComposerReference(
           kind: ComposerReferenceKind.remoteAgent,
-          token: '@pi-sre',
-          target: 'pi-sre',
+          token: '@qa-lab',
+          target: 'qa-lab',
         );
-        const text = 'Ask @ops.bot. Also ping (@pi-sre), then @backup_1!';
+        const text = 'Ask @ops.bot. Also ping (@qa-lab), then @backup_1!';
         final spans = composerReferenceSpans(
           text,
           selected: const [opsRef, sreRef],
@@ -187,8 +187,8 @@ void main() {
         expect(text.substring(spans[0].start, spans[0].end), '@ops.bot');
 
         expect(spans[1].reference.kind, ComposerReferenceKind.remoteAgent);
-        expect(spans[1].reference.token, '@pi-sre');
-        expect(spans[1].reference.target, 'pi-sre');
+        expect(spans[1].reference.token, '@qa-lab');
+        expect(spans[1].reference.target, 'qa-lab');
 
         expect(spans[2].reference.kind, ComposerReferenceKind.remoteAgent);
         expect(spans[2].reference.token, '@backup_1');
@@ -217,7 +217,7 @@ void main() {
         final retained = retainComposerReferences(text, const [opsRef, sreRef]);
         expect(retained.map((r) => (r.kind, r.token, r.target)), [
           (ComposerReferenceKind.remoteAgent, '@ops.bot', 'ops.bot'),
-          (ComposerReferenceKind.remoteAgent, '@pi-sre', 'pi-sre'),
+          (ComposerReferenceKind.remoteAgent, '@qa-lab', 'qa-lab'),
         ]);
       },
     );
@@ -232,11 +232,11 @@ void main() {
         );
         const qualifiedRef = ComposerReference(
           kind: ComposerReferenceKind.remoteAgent,
-          token: '@`pi-sre (remote)`',
-          target: 'pi-sre',
+          token: '@`qa-lab (remote)`',
+          target: 'qa-lab',
         );
         final controller = SkillComposerController(
-          text: 'Ask @ops.bot. Then escalate to @`pi-sre (remote)`.',
+          text: 'Ask @ops.bot. Then escalate to @`qa-lab (remote)`.',
         );
         addTearDown(controller.dispose);
         controller.observeReferences(const [opsRef, qualifiedRef]);
@@ -254,7 +254,7 @@ void main() {
             .whereType<TextSpan>()
             .toList();
 
-        for (final token in ['@ops.bot', '@`pi-sre (remote)`']) {
+        for (final token in ['@ops.bot', '@`qa-lab (remote)`']) {
           final span = spans.singleWhere((s) => s.text == token);
           expect(span.style!.fontWeight, FontWeight.w700);
           expect(span.style!.color, Theme.of(context).colorScheme.primary);
@@ -265,13 +265,13 @@ void main() {
 
   group('ComposerReferencePreparation remote agent completion & dispatch', () {
     test(
-      'completes @pi-sre and dotted @ops.bot by agent ID and Agent Card name',
+      'completes @qa-lab and dotted @ops.bot by agent ID and Agent Card name',
       () async {
         final host = ReferenceHost();
         final remoteAgents = [
           RemoteAgentConfig(
-            agent: 'pi-sre',
-            url: 'http://pi-sre:9000',
+            agent: 'qa-lab',
+            url: 'http://qa-lab:9000',
             hasSecret: true,
             allowedProfiles: const ['default'],
             appearance: const RemoteAgentAppearance(
@@ -279,7 +279,7 @@ void main() {
               color: 'teal',
               avatarHash: 'hash-1',
             ),
-            card: RemoteAgentCard(name: 'Pi SRE'),
+            card: RemoteAgentCard(name: 'QA Lab'),
           ),
           RemoteAgentConfig(
             agent: 'ops.bot',
@@ -299,23 +299,23 @@ void main() {
             call: (method, params) async => {},
             loadRemoteAgents: () async => remoteAgents,
             loadRemoteAvatar: (agent) async =>
-                agent == 'pi-sre' ? avatarBytes : null,
+                agent == 'qa-lab' ? avatarBytes : null,
           ),
         );
 
         // Search by remote agent ID prefix.
         final sre = await preparation.complete(
-          MentionQuery.at('@pi-sre', 7)!,
+          MentionQuery.at('@qa-lab', 7)!,
           cwd: null,
           requireCurrent: () {},
         );
         final sreItem = sre.items.singleWhere(
           (i) => i.reference.kind == ComposerReferenceKind.remoteAgent,
         );
-        expect(sreItem.reference.token, '@pi-sre');
-        expect(sreItem.reference.target, 'pi-sre');
-        expect(sreItem.label, 'Pi SRE');
-        expect(sreItem.detail, '@pi-sre · Remote agent');
+        expect(sreItem.reference.token, '@qa-lab');
+        expect(sreItem.reference.target, 'qa-lab');
+        expect(sreItem.label, 'QA Lab');
+        expect(sreItem.detail, '@qa-lab · Remote agent');
         expect(sreItem.isRemoteAgent, isTrue);
         expect(sreItem.remoteAppearance, remoteAgents.first.appearance);
         expect(sreItem.remoteAvatarBytes, avatarBytes);
@@ -336,7 +336,7 @@ void main() {
 
         // Search by Agent Card display name.
         final byCard = await preparation.complete(
-          MentionQuery.at('@sre', 4)!,
+          MentionQuery.at('@lab', 4)!,
           cwd: null,
           requireCurrent: () {},
         );
@@ -344,7 +344,7 @@ void main() {
           byCard.items
               .where((i) => i.reference.kind == ComposerReferenceKind.remoteAgent)
               .map((i) => i.reference.target),
-          ['pi-sre'],
+          ['qa-lab'],
         );
       },
     );
@@ -352,14 +352,14 @@ void main() {
     test(
       'disambiguates local/remote name collisions without overwriting targets',
       () async {
-        final host = ReferenceHost()..profiles = ['hermes', 'pi-sre'];
+        final host = ReferenceHost()..profiles = ['hermes', 'qa-lab'];
         final remoteAgents = [
           RemoteAgentConfig(
-            agent: 'pi-sre',
-            url: 'http://pi-sre:9000',
+            agent: 'qa-lab',
+            url: 'http://qa-lab:9000',
             hasSecret: true,
             allowedProfiles: const ['default'],
-            card: RemoteAgentCard(name: 'Pi SRE Remote'),
+            card: RemoteAgentCard(name: 'QA Lab Remote'),
           ),
         ];
         final preparation = ComposerReferencePreparation(
@@ -371,25 +371,25 @@ void main() {
         );
 
         final completion = await preparation.complete(
-          MentionQuery.at('@pi-sre', 7)!,
+          MentionQuery.at('@qa-lab', 7)!,
           cwd: null,
           requireCurrent: () {},
         );
         final localCandidate = completion.items.singleWhere(
           (i) =>
               i.reference.kind == ComposerReferenceKind.agent &&
-              i.reference.target == 'pi-sre',
+              i.reference.target == 'qa-lab',
         );
         final remoteCandidate = completion.items.singleWhere(
           (i) =>
               i.reference.kind == ComposerReferenceKind.remoteAgent &&
-              i.reference.target == 'pi-sre',
+              i.reference.target == 'qa-lab',
         );
 
         expect(localCandidate.reference.token, isNot(remoteCandidate.reference.token));
-        expect(remoteCandidate.reference.token, '@`pi-sre (remote)`');
-        expect(remoteCandidate.detail, '@`pi-sre (remote)` · Remote agent');
-        expect(remoteCandidate.label, 'Pi SRE Remote');
+        expect(remoteCandidate.reference.token, '@`qa-lab (remote)`');
+        expect(remoteCandidate.detail, '@`qa-lab (remote)` · Remote agent');
+        expect(remoteCandidate.label, 'QA Lab Remote');
 
         // Selecting BOTH local and remote in the same prompt preserves both
         // distinct identities and emits both context blocks on dispatch.
@@ -411,18 +411,18 @@ void main() {
             (
               ComposerReferenceKind.agent,
               localCandidate.reference.token,
-              'pi-sre',
+              'qa-lab',
             ),
             (
               ComposerReferenceKind.remoteAgent,
-              '@`pi-sre (remote)`',
-              'pi-sre',
+              '@`qa-lab (remote)`',
+              'qa-lab',
             ),
           ],
         );
-        expect(prepared.context, contains('canonical profile pi-sre'));
-        expect(prepared.context, contains('Remote agent reference: pi-sre'));
-        expect(prepared.context, contains('delegate_async(agent="pi-sre"'));
+        expect(prepared.context, contains('canonical profile qa-lab'));
+        expect(prepared.context, contains('Remote agent reference: qa-lab'));
+        expect(prepared.context, contains('delegate_async(agent="qa-lab"'));
       },
     );
 
@@ -432,8 +432,8 @@ void main() {
         final host = ReferenceHost();
         var allowed = <RemoteAgentConfig>[
           RemoteAgentConfig(
-            agent: 'pi-sre',
-            url: 'http://pi-sre:9000',
+            agent: 'qa-lab',
+            url: 'http://qa-lab:9000',
             hasSecret: true,
             allowedProfiles: const ['default'],
           ),
@@ -447,13 +447,13 @@ void main() {
         );
         const ref = ComposerReference(
           kind: ComposerReferenceKind.remoteAgent,
-          token: '@pi-sre',
-          target: 'pi-sre',
+          token: '@qa-lab',
+          target: 'qa-lab',
         );
 
         // Allowed initially -> prepares cleanly.
         final wire = await preparation.prepare(
-          'Please ask @pi-sre to inspect node-1.',
+          'Please ask @qa-lab to inspect node-1.',
           selected: const [ref],
           cwd: null,
           contextLimit: null,
@@ -461,15 +461,15 @@ void main() {
         );
         final prepared = PreparedComposerMessage.parse(wire)!;
         expect(prepared.references.single.kind, ComposerReferenceKind.remoteAgent);
-        expect(prepared.references.single.target, 'pi-sre');
-        expect(prepared.context, contains('Remote agent reference: pi-sre'));
-        expect(prepared.context, contains('delegate_async(agent="pi-sre"'));
+        expect(prepared.references.single.target, 'qa-lab');
+        expect(prepared.context, contains('Remote agent reference: qa-lab'));
+        expect(prepared.context, contains('delegate_async(agent="qa-lab"'));
 
         // Removed/revoked before dispatch -> throws FormatException to pause.
         allowed = const [];
         await expectLater(
           preparation.prepare(
-            'Please ask @pi-sre to inspect node-1.',
+            'Please ask @qa-lab to inspect node-1.',
             selected: const [ref],
             cwd: null,
             contextLimit: null,
@@ -479,7 +479,7 @@ void main() {
             isA<FormatException>().having(
               (e) => e.message,
               'message',
-              contains('@pi-sre'),
+              contains('@qa-lab'),
             ),
           ),
         );
@@ -599,26 +599,26 @@ void main() {
           bots: bots,
           canRead: () => true,
           remoteAvatarBytesForAgent: (agent) =>
-              agent == 'pi-sre' ? avatarBytes : null,
+              agent == 'qa-lab' ? avatarBytes : null,
         );
 
         final remoteItems = completion.items
             .where((i) => i.reference.kind == ComposerReferenceKind.remoteAgent)
             .toList();
-        expect(remoteItems.map((i) => i.reference.target), ['ops.bot', 'pi-sre']);
+        expect(remoteItems.map((i) => i.reference.target), ['ops.bot', 'qa-lab']);
         // Agent restricted to another profile is never offered.
         expect(
           remoteItems.any((i) => i.reference.target == 'restricted-agent'),
           isFalse,
         );
-        final piSre = remoteItems.singleWhere(
-          (i) => i.reference.target == 'pi-sre',
+        final qaLab = remoteItems.singleWhere(
+          (i) => i.reference.target == 'qa-lab',
         );
-        expect(piSre.label, 'Pi SRE');
-        expect(piSre.detail, '@pi-sre · Remote agent');
-        expect(piSre.remoteAppearance?.color, 'teal');
-        expect(piSre.remoteAvatarBytes, avatarBytes);
-        expect(piSre.appearance, isNull);
+        expect(qaLab.label, 'QA Lab');
+        expect(qaLab.detail, '@qa-lab · Remote agent');
+        expect(qaLab.remoteAppearance?.color, 'teal');
+        expect(qaLab.remoteAvatarBytes, avatarBytes);
+        expect(qaLab.appearance, isNull);
 
         // Local bots remain present with their own BotRecord appearance.
         final localItems = completion.items
@@ -718,20 +718,20 @@ void main() {
       () async {
         const remoteRef = ComposerReference(
           kind: ComposerReferenceKind.remoteAgent,
-          token: '@pi-sre',
-          target: 'pi-sre',
+          token: '@qa-lab',
+          target: 'qa-lab',
         );
         host.event('a', 'message.start');
         await controller.updateDraft(
           chat,
-          'Ask @pi-sre to check pod health',
+          'Ask @qa-lab to check pod health',
           reference: remoteRef,
         );
         // Revoke `default` profile's access before queuing/dispatch.
         host.remoteAgentsPayload = [
           {
-            'agent': 'pi-sre',
-            'url': 'http://pi-sre:9000',
+            'agent': 'qa-lab',
+            'url': 'http://qa-lab:9000',
             'has_secret': true,
             'allowed_profiles': ['other-profile'],
           },
@@ -746,10 +746,10 @@ void main() {
 
         expect(host.calls.where((c) => c.$2 == 'prompt.submit'), isEmpty);
         final failed = chat.composer.observation.queue.single;
-        expect(failed.text, 'Ask @pi-sre to check pod health');
+        expect(failed.text, 'Ask @qa-lab to check pod health');
         expect(failed.references.single.kind, ComposerReferenceKind.remoteAgent);
-        expect(failed.references.single.target, 'pi-sre');
-        expect(chat.composer.observation.error, contains('@pi-sre'));
+        expect(failed.references.single.target, 'qa-lab');
+        expect(chat.composer.observation.error, contains('@qa-lab'));
       },
     );
 
@@ -798,11 +798,11 @@ void main() {
               MentionCandidate(
                 reference: const ComposerReference(
                   kind: ComposerReferenceKind.remoteAgent,
-                  token: '@pi-sre',
-                  target: 'pi-sre',
+                  token: '@qa-lab',
+                  target: 'qa-lab',
                 ),
-                label: 'Pi SRE',
-                detail: '@pi-sre · Remote agent',
+                label: 'QA Lab',
+                detail: '@qa-lab · Remote agent',
                 remoteAppearance: const RemoteAgentAppearance(
                   shape: 'hexagon',
                   color: 'teal',
@@ -873,7 +873,7 @@ void main() {
                 .widgetList<RemoteAgentAvatar>(find.byType(RemoteAgentAvatar))
                 .toList();
             expect(remoteAvatars, hasLength(2));
-            expect(remoteAvatars[0].name, 'pi-sre');
+            expect(remoteAvatars[0].name, 'qa-lab');
             expect(remoteAvatars[0].size, inInclusiveRange(28, 30));
             expect(remoteAvatars[0].imageBytes, avatarBytes);
             expect(remoteAvatars[1].name, 'ops.bot');
@@ -884,7 +884,7 @@ void main() {
               findsNWidgets(2),
             );
             expect(find.byIcon(Icons.public), findsNWidgets(2));
-            expect(find.text('@pi-sre · Remote agent'), findsOneWidget);
+            expect(find.text('@qa-lab · Remote agent'), findsOneWidget);
             expect(find.text('@ops.bot · Remote agent'), findsOneWidget);
 
             // Tapping the dotted remote agent inserts @ops.bot cleanly.

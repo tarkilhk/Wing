@@ -200,7 +200,7 @@ Ordinary **bold** and [site](https://example.com "title").
 
 Report [open](/tmp/report.html), `/tmp/chart.png`, MEDIA:/tmp/chart.png.
 
-Preview ::preview{file="/tmp/curtain-readings-v8.html"} and `::preview{file="/tmp/literal.html"}`.
+Preview ::preview{file="/tmp/sample-report-v8.html"} and `::preview{file="/tmp/literal.html"}`.
 
 Read [late][report] and [^first], [^second], [^first].
 

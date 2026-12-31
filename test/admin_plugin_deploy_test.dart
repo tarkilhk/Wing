@@ -2088,8 +2088,8 @@ void main() {
       addTearDown(fixture.http.server.close);
       fixture.pluginsByProfile['default'] = [
         {
-          'key': 'tarkil-agent-skills',
-          'name': 'tarkil-agent-skills',
+          'key': 'example-agent-skills',
+          'name': 'example-agent-skills',
           'source': 'git',
           'description': 'Shared skills',
           'status': 'enabled',
@@ -2102,9 +2102,9 @@ void main() {
       final session = PluginMultiProfileDeploySession(
         server: fixture.http.server,
         target: const PluginDeployTarget(
-          displayName: 'tarkil-agent-skills',
-          pluginKey: 'tarkil-agent-skills',
-          repo: 'http://gitea:13684/tarkil-org/agent-skills.git',
+          displayName: 'example-agent-skills',
+          pluginKey: 'example-agent-skills',
+          repo: 'https://git.example.com/example-org/agent-skills.git',
         ),
         currentProfileName: 'default',
         readWingRelease: fixture.readWingRelease,
@@ -2180,8 +2180,8 @@ void main() {
       addTearDown(fixture.http.server.close);
       fixture.pluginsByProfile['default'] = [
         {
-          'key': 'tarkil-agent-skills',
-          'name': 'tarkil-agent-skills',
+          'key': 'example-agent-skills',
+          'name': 'example-agent-skills',
           'source': 'git',
           'description': 'Shared skills',
           'status': 'enabled',
@@ -2194,9 +2194,9 @@ void main() {
       final session = PluginMultiProfileDeploySession(
         server: fixture.http.server,
         target: const PluginDeployTarget(
-          displayName: 'tarkil-agent-skills',
-          pluginKey: 'tarkil-agent-skills',
-          repo: 'http://gitea:13684/tarkil-org/agent-skills.git',
+          displayName: 'example-agent-skills',
+          pluginKey: 'example-agent-skills',
+          repo: 'https://git.example.com/example-org/agent-skills.git',
         ),
         currentProfileName: 'default',
         readWingRelease: fixture.readWingRelease,
@@ -2275,8 +2275,8 @@ void main() {
         for (final name in const ['butler', 'default', 'client-work', 'pace']) {
           fixture.pluginsByProfile[name] = [
             {
-              'key': 'tarkil-agent-skills',
-              'name': 'tarkil-agent-skills',
+              'key': 'example-agent-skills',
+              'name': 'example-agent-skills',
               'source': 'git',
               'description': 'Shared agent skills',
               'status': 'enabled',
@@ -2311,9 +2311,9 @@ void main() {
                 createSession: () => PluginMultiProfileDeploySession(
                   server: fixture.http.server,
                   target: const PluginDeployTarget(
-                    displayName: 'tarkil-agent-skills',
-                    pluginKey: 'tarkil-agent-skills',
-                    repo: 'http://gitea:13684/tarkil-org/agent-skills.git',
+                    displayName: 'example-agent-skills',
+                    pluginKey: 'example-agent-skills',
+                    repo: 'https://git.example.com/example-org/agent-skills.git',
                   ),
                   currentProfileName: 'butler',
                   readWingRelease: fixture.readWingRelease,
@@ -2446,7 +2446,7 @@ void main() {
               const PluginDeployTarget(
                 displayName: 'agent-delegation-skills',
                 pluginKey: 'agent-delegation-skills',
-                repo: 'http://gitea:13684/Tarkil-Org/agent-delegation-skills',
+                repo: 'https://git.example.com/example-org/agent-delegation-skills',
               ),
             ),
           ),
@@ -2875,7 +2875,7 @@ void main() {
                 const PluginDeployTarget(
                   displayName: 'agent-delegation-skills',
                   pluginKey: 'agent-delegation-skills',
-                  repo: 'http://gitea:13684/Tarkil-Org/agent-delegation-skills',
+                  repo: 'https://git.example.com/example-org/agent-delegation-skills',
                 ),
               ),
             ),

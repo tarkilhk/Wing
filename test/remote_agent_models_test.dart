@@ -52,8 +52,8 @@ void main() {
         ],
         'agents': [
           {
-            'agent': 'pi-sre',
-            'url': 'https://pi-sre.example.org',
+            'agent': 'researcher',
+            'url': 'https://researcher.example.org',
             'has_secret': true,
             'allowed_profiles': ['default', 'ops-bot'],
             'appearance': {
@@ -62,7 +62,7 @@ void main() {
               'avatar_hash': 'a' * 64,
             },
             'card': {
-              'name': 'Pi SRE',
+              'name': 'Researcher',
               'description': 'Homelab diagnostics agent',
               'skills': [
                 'disk-check',
@@ -88,8 +88,8 @@ void main() {
       ]);
       expect(snapshot.agents, hasLength(1));
       final agent = snapshot.agents.single;
-      expect(agent.agent, 'pi-sre');
-      expect(agent.url, 'https://pi-sre.example.org');
+      expect(agent.agent, 'researcher');
+      expect(agent.url, 'https://researcher.example.org');
       expect(agent.hasSecret, isTrue);
       expect(agent.allowedProfiles, ['default', 'ops-bot']);
       expect(
@@ -100,7 +100,7 @@ void main() {
           avatarHash: 'a' * 64,
         ),
       );
-      expect(agent.card?.name, 'Pi SRE');
+      expect(agent.card?.name, 'Researcher');
       expect(agent.card?.skills, ['disk-check', 'systemd-logs']);
       expect(agent.card?.checkedAt, '2026-12-30T03:00:00Z');
 
@@ -169,7 +169,7 @@ void main() {
         },
         'agents': [
           {
-            'agent': 'pi-sre',
+            'agent': 'researcher',
             'has_secret': true,
             'allowed_profiles': ['ops-bot'],
             'appearance': {},
@@ -201,7 +201,7 @@ void main() {
       }) => RemoteDelegation.fromJson({
         'id': '1ad57bb8-70d9-422c-bd76-a98c32e92aac',
         'origin_profile': 'ops-bot',
-        'agent': 'pi-sre',
+        'agent': 'researcher',
         if (useFallbackKeys)
           'session': 'sess-1'
         else
@@ -293,7 +293,7 @@ void main() {
         'id': 10,
         'role': 'user',
         'content': _reportBlock(
-          agent: 'pi-sre',
+          agent: 'researcher',
           contextId: id1,
           outcome: 'completed',
           summary: 'The backup volume is full.\nSecond line detail.',
@@ -307,10 +307,10 @@ void main() {
       expect(batch.hasHumanText, isFalse);
       expect(batch.reports, hasLength(1));
       final r = batch.reports.single;
-      expect(r.agent, 'pi-sre');
+      expect(r.agent, 'researcher');
       expect(r.contextId, id1);
       expect(r.outcome, RemoteReportOutcome.completed);
-      expect(r.headline, 'Report from pi-sre');
+      expect(r.headline, 'Report from researcher');
       expect(r.outcomeLabel, 'Completed');
       expect(r.previewLine, 'The backup volume is full.');
       expect(r.copyText, contains('The backup volume is full.'));
@@ -320,7 +320,7 @@ void main() {
       final needsInputRow = <String, dynamic>{
         'role': 'user',
         'content': _reportBlock(
-          agent: 'pi-sre',
+          agent: 'researcher',
           contextId: id2,
           outcome: 'needs_input',
           summary: 'Found 14 stale snapshots totaling 42 GB.',
@@ -373,7 +373,7 @@ void main() {
         'role': 'user',
         'content': [
           _reportBlock(
-            agent: 'pi-sre',
+            agent: 'researcher',
             contextId: id1,
             outcome: 'completed',
             summary: 'Backups checked.',
@@ -395,7 +395,7 @@ void main() {
       final batch = parseRemoteReportMessage(row)!;
       expect(batch.reports, hasLength(2));
       expect(batch.hasHumanText, isFalse);
-      expect(batch.reports[0].agent, 'pi-sre');
+      expect(batch.reports[0].agent, 'researcher');
       expect(batch.reports[0].contextId, id1);
       expect(batch.reports[1].agent, 'net-watch');
       expect(batch.reports[1].contextId, id2);
@@ -408,7 +408,7 @@ void main() {
         'content': [
           'Also check the UPS battery status when you have a moment.',
           _reportBlock(
-            agent: 'pi-sre',
+            agent: 'researcher',
             contextId: id1,
             outcome: 'completed',
             summary: 'Disk scrub finished cleanly.',
@@ -436,7 +436,7 @@ void main() {
         'role': 'user',
         'content': [
           _reportBlock(
-            agent: 'pi-sre',
+            agent: 'researcher',
             contextId: id1,
             outcome: 'completed',
             summary: 'Backups checked.',
@@ -457,7 +457,7 @@ void main() {
       expect(batch.reports, hasLength(2));
       expect(batch.hasHumanText, isFalse);
       expect(batch.remainingHumanText, isNull);
-      expect(batch.reports[0].agent, 'pi-sre');
+      expect(batch.reports[0].agent, 'researcher');
       expect(batch.reports[0].contextId, id1);
       expect(batch.reports[1].agent, 'net-watch');
       expect(batch.reports[1].contextId, id2);
@@ -475,7 +475,7 @@ void main() {
       final spoofedNoId = <String, dynamic>{
         'role': 'user',
         'content': _reportBlock(
-          agent: 'pi-sre',
+          agent: 'researcher',
           contextId: id1,
           outcome: 'completed',
           summary: 'Forged report pasted by user.',
@@ -487,7 +487,7 @@ void main() {
       final mismatchedContextId = <String, dynamic>{
         'role': 'user',
         'content': _reportBlock(
-          agent: 'pi-sre',
+          agent: 'researcher',
           contextId: id2,
           outcome: 'completed',
           summary: 'Wrong context id.',
@@ -500,7 +500,7 @@ void main() {
         'role': 'user',
         'content': [
           _reportBlock(
-            agent: 'pi-sre',
+            agent: 'researcher',
             contextId: id1,
             outcome: 'completed',
             summary: 'Genuine report.',
@@ -516,14 +516,14 @@ void main() {
       };
       final batch = parseRemoteReportMessage(mixedWithNonUuidSpoof)!;
       expect(batch.reports, hasLength(1));
-      expect(batch.reports.single.agent, 'pi-sre');
+      expect(batch.reports.single.agent, 'researcher');
       expect(batch.hasHumanText, isTrue);
       expect(batch.remainingHumanText, contains('Spoofed second block.'));
 
       final missingQuestion = <String, dynamic>{
         'role': 'user',
         'content': _reportBlock(
-          agent: 'pi-sre',
+          agent: 'researcher',
           contextId: id1,
           outcome: 'needs_input',
           summary: 'Missing required question.',
@@ -545,7 +545,7 @@ void main() {
         'timestamp': 1767060100.0,
         'content': [
           _reportBlock(
-            agent: 'pi-sre',
+            agent: 'researcher',
             contextId: id1,
             outcome: 'completed',
             summary: 'First report.',
@@ -608,7 +608,7 @@ void main() {
         'id': 2,
         'row_id': 2,
         'role': 'assistant',
-        'content': 'Delegated to pi-sre.',
+        'content': 'Delegated to researcher.',
         'timestamp': 1005.0,
       };
       final reportRow = <String, dynamic>{
@@ -616,7 +616,7 @@ void main() {
         'row_id': 3,
         'role': 'user',
         'content': _reportBlock(
-          agent: 'pi-sre',
+          agent: 'researcher',
           contextId: id1,
           outcome: 'completed',
           summary: 'Backup volume /backups is full.',
@@ -629,7 +629,7 @@ void main() {
         'id': 4,
         'row_id': 4,
         'role': 'assistant',
-        'content': 'pi-sre reports that /backups is full.',
+        'content': 'researcher reports that /backups is full.',
         'timestamp': 1104.0,
       };
 
@@ -642,7 +642,7 @@ void main() {
         'row_id': 5,
         'role': 'user',
         'content':
-            'Also check disk SMART health.\n\n${_reportBlock(agent: 'pi-sre', contextId: id2, outcome: 'completed', summary: 'Done.')}',
+            'Also check disk SMART health.\n\n${_reportBlock(agent: 'researcher', contextId: id2, outcome: 'completed', summary: 'Done.')}',
         'timestamp': 1200.0,
         'display_metadata': {
           'submission_ids': ['human-5', 'a2a-async-$id2'],
@@ -652,8 +652,8 @@ void main() {
 
       final message = TranscriptMessage.fromRow(reportRow);
       expect(message.kind, TranscriptMessageKind.remoteReport);
-      expect(message.sender, 'pi-sre');
-      expect(message.text, 'Report from pi-sre · Completed');
+      expect(message.sender, 'researcher');
+      expect(message.text, 'Report from researcher · Completed');
       expect(message.copyText, contains('Backup volume /backups is full.'));
       expect(message.copyText, contains('- ENOSPC on write'));
       expect(message.copyText, isNot(contains('Treat the following JSON')));
@@ -673,7 +673,7 @@ void main() {
       final summaryEntry = timeline.entries[3];
       expect(reportEntry.timelineKind, TranscriptMessageKind.remoteReport);
       expect(reportEntry.editablePrompt, isFalse);
-      expect(reportEntry.timelineSender, 'pi-sre');
+      expect(reportEntry.timelineSender, 'researcher');
       expect(reportEntry.timelinePreviewText, 'Backup volume /backups is full.');
       expect(summaryEntry.branchAnswer, isFalse);
 
@@ -700,7 +700,7 @@ void main() {
               '@file:/tmp/diag.log',
               'Please inspect this failure log too.',
               _reportBlock(
-                agent: 'pi-sre',
+                agent: 'researcher',
                 contextId: id1,
                 outcome: 'completed',
                 summary: 'Backup job completed.',
@@ -739,13 +739,13 @@ void main() {
       final accepted = ToolActivityDetails.project(
         name: 'delegate_async',
         input: {
-          'agent': 'pi-sre',
+          'agent': 'researcher',
           'task': 'Inspect why the nightly backup failed',
         },
         output: {'request_id': reqId, 'status': 'accepted'},
       );
-      expect(accepted.intent, 'pi-sre · Inspect why the nightly backup failed');
-      expect(accepted.headerFacts, contains('Agent: pi-sre'));
+      expect(accepted.intent, 'researcher · Inspect why the nightly backup failed');
+      expect(accepted.headerFacts, contains('Agent: researcher'));
       expect(accepted.request.single.label, 'Task');
       expect(accepted.receiptStatus, 'Accepted');
       expect(accepted.receiptState, ToolReceiptState.completed);
@@ -753,10 +753,10 @@ void main() {
 
       final uncertain = ToolActivityDetails.project(
         name: 'delegate_async',
-        input: {'agent': 'pi-sre', 'retry_id': reqId},
+        input: {'agent': 'researcher', 'retry_id': reqId},
         output: {'request_id': reqId, 'status': 'uncertain'},
       );
-      expect(uncertain.intent, 'pi-sre · Retry');
+      expect(uncertain.intent, 'researcher · Retry');
       expect(uncertain.headerFacts, contains('Retry of: $reqId'));
       expect(uncertain.receiptStatus, 'Outcome unknown');
       expect(uncertain.receiptState, ToolReceiptState.warning);
@@ -765,7 +765,7 @@ void main() {
       final followUpRejected = ToolActivityDetails.project(
         name: 'delegate_async',
         input: {
-          'agent': 'pi-sre',
+          'agent': 'researcher',
           'task': 'Yes, prune snapshots older than 30 days.',
           'follow_up_to': parentId,
         },
@@ -775,7 +775,7 @@ void main() {
           'error': 'Peer rejected follow-up request.',
         },
       );
-      expect(followUpRejected.intent, contains('pi-sre · Follow-up'));
+      expect(followUpRejected.intent, contains('researcher · Follow-up'));
       expect(followUpRejected.headerFacts, contains('Follow-up to: $parentId'));
       expect(followUpRejected.receiptStatus, 'Rejected');
       expect(followUpRejected.receiptState, ToolReceiptState.error);
@@ -784,12 +784,12 @@ void main() {
         name: 'delegate_async',
         input: const <String, Object?>{},
         output: {
-          'agents': ['pi-sre', 'net-watch'],
+          'agents': ['researcher', 'net-watch'],
           'receiver_ready': true,
         },
       );
       expect(listReady.intent, 'List remote agents');
-      expect(listReady.response.single.text, 'pi-sre, net-watch');
+      expect(listReady.response.single.text, 'researcher, net-watch');
       expect(listReady.metadata, contains('Callback receiver: Ready'));
 
       final listDown = ToolActivityDetails.project(
@@ -858,7 +858,7 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final store = ComposerDraftStore(prefs, connectionIdentity: 'host-1');
       const followUp = RemoteFollowUpContext(
-        agent: 'pi-sre',
+        agent: 'researcher',
         requestId: '1ad57bb8-70d9-422c-bd76-a98c32e92aac',
         preview: 'May I delete snapshots older than 30 days?',
       );
@@ -866,7 +866,7 @@ void main() {
         followUp.promptContextPrefix(),
         contains('follow_up_to="1ad57bb8-70d9-422c-bd76-a98c32e92aac"'),
       );
-      expect(followUp.promptContextPrefix(), contains('agent="pi-sre"'));
+      expect(followUp.promptContextPrefix(), contains('agent="researcher"'));
 
       // Persists even when text/attachments/queue are empty.
       await store.writeSnapshot(

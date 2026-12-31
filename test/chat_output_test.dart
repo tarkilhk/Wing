@@ -381,8 +381,8 @@ MEDIA: file://server/share/slides.pptx
         'content': '''
 Here are your previews:
 
-::preview{file="/home/tarkil/projects/curtain-project/curtain-readings-v8.html"}
-::preview{file="curtain-readings-v8.html"}
+::preview{file="/home/hermes/projects/sample-project/readings-v8.html"}
+::preview{file="readings-v8.html"}
 ::preview{title="Spaced" file='/srv/output/my report.html'}
 ::preview{file="/srv/output/preview.png"}
 
@@ -398,14 +398,14 @@ Examples in code stay ignored:
 
     expect(outputs.map((output) => (output.path, output.kind, output.label)), [
       (
-        '/home/tarkil/projects/curtain-project/curtain-readings-v8.html',
+        '/home/hermes/projects/sample-project/readings-v8.html',
         ChatOutputKind.file,
-        'curtain-readings-v8.html',
+        'readings-v8.html',
       ),
       (
-        'curtain-readings-v8.html',
+        'readings-v8.html',
         ChatOutputKind.file,
-        'curtain-readings-v8.html',
+        'readings-v8.html',
       ),
       ('/srv/output/my report.html', ChatOutputKind.file, 'my report.html'),
       ('/srv/output/preview.png', ChatOutputKind.image, 'preview.png'),

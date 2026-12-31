@@ -1839,21 +1839,21 @@ void main() {
       const cautionReport = '''
 Security scan blocked plugin install: Requires confirmation (caution verdict, 2 findings)
 
-Scan: agent-skills (http://gitea:13684/Tarkil-Org/agent-skills.git/community)  Verdict: CAUTION
-  HIGH     exfiltration   skills/git-native-trip-planning/SKILL.md:49 "When Robert asks what was discussed, read the canonical plan"
-  HIGH     privilege_escalation skills/homelab-proxmox-vm/SKILL.md:57 "users should enter that context with `sudo -iu <runtime-user"
+Scan: agent-skills (https://git.example.com/example-org/agent-skills.git/community)  Verdict: CAUTION
+  HIGH     exfiltration   skills/git-native-trip-planning/SKILL.md:49 "When Alex asks what was discussed, read the canonical plan"
+  HIGH     privilege_escalation skills/vm-provisioning/SKILL.md:57 "users should enter that context with `sudo -iu <runtime-user"
 
 Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). Use --force to override.
 Review the findings above. Install only plugins from sources you trust.''';
 
       final caution = PluginInstallOutcome.tryDecodeScanBlockedError(
         cautionReport,
-        fallbackName: 'tarkil-agent-skills',
+        fallbackName: 'example-agent-skills',
       );
       expect(caution, isNotNull);
       expect(caution!.isScanBlocked, isTrue);
       expect(caution.canForceScan, isTrue);
-      expect(caution.pluginName, 'tarkil-agent-skills');
+      expect(caution.pluginName, 'example-agent-skills');
       expect(caution.scanVerdict, 'caution');
       expect(caution.scanFindings, hasLength(2));
       expect(caution.scanFindings.first.severity, 'high');
@@ -1929,8 +1929,8 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         ..installScanBlockedMessage = '''
 Security scan blocked plugin install: Requires confirmation (caution verdict, 2 findings)
 
-Scan: agent-skills (http://gitea:13684/Tarkil-Org/agent-skills.git/community)  Verdict: CAUTION
-  HIGH     exfiltration   skills/git-native-trip-planning/SKILL.md:49 "When Robert asks what was discussed, read the canonical plan"
+Scan: agent-skills (https://git.example.com/example-org/agent-skills.git/community)  Verdict: CAUTION
+  HIGH     exfiltration   skills/git-native-trip-planning/SKILL.md:49 "When Alex asks what was discussed, read the canonical plan"
   MEDIUM   execution      skills/ssh-delegation/scripts/ssh-delegate.py:151 "result = subprocess.run("
 
 Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). Use --force to override.''';
@@ -1951,7 +1951,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const ValueKey('plugin-git-url-field')),
-          'http://gitea:13684/Tarkil-Org/agent-skills.git',
+          'https://git.example.com/example-org/agent-skills.git',
         );
         await tester.pump();
         await tester.tap(find.byTooltip('Inspect repository'));
@@ -2024,7 +2024,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
         allInstalls.last['inspected_sha'],
         'abcdef1234567890abcdef1234567890abcdef12',
       );
-      expect(allInstalls.last['repo'], 'http://gitea:13684/Tarkil-Org/agent-skills.git');
+      expect(allInstalls.last['repo'], 'https://git.example.com/example-org/agent-skills.git');
       expect(find.text('Deployed to 1 profile'), findsOneWidget);
       // Close back to Agent plugins and open detail -> Git-installed plugin exposes Update/Remove.
       await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
@@ -2053,7 +2053,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
         ..installLiveSkills = const [
           {
             'name': 'custom-plugin:gitea-delegation',
-            'description': 'Request temporary tarkil Gitea approval via broker.',
+            'description': 'Request temporary Git forge approval via broker.',
           },
           {
             'name': 'custom-plugin:interface-craft',
@@ -2061,15 +2061,15 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
           },
           {
             'name': 'custom-plugin:ssh-delegation',
-            'description': 'Request short-lived OpenSSH certificates for homelab hosts.',
+            'description': 'Request short-lived OpenSSH certificates for managed hosts.',
           },
         ];
       fixture.skillFiles['/home/hermes/.hermes/plugins/custom-plugin/skills/gitea-delegation/SKILL.md'] =
-          '---\nname: gitea-delegation\ndescription: Request temporary tarkil Gitea approval via broker.\n---\n# Gitea Delegation';
+          '---\nname: gitea-delegation\ndescription: Request temporary Git forge approval via broker.\n---\n# Gitea Delegation';
       fixture.skillFiles['/home/hermes/.hermes/plugins/custom-plugin/skills/interface-craft/SKILL.md'] =
           '---\nname: interface-craft\ndescription: Coordinate UI design craft companions.\n---\n# Interface Craft\n\nRead the design charter first.';
       fixture.skillFiles['/home/hermes/.hermes/plugins/custom-plugin/skills/ssh-delegation/SKILL.md'] =
-          '---\nname: ssh-delegation\ndescription: Request short-lived OpenSSH certificates for homelab hosts.\n---\n# SSH Delegation';
+          '---\nname: ssh-delegation\ndescription: Request short-lived OpenSSH certificates for managed hosts.\n---\n# SSH Delegation';
 
       await tester.pumpWidget(
         MaterialApp(
@@ -2090,7 +2090,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('plugin-git-url-field')),
-        'http://gitea:13684/Tarkil-Org/agent-skills.git',
+        'https://git.example.com/example-org/agent-skills.git',
       );
       await tester.pump();
       await tester.tap(find.byTooltip('Inspect repository'));
@@ -2113,7 +2113,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('plugin-detail-origin-url')),
-          matching: find.text('http://gitea:13684/Tarkil-Org/agent-skills.git'),
+          matching: find.text('https://git.example.com/example-org/agent-skills.git'),
         ),
         findsOneWidget,
       );
@@ -2124,7 +2124,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
       expect(find.text('Included skills'), findsOneWidget);
       expect(find.text('3 of 3 skills selected'), findsOneWidget);
       expect(
-        find.text('Request temporary tarkil Gitea approval via broker.'),
+        find.text('Request temporary Git forge approval via broker.'),
         findsOneWidget,
       );
       expect(find.text('Also local'), findsOneWidget);
@@ -2167,7 +2167,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
       await tester.pumpAndSettle();
       expect(find.text('1 of 3 skills selected'), findsOneWidget);
       expect(
-        find.text('Request temporary tarkil Gitea approval via broker.'),
+        find.text('Request temporary Git forge approval via broker.'),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
@@ -2201,7 +2201,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
         ..installScanBlockedMessage = '''
 Security scan blocked plugin install: Requires confirmation (caution verdict, 1 findings)
 
-Scan: agent-skills (http://gitea:13684/Tarkil-Org/agent-skills.git/community)  Verdict: CAUTION
+Scan: agent-skills (https://git.example.com/example-org/agent-skills.git/community)  Verdict: CAUTION
   HIGH     exfiltration   skills/example/SKILL.md:10 "example"
 
 Decision: BLOCKED — Blocked (community source + caution verdict, 1 findings). Use --force to override.''';
@@ -2221,7 +2221,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 1 findings). 
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('plugin-git-url-field')),
-        'http://gitea:13684/Tarkil-Org/agent-skills.git',
+        'https://git.example.com/example-org/agent-skills.git',
       );
       await tester.pump();
       await tester.tap(find.byTooltip('Inspect repository'));
@@ -2262,7 +2262,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 1 findings). 
       ].join('\n');
       final longCautionReport =
           'Security scan blocked plugin install: Requires confirmation (caution verdict, 15 findings)\n\n'
-          'Scan: big (http://gitea:13684/Tarkil-Org/agent-skills.git/community)  Verdict: CAUTION\n'
+          'Scan: big (https://git.example.com/example-org/agent-skills.git/community)  Verdict: CAUTION\n'
           '$longFindings\n\n'
           'Decision: BLOCKED — Blocked (community source + caution verdict, 15 findings). Use --force to override.';
 
@@ -2296,7 +2296,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 1 findings). 
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const ValueKey('plugin-git-url-field')),
-          'http://gitea:13684/Tarkil-Org/agent-skills.git',
+          'https://git.example.com/example-org/agent-skills.git',
         );
         await tester.pump();
         await tester.tap(find.byTooltip('Inspect repository'));
@@ -2511,7 +2511,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         'description': 'Google Gemini (Google AI Ultra plan and Gemini API key)',
         'status': 'enabled',
         'version': '1.1.0',
-        'install_dir': '/home/tarkil/.hermes/profiles/butler/plugins/google',
+        'install_dir': '/home/hermes/.hermes/profiles/assistant/plugins/google',
         'catalog_name': 'google',
         'catalog_tier': 'official',
         'installed_sha': 'b39209a8450d8c67adcc25a6f988574574681da1',

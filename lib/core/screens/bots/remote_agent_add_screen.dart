@@ -749,7 +749,7 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
                           style: tokens.typography.mono,
                           decoration: InputDecoration(
                             labelText: 'A2A agent URL',
-                            hintText: 'https://pi-sre.internal:9000',
+                            hintText: 'https://agent.example.org',
                             errorText: _urlError,
                           ),
                           onChanged: (_) {
@@ -1018,7 +1018,7 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
         autocorrect: false,
         decoration: InputDecoration(
           labelText: 'Agent name',
-          hintText: 'pi-sre',
+          hintText: 'researcher',
           helperText: _configLocked
               ? 'Agent ID is fixed after creation.'
               : 'Used for @mentions and default .env secret key.',

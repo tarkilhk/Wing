@@ -441,19 +441,19 @@ void main() {
               await screenshot(tester, '${brightness.name}-$scale-spoken-user');
               transport.event({
                 'type': 'output_transcript.added',
-                'item': {'text': 'Your name is Robert.'},
+                'item': {'text': 'Your name is Alex.'},
               });
               transport.event({
                 'type': 'turn.done',
                 'turn': {
                   'id': 'spoken-answer',
                   'role': 'assistant',
-                  'transcript': 'Your name is Robert.',
+                  'transcript': 'Your name is Alex.',
                 },
               });
               await tester.pump();
               await tester.settleTranscript();
-              expect(find.text('Your name is Robert.'), findsOneWidget);
+              expect(find.text('Your name is Alex.'), findsOneWidget);
               await screenshot(tester, '${brightness.name}-$scale-muted');
               expect(tester.takeException(), isNull);
               expect(find.byTooltip('Show voice captions'), findsNothing);
@@ -483,7 +483,7 @@ void main() {
               final awayHeight = tester.getSize(card).height;
               await tester.tap(find.byTooltip('Show voice captions'));
               await tester.pump();
-              expect(find.text('Your name is Robert.'), findsOneWidget);
+              expect(find.text('Your name is Alex.'), findsOneWidget);
               expect(
                 tester.getSize(card).height,
                 awayHeight,
@@ -636,7 +636,7 @@ void main() {
               expect(spoken, findsOneWidget);
               expect(
                 tester.widget<ProfileMessage>(spoken).message.text,
-                'Your name is Robert.',
+                'Your name is Alex.',
               );
               expect(
                 tester.widget<ProfileMessage>(spoken).message.streaming,
@@ -699,7 +699,7 @@ void main() {
                   (widget) =>
                       widget is ProfileMessage &&
                       widget.message.kind == TranscriptMessageKind.voice &&
-                      widget.message.text == 'Your name is Robert.',
+                      widget.message.text == 'Your name is Alex.',
                 ),
                 findsOneWidget,
               );
