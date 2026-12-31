@@ -497,4 +497,127 @@ User's preferred name is Alex.
       }
     },
   );
+
+  test(
+    'sdpAnswerAcceptsVideo requires active non-zero m=video accepting input with H264',
+    () {
+      expect(sdpAnswerAcceptsVideo('v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'), isFalse);
+
+      expect(
+        sdpAnswerAcceptsVideo(
+          'v=0\r\n'
+          'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'
+          'a=sendrecv\r\n'
+          'm=video 9 UDP/TLS/RTP/SAVPF 102\r\n'
+          'a=recvonly\r\n'
+          'a=rtpmap:102 H264/90000\r\n',
+        ),
+        isTrue,
+      );
+
+      // Rejected video port (0)
+      expect(
+        sdpAnswerAcceptsVideo(
+          'v=0\r\n'
+          'm=video 0 UDP/TLS/RTP/SAVPF 102\r\n'
+          'a=recvonly\r\n'
+          'a=rtpmap:102 H264/90000\r\n',
+        ),
+        isFalse,
+      );
+
+      // Inactive or sendonly video direction
+      expect(
+        sdpAnswerAcceptsVideo(
+          'v=0\r\n'
+          'm=video 9 UDP/TLS/RTP/SAVPF 102\r\n'
+          'a=inactive\r\n'
+          'a=rtpmap:102 H264/90000\r\n',
+        ),
+        isFalse,
+      );
+      expect(
+        sdpAnswerAcceptsVideo(
+          'v=0\r\n'
+          'm=video 9 UDP/TLS/RTP/SAVPF 102\r\n'
+          'a=sendonly\r\n'
+          'a=rtpmap:102 H264/90000\r\n',
+        ),
+        isFalse,
+      );
+
+      // VP8 only (missing H.264)
+      expect(
+        sdpAnswerAcceptsVideo(
+          'v=0\r\n'
+          'm=video 9 UDP/TLS/RTP/SAVPF 96\r\n'
+          'a=recvonly\r\n'
+          'a=rtpmap:96 VP8/90000\r\n',
+        ),
+        isFalse,
+      );
+
+      // Session-level inactive direction applies unless overridden on m=video.
+      expect(
+        sdpAnswerAcceptsVideo(
+          'v=0\r\n'
+          'a=inactive\r\n'
+          'm=video 9 UDP/TLS/RTP/SAVPF 102\r\n'
+          'a=rtpmap:102 H264/90000\r\n',
+        ),
+        isFalse,
+      );
+      expect(
+        sdpAnswerAcceptsVideo(
+          'v=0\r\n'
+          'a=inactive\r\n'
+          'm=video 9 UDP/TLS/RTP/SAVPF 102\r\n'
+          'a=recvonly\r\n'
+          'a=rtpmap:102 H264/90000\r\n',
+        ),
+        isTrue,
+      );
+
+      // H.264 rtpmap for a payload type not listed in m=video formats is rejected.
+      expect(
+        sdpAnswerAcceptsVideo(
+          'v=0\r\n'
+          'm=video 9 UDP/TLS/RTP/SAVPF 96\r\n'
+          'a=recvonly\r\n'
+          'a=rtpmap:96 VP8/90000\r\n'
+          'a=rtpmap:102 H264/90000\r\n',
+        ),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'isVideoOfferRejection requires video/SDP evidence and excludes unrelated 400/502s',
+    () {
+      expect(isVideoOfferRejection(400, 'Unsupported video track in SDP'), isTrue);
+      expect(isVideoOfferRejection(400, null), isFalse);
+      expect(isVideoOfferRejection(400, 'Invalid startup history payload'), isFalse);
+      expect(
+        isVideoOfferRejection(502, 'Nous gateway refuses video offers'),
+        isTrue,
+      );
+      expect(
+        isVideoOfferRejection(502, {'message': 'failed to parse SDP'}),
+        isTrue,
+      );
+      expect(
+        isVideoOfferRejection(502, {
+          'kind': 'api_key_rejected',
+          'message': 'video key invalid',
+        }),
+        isFalse,
+      );
+      expect(isVideoOfferRejection(502, 'upstream provider error'), isFalse);
+      expect(isVideoOfferRejection(401, 'video'), isFalse);
+      expect(isVideoOfferRejection(403, 'Session access denied'), isFalse);
+      expect(isVideoOfferRejection(429, 'rate limited'), isFalse);
+      expect(isVideoOfferRejection(503, 'missing credentials'), isFalse);
+    },
+  );
 }

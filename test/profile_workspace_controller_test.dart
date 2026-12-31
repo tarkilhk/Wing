@@ -1684,6 +1684,27 @@ void main() {
     );
   }
 
+  test(
+    'live voice releases returned release_id when retired during held session negotiation',
+    () async {
+      final chat = await controller.createChat(canDispatch: () => true);
+      final held = Completer<void>();
+      host.heldVoiceSession = held;
+      host.liveVoiceReleaseId = 'olg_retired_late';
+      final voice = controller.liveVoiceConversation(chat);
+      final pending = expectLater(voice.negotiate('offer'), throwsStateError);
+      await Future<void>.delayed(Duration.zero);
+      voice.release();
+      held.complete();
+      await pending;
+      await Future<void>.delayed(Duration.zero);
+      expect(host.calls.where((c) => c.$2 == 'voice.release').single.$3, {
+        'engine': 'gpt-live',
+        'release_id': 'olg_retired_late',
+      });
+    },
+  );
+
   test('file history retires a held preview on profile switch', () async {
     host.historyMessages = [
       {'id': 1, 'role': 'assistant', 'content': 'MEDIA:/srv/report.txt'},

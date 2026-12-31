@@ -247,7 +247,11 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
       _ =>
         'Hermes could not establish the voice connection. Check its logs and try again.',
     };
-    return LiveVoiceStartException(message);
+    return LiveVoiceStartException(
+      message,
+      videoOfferRejected:
+          negotiating && isVideoOfferRejection(error.statusCode, detail),
+    );
   }
 
   @override
@@ -323,6 +327,12 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
             onDispatched: () {},
           )
           .timeout(const Duration(seconds: 70));
+      if (!available) {
+        final releaseId = response['release_id'];
+        if (releaseId is String && releaseId.isNotEmpty) {
+          unawaited(releaseSession(releaseId));
+        }
+      }
       _requireAvailable();
       return response;
     } on DashboardHttpException catch (error) {

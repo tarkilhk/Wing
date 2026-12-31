@@ -684,7 +684,135 @@ void main() {
       expect(voice.lastCallStats, isNull);
       expect(voice.stats?.lane, LiveVoiceLane.subscription);
       expect(voice.stats?.estimatedApiCostUsd, isNull);
+      expect(voice.videoReady, isFalse);
       await voice.end();
+    },
+  );
+
+  test(
+    'videoReady requires accepted H264 video SDP and keeps audio alive when video is declined',
+    () async {
+      const h264Answer =
+          'v=0\r\n'
+          'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'
+          'm=video 9 UDP/TLS/RTP/SAVPF 102\r\n'
+          'a=recvonly\r\n'
+          'a=rtpmap:102 H264/90000\r\n';
+      final accepted = VoiceChatFixture(
+        protocol: 'live',
+        answerSdp: h264Answer,
+      );
+      addTearDown(accepted.dispose);
+      await voice.start(accepted);
+      await settleVoice();
+      expect(transport.offeredVideoHistory, [true]);
+      expect(voice.phase, LiveVoicePhase.listening);
+      expect(voice.videoReady, isTrue);
+      await voice.end();
+      expect(voice.videoReady, isFalse);
+
+      // Remote rejects video (port 0): call stays connected audio-only.
+      final declined = VoiceChatFixture(
+        protocol: 'live',
+        answerSdp:
+            'v=0\r\n'
+            'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'
+            'm=video 0 UDP/TLS/RTP/SAVPF 102\r\n'
+            'a=inactive\r\n',
+      );
+      addTearDown(declined.dispose);
+      await voice.start(declined);
+      await settleVoice();
+      expect(voice.phase, LiveVoicePhase.listening);
+      expect(voice.videoReady, isFalse);
+      await voice.end();
+
+      // Nous fallback never enables video even if SDP contains m=video.
+      final nous = VoiceChatFixture(
+        protocol: 'live',
+        releaseId: 'olg_nous',
+        answerSdp: h264Answer,
+      );
+      addTearDown(nous.dispose);
+      await voice.start(nous);
+      await settleVoice();
+      expect(voice.phase, LiveVoicePhase.listening);
+      expect(voice.identity?.lane, LiveVoiceLane.nous);
+      expect(voice.videoReady, isFalse);
+      await voice.end();
+    },
+  );
+
+  test(
+    'video-offer rejection retries once audio-only via reopenOffer without reopening audio lease',
+    () async {
+      final retryChat = VoiceChatFixture(
+        protocol: 'live',
+        onNegotiate: (offer, attempt) async {
+          if (attempt == 1) {
+            expect(offer, 'offer:video');
+            throw const LiveVoiceStartException(
+              'The voice provider could not accept this chat’s startup context.',
+              videoOfferRejected: true,
+            );
+          }
+          expect(offer, 'offer:audio');
+          return {
+            'ok': true,
+            'engine': 'gpt-live',
+            'protocol': 'live',
+            'session': {'id': 'sess_retry'},
+            'transport': {'type': 'webrtc', 'sdp': 'v=0\r\nm=audio 9\r\n'},
+          };
+        },
+      );
+      addTearDown(retryChat.dispose);
+      await voice.start(retryChat);
+      await settleVoice();
+      expect(voice.phase, LiveVoicePhase.listening);
+      expect(voice.videoReady, isFalse);
+      expect(transport.openCount, 1);
+      expect(transport.reopenCount, 1);
+      expect(transport.offeredVideoHistory, [true, false]);
+      expect(retryChat.negotiatedOffers, ['offer:video', 'offer:audio']);
+      await voice.end();
+    },
+  );
+
+  test('non-video negotiation failure never triggers an audio-only retry', () async {
+    final deniedChat = VoiceChatFixture(
+      protocol: 'live',
+      onNegotiate: (_, _) async {
+        throw const LiveVoiceStartException(
+          'OpenAI rejected this profile’s API key. Replace it in Profile → Providers.',
+          videoOfferRejected: false,
+        );
+      },
+    );
+    addTearDown(deniedChat.dispose);
+    await voice.start(deniedChat);
+    await settleVoice();
+    expect(voice.phase, LiveVoicePhase.failed);
+    expect(transport.openCount, 1);
+    expect(transport.reopenCount, 0);
+    expect(deniedChat.negotiatedOffers, hasLength(1));
+  });
+
+  test(
+    'synchronous End inside preflight notification listener prevents transport open',
+    () async {
+      void cancelOnCapabilities() {
+        if (voice.capabilities != null && voice.phase == LiveVoicePhase.connecting) {
+          unawaited(voice.end());
+        }
+      }
+
+      voice.addListener(cancelOnCapabilities);
+      addTearDown(() => voice.removeListener(cancelOnCapabilities));
+      await voice.start(chat);
+      await settleVoice();
+      expect(transport.opened, isFalse);
+      expect(voice.active, isFalse);
     },
   );
 }

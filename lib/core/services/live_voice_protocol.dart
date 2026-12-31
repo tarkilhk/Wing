@@ -167,6 +167,91 @@ LiveVoiceCallIdentity resolveLiveVoiceCallIdentity({
   );
 }
 
+final _videoOfferRejectionKeywordRe = RegExp(
+  r'\b(video|sdp)\b',
+  caseSensitive: false,
+);
+final _h264RtpmapRe = RegExp(
+  r'^a=rtpmap:(\d+)\s+h264/\d+',
+  caseSensitive: false,
+);
+
+/// Returns true only when [sdp] contains an active `m=video` section (non-zero
+/// port, accepting incoming video) whose format list includes an H.264 payload.
+bool sdpAnswerAcceptsVideo(String sdp) {
+  final lines = sdp.split(RegExp(r'\r?\n'));
+  var seenMedia = false;
+  var sessionDirectionAccepted = true;
+  var inVideo = false;
+  var portAccepted = false;
+  var directionAccepted = true;
+  var formats = const <String>{};
+  var hasH264 = false;
+
+  bool sectionAccepted() =>
+      inVideo && portAccepted && directionAccepted && hasH264;
+
+  for (final raw in lines) {
+    final line = raw.trim();
+    if (line.startsWith('m=')) {
+      if (sectionAccepted()) return true;
+      seenMedia = true;
+      inVideo = line.startsWith('m=video ');
+      portAccepted = false;
+      directionAccepted = sessionDirectionAccepted;
+      formats = const <String>{};
+      hasH264 = false;
+      if (inVideo) {
+        final parts = line.split(RegExp(r'\s+'));
+        final port = parts.length > 1 ? int.tryParse(parts[1]) : null;
+        portAccepted = port != null && port > 0;
+        if (parts.length > 3) {
+          formats = parts.sublist(3).toSet();
+        }
+      }
+      continue;
+    }
+    if (!seenMedia) {
+      if (line == 'a=inactive' || line == 'a=sendonly') {
+        sessionDirectionAccepted = false;
+      } else if (line == 'a=recvonly' || line == 'a=sendrecv') {
+        sessionDirectionAccepted = true;
+      }
+      continue;
+    }
+    if (!inVideo) continue;
+    if (line == 'a=inactive' || line == 'a=sendonly') {
+      directionAccepted = false;
+    } else if (line == 'a=recvonly' || line == 'a=sendrecv') {
+      directionAccepted = true;
+    } else {
+      final match = _h264RtpmapRe.firstMatch(line);
+      if (match != null && formats.contains(match.group(1))) {
+        hasH264 = true;
+      }
+    }
+  }
+  return sectionAccepted();
+}
+
+/// Returns true when an HTTP negotiation failure carries explicit video/SDP
+/// rejection evidence that warrants a single audio-only retry.
+bool isVideoOfferRejection(int statusCode, Object? responseDetail) {
+  if (statusCode != 400 && statusCode != 502) return false;
+  if (responseDetail is Map && responseDetail['kind'] == 'api_key_rejected') {
+    return false;
+  }
+  final detailText = switch (responseDetail) {
+    String text => text,
+    Map map => [
+      if (map['message'] is String) map['message'] as String,
+      if (map['detail'] is String) map['detail'] as String,
+    ].join(' '),
+    _ => '',
+  };
+  return _videoOfferRejectionKeywordRe.hasMatch(detailText);
+}
+
 /// Optional provider-reported usage counters from `session.closed`.
 class LiveVoiceProviderUsage {
   const LiveVoiceProviderUsage({

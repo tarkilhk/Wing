@@ -13,6 +13,8 @@ class VoiceChatFixture extends ChangeNotifier implements LiveVoiceConversation {
     this.releaseId,
     this.authFallback,
     this.capabilities,
+    this.answerSdp,
+    this.onNegotiate,
   });
   final String profile;
   final String? protocol;
@@ -20,7 +22,11 @@ class VoiceChatFixture extends ChangeNotifier implements LiveVoiceConversation {
   final String? releaseId;
   final Map<String, dynamic>? authFallback;
   final LiveVoiceCapabilities? capabilities;
+  final String? answerSdp;
+  final Future<Map<String, dynamic>> Function(String offer, int attempt)?
+  onNegotiate;
   final calls = <String>[];
+  final negotiatedOffers = <String>[];
   final releasedSessions = <String>[];
   final replies = <String, String>{};
   bool released = false;
@@ -61,18 +67,26 @@ class VoiceChatFixture extends ChangeNotifier implements LiveVoiceConversation {
             ),
       );
   @override
-  Future<Map<String, dynamic>> negotiate(String offer) =>
-      negotiation?.future ??
-      Future.value({
-        'ok': true,
-        'engine': 'gpt-live',
-        if (protocol != null) 'protocol': protocol,
-        if (greeting != null) 'greeting': greeting,
-        if (releaseId != null) 'release_id': releaseId,
-        if (authFallback != null) 'auth_fallback': authFallback,
-        'session': {'id': 'sess_1'},
-        'transport': {'type': 'webrtc', 'sdp': 'v=0\r\nm=audio 9\r\n'},
-      });
+  Future<Map<String, dynamic>> negotiate(String offer) {
+    negotiatedOffers.add(offer);
+    if (onNegotiate != null) {
+      return onNegotiate!(offer, negotiatedOffers.length);
+    }
+    return negotiation?.future ??
+        Future.value({
+          'ok': true,
+          'engine': 'gpt-live',
+          if (protocol != null) 'protocol': protocol,
+          if (greeting != null) 'greeting': greeting,
+          if (releaseId != null) 'release_id': releaseId,
+          if (authFallback != null) 'auth_fallback': authFallback,
+          'session': {'id': 'sess_1'},
+          'transport': {
+            'type': 'webrtc',
+            'sdp': answerSdp ?? 'v=0\r\nm=audio 9\r\n',
+          },
+        });
+  }
 
   @override
   Future<void> releaseSession(String releaseId) async {
@@ -108,19 +122,49 @@ class VoiceTransportFixture implements LiveVoiceTransport {
   final sent = <Map<String, dynamic>>[];
   Completer<String>? opening;
   bool opened = false, closed = false, isMuted = false;
+  int openCount = 0;
+  int reopenCount = 0;
+  final offeredVideoHistory = <bool>[];
+  bool _hasVideoSender = false;
   int answers = 0;
   bool failSend = false;
+
+  @override
+  bool get hasVideoSender => _hasVideoSender;
+
   @override
   Future<String> open({
     required void Function(Map<String, dynamic>) onEvent,
     required void Function() onReady,
     required void Function() onDisconnected,
+    bool offerVideo = false,
   }) async {
     opened = true;
+    openCount++;
+    offeredVideoHistory.add(offerVideo);
+    _hasVideoSender = offerVideo;
     event = onEvent;
     ready = onReady;
     disconnected = onDisconnected;
-    return opening == null ? 'offer' : await opening!.future;
+    return opening == null
+        ? (offerVideo ? 'offer:video' : 'offer:audio')
+        : await opening!.future;
+  }
+
+  @override
+  Future<String> reopenOffer({
+    required void Function(Map<String, dynamic>) onEvent,
+    required void Function() onReady,
+    required void Function() onDisconnected,
+    bool offerVideo = false,
+  }) async {
+    reopenCount++;
+    offeredVideoHistory.add(offerVideo);
+    _hasVideoSender = offerVideo;
+    event = onEvent;
+    ready = onReady;
+    disconnected = onDisconnected;
+    return offerVideo ? 'offer:video' : 'offer:audio';
   }
 
   @override

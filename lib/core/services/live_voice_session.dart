@@ -41,7 +41,15 @@ abstract interface class LiveVoiceTransport {
     required void Function(Map<String, dynamic>) onEvent,
     required void Function() onReady,
     required void Function() onDisconnected,
+    bool offerVideo = false,
   });
+  Future<String> reopenOffer({
+    required void Function(Map<String, dynamic>) onEvent,
+    required void Function() onReady,
+    required void Function() onDisconnected,
+    bool offerVideo = false,
+  });
+  bool get hasVideoSender;
   Future<void> answer(String sdp);
   Future<void> send(Map<String, dynamic> event);
   Future<void> mute(bool muted);
@@ -63,8 +71,15 @@ enum LiveVoicePhase { idle, connecting, listening, ending, failed }
 
 /// A safe, client-authored explanation from the voice connection adapter.
 class LiveVoiceStartException implements Exception {
-  const LiveVoiceStartException(this.message);
+  const LiveVoiceStartException(
+    this.message, {
+    this.videoOfferRejected = false,
+  });
   final String message;
+
+  /// True when the negotiation failure indicates a video-SDP rejection eligible
+  /// for a single audio-only retry.
+  final bool videoOfferRejected;
   @override
   String toString() => message;
 }
@@ -88,6 +103,7 @@ class LiveVoiceSession extends ChangeNotifier {
   DateTime? get connectedAt => _connectedAt;
   LiveVoiceCapabilities? get capabilities => _capabilities;
   LiveVoiceCallIdentity? get identity => _identity;
+  bool get videoReady => _videoReady;
   LiveVoiceCallStats? get stats {
     final identity = _identity;
     if (_connectedAt == null || identity == null) return null;
@@ -206,6 +222,7 @@ class LiveVoiceSession extends ChangeNotifier {
   final Stopwatch _callWatch = Stopwatch();
   LiveVoiceCapabilities? _capabilities;
   LiveVoiceCallIdentity? _identity;
+  bool _videoReady = false;
   LiveVoiceProviderUsage? _providerUsage;
   LiveVoiceCallStats? _lastCallStats;
   String _input = '', _output = '';
@@ -270,6 +287,7 @@ class LiveVoiceSession extends ChangeNotifier {
       ..reset();
     _capabilities = null;
     _identity = null;
+    _videoReady = false;
     _providerUsage = null;
     _lastCallStats = null;
     _input = _output = _recentSpeech = _greeting = '';
@@ -309,24 +327,29 @@ class LiveVoiceSession extends ChangeNotifier {
       if (!current()) return;
       _capabilities = capabilities;
       _changed();
+      if (!current()) return;
       final transport = createTransport();
       _transport = transport;
       failureMessage =
           'Could not open voice audio. Check microphone permission and the connected audio device.';
-      final offer = await transport.open(
-        onEvent: (event) {
-          if (current()) _event(event);
-        },
+      var offeredVideo = capabilities.offerVideo;
+      void onEvent(Map<String, dynamic> event) {
+        if (current()) _event(event);
+      }
+
+      void onDisconnected() {
+        if (current()) {
+          unawaited(
+            end(failure: 'Voice disconnected. Start a new call to reconnect.'),
+          );
+        }
+      }
+
+      var offer = await transport.open(
+        onEvent: onEvent,
         onReady: () {}, // The channel alone does not confirm a voice session.
-        onDisconnected: () {
-          if (current()) {
-            unawaited(
-              end(
-                failure: 'Voice disconnected. Start a new call to reconnect.',
-              ),
-            );
-          }
-        },
+        onDisconnected: onDisconnected,
+        offerVideo: offeredVideo,
       );
       if (!current()) return;
       failureMessage =
@@ -351,7 +374,21 @@ class LiveVoiceSession extends ChangeNotifier {
       if (!current()) return;
       failureMessage =
           'Could not reach Hermes to start voice. Check the connection and try again.';
-      final response = await conversation.negotiate(offer);
+      Map<String, dynamic> response;
+      try {
+        response = await conversation.negotiate(offer);
+      } on LiveVoiceStartException catch (error) {
+        if (!offeredVideo || !error.videoOfferRejected || !current()) rethrow;
+        offeredVideo = false;
+        offer = await transport.reopenOffer(
+          onEvent: onEvent,
+          onReady: () {},
+          onDisconnected: onDisconnected,
+          offerVideo: false,
+        );
+        if (!current()) return;
+        response = await conversation.negotiate(offer);
+      }
       final releaseId = response['release_id'] is String &&
               (response['release_id'] as String).isNotEmpty
           ? response['release_id'] as String
@@ -387,6 +424,11 @@ class LiveVoiceSession extends ChangeNotifier {
         preflight: capabilities,
       );
       _identity = identity;
+      _videoReady =
+          offeredVideo &&
+          transport.hasVideoSender &&
+          identity.lane != LiveVoiceLane.nous &&
+          sdpAnswerAcceptsVideo(sdp);
       _protocol = LiveVoiceProtocol(identity.wire);
       _connectTimeout = Timer(const Duration(seconds: 25), () {
         if (current()) {
@@ -694,6 +736,7 @@ class LiveVoiceSession extends ChangeNotifier {
     _callWatch.reset();
     _capabilities = null;
     _identity = null;
+    _videoReady = false;
     _providerUsage = null;
     _phase = failure == null ? LiveVoicePhase.idle : LiveVoicePhase.failed;
     _error = failure;
