@@ -592,6 +592,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
   final _messageBodies = <Object, GlobalKey>{};
   final _rowHeights = <Key, double>{};
   double? _viewportWidth;
+  double? _lastKeyboardInset;
 
   Widget _messageBody(timeline_facts.TranscriptTimelineEntry entry) =>
       KeyedSubtree(
@@ -743,7 +744,41 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
         (ConversationPresentationScope.maybeOf(context)?.visible ?? true);
     if (!visible) _rememberDeparture();
     _presentationVisible = visible;
+    _lastKeyboardInset ??= View.maybeOf(context)?.viewInsets.bottom ?? 0;
     _restoreDeparture();
+  }
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (!mounted) return;
+    final keyboardInset = View.maybeOf(context)?.viewInsets.bottom ?? 0;
+    final keyboardOpened =
+        _lastKeyboardInset != null && keyboardInset > _lastKeyboardInset!;
+    _lastKeyboardInset = keyboardInset;
+    if (!keyboardOpened ||
+        !widget.presentation.needsInput ||
+        _userScrolling ||
+        _centerMessage != null ||
+        _readingThrough != null) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_scroll.hasClients ||
+          _userScrolling ||
+          _scroll.position.isScrollingNotifier.value ||
+          !widget.presentation.needsInput) {
+        return;
+      }
+      // When the IME shrinks the viewport while a pending input card is
+      // already on screen, keep its bottom action bar anchored in view
+      // because the floating attention chip stays hidden over visible cards.
+      if (_isTailVisible() && !_isTailBottomVisible() && _latestDistance > 0) {
+        _scroll.jumpTo(0);
+        _updateJump();
+      }
+    });
   }
 
   @override
@@ -1007,6 +1042,28 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     final visibleTop = math.max(viewportTop, tailTop);
     final visibleBottom = math.min(viewportBottom, tailBottom);
     return visibleBottom - visibleTop > 4;
+  }
+
+  bool _isTailBottomVisible() {
+    final tailContext = _tail.currentContext;
+    final viewportContext = _viewport.currentContext;
+    if (tailContext == null || viewportContext == null) return false;
+    final tailBox = tailContext.findRenderObject();
+    final viewportBox = viewportContext.findRenderObject();
+    if (tailBox is! RenderBox ||
+        !tailBox.attached ||
+        !tailBox.hasSize ||
+        viewportBox is! RenderBox ||
+        !viewportBox.attached ||
+        !viewportBox.hasSize) {
+      return false;
+    }
+    final viewportTop = viewportBox.localToGlobal(Offset.zero).dy;
+    final viewportBottom = viewportTop + viewportBox.size.height;
+    final tailTop = tailBox.localToGlobal(Offset.zero).dy;
+    final tailBottom = tailTop + tailBox.size.height;
+    return tailBottom <= viewportBottom + 8 &&
+        tailBottom - math.max(viewportTop, tailTop) >= 48;
   }
 
   void _updateJump() {

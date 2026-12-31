@@ -2090,6 +2090,28 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
     },
   );
 
+  testWidgets(
+    'opening keyboard reveals clipped bottom of a visible input card',
+    (tester) async {
+      tailHeight = 220;
+      runtime.receiveQuestions({
+        'request_id': 'keyboard-question',
+        'question': 'Continue?',
+      });
+      await show(tester);
+      final scroll = tester.widget<ScrollView>(list).controller!;
+      scroll.jumpTo(40);
+      await tester.pumpAndSettle();
+      expect(scroll.offset, closeTo(40, 1));
+      expect(jump, findsNothing);
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      expect(scroll.offset, closeTo(0, 1));
+      expect(jump, findsNothing);
+    },
+  );
+
   testWidgets('pending secure input stays discoverable while reading', (
     tester,
   ) async {
