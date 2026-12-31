@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 enum GatewayApprovalChoice {
   once('once'),
   session('session'),
@@ -453,6 +455,38 @@ class GatewayApprovalRequest {
   bool get hasJobs => jobs.isNotEmpty;
   bool get hasNonLocalRunsOn =>
       runsOn != null && runsOn!.isNotEmpty && runsOn != 'local';
+  bool get supportsCommandAudit =>
+      kind == GatewayApprovalKind.command && command.trim().isNotEmpty;
+  bool get shouldAutoAudit =>
+      supportsCommandAudit &&
+      (command.contains('\n') || command.trim().length > 120);
+  String get auditSignature =>
+      '${kind.wireValue}|$command|${runsOn ?? ''}|'
+      '${boundary?.host ?? ''}|${boundary?.mounts.scope ?? ''}|'
+      '${boundary?.network.policy ?? ''}';
+  bool sameRequestAs(GatewayApprovalRequest other) =>
+      kind == other.kind &&
+      command == other.command &&
+      description == other.description &&
+      path == other.path &&
+      host == other.host &&
+      access == other.access &&
+      runsOn == other.runsOn &&
+      choices.length == other.choices.length &&
+      [for (var i = 0; i < choices.length; i++) choices[i] == other.choices[i]]
+          .every((eq) => eq);
+  String? get highlightLanguage {
+    if (kind != GatewayApprovalKind.command) return null;
+    final trimmed = command.trimLeft();
+    if (trimmed.isEmpty) return null;
+    final firstLine = trimmed.split('\n').first.toLowerCase();
+    if (firstLine.contains('python') ||
+        firstLine.startsWith('execute_code') &&
+            (firstLine.contains('py') || trimmed.contains('\nimport '))) {
+      return 'python';
+    }
+    return 'bash';
+  }
   bool get valid => switch (kind) {
     GatewayApprovalKind.command => true,
     GatewayApprovalKind.schedule => true,
@@ -736,4 +770,184 @@ class GatewayApprovalRequest {
       c == 0x5c ||
       _hiddenCharacters.hasMatch(String.fromCharCode(c)) ||
       (c != 0x20 && _lookalikeSpaces.hasMatch(String.fromCharCode(c)));
+}
+
+enum ApprovalAuditStatus { idle, loading, ready, failed }
+
+enum ApprovalAuditIntentMatch { matches, mismatch, unknown }
+
+enum ApprovalAuditTone { neutral, caution, danger }
+
+class ApprovalAuditFact {
+  const ApprovalAuditFact({
+    required this.label,
+    this.tone = ApprovalAuditTone.neutral,
+  });
+
+  final String label;
+  final ApprovalAuditTone tone;
+}
+
+/// Independent stateless audit of an approval command via stock `llm.oneshot`.
+class ApprovalAuditResult {
+  ApprovalAuditResult({
+    required this.summary,
+    this.intentMatch = ApprovalAuditIntentMatch.unknown,
+    this.partial = false,
+    Iterable<ApprovalAuditFact> facts = const [],
+    Iterable<String> details = const [],
+  }) : facts = List.unmodifiable(facts),
+       details = List.unmodifiable(details);
+
+  final String summary;
+  final ApprovalAuditIntentMatch intentMatch;
+  final bool partial;
+  final List<ApprovalAuditFact> facts;
+  final List<String> details;
+
+  static ApprovalAuditResult parse(
+    String raw, {
+    bool partial = false,
+    bool hasStatedIntent = true,
+  }) {
+    final cleaned = _stripFence(raw.trim());
+    if (cleaned.isEmpty) {
+      throw const FormatException('Empty command audit response');
+    }
+    final decoded = _tryDecodeObject(cleaned);
+    if (decoded != null) {
+      final summary = _cleanLine(decoded['summary']);
+      if (summary != null && summary.isNotEmpty) {
+        var match = switch ((decoded['intent_match'] ?? '')
+            .toString()
+            .trim()
+            .toLowerCase()) {
+          'matches' || 'match' || 'aligned' => ApprovalAuditIntentMatch.matches,
+          'mismatch' || 'diverges' || 'conflict' =>
+            ApprovalAuditIntentMatch.mismatch,
+          _ => ApprovalAuditIntentMatch.unknown,
+        };
+        if (!hasStatedIntent) {
+          match = ApprovalAuditIntentMatch.unknown;
+        } else if (partial && match == ApprovalAuditIntentMatch.matches) {
+          // Never show a positive match when part of the command was omitted.
+          match = ApprovalAuditIntentMatch.unknown;
+        }
+        final facts = <ApprovalAuditFact>[];
+        if (decoded['facts'] is List) {
+          for (final item in (decoded['facts'] as List).take(5)) {
+            if (item is Map) {
+              final label = _cleanLine(item['label']);
+              if (label == null || label.isEmpty) continue;
+              final tone = switch ((item['tone'] ?? '')
+                  .toString()
+                  .trim()
+                  .toLowerCase()) {
+                'danger' || 'high' || 'critical' => ApprovalAuditTone.danger,
+                'caution' || 'warn' || 'warning' || 'medium' =>
+                  ApprovalAuditTone.caution,
+                _ => ApprovalAuditTone.neutral,
+              };
+              facts.add(ApprovalAuditFact(label: label, tone: tone));
+            } else if (item is String && item.trim().isNotEmpty) {
+              facts.add(ApprovalAuditFact(label: item.trim()));
+            }
+          }
+        }
+        final details = <String>[];
+        if (decoded['details'] is List) {
+          for (final item in (decoded['details'] as List).take(6)) {
+            final line = _cleanLine(item);
+            if (line != null && line.isNotEmpty) details.add(line);
+          }
+        }
+        return ApprovalAuditResult(
+          summary: summary,
+          intentMatch: match,
+          partial: partial,
+          facts: facts,
+          details: details,
+        );
+      }
+    }
+    // Reject truncated or malformed JSON instead of displaying raw JSON syntax.
+    if (cleaned.startsWith('{') || cleaned.startsWith('[')) {
+      throw const FormatException('Malformed JSON command audit response');
+    }
+    // Fallback if a model returned plain prose rather than JSON.
+    final lines = cleaned
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    final summary = lines.first.replaceFirst(RegExp(r'^[-*•]\s*'), '');
+    final details = lines
+        .skip(1)
+        .take(5)
+        .map((line) => line.replaceFirst(RegExp(r'^[-*•]\s*'), ''))
+        .where((line) => line.isNotEmpty)
+        .toList();
+    return ApprovalAuditResult(
+      summary: summary,
+      partial: partial,
+      details: details,
+    );
+  }
+
+  static String _stripFence(String text) {
+    if (!text.startsWith('```')) return text;
+    final lines = text.split('\n');
+    if (lines.length >= 2 && lines.last.trim() == '```') {
+      return lines.sublist(1, lines.length - 1).join('\n').trim();
+    }
+    return text;
+  }
+
+  static Map<String, dynamic>? _tryDecodeObject(String text) {
+    try {
+      final parsed = jsonDecode(text);
+      if (parsed is Map) return Map<String, dynamic>.from(parsed);
+    } catch (_) {
+      final start = text.indexOf('{');
+      final end = text.lastIndexOf('}');
+      if (start >= 0 && end > start) {
+        try {
+          final parsed = jsonDecode(text.substring(start, end + 1));
+          if (parsed is Map) return Map<String, dynamic>.from(parsed);
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
+
+  static String? _cleanLine(Object? raw) {
+    if (raw is! String) return null;
+    final collapsed = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return collapsed.isEmpty ? null : collapsed;
+  }
+}
+
+class ApprovalAuditState {
+  const ApprovalAuditState._({
+    required this.status,
+    this.result,
+    this.error,
+  });
+
+  const ApprovalAuditState.idle() : this._(status: ApprovalAuditStatus.idle);
+  const ApprovalAuditState.loading()
+    : this._(status: ApprovalAuditStatus.loading);
+  const ApprovalAuditState.ready(ApprovalAuditResult result)
+    : this._(status: ApprovalAuditStatus.ready, result: result);
+  const ApprovalAuditState.failed(String error)
+    : this._(status: ApprovalAuditStatus.failed, error: error);
+
+  final ApprovalAuditStatus status;
+  final ApprovalAuditResult? result;
+  final String? error;
+
+  bool get isLoading => status == ApprovalAuditStatus.loading;
+  bool get isMismatch =>
+      status == ApprovalAuditStatus.ready &&
+      result?.intentMatch == ApprovalAuditIntentMatch.mismatch;
 }

@@ -2978,7 +2978,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               queueControl != null ||
               (chat.composer.observation.saving && _promotingMessage != chat) ||
               chat.composer.observation.steering ||
-              chat.runtime.approvalResponding,
+              chat.runtime.approvalResponding ||
+              chat.auditingCurrentApproval,
           label: chat.refreshingConversation
               ? 'Refreshing conversation'
               : controller.refreshingWorkspace
@@ -2993,6 +2994,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               ? 'Saving message'
               : chat.runtime.approvalResponding
               ? 'Sending approval decision'
+              : chat.auditingCurrentApproval
+              ? 'Auditing command'
               : 'Updating model settings',
           child: StudioLoadingRegion(
             busy: controller.switching || chat.refreshingConversation,
@@ -3889,6 +3892,21 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             : chat.expiredApprovalRuleError(expired.requestId),
         position: chat.runtime.approvalPosition,
         total: chat.runtime.approvalTotal,
+        requestIdentity: request.correlation,
+        auditState: chat.approvalAuditState(request),
+        auditListenable: controller,
+        readAuditState: () => chat.approvalAuditState(request),
+        readBusy: () => chat.runtime.approvalResponding,
+        readEnabled: () =>
+            !chat.runtime.approvalResponding && !chat.runtime.reconnecting,
+        readStillPending: () => chat.runtime.approvals.any(
+          (item) =>
+              item.requestId == request.requestId &&
+              item.correlation == request.correlation,
+        ),
+        onEnsureAudit: () => controller.ensureApprovalAudit(chat, request),
+        onRunAudit: () =>
+            unawaited(controller.auditApproval(chat, request, force: true)),
         enabled:
             !chat.runtime.approvalResponding && !chat.runtime.reconnecting,
         error: error != null && error.$1 == key ? error.$2 : null,

@@ -147,6 +147,8 @@ class ProfileChat {
   bool _needsPostSettleHistoryRefresh = false;
   final Set<String> _savingExpiredApprovalRules = {};
   final Map<String, String> _expiredApprovalRuleErrors = {};
+  final Map<Object, ApprovalAuditState> _approvalAudits = {};
+  final Map<Object, Object> _approvalAuditTokens = {};
   double _lastActive = DateTime.now().millisecondsSinceEpoch / 1000;
   String? _projectId;
   bool _projectLoading = false;
@@ -251,6 +253,15 @@ class ProfileChat {
       _savingExpiredApprovalRules.contains(requestId);
   String? expiredApprovalRuleError(String requestId) =>
       _expiredApprovalRuleErrors[requestId];
+  static Object approvalAuditKey(ChatApproval approval) =>
+      (approval.correlation, approval.request.auditSignature);
+  ApprovalAuditState approvalAuditState(ChatApproval approval) =>
+      _approvalAudits[approvalAuditKey(approval)] ??
+      const ApprovalAuditState.idle();
+  bool get auditingCurrentApproval {
+    final current = runtime.approval;
+    return current != null && approvalAuditState(current).isLoading;
+  }
   List<GitReviewWorktree> get worktrees => List.unmodifiable(_worktrees);
   double get lastActive => _lastActive;
   String? get projectId => _projectId;
@@ -8117,6 +8128,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         .._stagedMediaByRef.clear()
         .._savingExpiredApprovalRules.clear()
         .._expiredApprovalRuleErrors.clear()
+        .._approvalAudits.clear()
+        .._approvalAuditTokens.clear()
         ..reading.resetHistorySegment()
         .._runtime.replaceRuntime(newRuntime);
       final replacementInfo = created['info'] is Map
@@ -13666,6 +13679,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           )
           .firstOrNull;
       if (request != null) _notifyApproval(chat, request);
+      _maybeAutoAuditApproval(chat);
     } else {
       _notify(
         chat,
@@ -13684,6 +13698,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           .firstOrNull;
       if (issued != null) _notifyApproval(chat, issued);
     }
+    _maybeAutoAuditApproval(chat);
   }
 
   void _notifyApproval(ProfileChat chat, ChatApproval request) => _notify(
@@ -13725,6 +13740,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
           _notifyApproval(chat, request);
         }
       }
+      _pruneApprovalAudits(chat);
+      _maybeAutoAuditApproval(chat);
       _changed();
       for (final request in issued) {
         if (_closed || runtime != chat.runtime.runtimeId) return;
@@ -13905,6 +13922,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._runtime.finishApprovalAnswer(capture, requestId, accepted: true);
       await _refreshApprovals(chat);
       final next = chat.runtime.approval;
+      _pruneApprovalAudits(chat);
+      _maybeAutoAuditApproval(chat);
       if (next != null) {
         chat.reading.revealNotification(
           NotificationFocus('approval', next.requestId),
@@ -14000,6 +14019,107 @@ class ProfileWorkspaceController extends ChangeNotifier {
     chat._expiredApprovalRuleErrors.remove(requestId);
     chat._runtime.dismissExpiredApprovalRule(requestId);
     _changed(saveReading: false);
+  }
+
+  void _pruneApprovalAudits(ProfileChat chat) {
+    if (chat._approvalAudits.isEmpty && chat._approvalAuditTokens.isEmpty) {
+      return;
+    }
+    final activeKeys = {
+      for (final item in chat.runtime.approvals)
+        ProfileChat.approvalAuditKey(item),
+    };
+    chat._approvalAudits.removeWhere((key, _) => !activeKeys.contains(key));
+    chat._approvalAuditTokens.removeWhere((key, _) => !activeKeys.contains(key));
+  }
+
+  void _maybeAutoAuditApproval(ProfileChat chat) {
+    if (_closed || !_isOwnedChat(chat)) return;
+    if (!identical(_current?.chat, chat)) return;
+    final approval = chat.runtime.approval;
+    if (approval == null || !approval.request.shouldAutoAudit) return;
+    final existing = chat.approvalAuditState(approval);
+    if (existing.status != ApprovalAuditStatus.idle) return;
+    unawaited(auditApproval(chat, approval));
+  }
+
+  /// Ensures an auto-eligible approval on [chat] starts auditing when opened.
+  void ensureApprovalAudit(ProfileChat chat, ChatApproval approval) {
+    if (_closed || !_isOwnedChat(chat)) return;
+    if (!approval.request.shouldAutoAudit) return;
+    final existing = chat.approvalAuditState(approval);
+    if (existing.status != ApprovalAuditStatus.idle) return;
+    unawaited(auditApproval(chat, approval));
+  }
+
+  /// Extracts only current-turn live intent (streaming reply or latest live
+  /// reasoning), never reaching across historical saved turn boundaries.
+  String? _latestApprovalIntent(ProfileChat chat) {
+    final streamingRaw = chat.reading.streamingMessage?['content'];
+    if (streamingRaw is String && streamingRaw.trim().isNotEmpty) {
+      return streamingRaw.trim();
+    }
+    for (final entry in chat.runtime.activityEntries.reversed) {
+      if (entry is ChatReasoningEntry) {
+        final text = entry.text.trim().isNotEmpty
+            ? entry.text.trim()
+            : (entry.availableText ?? '').trim();
+        if (text.isNotEmpty) return text;
+      }
+    }
+    return null;
+  }
+
+  /// Runs an asynchronous independent command audit via stock `llm.oneshot`.
+  /// Never blocks approval display or decision submission.
+  Future<void> auditApproval(
+    ProfileChat chat,
+    ChatApproval approval, {
+    bool force = false,
+  }) async {
+    if (_closed ||
+        !_isOwnedChat(chat) ||
+        !approval.request.supportsCommandAudit) {
+      return;
+    }
+    final auditKey = ProfileChat.approvalAuditKey(approval);
+    final existing = chat._approvalAudits[auditKey];
+    if (existing != null && existing.isLoading) return;
+    if (!force && existing?.status == ApprovalAuditStatus.ready) return;
+
+    final resource = _owned(chat);
+    final runtimeId = chat.runtime.runtimeId;
+    final attemptToken = Object();
+    chat._approvalAuditTokens[auditKey] = attemptToken;
+    chat._approvalAudits[auditKey] = const ApprovalAuditState.loading();
+    _changed(saveReading: false);
+
+    bool stillCurrent() =>
+        !_closed &&
+        _isOwnedChat(chat) &&
+        chat.runtime.runtimeId == runtimeId &&
+        identical(chat._approvalAuditTokens[auditKey], attemptToken) &&
+        chat.runtime.approvals.any(
+          (item) => ProfileChat.approvalAuditKey(item) == auditKey,
+        );
+
+    try {
+      final result = await resource.gateway.auditApprovalCommand(
+        request: approval.request,
+        sessionId: runtimeId,
+        statedIntent: _latestApprovalIntent(chat),
+        canDispatch: stillCurrent,
+      );
+      if (!stillCurrent()) return;
+      chat._approvalAudits[auditKey] = ApprovalAuditState.ready(result);
+      _changed(saveReading: false);
+    } catch (_) {
+      if (!stillCurrent()) return;
+      chat._approvalAudits[auditKey] = const ApprovalAuditState.failed(
+        'Script audit unavailable · Review raw command below',
+      );
+      _changed(saveReading: false);
+    }
   }
 
   Future<void> skipClarification(
@@ -14663,6 +14783,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
             generation,
             reason: reason,
           );
+          if (event.type == 'approval.settled') {
+            _pruneApprovalAudits(chat);
+            _maybeAutoAuditApproval(chat);
+          }
         }
       case 'approval':
         _receiveApproval(chat, event.data);
@@ -14678,6 +14802,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         );
       case 'request.cancel':
         chat._runtime.cancelRequest(event.data);
+        _pruneApprovalAudits(chat);
+        _maybeAutoAuditApproval(chat);
       case 'sudo':
       case 'secret':
       case 'vault.unlock_prompt':
@@ -16422,6 +16548,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._stagedMediaByRef.clear();
       chat._savingExpiredApprovalRules.clear();
       chat._expiredApprovalRuleErrors.clear();
+      chat._approvalAudits.clear();
+      chat._approvalAuditTokens.clear();
       chat._needsPostSettleHistoryRefresh = false;
       chat._connectionOperationAction = null;
       chat._intelligenceRevision++;

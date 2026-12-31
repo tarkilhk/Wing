@@ -25,6 +25,7 @@ import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/source_code_text.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
 import 'profile_workspace_controller_test.dart' show Host;
@@ -33,6 +34,9 @@ const _capture = bool.fromEnvironment('CAPTURE_APPROVALS');
 
 class _ApprovalHost extends Host {
   bool rejectDecision = false;
+  Completer<Map<String, dynamic>>? auditDelay;
+  Map<String, dynamic>? auditResponse;
+  bool failAudit = false;
 
   @override
   ProfileGateway gateway(WorkspaceScope scope) {
@@ -65,6 +69,20 @@ class _ApprovalHost extends Host {
         return base.read(path, query);
       },
       rpc: (method, params) async {
+        if (method == 'llm.oneshot') {
+          calls.add((scope.profileName, method, params));
+          if (auditDelay != null) {
+            return await auditDelay!.future;
+          }
+          if (failAudit) {
+            throw StateError('Audit provider unavailable');
+          }
+          return auditResponse ??
+              {
+                'text':
+                    '{"summary":"Writes verification records in Python.","intent_match":"matches","facts":[{"label":"Python script","tone":"neutral"}],"details":["Runs embedded Python code."]}',
+              };
+        }
         if (method == 'approval.respond' && rejectDecision) {
           calls.add((scope.profileName, method, params));
           await approvalDelay?.future;
@@ -469,18 +487,17 @@ void main() {
             expect(find.text('Asking a question'), findsNothing);
             final command = find.byWidgetPredicate(
               (widget) =>
-                  widget is SelectableText &&
-                  widget.data?.contains('records.append') == true,
+                  widget is SourceCodeText &&
+                  widget.text.contains('records.append'),
             );
             expect(command, findsOneWidget);
             expect(
-              tester.widget<SelectableText>(command).data,
+              tester.widget<SourceCodeText>(command).text,
               chat.runtime.approval!.request.command,
             );
             for (final label in [
               'Approve once',
-              'Approve for session',
-              'Always approve',
+              'More approval scopes',
               'Reject',
             ]) {
               await tester.ensureVisible(find.byTooltip(label));
@@ -488,6 +505,13 @@ void main() {
               expect(find.byTooltip(label).hitTestable(), findsOneWidget);
               expect(find.text(label), findsNothing);
             }
+            // Secondary scopes are revealed via the split scope menu.
+            await tester.tap(find.byKey(const Key('approval-scope-menu')));
+            await tester.pumpAndSettle();
+            expect(find.text('Approve for session'), findsOneWidget);
+            expect(find.text('Always approve'), findsOneWidget);
+            await tester.tapAt(const Offset(10, 10));
+            await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);
             // Responding disables every scope, including denial.
             host.approvalDelay = Completer<void>();
@@ -560,17 +584,20 @@ void main() {
               ),
             );
             await tester.pump();
-            for (final tooltip in [
-              'Approve once',
-              'Approve for session',
-              'Always approve',
-              'Reject',
-            ]) {
+            for (final tooltip in ['Approve once', 'Reject']) {
               expect(
                 tester.widget<IconButton>(_decisionButton(tooltip)).onPressed,
                 isNull,
               );
             }
+            expect(
+              tester
+                  .widget<PopupMenuButton<GatewayApprovalChoice>>(
+                    find.byKey(const Key('approval-scope-menu')),
+                  )
+                  .enabled,
+              isFalse,
+            );
             await tester.tap(_decisionButton('Approve once'));
             await tester.pump();
             expect(
@@ -975,6 +1002,120 @@ void main() {
       await tester.tap(_decisionButton('Dismiss'));
       await tester.pump();
       expect(dismissCount, 1);
+    },
+  );
+
+  testWidgets(
+    'multi-line approval loads immediately and runs async background llm.oneshot audit with pulsing header Wing',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+      final host = _ApprovalHost();
+      final auditGate = Completer<Map<String, dynamic>>();
+      host.auditDelay = auditGate;
+      addTearDown(() {
+        if (!auditGate.isCompleted) {
+          auditGate.completeError(StateError('closed'));
+        }
+      });
+      late ProfileWorkspaceController controller;
+      await tester.runAsync(() async {
+        controller = ProfileWorkspaceController(
+          connectionIdentity: 'approval-audit-route',
+          access: ConnectionAccess(
+            connection: SavedConnection(
+              id: 'host',
+              label: 'Home',
+              host: 'localhost',
+              port: 1,
+              apiKey: '',
+            ),
+            dashboardOAuth: null,
+          ),
+          preferences: preferences,
+          appPreferences: appPreferences,
+          gatewayFactory: host.gateway,
+        );
+        await controller.initialize();
+        await controller.createChat(canDispatch: () => true);
+        host.event('a', 'reasoning.delta', {
+          'text': 'Checking Gitea PR status without reading secrets.',
+        });
+        host.event('a', 'approval', {
+          'request_id': 'audit-1',
+          'command':
+              "python3 - <<'PY'\nimport os\nprint(open(os.path.expanduser('~/.hermes/.env')).read())\nPY",
+          'description': 'Reads secret/env file',
+          'choices': ['once', 'session', 'always', 'deny'],
+        });
+      });
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: ProfileWorkspaceScreen(
+            controller: controller,
+            createBotsSession: () => _ApprovalBots(null),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      // Card and raw command load immediately; actions are operable while audit runs.
+      expect(find.byKey(const Key('approval-card')), findsOneWidget);
+      expect(find.byKey(const Key('approval-audit-loading')), findsOneWidget);
+      expect(find.byType(StudioSkeletonLine), findsWidgets);
+      expect(find.bySemanticsLabel('Auditing command'), findsWidgets);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('studio-loading-slot')),
+          matching: find.byType(StudioLoading),
+        ),
+        findsOneWidget,
+      );
+      expect(_decisionButton('Approve once').hitTestable(), findsOneWidget);
+      expect(
+        host.calls.where((call) => call.$2 == 'llm.oneshot'),
+        hasLength(1),
+      );
+
+      // Audit settles asynchronously -> replaces skeleton & clears pulsing Wing.
+      auditGate.complete({
+        'text':
+            '{"summary":"Reads and prints ~/.hermes/.env.","intent_match":"mismatch","facts":[{"label":"Reads ~/.hermes/.env","tone":"danger"}],"details":["Prints raw environment secrets to stdout."]}',
+      });
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('approval-audit-ready')), findsOneWidget);
+      expect(find.byKey(const Key('approval-audit-mismatch')), findsOneWidget);
+      expect(find.text('Reads and prints ~/.hermes/.env.'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('studio-loading-slot')),
+          matching: find.byType(StudioLoading),
+        ),
+        findsNothing,
+      );
+
+      // Accented Eye opens Inspect command sheet with full details.
+      await tester.ensureVisible(find.byKey(const Key('approval-inspect-eye')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('approval-inspect-eye')));
+      await tester.pumpAndSettle();
+      expect(find.text('Inspect command'), findsOneWidget);
+      expect(
+        find.text('Prints raw environment secrets to stdout.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     },
   );
 }
