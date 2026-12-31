@@ -528,10 +528,12 @@ def wait_for_approval_choices():
 
     until(visible_choices, 'Review did not expose all enabled approval choices')
     tap_notification_node(scope_menu)
+    last_tap = time.monotonic()
 
     def visible_secondary():
+        nonlocal last_tap
         shown = nodes()
-        return all(
+        if all(
             any(
                 node.get('enabled') == 'true' and (
                     label in (node.get('text') or '') or
@@ -540,7 +542,22 @@ def wait_for_approval_choices():
                 for node in shown
             )
             for label in secondary
-        )
+        ):
+            return True
+        now = time.monotonic()
+        if now - last_tap >= 2.0:
+            current_menu = next(
+                (
+                    node for node in shown
+                    if 'More approval scopes' in (node.get('text'), node.get('content-desc'))
+                    and node.get('enabled') == 'true'
+                ),
+                None,
+            )
+            if current_menu is not None:
+                tap_notification_node(current_menu)
+                last_tap = now
+        return False
 
     until(visible_secondary, 'More approval scopes menu did not expose Session and Always choices')
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')

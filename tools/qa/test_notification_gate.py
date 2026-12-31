@@ -50,6 +50,42 @@ class NotificationCaptureTest(unittest.TestCase):
                 self.assertEqual(tap.call_args_list, [((cue,),), ((scope_menu,),)])
                 adb.assert_called_once_with('shell', 'input', 'keyevent', 'KEYCODE_BACK')
 
+    def test_scope_menu_retries_with_fresh_bounds_when_initial_tap_is_dropped(self):
+        first_menu = ET.Element('node', {'content-desc': 'More approval scopes',
+                                         'enabled': 'true',
+                                         'bounds': '[200,500][250,550]'})
+        settled_menu = ET.Element('node', {'content-desc': 'More approval scopes',
+                                           'enabled': 'true',
+                                           'bounds': '[200,600][250,650]'})
+        initial_choices = [
+            ET.Element('node', {'content-desc': 'Approve once', 'enabled': 'true'}),
+            first_menu,
+            ET.Element('node', {'content-desc': 'Reject', 'enabled': 'true'}),
+        ]
+        settled_choices = [
+            ET.Element('node', {'content-desc': 'Approve once', 'enabled': 'true'}),
+            settled_menu,
+            ET.Element('node', {'content-desc': 'Reject', 'enabled': 'true'}),
+        ]
+        secondary = [
+            ET.Element('node', {'content-desc': 'Approve for session', 'enabled': 'true'}),
+            ET.Element('node', {'content-desc': 'Always approve', 'enabled': 'true'}),
+        ]
+        now = [0.0]
+
+        def advance(seconds):
+            now[0] += seconds
+
+        with patch.object(driver, 'nodes',
+                          side_effect=[initial_choices, settled_choices, settled_choices, secondary, settled_choices]), \
+             patch.object(driver, 'tap_notification_node') as tap, \
+             patch.object(driver, 'adb') as adb, \
+             patch.object(driver.time, 'monotonic', side_effect=lambda: now[0]), \
+             patch.object(driver.time, 'sleep', side_effect=lambda _: advance(2.5)):
+            driver.wait_for_approval_choices()
+        self.assertEqual(tap.call_args_list, [((first_menu,),), ((settled_menu,),)])
+        adb.assert_called_once_with('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+
     def test_failed_dump_cannot_reuse_a_previous_successful_capture(self):
         with patch.object(driver, 'adb', side_effect=[
             'ERROR: null root node', '<hierarchy><node text="stale reply"/></hierarchy>',
