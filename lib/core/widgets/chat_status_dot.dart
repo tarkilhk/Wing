@@ -27,7 +27,8 @@ class ChatStatusDot extends StatelessWidget {
     final hollow = status == ChatListStatus.draft;
     final label = detail == null ? status.label : '${status.label} · $detail';
     if (SessionSourceCue.isVisible(source, clientName: clientName)) {
-      final showStatusPip = status != ChatListStatus.idle;
+      final showStatusPip =
+          status != ChatListStatus.idle && status != ChatListStatus.draft;
       return Semantics(
         label: label,
         child: SizedBox(
@@ -46,18 +47,15 @@ class ChatStatusDot extends StatelessWidget {
               if (showStatusPip)
                 PositionedDirectional(
                   end: 0,
-                  top: 0,
+                  bottom: 0,
                   child: ExcludeSemantics(
                     child: Container(
                       width: 6,
                       height: 6,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: hollow ? tokens.surface : color,
-                        border: Border.all(
-                          color: hollow ? color : tokens.surface,
-                          width: hollow ? 1.5 : 1,
-                        ),
+                        color: color,
+                        border: Border.all(color: tokens.surface, width: 1),
                       ),
                     ),
                   ),

@@ -144,6 +144,12 @@ void main() {
         );
         expect(find.byType(WingMarkIcon), findsOneWidget);
         expect(find.byTooltip('Source: Wing'), findsOneWidget);
+        final pip = tester.widget<PositionedDirectional>(
+          find.byType(PositionedDirectional),
+        );
+        expect(pip.end, 0);
+        expect(pip.bottom, 0);
+        expect(pip.top, isNull);
 
         final recentScope = WorkspaceScope(
           connectionId: 'conn-id',
@@ -174,6 +180,37 @@ void main() {
         expect(find.byTooltip('Source: Wing'), findsOneWidget);
       },
     );
+
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'ChatStatusDot omits status pip for draft source icons in ${brightness.name} theme',
+        (tester) async {
+          await pumpCue(
+            tester,
+            const ChatStatusDot(
+              ChatListStatus.draft,
+              source: 'gui',
+              clientName: 'wing',
+            ),
+            brightness: brightness,
+          );
+          final mark = tester.widget<WingMarkIcon>(find.byType(WingMarkIcon));
+          expect(mark.color, WingTokens.forBrightness(brightness).muted);
+          expect(find.byType(PositionedDirectional), findsNothing);
+          expect(find.bySemanticsLabel(RegExp(r'Draft\b')), findsOneWidget);
+
+          await pumpCue(
+            tester,
+            const ChatStatusDot(ChatListStatus.draft),
+            brightness: brightness,
+          );
+          final plainDot = tester.widget<Container>(find.byType(Container));
+          final plainDecoration = plainDot.decoration! as BoxDecoration;
+          expect(plainDecoration.color, Colors.transparent);
+          expect(plainDecoration.border, isNotNull);
+        },
+      );
+    }
 
     testWidgets(
       'preserves exact trimmed label for unknown sources without misclassifying',
