@@ -1159,6 +1159,8 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
                           _DeployProfileRow(
                             row: row,
                             target: target,
+                            wingCatalogVersion: state.wingCatalogVersion,
+                            wingGithubVersion: state.wingGithubVersion,
                             isRemoveMode: isRemoveMode,
                             selected: selectedValid.contains(row.profile.name),
                             onToggle:
@@ -1264,6 +1266,8 @@ class _DeployProfileRow extends StatelessWidget {
   const _DeployProfileRow({
     required this.row,
     required this.target,
+    this.wingCatalogVersion,
+    this.wingGithubVersion,
     required this.isRemoveMode,
     required this.selected,
     required this.onToggle,
@@ -1272,6 +1276,8 @@ class _DeployProfileRow extends StatelessWidget {
 
   final ProfilePluginDeployStatus row;
   final PluginDeployTarget target;
+  final String? wingCatalogVersion;
+  final String? wingGithubVersion;
   final bool isRemoveMode;
   final bool selected;
   final ValueChanged<bool>? onToggle;
@@ -1360,7 +1366,11 @@ class _DeployProfileRow extends StatelessWidget {
                   ? row.outcomeSummary!
                   : isRemoveMode
                   ? row.removalStatusLabel(target)
-                  : row.currentStatusLabel(target),
+                  : row.currentStatusLabel(
+                      target,
+                      catalogVersion: wingCatalogVersion,
+                      githubVersion: wingGithubVersion,
+                    ),
               style: theme.textTheme.bodySmall?.copyWith(color: subtitleColor),
             ),
     );

@@ -1111,52 +1111,99 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
             );
       final terminalHandler = _terminalActionHandler;
       final isInitialLoad = !state.hasObservation && state.busy;
+      final wingCatalogVersion = state.catalog
+          .where((entry) => entry.name == 'wing')
+          .map((entry) => entry.version)
+          .where((v) => v.isNotEmpty)
+          .firstOrNull;
+      final wingActiveChannelUpdate =
+          plugin != null &&
+          plugin.hasActiveChannelUpdate(
+            catalogVersion: wingCatalogVersion,
+            githubVersion: state.wingGithubVersion,
+          );
+      final maintenance = plugin == null
+          ? null
+          : state.maintenanceResultFor(plugin);
+      final skipped = plugin == null ? null : state.maintenanceSkipFor(plugin);
+      final hasMaintenanceAlert =
+          maintenance?.status == PluginUpdateStatus.needsReview ||
+          maintenance?.status == PluginUpdateStatus.failed;
+      final showTopUpdateRow =
+          plugin != null &&
+          plugin.isUserInstall &&
+          (hasMaintenanceAlert ||
+              (!wingActiveChannelUpdate && plugin.updateAvailable == true));
+      final showInlineWingChannelUpdate =
+          wingActiveChannelUpdate && !showTopUpdateRow;
+      final updateButtonMovedInline =
+          showInlineWingChannelUpdate || showTopUpdateRow;
+      final updateTargetLabel = plugin?.availableUpdateTarget(
+        catalogVersion: wingCatalogVersion,
+        githubVersion: state.wingGithubVersion,
+      );
+      final inlineUpdateTooltip =
+          updateTargetLabel != null && updateTargetLabel.isNotEmpty
+          ? 'Update plugin to $updateTargetLabel'
+          : 'Update plugin';
+      final terminalAction = plugin == null || terminalHandler == null
+          ? null
+          : PluginTerminalAction.tryExtract(
+                pluginName: plugin.name,
+                message: state.error ?? maintenance?.detail,
+              ) ??
+              PluginTerminalAction.tryAdoptSkipped(
+                pluginKey: plugin.key,
+                pluginName: plugin.name,
+                reason: skipped?.reason,
+              );
 
       return AdminPage(
         title: plugin?.name ?? widget.pluginKey,
         scope: _session.scopeLabel,
         actions: [
           if (plugin != null && plugin.isUserInstall) ...[
-            _AppBarDualActionButton(
-              key: const ValueKey('plugin-detail-deploy-action'),
-              icon: Icons.system_update_alt,
-              tooltip: 'Update plugin',
-              semanticsHint: deployTarget != null
-                  ? 'Tap for current profile. Hold for all profiles.'
-                  : 'Update on current profile.',
-              onTap: state.canToggle && !_operation.isPending
-                  ? () {
-                      if (deployTarget != null) {
-                        unawaited(
-                          _openDeployToProfiles(
-                            deployTarget,
-                            initialMode: PluginMultiProfileMode.deploy,
-                            initialSelection:
-                                PluginMultiProfileInitialSelection
-                                    .currentProfile,
-                            allowRemoveMode: true,
-                          ),
-                        );
-                      } else {
-                        unawaited(_updatePlugin(plugin));
+            if (!updateButtonMovedInline)
+              _AppBarDualActionButton(
+                key: const ValueKey('plugin-detail-deploy-action'),
+                icon: Icons.system_update_alt,
+                tooltip: 'Update plugin',
+                semanticsHint: deployTarget != null
+                    ? 'Tap for current profile. Hold for all profiles.'
+                    : 'Update on current profile.',
+                onTap: state.canToggle && !_operation.isPending
+                    ? () {
+                        if (deployTarget != null) {
+                          unawaited(
+                            _openDeployToProfiles(
+                              deployTarget,
+                              initialMode: PluginMultiProfileMode.deploy,
+                              initialSelection:
+                                  PluginMultiProfileInitialSelection
+                                      .currentProfile,
+                              allowRemoveMode: true,
+                            ),
+                          );
+                        } else {
+                          unawaited(_updatePlugin(plugin));
+                        }
                       }
-                    }
-                  : null,
-              onLongPress:
-                  state.canToggle &&
-                      !_operation.isPending &&
-                      deployTarget != null
-                  ? () => unawaited(
-                      _openDeployToProfiles(
-                        deployTarget,
-                        initialMode: PluginMultiProfileMode.deploy,
-                        initialSelection:
-                            PluginMultiProfileInitialSelection.all,
-                        allowRemoveMode: true,
-                      ),
-                    )
-                  : null,
-            ),
+                    : null,
+                onLongPress:
+                    state.canToggle &&
+                        !_operation.isPending &&
+                        deployTarget != null
+                    ? () => unawaited(
+                        _openDeployToProfiles(
+                          deployTarget,
+                          initialMode: PluginMultiProfileMode.deploy,
+                          initialSelection:
+                              PluginMultiProfileInitialSelection.all,
+                          allowRemoveMode: true,
+                        ),
+                      )
+                    : null,
+              ),
             _AppBarDualActionButton(
               key: const ValueKey('plugin-detail-remove-action'),
               icon: Icons.delete_outline,
@@ -1293,54 +1340,12 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                             ),
                           ),
                     if (plugin.isUserInstall &&
-                        (plugin.updateAvailable == true ||
-                            state.maintenanceResultFor(plugin)?.status ==
-                                PluginUpdateStatus.needsReview ||
-                            state.maintenanceResultFor(plugin)?.status ==
-                                PluginUpdateStatus.failed ||
-                            (terminalHandler != null &&
-                                (PluginTerminalAction.tryExtract(
-                                      pluginName: plugin.name,
-                                      message:
-                                          state.error ??
-                                          state
-                                              .maintenanceResultFor(plugin)
-                                              ?.detail,
-                                    ) !=
-                                    null ||
-                                    PluginTerminalAction.tryAdoptSkipped(
-                                      pluginKey: plugin.key,
-                                      pluginName: plugin.name,
-                                      reason: state
-                                          .maintenanceSkipFor(plugin)
-                                          ?.reason,
-                                    ) !=
-                                    null)))) ...[
+                        (showTopUpdateRow || terminalAction != null)) ...[
                       Builder(
                         builder: (context) {
-                          final maintenance = state.maintenanceResultFor(
-                            plugin,
-                          );
-                          final skipped = state.maintenanceSkipFor(plugin);
-                          final showUpdateRow =
-                              plugin.updateAvailable == true ||
-                              maintenance?.status ==
-                                  PluginUpdateStatus.needsReview ||
-                              maintenance?.status == PluginUpdateStatus.failed;
-                          final terminalAction =
-                              terminalHandler == null
-                              ? null
-                              : PluginTerminalAction.tryExtract(
-                                  pluginName: plugin.name,
-                                  message:
-                                      state.error ?? maintenance?.detail,
-                                ) ??
-                                PluginTerminalAction.tryAdoptSkipped(
-                                  pluginKey: plugin.key,
-                                  pluginName: plugin.name,
-                                  reason: skipped?.reason,
-                                );
-                          final target = plugin.displayUpdateTarget;
+                          final theme = Theme.of(context);
+                          final tokens = WingTokens.of(context);
+                          final target = updateTargetLabel;
                           final isReview =
                               maintenance?.status ==
                               PluginUpdateStatus.needsReview;
@@ -1360,17 +1365,75 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                               : 'Tap to review and apply this plugin update';
                           return AdminGroup(
                             children: [
-                              if (showUpdateRow)
-                                AdminRow(
-                                  key: const ValueKey(
-                                    'plugin-detail-update-row',
+                              if (showTopUpdateRow)
+                                StudioButtonPress(
+                                  child: ListTile(
+                                    key: const ValueKey(
+                                      'plugin-detail-update-row',
+                                    ),
+                                    tileColor: (isReview || isFailed)
+                                        ? tokens.warning.withValues(alpha: 0.14)
+                                        : theme.colorScheme.primaryContainer
+                                              .withValues(alpha: 0.45),
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: WingSpacing.md,
+                                      vertical: WingSpacing.xs,
+                                    ),
+                                    title: Text(
+                                      title,
+                                      style: theme.textTheme.titleSmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                            color: (isReview || isFailed)
+                                                ? tokens.warning
+                                                : tokens.accent,
+                                          ),
+                                    ),
+                                    subtitle: Padding(
+                                      padding: const EdgeInsets.only(top: 3),
+                                      child: Text(
+                                        subtitle,
+                                        style: theme.textTheme.bodySmall,
+                                      ),
+                                    ),
+                                    trailing: _PluginInlineUpdateButton(
+                                      key: const ValueKey(
+                                        'plugin-detail-deploy-action',
+                                      ),
+                                      tooltip: inlineUpdateTooltip,
+                                      semanticsHint: deployTarget != null
+                                          ? 'Tap to update on current profile. Hold for all profiles.'
+                                          : 'Update on current profile.',
+                                      onTap:
+                                          state.canToggle &&
+                                              !_operation.isPending
+                                          ? () => unawaited(
+                                              _updatePlugin(plugin),
+                                            )
+                                          : null,
+                                      onLongPress:
+                                          state.canToggle &&
+                                              !_operation.isPending &&
+                                              deployTarget != null
+                                          ? () => unawaited(
+                                              _openDeployToProfiles(
+                                                deployTarget,
+                                                initialMode:
+                                                    PluginMultiProfileMode
+                                                        .deploy,
+                                                initialSelection:
+                                                    PluginMultiProfileInitialSelection
+                                                        .all,
+                                                allowRemoveMode: true,
+                                              ),
+                                            )
+                                          : null,
+                                    ),
+                                    onTap:
+                                        state.canToggle && !_operation.isPending
+                                        ? () => _updatePlugin(plugin)
+                                        : null,
                                   ),
-                                  title: title,
-                                  subtitle: subtitle,
-                                  icon: Icons.system_update_alt,
-                                  onTap: state.canToggle
-                                      ? () => _updatePlugin(plugin)
-                                      : null,
                                 ),
                               if (terminalAction != null)
                                 AdminRow(
@@ -1417,13 +1480,56 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                       const SizedBox(height: WingSpacing.lg),
                       _WingUpdateChannelSection(
                         plugin: plugin,
-                        catalogVersion: state.catalog
-                            .where((entry) => entry.name == 'wing')
-                            .map((entry) => entry.version)
-                            .where((v) => v.isNotEmpty)
-                            .firstOrNull,
+                        catalogVersion: wingCatalogVersion,
                         githubVersion: state.wingGithubVersion,
                         enabled: state.canToggle,
+                        inlineUpdateAction: showInlineWingChannelUpdate
+                            ? _PluginInlineUpdateButton(
+                                key: const ValueKey(
+                                  'plugin-detail-deploy-action',
+                                ),
+                                tooltip: inlineUpdateTooltip,
+                                semanticsHint: deployTarget != null
+                                    ? 'Tap for current profile. Hold for all profiles.'
+                                    : 'Update on current profile.',
+                                onTap:
+                                    state.canToggle && !_operation.isPending
+                                    ? () {
+                                        if (deployTarget != null) {
+                                          unawaited(
+                                            _openDeployToProfiles(
+                                              deployTarget,
+                                              initialMode:
+                                                  PluginMultiProfileMode.deploy,
+                                              initialSelection:
+                                                  PluginMultiProfileInitialSelection
+                                                      .currentProfile,
+                                              allowRemoveMode: true,
+                                            ),
+                                          );
+                                        } else {
+                                          unawaited(_updatePlugin(plugin));
+                                        }
+                                      }
+                                    : null,
+                                onLongPress:
+                                    state.canToggle &&
+                                        !_operation.isPending &&
+                                        deployTarget != null
+                                    ? () => unawaited(
+                                        _openDeployToProfiles(
+                                          deployTarget,
+                                          initialMode:
+                                              PluginMultiProfileMode.deploy,
+                                          initialSelection:
+                                              PluginMultiProfileInitialSelection
+                                                  .all,
+                                          allowRemoveMode: true,
+                                        ),
+                                      )
+                                    : null,
+                              )
+                            : null,
                         onSelectChannel: (target) =>
                             _switchWingChannel(plugin, target),
                       ),
@@ -2213,6 +2319,7 @@ class _WingUpdateChannelSection extends StatelessWidget {
     required this.githubVersion,
     required this.enabled,
     required this.onSelectChannel,
+    this.inlineUpdateAction,
   });
 
   final ProfilePlugin plugin;
@@ -2220,6 +2327,7 @@ class _WingUpdateChannelSection extends StatelessWidget {
   final String? githubVersion;
   final bool enabled;
   final ValueChanged<WingPluginChannel> onSelectChannel;
+  final Widget? inlineUpdateAction;
 
   String? _resolvedGithubBadge() {
     final installed =
@@ -2300,6 +2408,9 @@ class _WingUpdateChannelSection extends StatelessWidget {
               subtitle:
                   'Reviewed catalog pin (plugin-catalog/wing.yaml). Auto-updates when Hermes bumps the catalog.',
               selected: current == WingPluginChannel.catalog,
+              trailing: current == WingPluginChannel.catalog
+                  ? inlineUpdateAction
+                  : null,
               onTap: enabled && current != WingPluginChannel.catalog
                   ? () => onSelectChannel(WingPluginChannel.catalog)
                   : null,
@@ -2314,6 +2425,9 @@ class _WingUpdateChannelSection extends StatelessWidget {
               subtitle:
                   'Unpinned tarkilhk/wing-hermes-plugin tracked natively by Hermes Update & Auto-update.',
               selected: current == WingPluginChannel.githubMain,
+              trailing: current == WingPluginChannel.githubMain
+                  ? inlineUpdateAction
+                  : null,
               onTap: enabled && current != WingPluginChannel.githubMain
                   ? () => onSelectChannel(WingPluginChannel.githubMain)
                   : null,
@@ -2332,6 +2446,7 @@ class _WingChannelTile extends StatelessWidget {
     required this.subtitle,
     required this.selected,
     this.badge,
+    this.trailing,
     this.onTap,
   });
 
@@ -2339,6 +2454,7 @@ class _WingChannelTile extends StatelessWidget {
   final String subtitle;
   final String? badge;
   final bool selected;
+  final Widget? trailing;
   final VoidCallback? onTap;
 
   @override
@@ -2394,6 +2510,7 @@ class _WingChannelTile extends StatelessWidget {
           padding: const EdgeInsets.only(top: 3),
           child: Text(subtitle, style: theme.textTheme.bodySmall),
         ),
+        trailing: trailing,
         onTap: onTap,
       ),
     );
@@ -2762,6 +2879,69 @@ class _WingRemoteAgentsSection extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _PluginInlineUpdateButton extends StatelessWidget {
+  const _PluginInlineUpdateButton({
+    super.key,
+    required this.tooltip,
+    required this.semanticsHint,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  final String tooltip;
+  final String semanticsHint;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final enabled = onTap != null || onLongPress != null;
+    final foreground = theme.colorScheme.onPrimary;
+    return Tooltip(
+      message: tooltip,
+      triggerMode: TooltipTriggerMode.manual,
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        label: tooltip,
+        hint: semanticsHint,
+        child: StudioButtonPress(
+          child: FilledButton(
+            onPressed: onTap,
+            onLongPress: onLongPress,
+            style: ButtonStyle(
+              minimumSize: const WidgetStatePropertyAll(Size.square(48)),
+              fixedSize: const WidgetStatePropertyAll(Size.square(48)),
+              padding: const WidgetStatePropertyAll(EdgeInsets.all(12)),
+              shape: const WidgetStatePropertyAll(
+                RoundedRectangleBorder(borderRadius: WingRadius.control),
+              ),
+              backgroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.disabled)
+                    ? tokens.border
+                    : tokens.accent,
+              ),
+              foregroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.disabled)
+                    ? tokens.muted
+                    : foreground,
+              ),
+              side: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.focused)
+                    ? BorderSide(color: foreground, width: 2)
+                    : null,
+              ),
+            ),
+            child: const Icon(Icons.system_update_alt),
+          ),
+        ),
+      ),
     );
   }
 }

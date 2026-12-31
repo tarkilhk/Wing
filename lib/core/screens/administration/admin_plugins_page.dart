@@ -547,14 +547,21 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     ],
   );
 
+  String? _wingCatalogVersion(ProfilePluginsState state) => state.catalog
+      .where((entry) => entry.name == 'wing')
+      .map((entry) => entry.version)
+      .where((v) => v.isNotEmpty)
+      .firstOrNull;
+
   List<ProfilePlugin> _filterInstalled(
     List<ProfilePlugin> rows,
     _InstalledFilter filter,
+    ProfilePluginsState state,
   ) {
     final needle = _installedQuery.trim().toLowerCase();
     return [
       for (final row in rows)
-        if (_matchesFilter(row, filter) &&
+        if (_matchesFilter(row, filter, state) &&
             (needle.isEmpty ||
                 row.name.toLowerCase().contains(needle) ||
                 row.key.toLowerCase().contains(needle) ||
@@ -563,14 +570,20 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     ];
   }
 
-  bool _matchesFilter(ProfilePlugin row, _InstalledFilter filter) =>
-      switch (filter) {
-        _InstalledFilter.all => true,
-        _InstalledFilter.custom => row.isUserInstall,
-        _InstalledFilter.enabled => row.enabled,
-        _InstalledFilter.updates => row.updateAvailable == true,
-        _InstalledFilter.bundled => !row.isUserInstall,
-      };
+  bool _matchesFilter(
+    ProfilePlugin row,
+    _InstalledFilter filter,
+    ProfilePluginsState state,
+  ) => switch (filter) {
+    _InstalledFilter.all => true,
+    _InstalledFilter.custom => row.isUserInstall,
+    _InstalledFilter.enabled => row.enabled,
+    _InstalledFilter.updates => row.hasAvailableUpdate(
+      catalogVersion: _wingCatalogVersion(state),
+      githubVersion: state.wingGithubVersion,
+    ),
+    _InstalledFilter.bundled => !row.isUserInstall,
+  };
 
   Widget _buildSectionHeader(
     BuildContext context, {
@@ -710,7 +723,15 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     final customCount = rows.where((r) => r.isUserInstall).length;
     final bundledCount = rows.length - customCount;
     final enabledCount = rows.where((r) => r.enabled).length;
-    final updatesCount = rows.where((r) => r.updateAvailable == true).length;
+    final wingCatalogVersion = _wingCatalogVersion(state);
+    final updatesCount = rows
+        .where(
+          (r) => r.hasAvailableUpdate(
+            catalogVersion: wingCatalogVersion,
+            githubVersion: state.wingGithubVersion,
+          ),
+        )
+        .length;
 
     final availableFilters = <_InstalledFilter>[
       _InstalledFilter.all,
@@ -726,7 +747,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         ? _installedFilter
         : _InstalledFilter.all;
 
-    final filtered = _filterInstalled(rows, activeFilter);
+    final filtered = _filterInstalled(rows, activeFilter, state);
     final customRows = filtered.where((r) => r.isUserInstall).toList();
     final bundledRows = filtered.where((r) => !r.isUserInstall).toList();
     final searching =
@@ -975,7 +996,15 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
     final summary = _compactDescription(row.description);
-    final updateTarget = row.displayUpdateTarget;
+    final wingCatalogVersion = _wingCatalogVersion(state);
+    final hasUpdate = row.hasAvailableUpdate(
+      catalogVersion: wingCatalogVersion,
+      githubVersion: state.wingGithubVersion,
+    );
+    final updateTarget = row.availableUpdateTarget(
+      catalogVersion: wingCatalogVersion,
+      githubVersion: state.wingGithubVersion,
+    );
     final metaParts = <String>[
       if (row.version.isNotEmpty) 'v${row.version}',
       if (row.hasSettings)
@@ -999,7 +1028,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
                 fontWeight: FontWeight.w600,
               ),
             ),
-            if (row.updateAvailable == true)
+            if (hasUpdate)
               _CatalogChip(
                 label: updateTarget == null || updateTarget.isEmpty
                     ? 'Update'

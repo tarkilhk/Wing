@@ -1,5 +1,30 @@
 import 'profile_capabilities.dart';
 
+/// Wing publishes stable, three-component release versions.
+final class WingPluginVersion implements Comparable<WingPluginVersion> {
+  WingPluginVersion._(this.value, this.parts);
+  final String value;
+  final List<int> parts;
+
+  static WingPluginVersion? parse(String value) {
+    if (!RegExp(
+      r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$',
+    ).hasMatch(value)) {
+      return null;
+    }
+    return WingPluginVersion._(value, value.split('.').map(int.parse).toList());
+  }
+
+  @override
+  int compareTo(WingPluginVersion other) {
+    for (var i = 0; i < parts.length; i++) {
+      final difference = parts[i].compareTo(other.parts[i]);
+      if (difference != 0) return difference;
+    }
+    return 0;
+  }
+}
+
 /// Update tracking channel for an installed Wing plugin.
 enum WingPluginChannel {
   catalog('Official catalog'),
@@ -488,6 +513,88 @@ final class ProfilePlugin {
       return WingPluginChannel.pinned;
     }
     return WingPluginChannel.githubMain;
+  }
+
+  /// Returns the newer release version string (without a leading `v`) available
+  /// on [channel] compared to this plugin's installed [version], or `null` if
+  /// the installed version is current, ahead, unparseable, or [channel] is
+  /// [WingPluginChannel.pinned].
+  String? newerVersionForChannel(
+    WingPluginChannel channel, {
+    String? catalogVersion,
+    String? githubVersion,
+  }) {
+    if (!isUserInstall || !isWingCompanion) return null;
+    final candidate = switch (channel) {
+      WingPluginChannel.githubMain => githubVersion?.trim(),
+      WingPluginChannel.catalog =>
+        (catalogVersion != null && catalogVersion.trim().isNotEmpty)
+            ? catalogVersion.trim()
+            : this.catalogVersion?.trim(),
+      WingPluginChannel.pinned => null,
+    };
+    if (candidate == null || candidate.isEmpty) return null;
+    final installedVer = WingPluginVersion.parse(version.trim());
+    final candidateVer = WingPluginVersion.parse(candidate);
+    if (installedVer == null || candidateVer == null) return null;
+    return candidateVer.compareTo(installedVer) > 0 ? candidate : null;
+  }
+
+  /// Whether this Wing Companion install has an update available on its
+  /// currently tracked channel ([WingPluginChannel.catalog] or
+  /// [WingPluginChannel.githubMain]).
+  bool hasActiveChannelUpdate({
+    String? catalogVersion,
+    String? githubVersion,
+  }) {
+    if (!isUserInstall || !isWingCompanion) return false;
+    final channel = wingChannel;
+    if (channel == WingPluginChannel.pinned) return false;
+    if (newerVersionForChannel(
+          channel,
+          catalogVersion: catalogVersion,
+          githubVersion: githubVersion,
+        ) !=
+        null) {
+      return true;
+    }
+    return updateAvailable == true;
+  }
+
+  /// Whether this user-installed plugin has an available update, combining
+  /// Hermes's cached [updateAvailable] flag with active-channel release version
+  /// comparison for Wing Companion.
+  bool hasAvailableUpdate({
+    String? catalogVersion,
+    String? githubVersion,
+  }) {
+    if (!isUserInstall) return false;
+    if (isWingCompanion && wingChannel != WingPluginChannel.pinned) {
+      return hasActiveChannelUpdate(
+        catalogVersion: catalogVersion,
+        githubVersion: githubVersion,
+      );
+    }
+    return updateAvailable == true;
+  }
+
+  /// Display target for an available update (e.g. `v0.7.2` for a newer Wing
+  /// release or [displayUpdateTarget] from Hermes inventory), or `null` when
+  /// no update target is known.
+  String? availableUpdateTarget({
+    String? catalogVersion,
+    String? githubVersion,
+  }) {
+    if (!isUserInstall) return null;
+    if (isWingCompanion && wingChannel != WingPluginChannel.pinned) {
+      final newer = newerVersionForChannel(
+        wingChannel,
+        catalogVersion: catalogVersion,
+        githubVersion: githubVersion,
+      );
+      if (newer != null) return 'v$newer';
+    }
+    return updateAvailable == true ? displayUpdateTarget : null;
   }
 
   bool sameIdentity(ProfilePlugin other) =>

@@ -52,7 +52,18 @@ tap the **Install / update** or **Remove** (trash) icon in a plugin's detail
 toolbar or install confirmation dialog to open the unified multi-profile screen
 with **only the current profile pre-selected**, or **long-press** that same icon
 to open it with **all eligible profiles pre-selected** (no separate layers
-shortcut or duplicate **Deploy to profiles** card is needed). The screen offers
+shortcut or duplicate **Deploy to profiles** card is needed). When a newer
+version is detected on a plugin detail page — either via Hermes's
+`update_available` metadata or, for Wing Companion on a tracked channel
+(**Official Hermes catalog** or **GitHub main (tarkilhk)**), when the active
+channel's latest release version exceeds the installed version — the **Update**
+icon button moves out of the top-right toolbar and into the trailing slot of
+that update or active channel row with Studio's solid accent fill (retaining
+its tooltip, semantics, tap and long-press multi-profile actions, and omitting
+the redundant top update card for active Wing channel updates); **Deploy Wing**
+likewise derives active-channel version updates from the same `ProfilePlugin`
+policy so outdated Wing profiles display `Update available` and are included in
+**Needs sync**. The screen offers
 an **Install / sync | Remove** mode toggle, per-profile selection (profile rows
 stay tappable while per-profile inventories are still checking, preserving user
 selections when checks settle and automatically pruning only rows that turn out

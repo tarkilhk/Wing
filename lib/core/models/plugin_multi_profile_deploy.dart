@@ -222,21 +222,31 @@ final class ProfilePluginDeployStatus {
 
   /// Whether this profile does not yet match [target] (missing, disabled,
   /// outdated, or on a different Wing tracking channel).
-  bool needsSync(PluginDeployTarget target) {
+  bool needsSync(
+    PluginDeployTarget target, {
+    String? catalogVersion,
+    String? githubVersion,
+  }) {
     if (loading || inventoryError != null) return false;
     final row = installed;
     if (row == null) return true;
     if (!row.enabled) return true;
     if (target.isWingCompanion) {
       if (row.wingChannel != target.effectiveWingChannel) return true;
-      if (row.updateAvailable == true) return true;
-      return false;
+      return row.hasActiveChannelUpdate(
+        catalogVersion: catalogVersion,
+        githubVersion: githubVersion,
+      );
     }
     return row.updateAvailable == true;
   }
 
   /// Concise human-readable current installation status prior to deployment.
-  String currentStatusLabel(PluginDeployTarget target) {
+  String currentStatusLabel(
+    PluginDeployTarget target, {
+    String? catalogVersion,
+    String? githubVersion,
+  }) {
     if (loading) return 'Checking installed plugins…';
     if (inventoryError != null) return inventoryError!;
     final row = installed;
@@ -252,10 +262,27 @@ final class ProfilePluginDeployStatus {
     } else if (row.pinnedSha case final pin? when pin.isNotEmpty) {
       parts.add('Pinned');
     }
+    final hasUpdate = target.isWingCompanion
+        ? (row.wingChannel == target.effectiveWingChannel &&
+              row.hasActiveChannelUpdate(
+                catalogVersion: catalogVersion,
+                githubVersion: githubVersion,
+              ))
+        : row.updateAvailable == true;
     if (!row.enabled) {
       parts.add('Disabled');
-    } else if (row.updateAvailable == true) {
-      parts.add('Update available');
+    } else if (hasUpdate) {
+      final updateTarget = target.isWingCompanion
+          ? row.availableUpdateTarget(
+              catalogVersion: catalogVersion,
+              githubVersion: githubVersion,
+            )
+          : row.displayUpdateTarget;
+      parts.add(
+        updateTarget != null && updateTarget.isNotEmpty
+            ? 'Update available ($updateTarget)'
+            : 'Update available',
+      );
     } else if (target.isWingCompanion &&
         row.wingChannel == target.effectiveWingChannel) {
       parts.add('Up to date');
@@ -427,7 +454,12 @@ final class PluginMultiProfileDeployState {
 
   Set<String> get needsSyncNames => {
     for (final p in profiles)
-      if (p.needsSync(target)) p.profile.name,
+      if (p.needsSync(
+        target,
+        catalogVersion: wingCatalogVersion,
+        githubVersion: wingGithubVersion,
+      ))
+        p.profile.name,
   };
 
   Set<String> get notInstalledNames => {

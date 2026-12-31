@@ -3021,4 +3021,103 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Inline Wing channel Update button opens Deploy Wing with outdated GitHub main profiles marked Update available and counted in Needs sync',
+    (tester) async {
+      final fixture = _MultiProfilePluginsFixture();
+      addTearDown(fixture.http.server.close);
+
+      // alfred: on GitHub main v0.4.2 while latest GitHub release is v0.4.3
+      // (Hermes cached update_available is false).
+      fixture.pluginsByProfile['default'] = [
+        {
+          'key': 'wing',
+          'name': 'wing',
+          'source': 'user',
+          'description': 'Wing companion plugin',
+          'status': 'enabled',
+          'version': '0.4.2',
+          'installed_sha': '1809c42000000000000000000000000000000000',
+          'update_available': false,
+        },
+      ];
+      fixture.pluginsByProfile['butler'] = [
+        {
+          'key': 'wing',
+          'name': 'wing',
+          'source': 'user',
+          'description': 'Wing companion plugin',
+          'status': 'enabled',
+          'version': '0.4.3',
+          'installed_sha': 'a1b2c3d4e5f60123456789000000000000000000',
+          'update_available': false,
+        },
+      ];
+      fixture.pluginsByProfile['work'] = [
+        {
+          'key': 'wing',
+          'name': 'wing',
+          'source': 'user',
+          'description': 'Wing companion plugin',
+          'status': 'enabled',
+          'version': '0.4.2',
+          'installed_sha': '1809c42000000000000000000000000000000000',
+          'update_available': false,
+        },
+      ];
+      fixture.pluginsByProfile['research'] = [];
+
+      final detailSession = fixture.sessionFor('default');
+      addTearDown(detailSession.dispose);
+      await detailSession.refresh();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginDetailPage(
+            session: detailSession,
+            pluginKey: 'wing',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Button moved from AppBar into the active GitHub main row.
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byKey(const ValueKey('plugin-detail-deploy-action')),
+        ),
+        findsNothing,
+      );
+      final inlineAction = find.descendant(
+        of: find.byKey(const ValueKey('wing-channel-github')),
+        matching: find.byKey(const ValueKey('plugin-detail-deploy-action')),
+      );
+      expect(inlineAction, findsOneWidget);
+
+      // Tap opens Deploy Wing with current profile selected and accurate Update available status.
+      await tester.tap(inlineAction);
+      await tester.pumpAndSettle();
+      expect(find.text('Deploy Wing'), findsOneWidget);
+      expect(find.text('1 of 4 selected'), findsOneWidget);
+      expect(
+        find.text('v0.4.2 · GitHub main · Update available (v0.4.3)'),
+        findsNWidgets(2),
+      );
+      expect(find.text('v0.4.3 · GitHub main · Up to date'), findsOneWidget);
+      // default, work (outdated v0.4.2) + research (missing) = 3 need sync.
+      expect(find.text('Needs sync (3)'), findsOneWidget);
+
+      // Close and long-press inline button -> opens Deploy Wing with ALL 4 selected.
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
+      await tester.pumpAndSettle();
+      await tester.longPress(inlineAction);
+      await tester.pumpAndSettle();
+      expect(find.text('Deploy Wing'), findsOneWidget);
+      expect(find.text('4 of 4 selected'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

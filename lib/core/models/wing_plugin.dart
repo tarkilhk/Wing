@@ -3,31 +3,9 @@ import 'hermes_profile.dart';
 import 'profile_plugins.dart';
 import 'profile_capabilities.dart';
 
+export 'profile_plugins.dart' show WingPluginVersion;
+
 typedef WingCardsChatRequest = ({WorkspaceScope owner, String prompt});
-
-/// Wing publishes stable, three-component release versions.
-final class WingPluginVersion implements Comparable<WingPluginVersion> {
-  WingPluginVersion._(this.value, this.parts);
-  final String value;
-  final List<int> parts;
-  static WingPluginVersion? parse(String value) {
-    if (!RegExp(
-      r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$',
-    ).hasMatch(value)) {
-      return null;
-    }
-    return WingPluginVersion._(value, value.split('.').map(int.parse).toList());
-  }
-
-  @override
-  int compareTo(WingPluginVersion other) {
-    for (var i = 0; i < parts.length; i++) {
-      final difference = parts[i].compareTo(other.parts[i]);
-      if (difference != 0) return difference;
-    }
-    return 0;
-  }
-}
 
 final class WingPluginRelease {
   const WingPluginRelease(this.version, this.commitSha);
