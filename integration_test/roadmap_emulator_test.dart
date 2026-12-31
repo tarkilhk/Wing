@@ -1332,11 +1332,23 @@ void main() {
         'clarification.retry-drag',
         () => dragTranscriptToControl(tester, confirm),
       );
-      await _journeyStep(
-        'clarification.reopen-keyboard',
-        () => tapJourneyControl(tester, composer),
+      final composerEditor = tester.state<EditableTextState>(
+        find.descendant(of: composer, matching: find.byType(EditableText)),
       );
-      await _pumpUntil(tester, () => tester.view.viewInsets.bottom > 0);
+      if (!composerEditor.widget.focusNode.hasFocus) {
+        // Let Android finish hiding the drag-dismissed keyboard before asking
+        // the composer to open a fresh input connection.
+        await _pumpUntil(tester, () => tester.view.viewInsets.bottom == 0);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      await _journeyStep('clarification.reopen-keyboard', () async {
+        await tapJourneyControl(tester, composer);
+        await _pumpUntil(
+          tester,
+          () => composerEditor.widget.focusNode.hasFocus,
+        );
+        await _waitForFocusedKeyboard(tester, composerEditor);
+      });
       // The IME changes the reading viewport. When the card footer is pushed
       // below the viewport, recover it through the same input navigation
       // control available to the user; when the card stays visible, the
