@@ -2672,17 +2672,27 @@ void main() {
           expect(tester.takeException(), isNull);
           await _captureBoundary(tester, label);
 
-          // Active polling card renders the shared travelling ChatWorkingBorder.
-          final border = tester.widget<ChatWorkingBorder>(
-            find.byType(ChatWorkingBorder),
-          );
-          expect(border.working, isTrue);
-          expect(border.borderRadius, WingRadius.card);
-
-          // Pill says Polling (not Checking); footer says Last checked <1m ago without repeating Polling.
+          // Active polling pill renders the shared travelling ChatWorkingBorder (not the outer card).
           final pill = find.byKey(
             const ValueKey(('remote-sent-status-pill', 'req-poll-1')),
           );
+          final bubble = find.byKey(
+            const ValueKey(('remote-sent-bubble', 'req-poll-1')),
+          );
+          final borderFinder = find.ancestor(
+            of: pill,
+            matching: find.byType(ChatWorkingBorder),
+          );
+          expect(borderFinder, findsOneWidget);
+          expect(
+            find.ancestor(of: bubble, matching: find.byType(ChatWorkingBorder)),
+            findsNothing,
+          );
+          final border = tester.widget<ChatWorkingBorder>(borderFinder);
+          expect(border.working, isTrue);
+          expect(border.borderRadius, WingRadius.control);
+
+          // Pill says Polling (not Checking); footer says Last checked <1m ago without repeating Polling.
           final footer = find.byKey(
             const ValueKey(('remote-sent-footer', 'req-poll-1')),
           );

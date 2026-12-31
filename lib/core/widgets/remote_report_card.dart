@@ -1299,34 +1299,45 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            ChatWorkingBorder(
-              working: state.livePulse || _isChecking,
-              color: _isChecking && !state.livePulse
-                  ? tokens.running
-                  : state.color,
-              borderRadius: WingRadius.card,
-              child: Container(
-                key: ValueKey(('remote-sent-bubble', _cardId)),
-                decoration: BoxDecoration(
-                  color: fill,
-                  borderRadius: WingRadius.card,
-                  border: Border.all(color: frame),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildHeader(
+            Container(
+              key: ValueKey(('remote-sent-bubble', _cardId)),
+              decoration: BoxDecoration(
+                color: fill,
+                borderRadius: WingRadius.card,
+                border: Border.all(color: frame),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildHeader(
+                    context,
+                    theme: theme,
+                    tokens: tokens,
+                    primaryText: primaryText,
+                    mutedText: mutedText,
+                    motionDuration: motionDuration,
+                    state: state,
+                  ),
+                  if (reduceMotion)
+                    _buildBodyContent(
                       context,
                       theme: theme,
                       tokens: tokens,
+                      fill: fill,
+                      palette: bubblePalette,
                       primaryText: primaryText,
                       mutedText: mutedText,
-                      motionDuration: motionDuration,
-                      state: state,
-                    ),
-                    if (reduceMotion)
-                      _buildBodyContent(
+                      showCollapsedPreview: showCollapsedPreview,
+                      inlinePreview: state.inlinePreview,
+                      paused: state.paused,
+                    )
+                  else
+                    AnimatedSize(
+                      duration: motionDuration,
+                      curve: WingMotion.curve,
+                      alignment: Alignment.topCenter,
+                      child: _buildBodyContent(
                         context,
                         theme: theme,
                         tokens: tokens,
@@ -1337,35 +1348,17 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
                         showCollapsedPreview: showCollapsedPreview,
                         inlinePreview: state.inlinePreview,
                         paused: state.paused,
-                      )
-                    else
-                      AnimatedSize(
-                        duration: motionDuration,
-                        curve: WingMotion.curve,
-                        alignment: Alignment.topCenter,
-                        child: _buildBodyContent(
-                          context,
-                          theme: theme,
-                          tokens: tokens,
-                          fill: fill,
-                          palette: bubblePalette,
-                          primaryText: primaryText,
-                          mutedText: mutedText,
-                          showCollapsedPreview: showCollapsedPreview,
-                          inlinePreview: state.inlinePreview,
-                          paused: state.paused,
-                        ),
                       ),
-                    _buildFooter(
-                      context,
-                      theme: theme,
-                      tokens: tokens,
-                      footerFill: footerFill,
-                      footerTextColor: footerTextColor,
-                      state: state,
                     ),
-                  ],
-                ),
+                  _buildFooter(
+                    context,
+                    theme: theme,
+                    tokens: tokens,
+                    footerFill: footerFill,
+                    footerTextColor: footerTextColor,
+                    state: state,
+                  ),
+                ],
               ),
             ),
             PositionedDirectional(
@@ -1506,52 +1499,58 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
                           ),
                         ],
                       ),
-                      Container(
-                        key: ValueKey(('remote-sent-status-pill', _cardId)),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: WingSpacing.sm,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: pillTint,
-                          borderRadius: WingRadius.control,
-                          border: Border.all(
-                            color: state.color.withValues(alpha: 0.35),
+                      ChatWorkingBorder(
+                        working: state.livePulse || _isChecking,
+                        color: _isChecking && !state.livePulse
+                            ? tokens.running
+                            : state.color,
+                        child: Container(
+                          key: ValueKey(('remote-sent-status-pill', _cardId)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: WingSpacing.sm,
+                            vertical: 2,
                           ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (state.livePulse) ...[
-                              Container(
-                                width: 7,
-                                height: 7,
-                                decoration: BoxDecoration(
-                                  color: pillText,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 5),
-                            ] else if (state.paused) ...[
-                              Icon(
-                                Icons.pause_circle_outline,
-                                size: 12,
-                                color: pillText,
-                              ),
-                              const SizedBox(width: 4),
-                            ],
-                            Flexible(
-                              child: Text(
-                                state.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: tokens.typography.label.copyWith(
-                                  color: pillText,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
+                          decoration: BoxDecoration(
+                            color: pillTint,
+                            borderRadius: WingRadius.control,
+                            border: Border.all(
+                              color: state.color.withValues(alpha: 0.35),
                             ),
-                          ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (state.livePulse) ...[
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    color: pillText,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                              ] else if (state.paused) ...[
+                                Icon(
+                                  Icons.pause_circle_outline,
+                                  size: 12,
+                                  color: pillText,
+                                ),
+                                const SizedBox(width: 4),
+                              ],
+                              Flexible(
+                                child: Text(
+                                  state.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tokens.typography.label.copyWith(
+                                    color: pillText,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ],
