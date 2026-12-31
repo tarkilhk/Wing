@@ -1038,8 +1038,7 @@ class _BotsContentState extends State<BotsContent> {
     final unconfigured =
         remoteSession == null ||
         remoteSession.pluginUnavailable ||
-        remoteConfig == null ||
-        (!remoteConfig.isConfigured && remoteConfig.agents.isEmpty);
+        remoteConfig == null;
 
     if (unconfigured) {
       return [
@@ -1052,14 +1051,14 @@ class _BotsContentState extends State<BotsContent> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Set up Remote agents on default in Wing Companion',
+                  'Install Wing Companion on default for Remote agents',
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: WingSpacing.sm),
                 Text(
-                  'Configure the host callback URL on default in Wing Companion to connect asynchronous A2A remote agents across your profiles.',
+                  'Enable Wing Companion on the default profile to connect standard A2A remote agents across your profiles.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: tokens.muted,
                   ),
@@ -1084,7 +1083,15 @@ class _BotsContentState extends State<BotsContent> {
         ? hostUri.host
         : remoteConfig.callbackBaseUrl.trim();
     final receiverReady = remoteConfig.receiver.ready;
+    final hasCallback = remoteConfig.hasCallbackUrl;
     final receiverColor = receiverReady ? tokens.success : tokens.warning;
+    final statusHeadline = !receiverReady
+        ? 'Host broker unavailable'
+        : hasCallback
+        ? (hostLabel.isNotEmpty
+              ? 'Push & polling ready · $hostLabel'
+              : 'Push & polling ready')
+        : 'Polling ready · Push callbacks optional';
 
     return [
       if (remoteSession.configError != null) ...[
@@ -1122,11 +1129,7 @@ class _BotsContentState extends State<BotsContent> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      receiverReady
-                          ? (hostLabel.isNotEmpty
-                                ? 'Receiver ready · $hostLabel'
-                                : 'Receiver ready')
-                          : 'Receiver unavailable',
+                      statusHeadline,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(

@@ -2632,9 +2632,11 @@ class _WingRemoteAgentsSection extends StatelessWidget {
                         children: [
                           AdminStatusPill(
                             key: const ValueKey('wing-remote-receiver-pill'),
-                            label: config.receiver.ready
-                                ? 'Receiver ready'
-                                : 'Receiver unavailable',
+                            label: !config.receiver.ready
+                                ? 'Broker unavailable'
+                                : config.hasCallbackUrl
+                                ? 'Push & polling ready'
+                                : 'Polling ready',
                             color: config.receiver.ready
                                 ? tokens.success
                                 : tokens.warning,
@@ -2668,10 +2670,10 @@ class _WingRemoteAgentsSection extends StatelessWidget {
                           autocorrect: false,
                           style: tokens.typography.mono,
                           decoration: InputDecoration(
-                            labelText: 'Callback base URL',
+                            labelText: 'Callback base URL (optional)',
                             hintText: 'https://gateway.example.org',
                             helperText:
-                                'Public or tailnet origin reaching port 8644 /a2a/notifications.',
+                                'Optional. Leave blank for standard A2A GetTask polling. Set an origin reaching port 8644 /a2a/notifications for instant push callbacks.',
                             helperMaxLines: 3,
                             errorText: callbackError,
                           ),

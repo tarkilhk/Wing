@@ -12,6 +12,7 @@ import 'remote_agent_avatar.dart';
 import 'selection_viewport.dart';
 import 'studio_error.dart'
     show StudioErrorSeverity, dismissTransientError, showTransientError;
+import 'studio_loading.dart' show StudioRefreshMorphButton;
 
 /// Collapsed-by-default Remote agent report message rendered in Wing's
 /// [ProfileMessage] / [BotConversationScope] floating-avatar bot-bubble family.
@@ -896,6 +897,916 @@ class RemoteReportBatchView extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// Live delegation host callbacks passed into transcript activity sections so
+/// [RemoteDelegationSentCard] stays synchronized with `RemoteAgentsSession`.
+class RemoteDelegationSentCardHost {
+  const RemoteDelegationSentCardHost({
+    this.listenable,
+    this.delegationFor,
+    this.isChecking,
+    this.appearanceFor,
+    this.avatarBytesFor,
+    this.onCheckNow,
+    this.onCancel,
+    this.onOpenAgent,
+  });
+
+  final Listenable? listenable;
+  final RemoteDelegation? Function(String requestId)? delegationFor;
+  final bool Function(String requestId)? isChecking;
+  final RemoteAgentAppearance? Function(String agent)? appearanceFor;
+  final Uint8List? Function(String agent)? avatarBytesFor;
+  final Future<void> Function(String requestId, String agent)? onCheckNow;
+  final Future<void> Function(String requestId, String agent)? onCancel;
+  final ValueChanged<String>? onOpenAgent;
+}
+
+/// Collapsed-by-default outgoing Remote Agent delegation ("Message sent") card
+/// paired with [RemoteReportCard] in the same floating-avatar bot-bubble family.
+///
+/// Materializes what was dispatched to a remote A2A peer, renders live polling /
+/// push / auto-check paused status indicators, and offers an icon-only manual
+/// **Check now** pull button (`StudioRefreshMorphButton`) and **Cancel** action
+/// right inside the chat transcript.
+class RemoteDelegationSentCard extends StatefulWidget {
+  const RemoteDelegationSentCard({
+    super.key,
+    required this.sent,
+    this.delegation,
+    this.appearance,
+    this.avatarBytes,
+    this.initiallyExpanded = false,
+    this.checking = false,
+    this.onCheckNow,
+    this.onCancel,
+    this.onOpenAgent,
+    this.showCopyAction = true,
+  });
+
+  final RemoteDelegationSentEnvelope sent;
+  final RemoteDelegation? delegation;
+  final RemoteAgentAppearance? appearance;
+  final Uint8List? avatarBytes;
+  final bool initiallyExpanded;
+  final bool checking;
+  final Future<void> Function()? onCheckNow;
+  final Future<void> Function()? onCancel;
+  final VoidCallback? onOpenAgent;
+  final bool showCopyAction;
+
+  @override
+  State<RemoteDelegationSentCard> createState() =>
+      _RemoteDelegationSentCardState();
+}
+
+class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard> {
+  late bool _expanded = widget.initiallyExpanded;
+  bool _copied = false;
+  bool _localChecking = false;
+  Timer? _copyReset;
+
+  bool get _isChecking => widget.checking || _localChecking;
+
+  String get _cardId =>
+      widget.sent.requestId ?? '${widget.sent.agent}:${widget.sent.task.hashCode}';
+
+  @override
+  void didUpdateWidget(RemoteDelegationSentCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sent.requestId != widget.sent.requestId) {
+      _expanded = widget.initiallyExpanded;
+      _copied = false;
+      _copyReset?.cancel();
+    }
+  }
+
+  @override
+  void dispose() {
+    _copyReset?.cancel();
+    super.dispose();
+  }
+
+  void _toggleExpanded() => setState(() => _expanded = !_expanded);
+
+  Future<void> _handleCopy() async {
+    dismissTransientError(context, errorKey: 'copy-remote-sent');
+    try {
+      await Clipboard.setData(ClipboardData(text: widget.sent.task));
+      if (!mounted) return;
+      _copyReset?.cancel();
+      setState(() => _copied = true);
+      _copyReset = Timer(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _copied = false);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      showTransientError(
+        context,
+        'Could not copy sent task. Try again.',
+        errorKey: 'copy-remote-sent',
+        icon: Icons.copy_outlined,
+        severity: StudioErrorSeverity.noResult,
+      );
+    }
+  }
+
+  Future<void> _handleCheckNow() async {
+    final handler = widget.onCheckNow;
+    if (handler == null || _isChecking) return;
+    setState(() => _localChecking = true);
+    try {
+      await handler();
+    } finally {
+      if (mounted) setState(() => _localChecking = false);
+    }
+  }
+
+  ({
+    String label,
+    Color color,
+    bool livePulse,
+    bool paused,
+    bool active,
+    bool canCheck,
+    String? inlinePreview,
+    String? footerStatus,
+  })
+  _resolveVisualState(WingTokens tokens) {
+    final d = widget.delegation;
+    final sent = widget.sent;
+
+    if (d != null) {
+      if (d.deliveryStatus == RemoteDelegationDeliveryStatus.delivered) {
+        return (
+          label: switch (d.reportOutcome) {
+            RemoteReportOutcome.needsInput => 'Needs input',
+            RemoteReportOutcome.failed => 'Failed',
+            RemoteReportOutcome.completed || null => 'Replied',
+          },
+          color: switch (d.reportOutcome) {
+            RemoteReportOutcome.needsInput => tokens.warning,
+            RemoteReportOutcome.failed => tokens.danger,
+            RemoteReportOutcome.completed || null => tokens.muted,
+          },
+          livePulse: false,
+          paused: false,
+          active: false,
+          canCheck: false,
+          inlinePreview: null,
+          footerStatus: d.reportOutcome == RemoteReportOutcome.completed
+              ? 'Reply delivered'
+              : null,
+        );
+      }
+      if (d.deliveryStatus == RemoteDelegationDeliveryStatus.canceled) {
+        return (
+          label: 'Canceled',
+          color: tokens.muted,
+          livePulse: false,
+          paused: false,
+          active: false,
+          canCheck: false,
+          inlinePreview: null,
+          footerStatus: 'Canceled',
+        );
+      }
+      if (d.isFailed) {
+        return (
+          label: d.statusLabel,
+          color: tokens.danger,
+          livePulse: false,
+          paused: false,
+          active: false,
+          canCheck: false,
+          inlinePreview: d.pollError ?? sent.errorMessage,
+          footerStatus: d.statusLabel,
+        );
+      }
+      if (d.isPollPaused) {
+        final checkedRel = _relativeTime(d.lastCheckedAt);
+        final detail = d.pollError?.isNotEmpty == true
+            ? d.pollError!
+            : checkedRel != null
+            ? 'Last checked $checkedRel · Tap check to pull latest status'
+            : 'Auto-check paused · Tap check to pull latest status';
+        return (
+          label: 'Auto-check paused',
+          color: tokens.warning,
+          livePulse: false,
+          paused: true,
+          active: true,
+          canCheck: d.canCheck && widget.onCheckNow != null,
+          inlinePreview: detail,
+          footerStatus: _isChecking
+              ? 'Checking now…'
+              : checkedRel != null
+              ? 'Paused · checked $checkedRel'
+              : 'Auto-check paused',
+        );
+      }
+      if (d.isWaitingPush) {
+        return (
+          label: _isChecking ? 'Checking' : 'Waiting for push',
+          color: tokens.success,
+          livePulse: true,
+          paused: false,
+          active: true,
+          canCheck: d.canCheck && widget.onCheckNow != null,
+          inlinePreview: d.statusText,
+          footerStatus: _isChecking ? 'Checking now…' : 'Instant push',
+        );
+      }
+      if (d.isWaitingSync) {
+        return (
+          label: 'Waiting (sync)',
+          color: tokens.warning,
+          livePulse: true,
+          paused: false,
+          active: true,
+          canCheck: false,
+          inlinePreview: d.statusText,
+          footerStatus: 'Sync only · no polling',
+        );
+      }
+      final checkedRel = _relativeTime(d.lastCheckedAt);
+      return (
+        label: _isChecking ? 'Checking' : d.statusLabel,
+        color: tokens.running,
+        livePulse: d.isWorking,
+        paused: false,
+        active: d.isWorking,
+        canCheck: d.canCheck && widget.onCheckNow != null,
+        inlinePreview: d.statusText,
+        footerStatus: _isChecking
+            ? 'Checking now…'
+            : checkedRel != null
+            ? 'Polling · checked $checkedRel'
+            : 'Auto-checking',
+      );
+    }
+
+    // Fallback before live delegation row hydrates (or historical archived call).
+    if (sent.errorMessage != null || sent.initialStatus == 'rejected') {
+      return (
+        label: 'Rejected',
+        color: tokens.danger,
+        livePulse: false,
+        paused: false,
+        active: false,
+        canCheck: false,
+        inlinePreview: sent.errorMessage,
+        footerStatus: 'Rejected',
+      );
+    }
+    if (sent.initialStatus == 'uncertain') {
+      return (
+        label: 'Outcome unknown',
+        color: tokens.warning,
+        livePulse: false,
+        paused: false,
+        active: false,
+        canCheck: false,
+        inlinePreview: null,
+        footerStatus: 'Outcome unknown',
+      );
+    }
+    return (
+      label: 'Sent',
+      color: tokens.muted,
+      livePulse: false,
+      paused: false,
+      active: false,
+      canCheck: false,
+      inlinePreview: null,
+      footerStatus: switch (sent.initialDeliveryMode) {
+        'push' => 'Instant push',
+        'polling' => 'Auto-check',
+        'sync' => 'Sync only',
+        _ => null,
+      },
+    );
+  }
+
+  static String? _relativeTime(DateTime? dt) {
+    if (dt == null) return null;
+    final diff = DateTime.now().difference(dt.toLocal());
+    if (diff.inSeconds < 45) return 'just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final surface = theme.colorScheme.surface;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final motionDuration = reduceMotion ? Duration.zero : WingMotion.standard;
+    final state = _resolveVisualState(tokens);
+
+    final accentSeed = RemoteAgentAvatar.resolveColor(
+      widget.appearance?.color,
+      widget.sent.agent,
+    );
+    final fill = Color.lerp(surface, accentSeed, dark ? 0.11 : 0.08)!;
+    final footerFill = Color.lerp(surface, fill, 0.5)!;
+    final tile = dark
+        ? Color.lerp(fill, theme.colorScheme.onSurface, 0.09)!
+        : Color.lerp(fill, theme.colorScheme.surfaceContainerLowest, 0.75)!;
+    final frame = state.paused
+        ? Color.lerp(tokens.warning, theme.colorScheme.outlineVariant, 0.35)!
+        : state.color == tokens.danger
+        ? Color.lerp(tokens.danger, theme.colorScheme.outlineVariant, 0.35)!
+        : Color.lerp(accentSeed, theme.colorScheme.outlineVariant, 0.6)!;
+
+    final bubblePalette = BotBubbleColors.fromAvatar(accentSeed, theme);
+    final primaryText = readableForeground(
+      theme.colorScheme.onSurface,
+      [fill],
+      theme.brightness,
+      minimum: 7,
+    );
+    final mutedText = readableForeground(
+      theme.colorScheme.onSurfaceVariant,
+      [fill],
+      theme.brightness,
+    );
+    final footerTextColor = readableForeground(
+      theme.colorScheme.onSurfaceVariant,
+      [footerFill],
+      theme.brightness,
+    );
+
+    final showCollapsedPreview =
+        !_expanded &&
+        (state.inlinePreview != null && state.inlinePreview!.trim().isNotEmpty);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 22),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              key: ValueKey(('remote-sent-bubble', _cardId)),
+              decoration: BoxDecoration(
+                color: fill,
+                borderRadius: WingRadius.card,
+                border: Border.all(color: frame),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildHeader(
+                    context,
+                    theme: theme,
+                    tokens: tokens,
+                    primaryText: primaryText,
+                    mutedText: mutedText,
+                    motionDuration: motionDuration,
+                    state: state,
+                  ),
+                  if (reduceMotion)
+                    _buildBodyContent(
+                      context,
+                      theme: theme,
+                      tokens: tokens,
+                      fill: fill,
+                      palette: bubblePalette,
+                      primaryText: primaryText,
+                      mutedText: mutedText,
+                      showCollapsedPreview: showCollapsedPreview,
+                      inlinePreview: state.inlinePreview,
+                      paused: state.paused,
+                    )
+                  else
+                    AnimatedSize(
+                      duration: motionDuration,
+                      curve: WingMotion.curve,
+                      alignment: Alignment.topCenter,
+                      child: _buildBodyContent(
+                        context,
+                        theme: theme,
+                        tokens: tokens,
+                        fill: fill,
+                        palette: bubblePalette,
+                        primaryText: primaryText,
+                        mutedText: mutedText,
+                        showCollapsedPreview: showCollapsedPreview,
+                        inlinePreview: state.inlinePreview,
+                        paused: state.paused,
+                      ),
+                    ),
+                  _buildFooter(
+                    context,
+                    theme: theme,
+                    tokens: tokens,
+                    footerFill: footerFill,
+                    footerTextColor: footerTextColor,
+                    state: state,
+                  ),
+                ],
+              ),
+            ),
+            PositionedDirectional(
+              start: RemoteReportCard.avatarInset + 1,
+              top: -RemoteReportCard.avatarTopOffset,
+              child: _buildFloatingAvatar(
+                context,
+                surface: surface,
+                tile: tile,
+                frame: frame,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFloatingAvatar(
+    BuildContext context, {
+    required Color surface,
+    required Color tile,
+    required Color frame,
+  }) {
+    final portrait = Container(
+      key: ValueKey(('remote-sent-avatar-frame', _cardId)),
+      width: RemoteReportCard.avatarSize,
+      height: RemoteReportCard.avatarSize,
+      decoration: BoxDecoration(
+        color: tile,
+        borderRadius: WingRadius.card,
+        border: Border.all(color: frame),
+        boxShadow: [
+          BoxShadow(
+            color: surface,
+            spreadRadius: RemoteReportCard.avatarSurround,
+          ),
+        ],
+      ),
+      alignment: Alignment.center,
+      child: RemoteAgentAvatar(
+        name: widget.sent.agent,
+        appearance: widget.appearance,
+        imageBytes: widget.avatarBytes,
+        size: 34,
+        badgeSurfaceColor: tile,
+      ),
+    );
+    final onOpenAgent = widget.onOpenAgent;
+    if (onOpenAgent == null) return portrait;
+    return Tooltip(
+      message: 'Open ${widget.sent.agent}',
+      child: Semantics(
+        button: true,
+        label: 'Open ${widget.sent.agent}, Remote agent',
+        child: StudioButtonPress(
+          child: InkWell(
+            key: ValueKey(('remote-sent-avatar-tap', _cardId)),
+            borderRadius: WingRadius.card,
+            onTap: onOpenAgent,
+            child: portrait,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader(
+    BuildContext context, {
+    required ThemeData theme,
+    required WingTokens tokens,
+    required Color primaryText,
+    required Color mutedText,
+    required Duration motionDuration,
+    required ({
+      String label,
+      Color color,
+      bool livePulse,
+      bool paused,
+      bool active,
+      bool canCheck,
+      String? inlinePreview,
+      String? footerStatus,
+    })
+    state,
+  }) {
+    final cueLabel = _expanded ? 'Hide' : 'Task';
+    final pillTint = state.color.withValues(alpha: 0.14);
+    final pillText = readableForeground(
+      state.color,
+      [pillTint],
+      tokens.brightness,
+      minimum: 4.5,
+    );
+
+    return Semantics(
+      button: true,
+      expanded: _expanded,
+      label:
+          'Sent to ${widget.sent.agent}, ${state.label}, ${_expanded ? 'hide sent task' : 'expand sent task'}',
+      child: InkWell(
+        key: ValueKey(('remote-sent-header', _cardId)),
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(WingRadius.md),
+        ),
+        onTap: _toggleExpanded,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(82, 6, 10, 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Wrap(
+                    spacing: WingSpacing.sm,
+                    runSpacing: WingSpacing.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.north_east_rounded,
+                            size: 14,
+                            color: mutedText,
+                          ),
+                          const SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              widget.sent.agent,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: primaryText,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Container(
+                        key: ValueKey(('remote-sent-status-pill', _cardId)),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: WingSpacing.sm,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: pillTint,
+                          borderRadius: WingRadius.control,
+                          border: Border.all(
+                            color: state.color.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (state.livePulse) ...[
+                              _LivePulseDot(color: pillText),
+                              const SizedBox(width: 5),
+                            ] else if (state.paused) ...[
+                              Icon(
+                                Icons.pause_circle_outline,
+                                size: 12,
+                                color: pillText,
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                            Flexible(
+                              child: Text(
+                                state.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: tokens.typography.label.copyWith(
+                                  color: pillText,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: WingSpacing.xs),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      cueLabel,
+                      style: tokens.typography.label.copyWith(color: mutedText),
+                    ),
+                    const SizedBox(width: 2),
+                    AnimatedRotation(
+                      turns: _expanded ? 0.5 : 0,
+                      duration: motionDuration,
+                      curve: WingMotion.curve,
+                      child: Icon(
+                        Icons.expand_more,
+                        size: 18,
+                        color: mutedText,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBodyContent(
+    BuildContext context, {
+    required ThemeData theme,
+    required WingTokens tokens,
+    required Color fill,
+    required BotBubbleColors palette,
+    required Color primaryText,
+    required Color mutedText,
+    required bool showCollapsedPreview,
+    required String? inlinePreview,
+    required bool paused,
+  }) {
+    if (_expanded) {
+      final d = widget.delegation;
+      return Padding(
+        key: ValueKey(('remote-sent-body', _cardId)),
+        padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.sent.followUpTo != null) ...[
+              Text(
+                'Follow-up to ${widget.sent.followUpTo}',
+                style: tokens.typography.mono.copyWith(
+                  fontSize: 11,
+                  color: mutedText,
+                ),
+              ),
+              const SizedBox(height: WingSpacing.xs),
+            ],
+            Theme(
+              data: palette.markdownTheme(theme),
+              child: MarkdownMessageContent(
+                data: widget.sent.task,
+                loadImages: false,
+                deliverables: false,
+              ),
+            ),
+            if (d?.pollError != null && d!.pollError!.isNotEmpty) ...[
+              const SizedBox(height: WingSpacing.sm),
+              Text(
+                d.pollError!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: readableForeground(
+                    tokens.warning,
+                    [fill],
+                    tokens.brightness,
+                    minimum: 4.5,
+                  ),
+                ),
+              ),
+            ],
+            if (widget.sent.requestId != null &&
+                widget.sent.requestId!.isNotEmpty) ...[
+              const SizedBox(height: WingSpacing.sm),
+              viewportSelection(
+                SelectableText(
+                  'Request ID: ${widget.sent.requestId}',
+                  style: tokens.typography.mono.copyWith(
+                    fontSize: 12,
+                    color: mutedText,
+                  ),
+                  selectionWidthStyle: .tight,
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    if (showCollapsedPreview && inlinePreview != null) {
+      final accent = paused ? tokens.warning : tokens.muted;
+      final iconColor = readableForeground(
+        accent,
+        [fill],
+        tokens.brightness,
+        minimum: 3.0,
+      );
+      return Padding(
+        key: ValueKey(('remote-sent-preview', _cardId)),
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Icon(
+                paused ? Icons.pause_circle_outline : Icons.sync_outlined,
+                size: 14,
+                color: iconColor,
+              ),
+            ),
+            const SizedBox(width: WingSpacing.sm),
+            Expanded(
+              child: Text(
+                inlinePreview,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(color: primaryText),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return const SizedBox.shrink();
+  }
+
+  Widget _buildFooter(
+    BuildContext context, {
+    required ThemeData theme,
+    required WingTokens tokens,
+    required Color footerFill,
+    required Color footerTextColor,
+    required ({
+      String label,
+      Color color,
+      bool livePulse,
+      bool paused,
+      bool active,
+      bool canCheck,
+      String? inlinePreview,
+      String? footerStatus,
+    })
+    state,
+  }) {
+    final actionStyle = IconButton.styleFrom(
+      minimumSize: const Size(48, 48),
+      maximumSize: const Size(48, 48),
+      padding: EdgeInsets.zero,
+      tapTargetSize: MaterialTapTargetSize.padded,
+      visualDensity: VisualDensity.standard,
+      foregroundColor: theme.colorScheme.onSurface,
+    );
+
+    final controls = <Widget>[
+      if (state.canCheck)
+        StudioRefreshMorphButton(
+          key: ValueKey(('remote-sent-check', _cardId)),
+          tooltip: 'Check remote status now',
+          iconSize: 18,
+          style: actionStyle,
+          onPressed: _isChecking ? null : () => unawaited(_handleCheckNow()),
+        ),
+      if (state.active && widget.onCancel != null)
+        StudioButtonPress(
+          child: IconButton(
+            key: ValueKey(('remote-sent-cancel', _cardId)),
+            tooltip: 'Cancel delegation',
+            style: actionStyle,
+            onPressed: () => unawaited(widget.onCancel!()),
+            icon: const Icon(Icons.cancel_outlined, size: 18),
+          ),
+        ),
+      if (widget.showCopyAction)
+        StudioButtonPress(
+          child: IconButton(
+            key: ValueKey(('remote-sent-copy', _cardId)),
+            tooltip: 'Copy sent task',
+            style: actionStyle,
+            onPressed: _handleCopy,
+            icon: Icon(
+              _copied ? Icons.check : Icons.copy_outlined,
+              size: 18,
+            ),
+          ),
+        ),
+    ];
+
+    final ts = widget.delegation?.createdAt ?? widget.sent.timestamp;
+    final formattedTime = ts == null
+        ? null
+        : MaterialLocalizations.of(context).formatTimeOfDay(
+            TimeOfDay.fromDateTime(ts.toLocal()),
+            alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+          );
+    final metaParts = [
+      ?formattedTime,
+      if (state.footerStatus != null && state.footerStatus!.isNotEmpty)
+        state.footerStatus!,
+    ];
+    final metaLabel = metaParts.join(' · ');
+
+    return ClipRRect(
+      borderRadius: const BorderRadius.vertical(
+        bottom: Radius.circular(WingRadius.md),
+      ),
+      child: Material(
+        key: ValueKey(('remote-sent-footer', _cardId)),
+        color: footerFill,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 12, end: 2),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Row(
+              children: [
+                Expanded(
+                  child: metaLabel.isEmpty
+                      ? const SizedBox.shrink()
+                      : Text(
+                          metaLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: tokens.typography.label.copyWith(
+                            color: footerTextColor,
+                          ),
+                        ),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: controls,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Quiet breathing dot indicating active remote polling or push wait.
+/// Freezes solidly under [MediaQuery.disableAnimationsOf].
+class _LivePulseDot extends StatefulWidget {
+  const _LivePulseDot({required this.color});
+
+  final Color color;
+
+  @override
+  State<_LivePulseDot> createState() => _LivePulseDotState();
+}
+
+class _LivePulseDotState extends State<_LivePulseDot>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _controller;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disable = MediaQuery.disableAnimationsOf(context);
+    if (disable) {
+      _controller?.dispose();
+      _controller = null;
+    } else {
+      _controller ??= AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1400),
+      )..repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    if (controller == null) {
+      return Container(
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle),
+      );
+    }
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (_, _) => Opacity(
+        opacity: 0.35 + (controller.value * 0.65),
+        child: Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle),
+        ),
+      ),
     );
   }
 }

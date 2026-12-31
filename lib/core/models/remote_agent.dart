@@ -32,6 +32,7 @@ enum RemoteDelegationDeliveryStatus {
   delivered,
   expired,
   rejected,
+  canceled,
   undeliverable;
 
   static RemoteDelegationDeliveryStatus? tryParse(Object? value) {
@@ -106,12 +107,37 @@ final class RemoteAgentCard {
     this.description = '',
     Iterable<String> skills = const [],
     this.checkedAt,
+    this.pushNotifications,
+    this.pollingSupported,
+    this.streaming,
+    this.authRequired,
+    this.protocolVersion,
   }) : skills = List.unmodifiable(skills);
 
   final String name;
   final String description;
   final List<String> skills;
   final String? checkedAt;
+  final bool? pushNotifications;
+  final bool? pollingSupported;
+  final bool? streaming;
+  final bool? authRequired;
+  final String? protocolVersion;
+
+  /// Concise A2A protocol + delivery mode badge text (e.g. `A2A 1.0 · Push`).
+  String? get capabilitySummary {
+    final parts = <String>[
+      if (protocolVersion != null && protocolVersion!.isNotEmpty)
+        'A2A $protocolVersion',
+      if (pushNotifications == true)
+        'Push'
+      else if (pollingSupported == false)
+        'Sync only'
+      else if (pushNotifications == false)
+        'Polling',
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
 
   static RemoteAgentCard? fromJson(Object? value) {
     if (value is! Map) return null;
@@ -140,6 +166,17 @@ final class RemoteAgentCard {
       description: description,
       skills: skills,
       checkedAt: checkedAt,
+      pushNotifications: value['push_notifications'] is bool
+          ? value['push_notifications'] as bool
+          : null,
+      pollingSupported: value['polling_supported'] is bool
+          ? value['polling_supported'] as bool
+          : null,
+      streaming: value['streaming'] is bool ? value['streaming'] as bool : null,
+      authRequired: value['auth_required'] is bool
+          ? value['auth_required'] as bool
+          : null,
+      protocolVersion: _nonEmptyString(value['protocol_version']),
     );
   }
 
@@ -148,6 +185,11 @@ final class RemoteAgentCard {
     'description': description,
     'skills': skills,
     'checked_at': ?checkedAt,
+    if (pushNotifications != null) 'push_notifications': pushNotifications,
+    if (pollingSupported != null) 'polling_supported': pollingSupported,
+    if (streaming != null) 'streaming': streaming,
+    if (authRequired != null) 'auth_required': authRequired,
+    'protocol_version': ?protocolVersion,
   };
 
   @override
@@ -156,10 +198,99 @@ final class RemoteAgentCard {
       name == other.name &&
       description == other.description &&
       listEquals(skills, other.skills) &&
-      checkedAt == other.checkedAt;
+      checkedAt == other.checkedAt &&
+      pushNotifications == other.pushNotifications &&
+      pollingSupported == other.pollingSupported &&
+      streaming == other.streaming &&
+      authRequired == other.authRequired &&
+      protocolVersion == other.protocolVersion;
 
   @override
-  int get hashCode => Object.hash(name, description, Object.hashAll(skills), checkedAt);
+  int get hashCode => Object.hash(
+    name,
+    description,
+    Object.hashAll(skills),
+    checkedAt,
+    pushNotifications,
+    pollingSupported,
+    streaming,
+    authRequired,
+    protocolVersion,
+  );
+}
+
+/// Semantic delivery scenario resolved from a peer's Agent Card and host config.
+enum RemoteAgentDeliveryScenarioKind {
+  instantPush,
+  pushCallbackNeeded,
+  polling,
+  syncOnly,
+}
+
+@immutable
+final class RemoteAgentDeliveryScenario {
+  const RemoteAgentDeliveryScenario({
+    required this.kind,
+    required this.label,
+    required this.detail,
+    this.canConfigurePush = false,
+  });
+
+  final RemoteAgentDeliveryScenarioKind kind;
+  final String label;
+  final String detail;
+  final bool canConfigurePush;
+}
+
+/// Single owner of onboarding & detail delivery-scenario classification.
+RemoteAgentDeliveryScenario resolveRemoteAgentDeliveryScenario(
+  RemoteAgentCard card, {
+  required bool hostHasCallback,
+  required bool receiverReady,
+}) {
+  if (card.pushNotifications == true) {
+    if (hostHasCallback && receiverReady) {
+      return const RemoteAgentDeliveryScenario(
+        kind: RemoteAgentDeliveryScenarioKind.instantPush,
+        label: 'Instant push',
+        detail:
+            'Replies arrive automatically via webhook as soon as the agent finishes — best for long tasks.',
+      );
+    }
+    final noPolling = card.pollingSupported == false;
+    if (hostHasCallback && !receiverReady) {
+      return RemoteAgentDeliveryScenario(
+        kind: RemoteAgentDeliveryScenarioKind.pushCallbackNeeded,
+        label: 'Push available · Listener unavailable',
+        detail: noPolling
+            ? 'Host callback URL is set, but the push listener is not running yet. Check Wing Companion on default.'
+            : 'Host callback URL is set, but the push listener is not running yet. Wing falls back to 30-min polling until it recovers.',
+        canConfigurePush: true,
+      );
+    }
+    return RemoteAgentDeliveryScenario(
+      kind: RemoteAgentDeliveryScenarioKind.pushCallbackNeeded,
+      label: 'Push available · Callback not set',
+      detail: noPolling
+          ? 'This agent supports push only (no polling). Set a host callback URL on default to receive replies.'
+          : 'Checks automatically for 30 min, then pauses (you can check manually anytime). Set a host callback URL on default to upgrade to instant push.',
+      canConfigurePush: true,
+    );
+  }
+  if (card.pollingSupported == false) {
+    return const RemoteAgentDeliveryScenario(
+      kind: RemoteAgentDeliveryScenarioKind.syncOnly,
+      label: 'Sync only · No polling',
+      detail:
+          'Supports neither push nor polling. Wing holds requests open in the background (up to timeout), cannot check manually, and cannot resume after a restart.',
+    );
+  }
+  return const RemoteAgentDeliveryScenario(
+    kind: RemoteAgentDeliveryScenarioKind.polling,
+    label: 'Auto-check (polling)',
+    detail:
+        'This agent does not push updates. Wing checks automatically for 30 min, then pauses — tap Check anytime for longer tasks.',
+  );
 }
 
 /// Configured remote A2A agent returned by `/api/plugins/wing/a2a/v1/config`.
@@ -286,29 +417,39 @@ final class RemoteProfileEligibility {
   int get hashCode => Object.hash(profile, wingInstalled);
 }
 
-/// Live callback receiver readiness reported by the default-profile host broker.
+/// Live host broker & callback receiver readiness reported by default.
 @immutable
 final class RemoteHostReceiverStatus {
   const RemoteHostReceiverStatus({
     required this.ready,
+    this.pushEnabled,
     this.error,
   });
 
   final bool ready;
+
+  /// Explicit callback listener readiness (`push_enabled` on the wire). When
+  /// omitted by older payloads, [isPushReady] falls back to [ready].
+  final bool? pushEnabled;
   final String? error;
+
+  bool get isPushReady => pushEnabled ?? ready;
 
   factory RemoteHostReceiverStatus.fromJson(Object? value) {
     if (value is! Map) {
       return const RemoteHostReceiverStatus(ready: false);
     }
+    final hasPushEnabled = value.containsKey('push_enabled');
     return RemoteHostReceiverStatus(
       ready: value['ready'] == true,
+      pushEnabled: hasPushEnabled ? value['push_enabled'] == true : null,
       error: _nonEmptyString(value['error']),
     );
   }
 
   Map<String, dynamic> toJson() => {
     'ready': ready,
+    'push_enabled': ?pushEnabled,
     'error': ?error,
   };
 
@@ -316,10 +457,11 @@ final class RemoteHostReceiverStatus {
   bool operator ==(Object other) =>
       other is RemoteHostReceiverStatus &&
       ready == other.ready &&
+      pushEnabled == other.pushEnabled &&
       error == other.error;
 
   @override
-  int get hashCode => Object.hash(ready, error);
+  int get hashCode => Object.hash(ready, pushEnabled, error);
 }
 
 /// Complete configuration snapshot from `/api/plugins/wing/a2a/v1/config`.
@@ -347,7 +489,8 @@ final class RemoteAgentsConfigSnapshot {
   final List<RemoteAgentConfig> agents;
 
   bool get isHostScope => scope == 'host';
-  bool get isConfigured => callbackBaseUrl.trim().isNotEmpty;
+  bool get hasCallbackUrl => callbackBaseUrl.trim().isNotEmpty;
+  bool get isConfigured => hasCallbackUrl || receiver.ready || agents.isNotEmpty;
 
   factory RemoteAgentsConfigSnapshot.fromJson(Map<Object?, Object?> json) {
     final revision = json['revision'] is String ? json['revision'] as String : '';
@@ -434,6 +577,12 @@ final class RemoteDelegation {
     this.taskPreview = '',
     this.summaryPreview = '',
     this.question,
+    this.statusText,
+    this.deliveryMode,
+    this.pollState,
+    this.lastCheckedAt,
+    this.pollError,
+    this.canCheck = false,
   });
 
   final String id;
@@ -449,12 +598,37 @@ final class RemoteDelegation {
   final String taskPreview;
   final String summaryPreview;
   final String? question;
+  final String? statusText;
+  final String? deliveryMode;
+  final String? pollState;
+  final DateTime? lastCheckedAt;
+  final String? pollError;
+  final bool canCheck;
 
   bool get isSuperseded => supersededBy != null && supersededBy!.trim().isNotEmpty;
 
   bool get isWorking =>
       deliveryStatus == RemoteDelegationDeliveryStatus.accepted ||
       deliveryStatus == RemoteDelegationDeliveryStatus.pending;
+
+  bool get isPollPaused =>
+      deliveryStatus == RemoteDelegationDeliveryStatus.accepted &&
+      pollState == 'paused';
+
+  bool get isWaitingPush =>
+      deliveryStatus == RemoteDelegationDeliveryStatus.accepted &&
+      deliveryMode == 'push';
+
+  bool get isWaitingSync =>
+      deliveryStatus == RemoteDelegationDeliveryStatus.accepted &&
+      deliveryMode == 'sync';
+
+  bool get isPollingLive =>
+      deliveryStatus == RemoteDelegationDeliveryStatus.accepted &&
+      !isPollPaused &&
+      !isWaitingPush &&
+      !isWaitingSync &&
+      (pollState == 'active' || deliveryMode == 'polling');
 
   bool get needsInput =>
       deliveryStatus == RemoteDelegationDeliveryStatus.delivered &&
@@ -473,10 +647,19 @@ final class RemoteDelegation {
 
   String get statusLabel => switch (deliveryStatus) {
     RemoteDelegationDeliveryStatus.uncertain => 'Outcome unknown',
-    RemoteDelegationDeliveryStatus.accepted => 'Working',
+    RemoteDelegationDeliveryStatus.accepted => isPollPaused
+        ? 'Auto-check paused'
+        : isWaitingPush
+        ? 'Waiting for push'
+        : isWaitingSync
+        ? 'Waiting (sync)'
+        : isPollingLive
+        ? 'Checking'
+        : 'Working',
     RemoteDelegationDeliveryStatus.pending => 'Delivering',
     RemoteDelegationDeliveryStatus.expired => 'Expired',
     RemoteDelegationDeliveryStatus.rejected => 'Rejected',
+    RemoteDelegationDeliveryStatus.canceled => 'Canceled',
     RemoteDelegationDeliveryStatus.undeliverable => 'Undeliverable',
     RemoteDelegationDeliveryStatus.delivered => switch (reportOutcome) {
       RemoteReportOutcome.needsInput =>
@@ -523,6 +706,15 @@ final class RemoteDelegation {
           ? (json['summary_preview'] as String).trim()
           : '',
       question: _nonEmptyString(json['question']),
+      statusText: _nonEmptyString(json['status_text']),
+      deliveryMode: _nonEmptyString(json['delivery_mode']),
+      pollState: _nonEmptyString(json['poll_state']),
+      lastCheckedAt: _parseDateTime(json['last_checked_at']),
+      pollError: _nonEmptyString(json['poll_error']),
+      canCheck: json['can_check'] is bool
+          ? json['can_check'] as bool
+          : (status == RemoteDelegationDeliveryStatus.accepted &&
+                _nonEmptyString(json['delivery_mode']) != 'sync'),
     );
   }
 
@@ -541,7 +733,13 @@ final class RemoteDelegation {
       expiresAt == other.expiresAt &&
       taskPreview == other.taskPreview &&
       summaryPreview == other.summaryPreview &&
-      question == other.question;
+      question == other.question &&
+      statusText == other.statusText &&
+      deliveryMode == other.deliveryMode &&
+      pollState == other.pollState &&
+      lastCheckedAt == other.lastCheckedAt &&
+      pollError == other.pollError &&
+      canCheck == other.canCheck;
 
   @override
   int get hashCode => Object.hash(
@@ -558,7 +756,86 @@ final class RemoteDelegation {
     taskPreview,
     summaryPreview,
     question,
+    statusText,
+    deliveryMode,
+    pollState,
+    lastCheckedAt,
+    pollError,
+    canCheck,
   );
+}
+
+/// Outgoing `delegate_async` dispatch materialized from a transcript tool call.
+@immutable
+final class RemoteDelegationSentEnvelope {
+  const RemoteDelegationSentEnvelope({
+    required this.agent,
+    required this.task,
+    this.requestId,
+    this.followUpTo,
+    this.initialStatus,
+    this.initialDeliveryMode,
+    this.errorMessage,
+    this.timestamp,
+  });
+
+  final String agent;
+  final String task;
+  final String? requestId;
+  final String? followUpTo;
+  final String? initialStatus;
+  final String? initialDeliveryMode;
+  final String? errorMessage;
+  final DateTime? timestamp;
+
+  /// Parses an outgoing `delegate_async` tool invocation (arguments + result
+  /// text) into a [RemoteDelegationSentEnvelope]. Returns `null` for list-only
+  /// or cancel-only calls.
+  static RemoteDelegationSentEnvelope? tryParse({
+    required Map<String, Object?> arguments,
+    required String resultText,
+    DateTime? timestamp,
+  }) {
+    final agent = _nonEmptyString(arguments['agent']);
+    final task = arguments['task'] is String
+        ? (arguments['task'] as String).trim()
+        : '';
+    final retryId = _nonEmptyString(arguments['retry_id']);
+    final followUpTo = _nonEmptyString(arguments['follow_up_to']);
+    if (agent == null || (task.isEmpty && retryId == null)) {
+      return null;
+    }
+
+    Map<String, dynamic>? parsedResult;
+    final trimmedResult = resultText.trim();
+    if (trimmedResult.startsWith('{') && trimmedResult.endsWith('}')) {
+      try {
+        final decoded = jsonDecode(trimmedResult);
+        if (decoded is Map) {
+          parsedResult = Map<String, dynamic>.from(decoded);
+        }
+      } catch (_) {}
+    }
+
+    final requestId =
+        _nonEmptyString(parsedResult?['request_id']) ??
+        _nonEmptyString(parsedResult?['id']) ??
+        retryId;
+    final initialStatus = _nonEmptyString(parsedResult?['status']);
+    final initialDeliveryMode = _nonEmptyString(parsedResult?['delivery_mode']);
+    final errorMessage = _nonEmptyString(parsedResult?['error']);
+
+    return RemoteDelegationSentEnvelope(
+      agent: agent,
+      task: task.isNotEmpty ? task : 'Retried previous request',
+      requestId: requestId,
+      followUpTo: followUpTo,
+      initialStatus: initialStatus,
+      initialDeliveryMode: initialDeliveryMode,
+      errorMessage: errorMessage,
+      timestamp: timestamp,
+    );
+  }
 }
 
 /// One parsed automated remote-agent report extracted from a transcript row.

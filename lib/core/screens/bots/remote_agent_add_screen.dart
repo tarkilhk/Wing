@@ -72,6 +72,7 @@ String? validateRemoteAgentUrl(String value) {
 Map<String, dynamic> remoteAgentConfigToSavePayload(
   RemoteAgentConfig agent, {
   String? token,
+  bool clearToken = false,
   bool omitAvatarHash = false,
 }) => {
   'agent': agent.agent,
@@ -88,6 +89,7 @@ Map<String, dynamic> remoteAgentConfigToSavePayload(
       'avatar_hash': agent.appearance.avatarHash!.trim(),
   },
   if (token != null && token.trim().isNotEmpty) 'token': token.trim(),
+  if (clearToken) 'clear_token': true,
 };
 
 /// Validates an avatar selection against Wing Companion's 45 KB / MIME rules.
@@ -472,15 +474,12 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
     }
 
     final urlError = validateRemoteAgentUrl(url);
-    final secretError = secret.isEmpty
-        ? 'Enter the shared secret for this remote agent.'
-        : null;
 
-    if (nameError != null || urlError != null || secretError != null) {
+    if (nameError != null || urlError != null) {
       setState(() {
         _nameError = nameError;
         _urlError = urlError;
-        _secretError = secretError;
+        _secretError = null;
         _formError = null;
       });
       return;
@@ -771,17 +770,17 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
                           autocorrect: false,
                           enableSuggestions: false,
                           decoration: InputDecoration(
-                            labelText: 'Shared secret',
+                            labelText: 'Bearer token (optional)',
                             helperText:
-                                'Write-only. Stored in default .env and never returned in config.',
+                                'Optional. Leave blank for open or local A2A peers. Stored write-only in default .env.',
                             helperMaxLines: 3,
                             errorText: _secretError,
                             errorMaxLines: 3,
                             suffixIcon: StudioButtonPress(
                               child: IconButton(
                                 tooltip: _obscureSecret
-                                    ? 'Show shared secret'
-                                    : 'Hide shared secret',
+                                    ? 'Show bearer token'
+                                    : 'Hide bearer token',
                                 onPressed: _saving
                                     ? null
                                     : () => setState(
@@ -833,6 +832,9 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
                           key: const ValueKey('remote-agent-test-result'),
                           message: _testMessage,
                           card: _discoveredCard,
+                          hostHasCallback: config?.hasCallbackUrl ?? false,
+                          receiverReady: config?.receiver.isPushReady ?? false,
+                          onConfigureHostCallback: widget.onConfigureHostCallback,
                         ),
                       ],
                     ],
@@ -934,10 +936,9 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
     return Card(
       key: const ValueKey('remote-agent-callback-warning'),
       margin: EdgeInsets.zero,
-      color: tokens.warning.withValues(alpha: 0.12),
       shape: RoundedRectangleBorder(
         borderRadius: WingRadius.card,
-        side: BorderSide(color: tokens.warning.withValues(alpha: 0.45)),
+        side: BorderSide(color: tokens.border),
       ),
       child: Padding(
         padding: const EdgeInsets.all(WingSpacing.md),
@@ -948,14 +949,14 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  Icons.warning_amber_rounded,
+                  Icons.sync_outlined,
                   size: 18,
-                  color: tokens.warning,
+                  color: tokens.muted,
                 ),
                 const SizedBox(width: WingSpacing.sm),
                 Expanded(
                   child: Text(
-                    'Host callback URL is not set on default yet. Configure it so remote agents can deliver async reports.',
+                    'Using standard A2A polling. Configure an optional host callback URL on default to enable instant push notifications.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: tokens.onSurface,
                     ),
@@ -1142,15 +1143,114 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
   }
 }
 
+/// Shared delivery-scenario banner showing the resolved A2A async mode
+/// (Instant push / Push available · Callback not set / Auto-check / Sync only).
+class RemoteDeliveryScenarioBanner extends StatelessWidget {
+  const RemoteDeliveryScenarioBanner({
+    super.key,
+    required this.card,
+    required this.hostHasCallback,
+    required this.receiverReady,
+    this.onConfigureHostCallback,
+  });
+
+  final RemoteAgentCard card;
+  final bool hostHasCallback;
+  final bool receiverReady;
+  final VoidCallback? onConfigureHostCallback;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final scenario = resolveRemoteAgentDeliveryScenario(
+      card,
+      hostHasCallback: hostHasCallback,
+      receiverReady: receiverReady,
+    );
+    final accent = switch (scenario.kind) {
+      RemoteAgentDeliveryScenarioKind.instantPush => tokens.success,
+      RemoteAgentDeliveryScenarioKind.pushCallbackNeeded ||
+      RemoteAgentDeliveryScenarioKind.syncOnly => tokens.warning,
+      RemoteAgentDeliveryScenarioKind.polling => tokens.running,
+    };
+    final icon = switch (scenario.kind) {
+      RemoteAgentDeliveryScenarioKind.instantPush => Icons.bolt_outlined,
+      RemoteAgentDeliveryScenarioKind.pushCallbackNeeded =>
+        Icons.notifications_active_outlined,
+      RemoteAgentDeliveryScenarioKind.polling => Icons.sync_outlined,
+      RemoteAgentDeliveryScenarioKind.syncOnly => Icons.warning_amber_rounded,
+    };
+
+    return Container(
+      key: ValueKey('remote-delivery-scenario-${scenario.kind.name}'),
+      padding: const EdgeInsets.all(WingSpacing.sm),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.09),
+        borderRadius: WingRadius.control,
+        border: Border.all(color: accent.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 15, color: accent),
+              const SizedBox(width: WingSpacing.xs),
+              Expanded(
+                child: Text(
+                  scenario.label,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: tokens.onSurface,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            scenario.detail,
+            style: theme.textTheme.bodySmall?.copyWith(color: tokens.onSurface),
+          ),
+          if (scenario.canConfigurePush && onConfigureHostCallback != null) ...[
+            const SizedBox(height: WingSpacing.xs),
+            StudioButtonPress(
+              child: TextButton(
+                key: const ValueKey('remote-scenario-configure-push'),
+                onPressed: onConfigureHostCallback,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: WingSpacing.sm,
+                    vertical: 4,
+                  ),
+                  minimumSize: const Size(0, 36),
+                ),
+                child: const Text('Set up push callback'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _DiscoveredAgentCardPreview extends StatelessWidget {
   const _DiscoveredAgentCardPreview({
     super.key,
     required this.message,
     required this.card,
+    required this.hostHasCallback,
+    required this.receiverReady,
+    this.onConfigureHostCallback,
   });
 
   final String? message;
   final RemoteAgentCard? card;
+  final bool hostHasCallback;
+  final bool receiverReady;
+  final VoidCallback? onConfigureHostCallback;
 
   @override
   Widget build(BuildContext context) {
@@ -1190,6 +1290,13 @@ class _DiscoveredAgentCardPreview extends StatelessWidget {
           if (card != null) ...[
             if (message != null && message!.isNotEmpty)
               const SizedBox(height: WingSpacing.sm),
+            RemoteDeliveryScenarioBanner(
+              card: card!,
+              hostHasCallback: hostHasCallback,
+              receiverReady: receiverReady,
+              onConfigureHostCallback: onConfigureHostCallback,
+            ),
+            const SizedBox(height: WingSpacing.sm),
             if (card!.name.isNotEmpty)
               Text(
                 card!.name,
@@ -1197,6 +1304,13 @@ class _DiscoveredAgentCardPreview extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                 ),
               ),
+            if (card!.capabilitySummary case final caps?) ...[
+              const SizedBox(height: 4),
+              Text(
+                caps,
+                style: theme.textTheme.labelSmall?.copyWith(color: tokens.muted),
+              ),
+            ],
             if (card!.description.isNotEmpty) ...[
               const SizedBox(height: 2),
               Text(card!.description, style: theme.textTheme.bodySmall),

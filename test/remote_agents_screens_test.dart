@@ -25,6 +25,7 @@ import 'package:wing/core/services/remote_agents_repository.dart';
 import 'package:wing/core/services/remote_agents_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/remote_agent_avatar.dart';
+import 'package:wing/core/widgets/remote_report_card.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
 const _captureRemoteAgentDetail = bool.fromEnvironment(
@@ -539,7 +540,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.text('Receiver ready · gateway.example.org'),
+          find.text('Push & polling ready · gateway.example.org'),
           findsOneWidget,
         );
         await tester.tap(
@@ -733,7 +734,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.text('Set up Remote agents on default in Wing Companion'),
+          find.text('Install Wing Companion on default for Remote agents'),
           findsOneWidget,
         );
         await tester.tap(
@@ -1311,7 +1312,9 @@ void main() {
         );
         await tester.pump();
         expect(
-          find.text('Enter a fresh shared secret when changing the agent URL.'),
+          find.text(
+            'Enter a fresh bearer token (or clear the saved token) when changing the agent URL.',
+          ),
           findsOneWidget,
         );
         expect(
@@ -1415,10 +1418,10 @@ void main() {
           find.byKey(const ValueKey('remote-agent-detail-connection-save')),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Rotate shared secret for pi-sre?'), findsOneWidget);
+        expect(find.text('Rotate bearer token for pi-sre?'), findsOneWidget);
         expect(
           find.textContaining(
-            'stops accepting callbacks signed with the previous secret for in-flight tasks',
+            'Changing credentials may affect in-flight polling or signed push callbacks.',
           ),
           findsOneWidget,
         );
@@ -1440,7 +1443,7 @@ void main() {
           find.byKey(const ValueKey('remote-agent-detail-connection-save')),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Rotate secret and save').last);
+        await tester.tap(find.byTooltip('Rotate token and save').last);
         await tester.pumpAndSettle();
         final putCall = transport.calls.lastWhere((c) => c.method == 'PUT');
         final savedAgents = (putCall.body!['agents'] as List).cast<Map>();
@@ -2101,7 +2104,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Remote agents (Host)'), findsOneWidget);
-        expect(find.text('Receiver ready'), findsOneWidget);
+        expect(find.text('Push & polling ready'), findsOneWidget);
         expect(find.text('2 configured remote agents'), findsOneWidget);
 
         // Toggle wing_a2a toolset on.
@@ -2220,6 +2223,375 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('wing-toolset-a2a')));
         await tester.pumpAndSettle();
         expect(toolsetWrites, [('wing_a2a', true)]);
+      },
+    );
+  });
+
+  group('Standard A2A polling mode, optional token, and cancellation', () {
+    testWidgets(
+      'Bots → Remote works with empty callback URL and RemoteAgentAddScreen saves an open peer without a bearer token',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final transport = _FakeRemoteAgentsTransport();
+        var agents = <Map<String, dynamic>>[];
+        transport.onGetJson = (endpoint, _) async {
+          if (endpoint == RemoteAgentsRepository.requestsEndpoint) {
+            return {'requests': const <Map<String, dynamic>>[]};
+          }
+          return _configJson(callbackBaseUrl: '', agents: agents);
+        };
+        transport.onPutJson = (_, body, _) async {
+          agents = [
+            for (final item in (body['agents'] as List))
+              {
+                ...Map<String, dynamic>.from(item as Map),
+                'has_secret': false,
+              },
+          ];
+          return _configJson(
+            revision: 'rev-open-1',
+            callbackBaseUrl: '',
+            agents: agents,
+          );
+        };
+
+        final remoteSession = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        final botsSession = _emptyBotsSession();
+        addTearDown(() {
+          remoteSession.dispose();
+          botsSession.dispose();
+        });
+        await remoteSession.refreshConfig(explicit: true);
+
+        await tester.pumpWidget(
+          _app(
+            child: BotsContent(
+              session: botsSession,
+              remoteAgentsSession: remoteSession,
+              instanceHeader: const Text('Home Hermes'),
+              viewState: const BotsViewState(tab: 2),
+              onViewChanged: (_) {},
+              onOpenMenu: () {},
+              onOpenChat: (_) async {},
+              onOpenGroupMemberChat: (_, _) async {},
+              onOpenGroup: (_) async {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Polling ready · Push callbacks optional'),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('remote-agents-onboarding-card')),
+          findsNothing,
+        );
+
+        await tester.pumpWidget(
+          _app(
+            child: RemoteAgentAddScreen(session: remoteSession),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey('remote-agent-name-field')),
+          'local-hermes',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('remote-agent-url-field')),
+          'http://127.0.0.1:9900/agents/ops',
+        );
+        await tester.pump();
+
+        // Save with empty bearer token succeeds cleanly.
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-form-confirm')),
+        );
+        await tester.pumpAndSettle();
+        final putCall = transport.calls.lastWhere((c) => c.method == 'PUT');
+        final savedList = putCall.body?['agents'] as List;
+        expect(savedList, hasLength(1));
+        expect((savedList.first as Map)['agent'], 'local-hermes');
+        expect((savedList.first as Map).containsKey('token'), isFalse);
+      },
+    );
+
+    testWidgets(
+      'RemoteAgentDetailScreen cancels an active delegation via icon-only button and adminConfirmAction',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final transport = _FakeRemoteAgentsTransport();
+        var delegationStatus = 'accepted';
+        transport.onGetJson = (endpoint, _) async {
+          if (endpoint == RemoteAgentsRepository.requestsEndpoint) {
+            return {
+              'requests': [
+                {
+                  ..._delegationJson(
+                    id: 'req-active-1',
+                    agent: 'pi-sre',
+                    deliveryStatus: delegationStatus,
+                  ),
+                  'status_text': 'Inspecting pods',
+                },
+              ],
+            };
+          }
+          return _configJson(
+            agents: [
+              {
+                'agent': 'pi-sre',
+                'url': 'https://pi-sre.internal:9000',
+                'has_secret': false,
+                'allowed_profiles': ['default'],
+                'appearance': {'shape': 'hexagon', 'color': 'teal'},
+                'card': {
+                  'name': 'Pi SRE',
+                  'description': 'Ops peer',
+                  'skills': ['logs'],
+                  'push_notifications': false,
+                  'protocol_version': '1.0',
+                },
+              },
+            ],
+          );
+        };
+        transport.onPostJson = (endpoint, _, _) async {
+          if (endpoint ==
+              RemoteAgentsRepository.cancelRequestEndpoint('req-active-1')) {
+            delegationStatus = 'canceled';
+            return {'request_id': 'req-active-1', 'status': 'canceled'};
+          }
+          return {'ok': true, 'message': 'Connected'};
+        };
+
+        final session = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        addTearDown(session.dispose);
+        await session.refreshConfig(explicit: true);
+        await session.refreshDelegations(agent: 'pi-sre', explicit: true);
+
+        await tester.pumpWidget(
+          _app(
+            child: RemoteAgentDetailScreen(
+              session: session,
+              agentName: 'pi-sre',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('A2A 1.0 · Polling'), findsOneWidget);
+
+        final cancelBtn = find.byKey(
+          const ValueKey('remote-delegation-cancel-req-active-1'),
+        );
+        await tester.scrollUntilVisible(
+          cancelBtn,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(cancelBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('Inspecting pods'), findsOneWidget);
+
+        await tester.tap(cancelBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('Cancel delegation to pi-sre?'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Cancel delegation').last);
+        await tester.pumpAndSettle();
+
+        expect(
+          transport.calls.any(
+            (c) =>
+                c.method == 'POST' &&
+                c.endpoint ==
+                    RemoteAgentsRepository.cancelRequestEndpoint('req-active-1'),
+          ),
+          isTrue,
+        );
+        expect(find.text('Canceled'), findsOneWidget);
+        expect(cancelBtn, findsNothing);
+      },
+    );
+
+    testWidgets(
+      'RemoteDelegationSentCard renders collapsed live/paused states, manual Check now pull, expand, and settled state',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final sent = RemoteDelegationSentEnvelope.tryParse(
+          arguments: const {
+            'agent': 'pi-sre',
+            'task': 'Inspect overnight backup logs and verify checksums.',
+          },
+          resultText:
+              '{"request_id":"req-sent-1","status":"accepted","delivery_mode":"polling"}',
+        )!;
+        expect(sent.requestId, 'req-sent-1');
+        expect(sent.initialDeliveryMode, 'polling');
+
+        // List-only calls must NOT materialize as sent delegation cards.
+        expect(
+          RemoteDelegationSentEnvelope.tryParse(
+            arguments: const {},
+            resultText: '{"agents":["pi-sre"]}',
+          ),
+          isNull,
+        );
+
+        var checkCalls = 0;
+        final pausedDelegation = RemoteDelegation(
+          id: 'req-sent-1',
+          originProfile: 'default',
+          agent: 'pi-sre',
+          sessionId: 'sess-1',
+          deliveryStatus: RemoteDelegationDeliveryStatus.accepted,
+          createdAt: DateTime.now().subtract(const Duration(minutes: 35)),
+          updatedAt: DateTime.now().subtract(const Duration(minutes: 5)),
+          expiresAt: DateTime.now().add(const Duration(hours: 20)),
+          taskPreview: 'Inspect overnight backup logs',
+          deliveryMode: 'polling',
+          pollState: 'paused',
+          lastCheckedAt: DateTime.now().subtract(const Duration(minutes: 5)),
+          canCheck: true,
+        );
+
+        await tester.pumpWidget(
+          _app(
+            child: Scaffold(
+              body: Padding(
+                padding: const EdgeInsets.all(16),
+                child: RemoteDelegationSentCard(
+                  sent: sent,
+                  delegation: pausedDelegation,
+                  onCheckNow: () async => checkCalls++,
+                  onCancel: () async {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Collapsed by default: shows agent, Auto-check paused pill, and manual Check now button.
+        expect(find.text('pi-sre'), findsOneWidget);
+        expect(find.text('Auto-check paused'), findsOneWidget);
+        expect(find.byKey(const ValueKey(('remote-sent-body', 'req-sent-1'))), findsNothing);
+        expect(find.byKey(const ValueKey(('remote-sent-preview', 'req-sent-1'))), findsOneWidget);
+
+        // Tap manual Check now button.
+        await tester.tap(find.byKey(const ValueKey(('remote-sent-check', 'req-sent-1'))));
+        await tester.pumpAndSettle();
+        expect(checkCalls, 1);
+
+        // Tap header to expand full sent task & Request ID.
+        await tester.tap(find.byKey(const ValueKey(('remote-sent-header', 'req-sent-1'))));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey(('remote-sent-body', 'req-sent-1'))), findsOneWidget);
+        expect(find.text('Request ID: req-sent-1'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'RemoteDeliveryScenarioBanner classifies Instant push, Push available, Auto-check polling, and Sync only',
+      (tester) async {
+        final pushCard = RemoteAgentCard(
+          name: 'Push Agent',
+          pushNotifications: true,
+          pollingSupported: true,
+          protocolVersion: '1.0',
+        );
+        final pollCard = RemoteAgentCard(
+          name: 'Poll Agent',
+          pushNotifications: false,
+          pollingSupported: true,
+          protocolVersion: '1.0',
+        );
+        final syncCard = RemoteAgentCard(
+          name: 'Sync Agent',
+          pushNotifications: false,
+          pollingSupported: false,
+          protocolVersion: '1.0',
+        );
+
+        expect(
+          resolveRemoteAgentDeliveryScenario(
+            pushCard,
+            hostHasCallback: true,
+            receiverReady: true,
+          ).kind,
+          RemoteAgentDeliveryScenarioKind.instantPush,
+        );
+        expect(
+          resolveRemoteAgentDeliveryScenario(
+            pushCard,
+            hostHasCallback: false,
+            receiverReady: true,
+          ).kind,
+          RemoteAgentDeliveryScenarioKind.pushCallbackNeeded,
+        );
+        expect(
+          resolveRemoteAgentDeliveryScenario(
+            pollCard,
+            hostHasCallback: false,
+            receiverReady: true,
+          ).kind,
+          RemoteAgentDeliveryScenarioKind.polling,
+        );
+        expect(
+          resolveRemoteAgentDeliveryScenario(
+            syncCard,
+            hostHasCallback: false,
+            receiverReady: true,
+          ).kind,
+          RemoteAgentDeliveryScenarioKind.syncOnly,
+        );
+
+        var configuredPush = 0;
+        await tester.pumpWidget(
+          _app(
+            child: Scaffold(
+              body: Column(
+                children: [
+                  RemoteDeliveryScenarioBanner(
+                    card: pushCard,
+                    hostHasCallback: false,
+                    receiverReady: true,
+                    onConfigureHostCallback: () => configuredPush++,
+                  ),
+                  RemoteDeliveryScenarioBanner(
+                    card: syncCard,
+                    hostHasCallback: false,
+                    receiverReady: true,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Push available · Callback not set'), findsOneWidget);
+        expect(find.text('Sync only · No polling'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('remote-scenario-configure-push')));
+        await tester.pump();
+        expect(configuredPush, 1);
       },
     );
   });

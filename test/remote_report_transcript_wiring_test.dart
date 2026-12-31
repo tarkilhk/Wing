@@ -32,6 +32,7 @@ import 'package:wing/core/services/remote_agents_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/profile_live_work_dock.dart';
 import 'package:wing/core/widgets/profile_message.dart';
+import 'package:wing/core/widgets/profile_tool_activity.dart';
 import 'package:wing/core/widgets/remote_agent_avatar.dart';
 import 'package:wing/core/widgets/remote_delegations_panel.dart';
 import 'package:wing/core/widgets/remote_report_card.dart';
@@ -1680,6 +1681,161 @@ void main() {
         expect(find.byType(RemoteDelegationsPanel), findsNothing);
 
         await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'ProfileToolActivitySection materializes delegate_async as RemoteDelegationSentCard across dark/light & 320dp/200%',
+      (tester) async {
+        final rows = <Map<String, dynamic>>[
+          {
+            'id': 1,
+            'role': 'assistant',
+            'content': '',
+            'timestamp': 1800000000,
+            'tool_calls': [
+              {
+                'id': 'call_del_1',
+                'type': 'function',
+                'function': {
+                  'name': 'delegate_async',
+                  'arguments': jsonEncode({
+                    'agent': 'pi-sre',
+                    'task':
+                        'Audit cluster PVC disk headroom and report nodes over 80%.',
+                  }),
+                },
+              },
+            ],
+          },
+          {
+            'id': 2,
+            'role': 'tool',
+            'tool_call_id': 'call_del_1',
+            'tool_name': 'delegate_async',
+            'timestamp': 1800000002,
+            'content': jsonEncode({
+              'status': 'accepted',
+              'request_id': 'req-sent-99',
+              'agent': 'pi-sre',
+              'delivery_mode': 'poll',
+            }),
+          },
+        ];
+        final timeline = TranscriptTimeline.project(
+          rows,
+          presentationId: (row) => row['id']!,
+        );
+        final section = timeline.sections.single;
+
+        final pausedDelegation = RemoteDelegation.fromJson({
+          ..._delegationRow(
+            id: 'req-sent-99',
+            agent: 'pi-sre',
+            deliveryStatus: 'accepted',
+            taskPreview: 'Audit cluster PVC disk headroom',
+          ),
+          'delivery_mode': 'poll',
+          'poll_state': 'paused',
+          'can_check': true,
+          'status_text': 'Waiting for node metrics',
+        });
+
+        String? checkedId;
+        String? canceledId;
+        String? openedAgent;
+        final listenable = ValueNotifier<int>(0);
+        addTearDown(listenable.dispose);
+
+        final host = RemoteDelegationSentCardHost(
+          listenable: listenable,
+          delegationFor: (id) => id == 'req-sent-99' ? pausedDelegation : null,
+          isChecking: (_) => false,
+          avatarBytesFor: (agent) => agent == 'pi-sre' ? _testPngBytes : null,
+          appearanceFor: (_) =>
+              const RemoteAgentAppearance(shape: 'circle', color: 'teal'),
+          onCheckNow: (requestId, agent) async {
+            checkedId = requestId;
+          },
+          onCancel: (requestId, agent) async {
+            canceledId = requestId;
+          },
+          onOpenAgent: (agent) => openedAgent = agent,
+        );
+
+        for (final (brightness, width, scale) in const [
+          (Brightness.dark, 390.0, 1.0),
+          (Brightness.light, 320.0, 2.0),
+        ]) {
+          checkedId = null;
+          canceledId = null;
+          openedAgent = null;
+          await tester.pumpWidget(
+            _harness(
+              brightness: brightness,
+              width: width,
+              textScale: scale,
+              child: ProfileToolActivitySection(
+                key: ValueKey((brightness, width, scale)),
+                section: section,
+                remoteSentHost: host,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+
+          expect(find.byType(RemoteDelegationSentCard), findsOneWidget);
+          expect(find.text('pi-sre'), findsOneWidget);
+          expect(find.text('Auto-check paused'), findsWidgets);
+          expect(
+            find.textContaining('Tap check to pull latest status'),
+            findsOneWidget,
+          );
+
+          // Collapsed by default; tapping the header expands full sent task.
+          final toggle = find.byKey(
+            const ValueKey(('remote-sent-header', 'req-sent-99')),
+          );
+          await tester.ensureVisible(toggle);
+          await tester.tap(toggle);
+          await tester.pumpAndSettle();
+          await tester.settleMarkdown();
+          expect(tester.takeException(), isNull);
+          expect(
+            find.byKey(const ValueKey(('remote-sent-body', 'req-sent-99'))),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining('report nodes over 80%.', findRichText: true),
+            findsOneWidget,
+          );
+
+          // Icon-only Check now, Cancel, and Avatar callbacks wire through host.
+          final checkBtn = find.byKey(
+            const ValueKey(('remote-sent-check', 'req-sent-99')),
+          );
+          await tester.ensureVisible(checkBtn);
+          await tester.tap(checkBtn);
+          await tester.pump();
+          expect(checkedId, 'req-sent-99');
+
+          final cancelBtn = find.byKey(
+            const ValueKey(('remote-sent-cancel', 'req-sent-99')),
+          );
+          await tester.ensureVisible(cancelBtn);
+          await tester.tap(cancelBtn);
+          await tester.pump();
+          expect(canceledId, 'req-sent-99');
+
+          final avatarTap = find.byKey(
+            const ValueKey(('remote-sent-avatar-tap', 'req-sent-99')),
+          );
+          await tester.ensureVisible(avatarTap);
+          await tester.tap(avatarTap);
+          await tester.pump();
+          expect(openedAgent, 'pi-sre');
+        }
       },
     );
   });

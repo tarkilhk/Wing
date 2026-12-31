@@ -34,6 +34,7 @@ import '../utils/expansion_scroll_controller.dart';
 import '../widgets/anchored_expansion_tile.dart';
 import '../widgets/background_markdown_content.dart';
 import '../widgets/profile_tool_activity.dart';
+import '../widgets/remote_report_card.dart';
 import '../widgets/profile_activity_tabs.dart';
 import '../widgets/playful_portrait.dart';
 import '../widgets/transcript_latest_button.dart';
@@ -97,6 +98,7 @@ class ProfileTranscript extends StatefulWidget {
   final ValueChanged<String>? onOpenRemoteAgent;
   final Uint8List? Function(String agent)? remoteAvatarBytesFor;
   final RemoteAgentAppearance? Function(String agent)? remoteAppearanceFor;
+  final RemoteDelegationSentCardHost? remoteSentHost;
   const ProfileTranscript({
     super.key,
     required this.presentation,
@@ -136,6 +138,7 @@ class ProfileTranscript extends StatefulWidget {
     this.onOpenRemoteAgent,
     this.remoteAvatarBytesFor,
     this.remoteAppearanceFor,
+    this.remoteSentHost,
   }) : assert(focusedMessageId == null || onBackToLatest != null);
 
   static ValueChanged<MessageReplyQuote>? onReplyOf(BuildContext context) =>
@@ -1638,6 +1641,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                               loadFullToolOutput: widget.loadFullToolOutput,
                               onOpenResource: widget.onOpenResource,
                               onShareResource: widget.onShareResource,
+                              remoteSentHost: widget.remoteSentHost,
                               tabs: identical(section, joinCurrentActivity)
                                   ? _activityTabs
                                   : const [],
@@ -2072,6 +2076,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                                 loadFullToolOutput: widget.loadFullToolOutput,
                                 onOpenResource: widget.onOpenResource,
                                 onShareResource: widget.onShareResource,
+                                remoteSentHost: widget.remoteSentHost,
                                 expandedMessageId: targetId,
                                 focusedMessageKey: _focusedRow,
                               )

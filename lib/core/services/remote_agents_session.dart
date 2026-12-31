@@ -53,6 +53,26 @@ class RemoteAgentsSession extends ChangeNotifier {
 
   final Map<String, List<RemoteDelegation>> _agentDelegations = {};
   final Map<String, int> _agentDelegationsGeneration = {};
+  final Set<String> _checkingDelegations = {};
+
+  bool isCheckingDelegation(String requestId) =>
+      _checkingDelegations.contains(requestId.trim());
+
+  /// Looks up the freshest known live [RemoteDelegation] for [requestId] across
+  /// host and per-agent caches.
+  RemoteDelegation? delegationById(String requestId) {
+    final key = requestId.trim();
+    if (key.isEmpty) return null;
+    for (final list in _agentDelegations.values) {
+      for (final row in list) {
+        if (row.id == key) return row;
+      }
+    }
+    for (final row in _delegations) {
+      if (row.id == key) return row;
+    }
+    return null;
+  }
 
   /// Whether a dedicated per-agent delegations snapshot has been fetched for
   /// [agent] since the last unfiltered host refresh.
@@ -405,6 +425,75 @@ class RemoteAgentsSession extends ChangeNotifier {
           unawaited(loadAvatar(item.agent, force: true));
         }
       }
+    }
+  }
+
+  /// Runs one immediate on-demand A2A GetTask pull for [requestId] and
+  /// refreshes delegation state.
+  Future<({bool ok, bool delivered, String? error})> checkDelegation(
+    String requestId, {
+    String? agent,
+    bool resumePolling = false,
+  }) async {
+    final key = requestId.trim();
+    if (_disposed || key.isEmpty || _checkingDelegations.contains(key)) {
+      return (ok: false, delivered: false, error: null);
+    }
+    _checkingDelegations.add(key);
+    _saveError = null;
+    _notify();
+    try {
+      final result = await repository.checkDelegation(
+        key,
+        profile: profile,
+        resumePolling: resumePolling,
+      );
+      if (_disposed) {
+        return (ok: false, delivered: false, error: null);
+      }
+      await refreshDelegations(agent: agent, explicit: false);
+      return (
+        ok: true,
+        delivered: result['delivered'] == true,
+        error: null,
+      );
+    } catch (error) {
+      if (_disposed) {
+        return (ok: false, delivered: false, error: null);
+      }
+      final friendly = _friendlyError(
+        error,
+        fallback: 'Could not check remote status.',
+      );
+      _saveError = friendly;
+      _notify();
+      return (ok: false, delivered: false, error: friendly);
+    } finally {
+      _checkingDelegations.remove(key);
+      _notify();
+    }
+  }
+
+  /// Cancels an active remote delegation and refreshes delegation status.
+  Future<bool> cancelDelegation(
+    String requestId, {
+    String? agent,
+  }) async {
+    if (_disposed) return false;
+    _saveError = null;
+    try {
+      await repository.cancelDelegation(requestId, profile: profile);
+      if (_disposed) return false;
+      await refreshDelegations(agent: agent, explicit: false);
+      return true;
+    } catch (error) {
+      if (_disposed) return false;
+      _saveError = _friendlyError(
+        error,
+        fallback: 'Delegation could not be canceled.',
+      );
+      _notify();
+      return false;
     }
   }
 

@@ -66,6 +66,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   bool _editingConnection = false;
   bool _savingConnection = false;
   bool _obscureSecret = true;
+  bool _clearSecret = false;
   bool _testing = false;
   bool _testConfirmed = false;
   Timer? _testConfirmTimer;
@@ -119,6 +120,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     _editingConnection = false;
     _savingConnection = false;
     _obscureSecret = true;
+    _clearSecret = false;
     _urlError = null;
     _secretError = null;
     _connectionError = null;
@@ -195,6 +197,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     setState(() {
       _editingConnection = true;
       _obscureSecret = true;
+      _clearSecret = false;
       _urlError = null;
       _secretError = null;
       _connectionError = null;
@@ -207,6 +210,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     setState(() {
       _editingConnection = false;
       _obscureSecret = true;
+      _clearSecret = false;
       _urlError = null;
       _secretError = null;
       _connectionError = null;
@@ -217,10 +221,15 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     RemoteAgentsConfigSnapshot config,
     RemoteAgentConfig updatedAgent, {
     String? token,
+    bool clearToken = false,
   }) => [
     for (final item in config.agents)
       item.agent == updatedAgent.agent
-          ? remoteAgentConfigToSavePayload(updatedAgent, token: token)
+          ? remoteAgentConfigToSavePayload(
+              updatedAgent,
+              token: token,
+              clearToken: clearToken,
+            )
           : remoteAgentConfigToSavePayload(item),
   ];
 
@@ -238,15 +247,17 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     final url = _urlController.text.trim();
     final secret = _secretController.text.trim();
     final urlChanged = url != (agent.url?.trim() ?? '');
+    final clearToken = _clearSecret && secret.isEmpty && agent.hasSecret;
 
-    if (!urlChanged && secret.isEmpty) {
+    if (!urlChanged && secret.isEmpty && !clearToken) {
       _cancelEditingConnection();
       return;
     }
 
     final urlError = validateRemoteAgentUrl(url);
-    final secretError = urlChanged && secret.isEmpty
-        ? 'Enter a fresh shared secret when changing the agent URL.'
+    final secretError =
+        urlChanged && agent.hasSecret && secret.isEmpty && !clearToken
+        ? 'Enter a fresh bearer token (or clear the saved token) when changing the agent URL.'
         : null;
     if (urlError != null || secretError != null) {
       setState(() {
@@ -259,7 +270,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
 
     final nextAgent = agent.copyWith(
       url: url,
-      hasSecret: secret.isNotEmpty || agent.hasSecret,
+      hasSecret: secret.isNotEmpty || (agent.hasSecret && !clearToken),
       card: _testedCard ?? agent.card,
     );
 
@@ -269,7 +280,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
         )
         .length;
 
-    if (secret.isNotEmpty && activePendingCount > 0) {
+    if ((secret.isNotEmpty || clearToken) && activePendingCount > 0) {
       setState(() {
         _urlError = null;
         _secretError = null;
@@ -277,15 +288,16 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
       });
       final rotated = await adminConfirmAction<RemoteAgentsConfigSnapshot>(
         context,
-        'Rotate shared secret for ${agent.agent}?',
+        clearToken
+            ? 'Remove bearer token for ${agent.agent}?'
+            : 'Rotate bearer token for ${agent.agent}?',
         '${agent.agent} has $activePendingCount active '
         '${activePendingCount == 1 ? 'delegation' : 'delegations'} pending. '
-        'Rotating the shared secret stops accepting callbacks signed with the '
-        'previous secret for in-flight tasks.',
-        action: 'Rotate secret and save',
+        'Changing credentials may affect in-flight polling or signed push callbacks.',
+        action: clearToken ? 'Remove token and save' : 'Rotate token and save',
         actionIcon: Icons.vpn_key_outlined,
         destructive: true,
-        progressLabel: 'Rotating secret for ${agent.agent}',
+        progressLabel: 'Updating token for ${agent.agent}',
         onConfirm: () async {
           final latestConfig = widget.session.config ?? config;
           final saved = await widget.session.saveConfig(
@@ -294,7 +306,8 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
             agents: _replaceAgentPayload(
               latestConfig,
               nextAgent,
-              token: secret,
+              token: secret.isNotEmpty ? secret : null,
+              clearToken: clearToken,
             ),
           );
           if (saved == null) {
@@ -310,6 +323,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
       setState(() {
         _editingConnection = false;
         _obscureSecret = true;
+        _clearSecret = false;
         _urlError = null;
         _secretError = null;
         _connectionError = null;
@@ -331,6 +345,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
         config,
         nextAgent,
         token: secret.isNotEmpty ? secret : null,
+        clearToken: clearToken,
       ),
     );
     if (!mounted) return;
@@ -348,6 +363,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
       _savingConnection = false;
       _editingConnection = false;
       _obscureSecret = true;
+      _clearSecret = false;
       _urlError = null;
       _secretError = null;
       _connectionError = null;
@@ -551,10 +567,10 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
         });
         return;
       }
-      if (_urlChangedFrom(agent) && secret.isEmpty) {
+      if (_urlChangedFrom(agent) && agent.hasSecret && secret.isEmpty && !_clearSecret) {
         setState(() {
           _secretError =
-              'Enter a fresh shared secret when changing the agent URL.';
+              'Enter a fresh bearer token (or clear the saved token) when changing the agent URL.';
           _testError = null;
         });
         return;
@@ -821,7 +837,14 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   }
 
   Color _delegationStatusColor(WingTokens tokens, RemoteDelegation delegation) {
+    if (delegation.isPollPaused || delegation.isWaitingSync) {
+      return tokens.warning;
+    }
+    if (delegation.isWaitingPush) return tokens.success;
     if (delegation.isWorking) return tokens.running;
+    if (delegation.deliveryStatus == RemoteDelegationDeliveryStatus.canceled) {
+      return tokens.muted;
+    }
     if (delegation.needsInput || delegation.isUnknownOutcome) {
       return tokens.warning;
     }
@@ -993,6 +1016,13 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
           Text(
             '@${agent.agent}',
             style: tokens.typography.mono.copyWith(color: tokens.muted),
+          ),
+        ],
+        if (card != null && card.capabilitySummary != null) ...[
+          const SizedBox(height: 2),
+          Text(
+            card.capabilitySummary!,
+            style: theme.textTheme.labelSmall?.copyWith(color: tokens.muted),
           ),
         ],
         if (card != null && card.description.isNotEmpty) ...[
@@ -1267,6 +1297,17 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                 ),
               ),
             ],
+            if (card != null &&
+                (card.pushNotifications != null ||
+                    card.pollingSupported != null)) ...[
+              const SizedBox(height: WingSpacing.md),
+              RemoteDeliveryScenarioBanner(
+                card: card,
+                hostHasCallback: widget.session.config?.hasCallbackUrl ?? false,
+                receiverReady:
+                    widget.session.config?.receiver.isPushReady ?? false,
+              ),
+            ],
           ],
         ),
       ),
@@ -1279,17 +1320,19 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   }) {
     final tokens = WingTokens.of(context);
     final urlChanged = _urlChangedFrom(agent);
-    return Container(
+    return Material(
       key: const ValueKey('remote-agent-detail-connection-editor'),
-      padding: const EdgeInsets.all(WingSpacing.md),
-      decoration: BoxDecoration(
-        color: tokens.surface,
+      color: tokens.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: WingRadius.control,
-        border: Border.all(color: tokens.border),
+        side: BorderSide(color: tokens.border),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(WingSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
           viewportSelection(
             TextField(
               key: const ValueKey('remote-agent-detail-url-field'),
@@ -1308,13 +1351,15 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                 setState(() {
                   _urlError = null;
                   _connectionError = null;
+                  const freshTokenMsg =
+                      'Enter a fresh bearer token (or clear the saved token) when changing the agent URL.';
                   if (_urlChangedFrom(agent) &&
+                      agent.hasSecret &&
+                      !_clearSecret &&
                       _secretController.text.trim().isEmpty) {
-                    _secretError =
-                        'Enter a fresh shared secret when changing the agent URL.';
-                  } else if (!_urlChangedFrom(agent) &&
-                      _secretError ==
-                          'Enter a fresh shared secret when changing the agent URL.') {
+                    _secretError = freshTokenMsg;
+                  } else if (_secretError == freshTokenMsg &&
+                      (!_urlChangedFrom(agent) || _clearSecret)) {
                     _secretError = null;
                   }
                 });
@@ -1332,18 +1377,20 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
               autocorrect: false,
               enableSuggestions: false,
               decoration: InputDecoration(
-                labelText: 'Shared secret',
-                helperText: urlChanged
-                    ? 'URL changed — enter a fresh shared secret.'
-                    : 'Leave blank to keep the saved secret.',
+                labelText: 'Bearer token (optional)',
+                helperText: urlChanged && agent.hasSecret && !_clearSecret
+                    ? 'URL changed — enter a fresh bearer token or remove the saved token.'
+                    : agent.hasSecret && !_clearSecret
+                    ? 'Leave blank to keep the saved bearer token.'
+                    : 'Optional. Leave blank for open or local A2A peers.',
                 helperMaxLines: 5,
                 errorText: _secretError,
                 errorMaxLines: 5,
                 suffixIcon: StudioButtonPress(
                   child: IconButton(
                     tooltip: _obscureSecret
-                        ? 'Show shared secret'
-                        : 'Hide shared secret',
+                        ? 'Show bearer token'
+                        : 'Hide bearer token',
                     onPressed: _savingConnection
                         ? null
                         : () =>
@@ -1356,17 +1403,38 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                   ),
                 ),
               ),
-              onChanged: (_) {
-                if (_secretError != null || _connectionError != null) {
+              onChanged: (value) {
+                if (_secretError != null ||
+                    _connectionError != null ||
+                    (value.trim().isNotEmpty && _clearSecret)) {
                   setState(() {
                     _secretError = null;
                     _connectionError = null;
+                    if (value.trim().isNotEmpty) _clearSecret = false;
                   });
                 }
               },
               selectionWidthStyle: .tight,
             ),
           ),
+          if (agent.hasSecret) ...[
+            const SizedBox(height: WingSpacing.xs),
+            CompactSwitchListTile(
+              key: const ValueKey('remote-agent-detail-clear-token'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Remove saved bearer token'),
+              value: _clearSecret,
+              onChanged: _savingConnection
+                  ? null
+                  : (value) => setState(() {
+                      _clearSecret = value;
+                      if (value) {
+                        _secretController.clear();
+                        _secretError = null;
+                      }
+                    }),
+            ),
+          ],
           if (_connectionError != null) ...[
             const SizedBox(height: WingSpacing.sm),
             StudioError(
@@ -1384,7 +1452,8 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
             busy: _savingConnection,
             progressLabel: 'Saving connection',
           ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1603,6 +1672,45 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     );
   }
 
+  Future<void> _checkDelegationNow(RemoteDelegation delegation) async {
+    final result = await widget.session.checkDelegation(
+      delegation.id,
+      agent: delegation.agent,
+    );
+    if (!mounted) return;
+    if (!result.ok && result.error != null) {
+      showTransientError(
+        context,
+        result.error!,
+        errorKey: 'check-remote-delegation-${delegation.id}',
+      );
+    }
+  }
+
+  Future<void> _confirmCancelDelegation(RemoteDelegation delegation) async {
+    await adminConfirmAction<bool>(
+      context,
+      'Cancel delegation to ${delegation.agent}?',
+      'Requests A2A task cancellation on ${delegation.agent} and stops waiting for its reply.',
+      action: 'Cancel delegation',
+      actionIcon: Icons.cancel_outlined,
+      destructive: true,
+      progressLabel: 'Canceling delegation',
+      onConfirm: () async {
+        final ok = await widget.session.cancelDelegation(
+          delegation.id,
+          agent: delegation.agent,
+        );
+        if (!ok) {
+          return AdminActionResult.failed(
+            widget.session.saveError ?? 'Delegation could not be canceled.',
+          );
+        }
+        return const AdminActionResult.completed(true);
+      },
+    );
+  }
+
   Widget _buildDelegationRow(
     BuildContext context,
     RemoteDelegation delegation,
@@ -1610,13 +1718,19 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
     final statusColor = _delegationStatusColor(tokens, delegation);
-    final preview = delegation.needsInput && (delegation.question?.isNotEmpty ?? false)
+    final preview =
+        delegation.needsInput && (delegation.question?.isNotEmpty ?? false)
         ? delegation.question!
+        : delegation.isPollPaused && (delegation.pollError?.isNotEmpty ?? false)
+        ? delegation.pollError!
+        : delegation.isWorking && (delegation.statusText?.isNotEmpty ?? false)
+        ? delegation.statusText!
         : delegation.taskPreview.isNotEmpty
         ? delegation.taskPreview
         : delegation.summaryPreview.isNotEmpty
         ? delegation.summaryPreview
         : 'Delegation ${delegation.id}';
+    final checking = widget.session.isCheckingDelegation(delegation.id);
 
     return StudioButtonPress(
       child: ListTile(
@@ -1653,9 +1767,37 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
             style: theme.textTheme.bodySmall?.copyWith(color: tokens.onSurface),
           ),
         ),
-        trailing: widget.onOpenDelegationChat == null
-            ? null
-            : Icon(Icons.chevron_right, size: 20, color: tokens.muted),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (delegation.canCheck)
+              StudioRefreshMorphButton(
+                key: ValueKey('remote-delegation-check-${delegation.id}'),
+                tooltip: 'Check remote status now',
+                iconSize: 20,
+                color: tokens.muted,
+                onPressed: checking
+                    ? null
+                    : () => unawaited(_checkDelegationNow(delegation)),
+              ),
+            if (delegation.isWorking)
+              StudioButtonPress(
+                child: IconButton(
+                  key: ValueKey('remote-delegation-cancel-${delegation.id}'),
+                  tooltip: 'Cancel delegation',
+                  onPressed: () =>
+                      unawaited(_confirmCancelDelegation(delegation)),
+                  icon: Icon(
+                    Icons.cancel_outlined,
+                    size: 20,
+                    color: tokens.muted,
+                  ),
+                ),
+              ),
+            if (widget.onOpenDelegationChat != null)
+              Icon(Icons.chevron_right, size: 20, color: tokens.muted),
+          ],
+        ),
         onTap: widget.onOpenDelegationChat == null
             ? null
             : () => unawaited(widget.onOpenDelegationChat!(delegation)),

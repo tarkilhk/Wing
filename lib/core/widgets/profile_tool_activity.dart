@@ -1,8 +1,9 @@
-import 'recent_conversations/conversation_gestures.dart';
-import '../models/chat_output.dart';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import '../models/chat_output.dart';
+import '../models/remote_agent.dart';
 import '../presentation/tool_call_presentation.dart';
 import '../presentation/saved_activity.dart';
 import 'profile_execution_activity.dart';
@@ -13,6 +14,8 @@ import '../models/transcript_message.dart';
 import '../models/transcript_timeline.dart';
 import 'profile_review_notice_card.dart';
 import 'profile_transcript_disclosure.dart';
+import 'recent_conversations/conversation_gestures.dart';
+import 'remote_report_card.dart';
 import 'compact_activity_row.dart';
 import 'activity_time.dart';
 import 'tool_activity_details.dart';
@@ -99,6 +102,7 @@ class ProfileToolActivitySection extends StatelessWidget {
     this.onOpenResource,
     this.onShareResource,
     this.noticeBuilder,
+    this.remoteSentHost,
   });
   final TranscriptTimelineSection section;
   final int? expandedMessageId;
@@ -114,6 +118,68 @@ class ProfileToolActivitySection extends StatelessWidget {
   final Future<void> Function(ChatOutput)? onOpenResource;
   final Future<void> Function(ChatOutput)? onShareResource;
   final Widget Function(TranscriptTimelineEntry)? noticeBuilder;
+  final RemoteDelegationSentCardHost? remoteSentHost;
+
+  List<RemoteDelegationSentEnvelope> _extractSentDelegations() {
+    final results = <RemoteDelegationSentEnvelope>[];
+    for (final group in section.groups) {
+      for (final entry in group.messages) {
+        if (entry.toolName != 'delegate_async' || entry.tool == null) continue;
+        final tool = entry.tool!;
+        Map<String, Object?> args = const {};
+        final rawArgs = tool.arguments?.trim();
+        if (rawArgs != null && rawArgs.startsWith('{') && rawArgs.endsWith('}')) {
+          try {
+            final decoded = jsonDecode(rawArgs);
+            if (decoded is Map) {
+              args = Map<String, Object?>.from(decoded);
+            }
+          } catch (_) {}
+        }
+        final envelope = RemoteDelegationSentEnvelope.tryParse(
+          arguments: args,
+          resultText: tool.rawResult.isNotEmpty ? tool.rawResult : tool.text,
+          timestamp: entry.message.timestamp,
+        );
+        if (envelope != null) {
+          results.add(envelope);
+        }
+      }
+    }
+    return results;
+  }
+
+  Widget _buildSentCard(RemoteDelegationSentEnvelope sent) {
+    final host = remoteSentHost;
+    Widget buildCard() {
+      final requestId = sent.requestId;
+      final delegation = requestId != null ? host?.delegationFor?.call(requestId) : null;
+      final checking = requestId != null && (host?.isChecking?.call(requestId) ?? false);
+      return RemoteDelegationSentCard(
+        sent: sent,
+        delegation: delegation,
+        appearance: host?.appearanceFor?.call(sent.agent),
+        avatarBytes: host?.avatarBytesFor?.call(sent.agent),
+        checking: checking,
+        onCheckNow: requestId != null && host?.onCheckNow != null
+            ? () => host!.onCheckNow!(requestId, sent.agent)
+            : null,
+        onCancel: requestId != null && host?.onCancel != null
+            ? () => host!.onCancel!(requestId, sent.agent)
+            : null,
+        onOpenAgent: host?.onOpenAgent != null
+            ? () => host!.onOpenAgent!(sent.agent)
+            : null,
+      );
+    }
+
+    final listenable = host?.listenable;
+    if (listenable == null) return buildCard();
+    return ListenableBuilder(
+      listenable: listenable,
+      builder: (_, _) => buildCard(),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -145,7 +211,8 @@ class ProfileToolActivitySection extends StatelessWidget {
     final expanded =
         expandedMessageId != null &&
         section.containsMessage(expandedMessageId!);
-    return ProfileActivitySection(
+    final sentDelegations = _extractSentDelegations();
+    final activitySection = ProfileActivitySection(
       label: total > 0
           ? 'Activity · $total ${total == 1 ? 'tool' : 'tools'}'
           : 'Activity',
@@ -181,6 +248,19 @@ class ProfileToolActivitySection extends StatelessWidget {
         onShareResource: onShareResource,
         noticeBuilder: noticeBuilder,
       ),
+    );
+    if (sentDelegations.isEmpty) return activitySection;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        activitySection,
+        for (final sent in sentDelegations)
+          Padding(
+            padding: const EdgeInsets.only(bottom: WingSpacing.sm),
+            child: _buildSentCard(sent),
+          ),
+      ],
     );
   }
 }

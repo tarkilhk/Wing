@@ -111,6 +111,52 @@ void main() {
       expect(roundTripped.hashCode, snapshot.hashCode);
     });
 
+    test(
+      'RemoteHostReceiverStatus respects push_enabled separately from broker ready',
+      () {
+        final listenerDown = RemoteHostReceiverStatus.fromJson({
+          'ready': true,
+          'push_enabled': false,
+          'error': 'Port 8644 in use',
+        });
+        expect(listenerDown.ready, isTrue);
+        expect(listenerDown.pushEnabled, isFalse);
+        expect(listenerDown.isPushReady, isFalse);
+
+        final scenario = resolveRemoteAgentDeliveryScenario(
+          RemoteAgentCard(
+            name: 'Push Bot',
+            pushNotifications: true,
+            pollingSupported: true,
+          ),
+          hostHasCallback: true,
+          receiverReady: listenerDown.isPushReady,
+        );
+        expect(
+          scenario.kind,
+          RemoteAgentDeliveryScenarioKind.pushCallbackNeeded,
+        );
+        expect(scenario.label, 'Push available · Listener unavailable');
+
+        final listenerUp = RemoteHostReceiverStatus.fromJson({
+          'ready': true,
+          'push_enabled': true,
+        });
+        expect(listenerUp.isPushReady, isTrue);
+        final instant = resolveRemoteAgentDeliveryScenario(
+          RemoteAgentCard(
+            name: 'Push Bot',
+            pushNotifications: true,
+            pollingSupported: true,
+          ),
+          hostHasCallback: true,
+          receiverReady: listenerUp.isPushReady,
+        );
+        expect(instant.kind, RemoteAgentDeliveryScenarioKind.instantPush);
+        expect(instant.label, 'Instant push');
+      },
+    );
+
     test('decodes restricted profile-scope snapshot without url or profiles', () {
       final snapshot = RemoteAgentsConfigSnapshot.fromJson({
         'revision': 'rev-profile',

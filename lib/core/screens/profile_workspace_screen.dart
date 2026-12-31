@@ -18,6 +18,7 @@ import '../models/remote_agent.dart';
 import '../services/remote_agents_repository.dart';
 import '../services/remote_agents_session.dart';
 import '../widgets/remote_delegations_panel.dart';
+import '../widgets/remote_report_card.dart' show RemoteDelegationSentCardHost;
 import '../services/provider_recovery.dart' show normalizeProviderAuthSlug;
 import '../widgets/session_origin_cues.dart' show SessionForkCue;
 import '../widgets/hosted_connection_request_panel.dart';
@@ -893,6 +894,56 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   Uint8List? _remoteAvatarBytesFor(String agent) =>
       _remoteAgents?.avatarFor(agent);
+
+  Future<void> _checkRemoteDelegation(String requestId, String agent) async {
+    final session = _remoteAgents;
+    if (session == null) return;
+    final result = await session.checkDelegation(requestId);
+    if (!mounted) return;
+    if (!result.ok && result.error != null) {
+      showTransientError(
+        context,
+        result.error!,
+        errorKey: 'check-remote-delegation-$requestId',
+      );
+    }
+  }
+
+  Future<void> _cancelRemoteDelegation(String requestId, String agent) async {
+    final session = _remoteAgents;
+    if (session == null) return;
+    await adminConfirmAction<bool>(
+      context,
+      'Cancel delegation to $agent?',
+      'Requests A2A task cancellation on $agent and stops waiting for its reply.',
+      action: 'Cancel delegation',
+      actionIcon: Icons.cancel_outlined,
+      destructive: true,
+      progressLabel: 'Canceling delegation',
+      onConfirm: () async {
+        final ok = await session.cancelDelegation(requestId);
+        if (!ok) {
+          return AdminActionResult.failed(
+            session.saveError ?? 'Delegation could not be canceled.',
+          );
+        }
+        return const AdminActionResult.completed(true);
+      },
+    );
+  }
+
+  RemoteDelegationSentCardHost _buildRemoteSentCardHost() =>
+      RemoteDelegationSentCardHost(
+        listenable: _remoteAgents,
+        delegationFor: (requestId) => _remoteAgents?.delegationById(requestId),
+        isChecking: (requestId) =>
+            _remoteAgents?.isCheckingDelegation(requestId) ?? false,
+        appearanceFor: _remoteAppearanceFor,
+        avatarBytesFor: _remoteAvatarBytesFor,
+        onCheckNow: _remoteAgents == null ? null : _checkRemoteDelegation,
+        onCancel: _remoteAgents == null ? null : _cancelRemoteDelegation,
+        onOpenAgent: _openRemoteAgentDetail,
+      );
 
   void _stageRemoteFollowUp(ProfileChat chat, RemoteFollowUpContext followUp) {
     unawaited(controller.setRemoteFollowUp(chat, followUp));
@@ -4094,6 +4145,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           onOpenRemoteAgent: _openRemoteAgentDetail,
           remoteAvatarBytesFor: _remoteAvatarBytesFor,
           remoteAppearanceFor: _remoteAppearanceFor,
+          remoteSentHost: _buildRemoteSentCardHost(),
           focusedMessageId: focus?.rowId,
           focusLabel: switch (focus?.origin) {
             ChatReadingOrigin.item => 'Source message',

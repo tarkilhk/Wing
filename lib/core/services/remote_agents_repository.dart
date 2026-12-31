@@ -196,6 +196,12 @@ class RemoteAgentsRepository {
   static String avatarEndpoint(String agent) =>
       '$basePath/agents/${Uri.encodeComponent(agent)}/avatar';
 
+  static String cancelRequestEndpoint(String requestId) =>
+      '$requestsEndpoint/${Uri.encodeComponent(requestId)}/cancel';
+
+  static String checkRequestEndpoint(String requestId) =>
+      '$requestsEndpoint/${Uri.encodeComponent(requestId)}/check';
+
   static void _noop() {}
 
   final RemoteAgentsTransport transport;
@@ -302,6 +308,36 @@ class RemoteAgentsRepository {
       rows.add(RemoteDelegation.fromJson(Map<String, dynamic>.from(item)));
     }
     return List<RemoteDelegation>.unmodifiable(rows);
+  }
+
+  /// Cancels an active remote delegation via A2A CancelTask on the host broker.
+  Future<void> cancelDelegation(String requestId, {String? profile}) async {
+    final trimmedProfile = profile?.trim();
+    await transport.postJson(
+      cancelRequestEndpoint(requestId),
+      const {},
+      query: {
+        if (trimmedProfile != null && trimmedProfile.isNotEmpty)
+          'profile': trimmedProfile,
+      },
+    );
+  }
+
+  /// Runs one immediate on-demand A2A GetTask pull on the host broker.
+  Future<Map<String, dynamic>> checkDelegation(
+    String requestId, {
+    String? profile,
+    bool resumePolling = false,
+  }) async {
+    final trimmedProfile = profile?.trim();
+    return transport.postJson(
+      checkRequestEndpoint(requestId),
+      {if (resumePolling) 'resume_polling': true},
+      query: {
+        if (trimmedProfile != null && trimmedProfile.isNotEmpty)
+          'profile': trimmedProfile,
+      },
+    );
   }
 
   /// Fetches custom avatar bytes for [agent], returning `null` on HTTP 404/405.
