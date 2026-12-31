@@ -5439,25 +5439,32 @@ class ProfileWorkspaceController extends ChangeNotifier {
   Future<void> clearRemoteFollowUp(ProfileChat chat) =>
       setRemoteFollowUp(chat, null);
 
-  /// Adds a user-selected text citation to [chat]'s composer draft.
-  Future<bool> addCitation(ProfileChat chat, String rawText) async {
+  /// Adds a user-selected text citation inline at [offset] in [chat]'s
+  /// composer draft and returns the resulting cursor offset.
+  Future<int?> addCitation(
+    ProfileChat chat,
+    String rawText, {
+    int? offset,
+  }) async {
     if (_closed || !_isOwnedChat(chat) || chat.readingInboxResult) {
-      return false;
+      return null;
     }
-    final added = await chat.composer.addCitation(rawText);
-    if (added && !_closed && _isOwnedChat(chat)) {
+    final cursor = await chat.composer.addCitation(rawText, offset: offset);
+    if (cursor != null && !_closed && _isOwnedChat(chat)) {
       _composerChanges.notifyListeners();
     }
-    return added;
+    return cursor;
   }
 
-  /// Removes a staged citation [id] from [chat]'s composer draft.
-  Future<void> removeCitation(ProfileChat chat, String id) async {
-    if (_closed || !_isOwnedChat(chat) || chat.readingInboxResult) return;
-    await chat.composer.removeCitation(id);
+  /// Removes a staged inline citation [id] from [chat]'s composer draft and
+  /// returns the resulting cursor offset.
+  Future<int?> removeCitation(ProfileChat chat, String id) async {
+    if (_closed || !_isOwnedChat(chat) || chat.readingInboxResult) return null;
+    final cursor = await chat.composer.removeCitation(id);
     if (!_closed && _isOwnedChat(chat)) {
       _composerChanges.notifyListeners();
     }
+    return cursor;
   }
 
   /// Updates the optional note attached to staged citation [id] on [chat].
@@ -13420,10 +13427,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
           text,
           excluding: const {},
         );
-        final prepared = await _prepareReferences(
-          chat,
-          expanded ?? text,
-          selected: selected,
+        final prepared = formatPromptWithCitations(
+          chat.composer.observation.citations,
+          await _prepareReferences(
+            chat,
+            expanded ?? text,
+            selected: selected,
+          ),
         );
         final submission = const Uuid().v4();
         final voiceContext = _prepareVoiceReplacement(chat, row.id, submission);

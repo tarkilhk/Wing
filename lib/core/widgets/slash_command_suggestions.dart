@@ -2,9 +2,13 @@ import 'package:wing/core/widgets/studio_loading.dart';
 import '../theme/wing_theme.dart';
 import 'studio_error.dart';
 import 'dart:async';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
+import '../models/composer_citation.dart';
 import '../models/slash_command.dart';
 import '../models/composer_reference.dart';
+import 'composer_citation_strip.dart';
 
 /// Slash emphasis is a text projection: selection, copy and IME stay native.
 class SkillComposerController extends TextEditingController {
@@ -14,9 +18,32 @@ class SkillComposerController extends TextEditingController {
   final _commands = <String, SlashCommand>{};
   Object? _scope;
   List<ComposerReference> _references = const [];
+  List<ComposerCitation> _citations = const [];
+  ValueChanged<ComposerCitation>? _onTapCitation;
+  ValueChanged<String>? _onRemoveCitation;
 
   void observeReferences(Iterable<ComposerReference> references) {
     _references = List.unmodifiable(references);
+  }
+
+  void observeCitations(
+    Iterable<ComposerCitation> citations, {
+    ValueChanged<ComposerCitation>? onTap,
+    ValueChanged<String>? onRemove,
+  }) {
+    final next = List<ComposerCitation>.unmodifiable(citations);
+    final changed =
+        !listEquals(_citations, next) ||
+        (_onTapCitation == null) != (onTap == null) ||
+        (_onRemoveCitation == null) != (onRemove == null);
+    _citations = next;
+    _onTapCitation = onTap;
+    _onRemoveCitation = onRemove;
+    if (changed &&
+        SchedulerBinding.instance.schedulerPhase !=
+            SchedulerPhase.persistentCallbacks) {
+      notifyListeners();
+    }
   }
 
   void setScope(Object? scope) {
@@ -24,6 +51,9 @@ class SkillComposerController extends TextEditingController {
     _scope = scope;
     _commands.clear();
     _references = const [];
+    _citations = const [];
+    _onTapCitation = null;
+    _onRemoveCitation = null;
   }
 
   void observeCommands(Iterable<SlashCommand> commands) {
@@ -59,9 +89,18 @@ class SkillComposerController extends TextEditingController {
             !value.composing.isCollapsed
         ? value.composing
         : TextRange.empty;
+    final citationOffsets = <int>[];
+    if (_citations.isNotEmpty && text.contains(kCitationPlaceholder)) {
+      for (var i = 0; i < text.length; i++) {
+        if (text.codeUnitAt(i) == kCitationPlaceholderCodeUnit) {
+          citationOffsets.add(i);
+        }
+      }
+    }
     final boundaries = <int>{
       0,
       text.length,
+      for (final offset in citationOffsets) ...[offset, offset + 1],
       for (final reference in slashReferences) ...[
         reference.start,
         reference.end,
@@ -69,7 +108,23 @@ class SkillComposerController extends TextEditingController {
       for (final reference in mentions) ...[reference.start, reference.end],
       if (composing.isValid) ...[composing.start, composing.end],
     }.toList()..sort();
-    TextSpan segment(int start, int end) {
+    var citationOrdinal = 0;
+    InlineSpan segment(int start, int end) {
+      if (end == start + 1 &&
+          text.codeUnitAt(start) == kCitationPlaceholderCodeUnit &&
+          citationOrdinal < _citations.length) {
+        final citation = _citations[citationOrdinal++];
+        final onTap = _onTapCitation;
+        final onRemove = _onRemoveCitation;
+        return WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: InlineComposerCitationChip(
+            citation: citation,
+            onTap: onTap == null ? null : () => onTap(citation),
+            onRemove: onRemove == null ? null : () => onRemove(citation.id),
+          ),
+        );
+      }
       final emphasized = slashReferences.where(
         (reference) => reference.start <= start && reference.end >= end,
       );

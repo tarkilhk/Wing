@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../models/composer_citation.dart';
@@ -5,75 +7,13 @@ import '../theme/wing_theme.dart';
 import 'selection_viewport.dart';
 import 'studio_form_actions.dart';
 
-/// Compact T3-style strip of staged citation chips rendered inside
-/// [ConversationComposer]. Tapping a chip opens its full quote and optional
-/// note editor; its icon-only close button removes it immediately.
-class ComposerCitationStrip extends StatelessWidget {
-  const ComposerCitationStrip({
-    super.key,
-    required this.citations,
-    this.onRemove,
-    this.onUpdateNote,
-  });
-
-  final List<ComposerCitation> citations;
-  final ValueChanged<String>? onRemove;
-  final void Function(String id, String? note)? onUpdateNote;
-
-  Future<void> _openEditor(
-    BuildContext context,
-    ComposerCitation citation,
-  ) async {
-    final result = await showModalBottomSheet<_CitationEditResult>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => _CitationNoteSheet(
-        citation: citation,
-        canRemove: onRemove != null,
-        canEditNote: onUpdateNote != null,
-      ),
-    );
-    if (result == null) return;
-    if (result.removed) {
-      onRemove?.call(citation.id);
-    } else if (result.saved) {
-      onUpdateNote?.call(citation.id, result.note);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (citations.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      key: const ValueKey('composer-citation-strip'),
-      padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-      child: Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final citation in citations)
-              _ComposerCitationChip(
-                key: ValueKey(('composer-citation-chip', citation.id)),
-                citation: citation,
-                onTap: onUpdateNote != null || onRemove != null
-                    ? () => _openEditor(context, citation)
-                    : null,
-                onRemove: onRemove == null
-                    ? null
-                    : () => onRemove!(citation.id),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ComposerCitationChip extends StatelessWidget {
-  const _ComposerCitationChip({
+/// Compact T3-style inline citation pill rendered inside a composer `TextField`
+/// via `WidgetSpan` at the exact cursor position where the user pressed Cite.
+///
+/// Tapping the pill opens [showComposerCitationNoteSheet] to inspect the full
+/// quote or attach an optional note; the icon-only close button removes it.
+class InlineComposerCitationChip extends StatelessWidget {
+  const InlineComposerCitationChip({
     super.key,
     required this.citation,
     this.onTap,
@@ -88,104 +28,141 @@ class _ComposerCitationChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final bg = colors.surfaceContainerHighest.withValues(alpha: 0.55);
-    final chipBody = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 40),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: Semantics(
-              button: onTap != null,
-              label: citation.hasNote
-                  ? 'Citation: ${citation.excerptPreview}. Note: ${citation.notePreview}'
-                  : 'Citation: ${citation.excerptPreview}',
-              hint: onTap != null ? 'Inspect quote or edit note' : null,
-              child: ExcludeSemantics(
-                child: StudioButtonPress(
-                  child: InkWell(
-                    borderRadius: WingRadius.control,
-                    onTap: onTap,
-                    child: Padding(
-                      padding: EdgeInsetsDirectional.fromSTEB(
-                        8,
-                        6,
-                        onRemove == null ? 8 : 4,
-                        6,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.format_quote_outlined,
-                            size: 16,
-                            color: colors.primary,
+    final maxWidth = math.max(
+      112.0,
+      math.min(220.0, MediaQuery.sizeOf(context).width - 128),
+    );
+    final bg = colors.surfaceContainerHighest.withValues(alpha: 0.72);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        child: Material(
+          key: ValueKey(('composer-citation-chip', citation.id)),
+          color: bg,
+          shape: RoundedRectangleBorder(
+            borderRadius: WingRadius.control,
+            side: BorderSide(color: colors.outlineVariant),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Semantics(
+                  button: onTap != null,
+                  label: citation.hasNote
+                      ? 'Citation: ${citation.excerptPreview}. Note: ${citation.notePreview}'
+                      : 'Citation: ${citation.excerptPreview}',
+                  hint: onTap != null ? 'Inspect quote or edit note' : null,
+                  child: ExcludeSemantics(
+                    child: StudioButtonPress(
+                      child: InkWell(
+                        onTap: onTap,
+                        child: Padding(
+                          padding: EdgeInsetsDirectional.fromSTEB(
+                            6,
+                            3,
+                            onRemove == null ? 6 : 2,
+                            3,
                           ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.format_quote_outlined,
+                                size: 14,
+                                color: colors.primary,
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
                                   citation.excerptPreview,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     color: colors.onSurface,
+                                    height: 1.2,
                                   ),
                                 ),
-                                if (citation.notePreview case final note?)
-                                  Text(
-                                    note,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: colors.onSurfaceVariant,
-                                    ),
-                                  ),
+                              ),
+                              if (citation.hasNote) ...[
+                                const SizedBox(width: 4),
+                                Icon(
+                                  Icons.notes_outlined,
+                                  size: 13,
+                                  color: colors.primary,
+                                ),
                               ],
-                            ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
+              if (onRemove != null)
+                Tooltip(
+                  message: 'Remove citation',
+                  child: Semantics(
+                    button: true,
+                    label: 'Remove citation',
+                    child: ExcludeSemantics(
+                      child: StudioButtonPress(
+                        child: InkWell(
+                          key: ValueKey((
+                            'composer-citation-remove',
+                            citation.id,
+                          )),
+                          onTap: onRemove,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 4,
+                            ),
+                            child: Icon(
+                              Icons.close,
+                              size: 14,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
-          if (onRemove != null)
-            StudioButtonPress(
-              child: IconButton(
-                key: ValueKey(('composer-citation-remove', citation.id)),
-                tooltip: 'Remove citation',
-                onPressed: onRemove,
-                style: IconButton.styleFrom(
-                  minimumSize: const Size(40, 40),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                icon: Icon(
-                  Icons.close,
-                  size: 16,
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-    return ClipRRect(
-      borderRadius: WingRadius.control,
-      child: Material(
-        color: bg,
-        shape: RoundedRectangleBorder(
-          borderRadius: WingRadius.control,
-          side: BorderSide(color: colors.outlineVariant),
         ),
-        child: chipBody,
       ),
     );
+  }
+}
+
+/// Opens the keyboard-aware Studio sheet to inspect [citation]'s full excerpt,
+/// edit its optional note, or remove it from the composer.
+Future<void> showComposerCitationNoteSheet(
+  BuildContext context, {
+  required ComposerCitation citation,
+  ValueChanged<String>? onRemove,
+  void Function(String id, String? note)? onUpdateNote,
+}) async {
+  final result = await showModalBottomSheet<_CitationEditResult>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (_) => _CitationNoteSheet(
+      citation: citation,
+      canRemove: onRemove != null,
+      canEditNote: onUpdateNote != null,
+    ),
+  );
+  if (result == null) return;
+  if (result.removed) {
+    onRemove?.call(citation.id);
+  } else if (result.saved) {
+    onUpdateNote?.call(citation.id, result.note);
   }
 }
 

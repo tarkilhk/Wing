@@ -12,7 +12,7 @@ Feature ID: `markdown`.
 - Historical `wing-email-draft` fences open their exact saved versions from
   the originating conversation. New drafts arrive as native Hermes cards in
   [`conversation.email-draft`](conversation.md#structured-email-draft-verification).
-- `markdown.copy` — Select or copy exact code, Markdown blockquotes and output; in writable conversations, selecting text in prose, tables, user bubbles or code blocks also offers **Cite** (**Cite selection** icon in code blocks) to stage the passage as a composer citation chip.
+- `markdown.copy` — Select or copy exact code, Markdown blockquotes and output; in writable conversations, selecting text in prose, tables, user bubbles or code blocks also offers **Cite** (**Cite selection** icon in code blocks) to insert the passage as an inline citation chip at the composer cursor.
 - `markdown.reuse` — Retain current content through asynchronous rendering.
 
 ## How to get to it (user POV)

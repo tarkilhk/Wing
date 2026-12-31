@@ -226,56 +226,89 @@ class ComposerSession {
   MessageReplyQuote? submissionReplyTo(ComposerSubmission ticket) =>
       _submissions[ticket]?.value.replyTo;
 
-  /// Stages a new text citation in the active composer (or queued edit).
-  Future<bool> addCitation(String rawText) {
+  /// Stages a new text citation inline at [offset] in the active composer
+  /// (or queued edit) and returns the resulting cursor offset, or `null` if
+  /// not added.
+  Future<int?> addCitation(String rawText, {int? offset}) {
     _ensure();
     final citation = ComposerCitation.create(rawText);
-    if (citation == null) return Future.value(false);
+    if (citation == null) return Future.value(null);
     if (_editing != null) {
       if (_saving ||
           _editCitations.length >= ComposerCitation.maxCitationsPerDraft) {
-        return Future.value(false);
+        return Future.value(null);
       }
-      _editCitations = List.unmodifiable([..._editCitations, citation]);
+      final inserted = insertInlineCitation(
+        text: _editText,
+        citations: _editCitations,
+        citation: citation,
+        offset: offset,
+      );
+      _editText = inserted.text;
+      _editCitations = inserted.citations;
+      _editReferences = retainComposerReferences(_editText, _editReferences);
       _changed(ComposerChange.work);
-      return Future.value(true);
+      return Future.value(inserted.cursorOffset);
     }
     if (_citations.length >= ComposerCitation.maxCitationsPerDraft) {
-      return Future.value(false);
+      return Future.value(null);
     }
-    _citations = List.unmodifiable([..._citations, citation]);
+    final inserted = insertInlineCitation(
+      text: _text,
+      citations: _citations,
+      citation: citation,
+      offset: offset,
+    );
+    _textRevision++;
+    _text = inserted.text;
+    _citations = inserted.citations;
+    _references = retainComposerReferences(_text, _references);
     _uncertain = false;
     _revision++;
     _changed(ComposerChange.work);
     if (_saving) {
       _draftChanged = true;
-      return Future.value(true);
+      return Future.value(inserted.cursorOffset);
     }
-    return _persist().then((_) => true);
+    return _persist().then((_) => inserted.cursorOffset);
   }
 
-  /// Removes a staged citation by [id].
-  Future<void> removeCitation(String id) {
+  /// Removes a staged inline citation by [id] and returns the resulting cursor
+  /// offset, or `null` if [id] was not present.
+  Future<int?> removeCitation(String id) {
     _ensure();
     if (_editing != null) {
-      if (_saving) return Future.value();
-      final next = _editCitations.where((c) => c.id != id).toList();
-      if (next.length == _editCitations.length) return Future.value();
-      _editCitations = List.unmodifiable(next);
+      if (_saving) return Future.value(null);
+      if (!_editCitations.any((c) => c.id == id)) return Future.value(null);
+      final removed = removeInlineCitation(
+        text: _editText,
+        citations: _editCitations,
+        id: id,
+      );
+      _editText = removed.text;
+      _editCitations = removed.citations;
+      _editReferences = retainComposerReferences(_editText, _editReferences);
       _changed(ComposerChange.work);
-      return Future.value();
+      return Future.value(removed.cursorOffset);
     }
-    final next = _citations.where((c) => c.id != id).toList();
-    if (next.length == _citations.length) return Future.value();
-    _citations = List.unmodifiable(next);
+    if (!_citations.any((c) => c.id == id)) return Future.value(null);
+    final removed = removeInlineCitation(
+      text: _text,
+      citations: _citations,
+      id: id,
+    );
+    _textRevision++;
+    _text = removed.text;
+    _citations = removed.citations;
+    _references = retainComposerReferences(_text, _references);
     _uncertain = false;
     _revision++;
     _changed(ComposerChange.work);
     if (_saving) {
       _draftChanged = true;
-      return Future.value();
+      return Future.value(removed.cursorOffset);
     }
-    return _persist();
+    return _persist().then((_) => removed.cursorOffset);
   }
 
   /// Updates the optional note attached to staged citation [id].
@@ -475,9 +508,15 @@ class ComposerSession {
 
   Future<void> editText(String value, {ComposerReference? reference}) {
     _ensure();
+    final reconciled = reconcileInlineCitations(
+      oldText: _text,
+      newText: value,
+      citations: _citations,
+    );
     _textRevision++;
-    _text = value;
-    _references = retainComposerReferences(value, [..._references, ?reference]);
+    _text = reconciled.text;
+    _citations = reconciled.citations;
+    _references = retainComposerReferences(_text, [..._references, ?reference]);
     _uncertain = false;
     _revision++;
     _changed(ComposerChange.text);
@@ -1075,10 +1114,14 @@ class ComposerSession {
           value.queuedPrompts.any((v) => v.submissionUncertain);
     }
     if (!preserveText) {
+      final synced = ensureInlineCitationPlaceholders(
+        text: value.text,
+        citations: value.citations,
+      );
       _textRevision++;
-      _text = value.text;
+      _text = synced.text;
       _references = value.references;
-      _citations = value.citations;
+      _citations = synced.citations;
       _remoteFollowUp = value.remoteFollowUp;
       _uncertain = value.submissionUncertain;
       _files.addAll(value.attachments);
@@ -1601,10 +1644,14 @@ class ComposerSession {
     }
     final item = _entry(id);
     if (identical(_editing, item)) return;
+    final synced = ensureInlineCitationPlaceholders(
+      text: item.value.text,
+      citations: item.value.citations,
+    );
     _editing = item;
-    _editText = item.value.text;
+    _editText = synced.text;
     _editReferences = item.value.references;
-    _editCitations = item.value.citations;
+    _editCitations = synced.citations;
     _changed();
     await _persist();
   }
@@ -1612,8 +1659,14 @@ class ComposerSession {
   void editQueuedText(String text, {ComposerReference? reference}) {
     _ensure();
     if (_editing == null || _saving) return;
-    _editText = text;
-    _editReferences = retainComposerReferences(text, [
+    final reconciled = reconcileInlineCitations(
+      oldText: _editText,
+      newText: text,
+      citations: _editCitations,
+    );
+    _editText = reconciled.text;
+    _editCitations = reconciled.citations;
+    _editReferences = retainComposerReferences(_editText, [
       ..._editReferences,
       ?reference,
     ]);

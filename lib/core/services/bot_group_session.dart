@@ -93,10 +93,14 @@ class BotGroupSession extends ChangeNotifier {
         group.id,
       );
       if (saved != null) {
-        _draft = saved.text;
+        final synced = ensureInlineCitationPlaceholders(
+          text: saved.text,
+          citations: saved.citations,
+        );
+        _draft = synced.text;
         _reply = saved.reply;
         _references = retainComposerReferences(_draft, saved.references);
-        _citations = List.of(saved.citations);
+        _citations = List.of(synced.citations);
         _attachments = List.of(saved.attachments);
         if (saved.pendingEventId case final eventId?) {
           if (saved.pendingWireText == null || saved.pendingText == null) {
@@ -279,10 +283,16 @@ class BotGroupSession extends ChangeNotifier {
   Future<void> editMentions(String text, {ComposerReference? selected}) {
     if (_closed || (text == _draft && selected == null)) return Future.value();
     if (text != _draft) {
-      _draft = text;
+      final reconciled = reconcileInlineCitations(
+        oldText: _draft,
+        newText: text,
+        citations: _citations,
+      );
+      _draft = reconciled.text;
+      _citations = List.of(reconciled.citations);
       _draftRevision++;
     }
-    _references = retainComposerReferences(text, [..._references, ?selected]);
+    _references = retainComposerReferences(_draft, [..._references, ?selected]);
     return _saveDraft();
   }
 
@@ -293,28 +303,43 @@ class BotGroupSession extends ChangeNotifier {
   bool get canEditCitations =>
       !_closed && !_sending && !_acting && _pending == null;
 
-  Future<bool> addCitation(String rawText) async {
-    if (!canEditCitations) return false;
+  Future<int?> addCitation(String rawText, {int? offset}) async {
+    if (!canEditCitations) return null;
     final citation = ComposerCitation.create(rawText);
-    if (citation == null) return false;
+    if (citation == null) return null;
     if (_citations.length >= ComposerCitation.maxCitationsPerDraft) {
-      return false;
+      return null;
     }
-    _citations.add(citation);
+    final inserted = insertInlineCitation(
+      text: _draft,
+      citations: _citations,
+      citation: citation,
+      offset: offset,
+    );
+    _draft = inserted.text;
+    _citations = List.of(inserted.citations);
+    _references = retainComposerReferences(_draft, _references);
     _draftRevision++;
     notifyListeners();
     await _saveDraft();
-    return true;
+    return inserted.cursorOffset;
   }
 
-  Future<void> removeCitation(String id) async {
-    if (!canEditCitations) return;
-    final before = _citations.length;
-    _citations.removeWhere((c) => c.id == id);
-    if (_citations.length == before) return;
+  Future<int?> removeCitation(String id) async {
+    if (!canEditCitations) return null;
+    if (!_citations.any((c) => c.id == id)) return null;
+    final removed = removeInlineCitation(
+      text: _draft,
+      citations: _citations,
+      id: id,
+    );
+    _draft = removed.text;
+    _citations = List.of(removed.citations);
+    _references = retainComposerReferences(_draft, _references);
     _draftRevision++;
     notifyListeners();
     await _saveDraft();
+    return removed.cursorOffset;
   }
 
   Future<void> updateCitationNote(String id, String? note) async {

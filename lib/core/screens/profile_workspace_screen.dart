@@ -24,6 +24,7 @@ import '../widgets/hosted_connection_request_panel.dart';
 import '../widgets/conversation_page.dart';
 import '../widgets/turn_failure_view.dart';
 import 'git_review_screen.dart';
+import '../widgets/composer_citation_strip.dart';
 import '../widgets/conversation_composer.dart';
 import '../widgets/conversation_reading_scope.dart';
 import '../widgets/selection_viewport.dart';
@@ -1890,6 +1891,43 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     }
     _composer.observeReferences(
       chat?.composer.observation.references ?? const [],
+    );
+    _observeComposerCitations(chat);
+  }
+
+  void _observeComposerCitations(ProfileChat? chat) {
+    final canEdit =
+        chat != null &&
+        chat.readOnlyReason == null &&
+        !chat.readingInboxResult &&
+        !_voiceInput.active &&
+        chat.composer.actions().canEditText;
+    _composer.observeCitations(
+      chat?.composer.observation.citations ?? const [],
+      onTap: canEdit
+          ? (citation) => unawaited(
+              showComposerCitationNoteSheet(
+                context,
+                citation: citation,
+                onRemove: (id) => _removeInlineCitation(chat, id),
+                onUpdateNote: (id, note) =>
+                    unawaited(controller.updateCitationNote(chat, id, note)),
+              ),
+            )
+          : null,
+      onRemove: canEdit ? (id) => _removeInlineCitation(chat, id) : null,
+    );
+  }
+
+  void _removeInlineCitation(ProfileChat chat, String id) {
+    unawaited(
+      controller.removeCitation(chat, id).then((cursor) {
+        if (cursor != null && mounted && _composerKey == chat.key) {
+          _composer.selection = TextSelection.collapsed(
+            offset: cursor.clamp(0, _composer.text.length),
+          );
+        }
+      }),
     );
   }
 
@@ -4001,10 +4039,25 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   !_voiceInput.active &&
                   chat.composer.actions().canEditText
               ? (selectedText) {
+                  final insertOffset = _composer.selection.isValid
+                      ? _composer.selection.extentOffset.clamp(
+                          0,
+                          _composer.text.length,
+                        )
+                      : _composer.text.length;
                   unawaited(
-                    controller.addCitation(chat, selectedText).then((added) {
-                      if (added && mounted) _composerFocus.requestFocus();
-                    }),
+                    controller
+                        .addCitation(chat, selectedText, offset: insertOffset)
+                        .then((cursor) {
+                          if (cursor != null &&
+                              mounted &&
+                              _composerKey == chat.key) {
+                            _composer.selection = TextSelection.collapsed(
+                              offset: cursor.clamp(0, _composer.text.length),
+                            );
+                            _composerFocus.requestFocus();
+                          }
+                        }),
                   );
                 }
               : null,
@@ -4818,14 +4871,6 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 dock: _showLiveWorkDock(chat) ? _composerWorkDock(chat) : null,
                 replyingTo: controller.replyingTo(chat),
                 onClearReply: () => controller.clearReplyingTo(chat),
-                citations: chat.composer.observation.citations,
-                onRemoveCitation: chat.composer.actions().canEditText
-                    ? (id) => unawaited(controller.removeCitation(chat, id))
-                    : null,
-                onUpdateCitationNote: chat.composer.actions().canEditText
-                    ? (id, note) =>
-                          unawaited(controller.updateCitationNote(chat, id, note))
-                    : null,
                 beforeField: [
                   if (chat.composer.observation.editingEntry == null &&
                       controller.remoteFollowUp(chat) != null)

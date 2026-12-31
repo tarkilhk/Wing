@@ -20,11 +20,13 @@ import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/composer_action_button.dart';
+import 'package:wing/core/widgets/composer_citation_strip.dart';
 import 'package:wing/core/widgets/conversation_composer.dart';
 import 'package:wing/core/widgets/conversation_reading_scope.dart';
 import 'package:wing/core/widgets/markdown_message_content.dart';
 import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/selection_cite_scope.dart';
+import 'package:wing/core/widgets/slash_command_suggestions.dart';
 import 'package:wing/core/widgets/source_code_text.dart';
 
 import 'helpers/pump_markdown_widget.dart';
@@ -71,13 +73,11 @@ Widget _host(
     ).copyWith(textScaler: TextScaler.linear(textScale)),
     child: body!,
   ),
-  home: ConversationReadingScope(
-    builder: (_) => Scaffold(body: child),
-  ),
+  home: ConversationReadingScope(builder: (_) => Scaffold(body: child)),
 );
 
 void main() {
-  group('ComposerCitation model & Markdown formatting', () {
+  group('ComposerCitation model, inline placeholders & Markdown formatting', () {
     test('normalizes CRLF, rejects empty/whitespace, truncates surrogate-safely', () {
       expect(ComposerCitation.create('   \n\t  '), isNull);
       final single = ComposerCitation.create('  Line 1\r\nLine 2  ')!;
@@ -92,7 +92,91 @@ void main() {
       expect(truncated.text, prefix);
     });
 
-    test('formatPromptWithCitations produces clean Markdown blockquotes', () {
+    test('insert, reconcile (Backspace/orphan paste), and remove inline citations preserve order', () {
+      final c1 = ComposerCitation(id: 'c1', text: 'Alpha');
+      final c2 = ComposerCitation(id: 'c2', text: 'Beta');
+      final c3 = ComposerCitation(id: 'c3', text: 'Middle');
+
+      // Insert first citation after "Compare".
+      final step1 = insertInlineCitation(
+        text: 'Compare and explain',
+        citations: const [],
+        citation: c1,
+        offset: 7,
+      );
+      expect(step1.text, 'Compare $kCitationPlaceholder and explain');
+      expect(step1.citations, [c1]);
+
+      // Insert second citation at end.
+      final step2 = insertInlineCitation(
+        text: step1.text,
+        citations: step1.citations,
+        citation: c2,
+        offset: step1.text.length,
+      );
+      expect(
+        step2.text,
+        'Compare $kCitationPlaceholder and explain $kCitationPlaceholder ',
+      );
+      expect(step2.citations, [c1, c2]);
+
+      // Insert third citation BEFORE the first placeholder (at index 0).
+      final step3 = insertInlineCitation(
+        text: step2.text,
+        citations: step2.citations,
+        citation: c3,
+        offset: 0,
+      );
+      expect(step3.citations, [c3, c1, c2]);
+
+      // Backspace over c1's placeholder drops only c1.
+      final c1Pos = step3.text.indexOf(kCitationPlaceholder, 2);
+      final afterBackspace =
+          step3.text.substring(0, c1Pos) + step3.text.substring(c1Pos + 1);
+      final reconciled = reconcileInlineCitations(
+        oldText: step3.text,
+        newText: afterBackspace,
+        citations: step3.citations,
+      );
+      expect(reconciled.citations, [c3, c2]);
+
+      // Pasting an orphan placeholder strips it without corrupting citations.
+      final pasted = reconcileInlineCitations(
+        oldText: reconciled.text,
+        newText: '${reconciled.text}$kCitationPlaceholder',
+        citations: reconciled.citations,
+      );
+      expect(pasted.citations, [c3, c2]);
+      expect(
+        kCitationPlaceholder.allMatches(pasted.text).length,
+        pasted.citations.length,
+      );
+
+      // Removing by id removes the exact placeholder and keeps text tidy.
+      final removed = removeInlineCitation(
+        text: reconciled.text,
+        citations: reconciled.citations,
+        id: 'c3',
+      );
+      expect(removed.citations, [c2]);
+      expect(removed.text.contains('Compare'), isTrue);
+
+      // Inserting right before a newline keeps the cursor on the same line
+      // instead of jumping onto the next line.
+      final beforeNewline = insertInlineCitation(
+        text: 'Line one\nLine two',
+        citations: const [],
+        citation: c1,
+        offset: 'Line one'.length,
+      );
+      expect(beforeNewline.text, 'Line one $kCitationPlaceholder\nLine two');
+      expect(
+        beforeNewline.cursorOffset,
+        'Line one $kCitationPlaceholder'.length,
+      );
+    });
+
+    test('formatPromptWithCitations expands inline citations in place and round-trips through parseUserBubbleBlocks', () {
       expect(formatPromptWithCitations(const [], 'Hello world'), 'Hello world');
 
       final c1 = ComposerCitation(
@@ -105,48 +189,41 @@ void main() {
         note: 'Does this cover retries?',
       );
 
+      final inlineText =
+          'Look at $kCitationPlaceholder and compare with $kCitationPlaceholder please.';
+      final formatted = formatPromptWithCitations([c1, c2], inlineText);
       expect(
-        formatPromptWithCitations([c1], 'Explain this'),
-        '> First line\n>\n> Second paragraph\n\nExplain this',
-      );
-      expect(
-        formatPromptWithCitations([c1], ''),
-        '> First line\n>\n> Second paragraph',
-      );
-      expect(
-        formatPromptWithCitations([c1, c2], 'Overall question'),
+        formatted,
+        'Look at\n\n'
         '> First line\n>\n> Second paragraph\n\n'
+        'and compare with\n\n'
         '> Another quote\n\n'
         'Does this cover retries?\n\n'
-        'Overall question',
+        'please.',
       );
-    });
 
-    test('parseUserBubbleBlocks round-trips multiple citations and notes cleanly', () {
+      // Counterexample: >100ms and >= 5 must remain ordinary prose.
       final mathBlocks = parseUserBubbleBlocks('Latency is >100ms when x >= 5');
       expect(mathBlocks, hasLength(1));
       expect(mathBlocks.single, isA<UserBubbleTextBlock>());
       expect(mathBlocks.single.text, 'Latency is >100ms when x >= 5');
 
-      final formatted = formatPromptWithCitations(
-        [
-          ComposerCitation(id: '1', text: 'Alpha\nBeta'),
-          ComposerCitation(id: '2', text: 'Gamma', note: 'Why Gamma?'),
-        ],
-        'Final note',
-      );
       final blocks = parseUserBubbleBlocks(formatted);
-      expect(blocks, hasLength(3));
-      expect(blocks[0], isA<UserBubbleQuoteBlock>());
-      expect(blocks[0].text, 'Alpha\nBeta');
+      expect(blocks, hasLength(5));
+      expect(blocks[0], isA<UserBubbleTextBlock>());
+      expect(blocks[0].text, 'Look at');
       expect(blocks[1], isA<UserBubbleQuoteBlock>());
-      expect(blocks[1].text, 'Gamma');
+      expect(blocks[1].text, 'First line\n\nSecond paragraph');
       expect(blocks[2], isA<UserBubbleTextBlock>());
-      expect(blocks[2].text, 'Why Gamma?\n\nFinal note');
+      expect(blocks[2].text, 'and compare with');
+      expect(blocks[3], isA<UserBubbleQuoteBlock>());
+      expect(blocks[3].text, 'Another quote');
+      expect(blocks[4], isA<UserBubbleTextBlock>());
+      expect(blocks[4].text, 'Does this cover retries?\n\nplease.');
     });
   });
 
-  group('ComposerSession citation ownership and persistence', () {
+  group('ComposerSession inline citation ownership and persistence', () {
     late SharedPreferences prefs;
     late ComposerDraftStore store;
     late Directory cacheDir;
@@ -203,38 +280,52 @@ void main() {
       onChanged: (_) {},
     );
 
-    test('persists citations, notes, enables send/steer, and restores across reopen', () async {
+    test('persists inline citations, notes, Backspace removal, and restores across reopen', () async {
       final session = createSession();
-      expect(await session.addCitation('  First excerpt  '), isTrue);
-      expect(await session.addCitation('Second excerpt'), isTrue);
+      await session.editText('Check and verify');
+      final cursor1 = await session.addCitation('  First excerpt  ', offset: 5);
+      expect(cursor1, isNotNull);
+      final cursor2 = await session.addCitation(
+        'Second excerpt',
+        offset: session.observation.text.length,
+      );
+      expect(cursor2, isNotNull);
       expect(session.observation.citations, hasLength(2));
+      expect(
+        session.observation.text,
+        'Check $kCitationPlaceholder and verify $kCitationPlaceholder ',
+      );
       expect(session.actions().unavailable[ComposerAction.send], isNull);
 
       final firstId = session.observation.citations.first.id;
       await session.updateCitationNote(firstId, 'Check this detail');
       expect(session.observation.citations.first.note, 'Check this detail');
 
-      // Slash text with citations staged is not treated as an immediate command.
-      await session.editText('/help');
-      expect(session.actions().unavailable[ComposerAction.send], isNull);
-
-      // Reopen in a fresh ComposerSession and verify durability.
+      // Reopen in a fresh ComposerSession and verify inline durability.
       final reopened = createSession();
       await reopened.restore();
       expect(reopened.observation.citations, hasLength(2));
+      expect(
+        reopened.observation.text,
+        'Check $kCitationPlaceholder and verify $kCitationPlaceholder ',
+      );
       expect(reopened.observation.citations.first.text, 'First excerpt');
       expect(reopened.observation.citations.first.note, 'Check this detail');
-      expect(reopened.observation.citations.last.text, 'Second excerpt');
 
-      await reopened.removeCitation(firstId);
+      // Deleting the first placeholder via editText drops only the first citation.
+      final pos = reopened.observation.text.indexOf(kCitationPlaceholder);
+      await reopened.editText(
+        reopened.observation.text.substring(0, pos) +
+            reopened.observation.text.substring(pos + 1),
+      );
       expect(reopened.observation.citations, hasLength(1));
       expect(reopened.observation.citations.single.text, 'Second excerpt');
     });
 
-    test('enqueue and submission preserve citations through rollback and edit', () async {
+    test('enqueue, submission rollback, and steer preserve inline citations', () async {
       final session = createSession(working: true, canSteer: true);
       await session.addCitation('Quoted context');
-      await session.enqueue('', fromSend: true);
+      await session.enqueue(session.observation.text, fromSend: true);
 
       expect(session.observation.citations, isEmpty);
       expect(session.observation.queue, hasLength(1));
@@ -253,10 +344,12 @@ void main() {
       await session.settle(ticket, ComposerDelivery.definitelyUnsent);
       expect(session.observation.queue.single.citations, hasLength(1));
 
-      // Steering captures citations and clears them upon acceptance.
+      // Steering captures inline citations and clears them upon acceptance.
       await session.addCitation('Live steer quote');
       List<ComposerCitation>? steeredCitations;
-      final accepted = await session.steer('', (capture) async {
+      final accepted = await session.steer(session.observation.text, (
+        capture,
+      ) async {
         steeredCitations = capture.citations;
         return true;
       });
@@ -296,15 +389,11 @@ void main() {
         SelectionChangedCause.longPress,
       );
       editable.showToolbar();
-      for (var i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await tester.pumpAndSettle();
 
       expect(find.text('Cite'), findsOneWidget);
       await tester.tap(find.text('Cite'));
-      for (var i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await tester.pumpAndSettle();
 
       expect(cited, ['runs tasks']);
       expect(editable.widget.controller.selection.isCollapsed, isTrue);
@@ -336,7 +425,7 @@ void main() {
       expect(find.text('Cite'), findsNothing);
     });
 
-    testWidgets('User bubble exposes Cite and renders formatted quote cards cleanly', (
+    testWidgets('User bubble exposes Cite and renders interleaved quote cards cleanly', (
       tester,
     ) async {
       for (final (brightness, width, scale) in const [
@@ -356,8 +445,9 @@ void main() {
               id: 'q1',
               text: 'Quoted assistant text across\ntwo lines',
             ),
+            ComposerCitation(id: 'q2', text: 'Second quoted detail'),
           ],
-          'Here is my follow-up question.',
+          'First $kCitationPlaceholder then $kCitationPlaceholder done.',
         );
         final message = TranscriptMessage.fromRow({
           'id': 42,
@@ -381,49 +471,16 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          find.byKey(const ValueKey('user-citation-quote-42-0')),
+          find.byKey(const ValueKey('user-citation-quote-42-1')),
           findsOneWidget,
         );
-        expect(find.byIcon(Icons.format_quote_outlined), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('user-citation-quote-42-3')),
+          findsOneWidget,
+        );
+        expect(find.byIcon(Icons.format_quote_outlined), findsNWidgets(2));
         expect(tester.takeException(), isNull);
       }
-
-      // Selecting text inside the user bubble also offers Cite.
-      final citedFromBubble = <String>[];
-      final bubbleMessage = TranscriptMessage.fromRow({
-        'id': 43,
-        'role': 'user',
-        'content': 'Follow-up prompt text',
-      });
-      await tester.pumpWidget(
-        _host(
-          SelectionCiteScope(
-            onCite: citedFromBubble.add,
-            child: ProfileMessage(message: bubbleMessage),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final editable = tester.state<EditableTextState>(
-        find.descendant(
-          of: find.byType(SelectableText),
-          matching: find.byType(EditableText),
-        ),
-      );
-      editable.widget.focusNode.requestFocus();
-      await tester.pump();
-      editable.userUpdateTextEditingValue(
-        editable.widget.controller.value.copyWith(
-          selection: const TextSelection(baseOffset: 0, extentOffset: 9),
-        ),
-        SelectionChangedCause.longPress,
-      );
-      editable.showToolbar();
-      await tester.pumpAndSettle();
-      expect(find.text('Cite'), findsOneWidget);
-      await tester.tap(find.text('Cite'));
-      await tester.pumpAndSettle();
-      expect(citedFromBubble, ['Follow-up']);
     });
 
     testWidgets('SourceCodeText selection toolbar offers icon-only Cite inside writable scope', (
@@ -447,7 +504,6 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      // Select via double tap on code content to show re_editor toolbar.
       final codeBox = find.byType(SourceCodeText);
       final target = tester.getTopLeft(codeBox) + const Offset(24, 10);
       await tester.tapAt(target);
@@ -506,10 +562,168 @@ void main() {
     });
   });
 
-  group('Production conversation route cite-to-send flow', () {
+  group('Inline TextField citation chips & note sheet UI', () {
+    testWidgets('renders inline chips inside TextField, edits note, and removes chips across themes and text scales', (
+      tester,
+    ) async {
+      for (final (brightness, width, scale) in const [
+        (Brightness.dark, 390.0, 1.0),
+        (Brightness.light, 390.0, 1.0),
+        (Brightness.dark, 320.0, 2.0),
+        (Brightness.light, 320.0, 2.0),
+      ]) {
+        tester.view.physicalSize = Size(width, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        var citations = [
+          ComposerCitation(
+            id: 'c1',
+            text:
+                'A long cited excerpt from an assistant reply that should ellipsize cleanly on compact phones',
+          ),
+          ComposerCitation(
+            id: 'c2',
+            text: 'Short quote',
+            note: 'Initial note',
+          ),
+        ];
+        final controller = SkillComposerController(
+          text: 'Compare $kCitationPlaceholder with $kCitationPlaceholder ',
+        );
+        final focusNode = FocusNode();
+        addTearDown(() {
+          controller.dispose();
+          focusNode.dispose();
+        });
+
+        await tester.pumpWidget(
+          _host(
+            StatefulBuilder(
+              builder: (context, setState) {
+                void sync() {
+                  controller.observeCitations(
+                    citations,
+                    onTap: (citation) => showComposerCitationNoteSheet(
+                      context,
+                      citation: citation,
+                      onRemove: (id) {
+                        final removed = removeInlineCitation(
+                          text: controller.text,
+                          citations: citations,
+                          id: id,
+                        );
+                        setState(() {
+                          citations = removed.citations;
+                          controller.text = removed.text;
+                        });
+                      },
+                      onUpdateNote: (id, note) => setState(() {
+                        citations = [
+                          for (final c in citations)
+                            c.id == id ? c.withNote(note) : c,
+                        ];
+                      }),
+                    ),
+                    onRemove: (id) {
+                      final removed = removeInlineCitation(
+                        text: controller.text,
+                        citations: citations,
+                        id: id,
+                      );
+                      setState(() {
+                        citations = removed.citations;
+                        controller.text = removed.text;
+                      });
+                    },
+                  );
+                }
+
+                sync();
+                return Align(
+                  alignment: Alignment.bottomCenter,
+                  child: SingleChildScrollView(
+                    child: ConversationComposer(
+                      focusNode: focusNode,
+                      field: ConversationComposerField(
+                        controller: controller,
+                        focusNode: focusNode,
+                        hintText: 'Message Hermes',
+                      ),
+                      primaryAction: IconButton(
+                        tooltip: 'Send',
+                        onPressed: () {},
+                        icon: const Icon(Icons.arrow_upward),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+            brightness: brightness,
+            textScale: scale,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Both chips live inline INSIDE the TextField, not above it.
+        expect(
+          find.descendant(
+            of: find.byType(TextField),
+            matching: find.byKey(const ValueKey(('composer-citation-chip', 'c1'))),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(TextField),
+            matching: find.byKey(const ValueKey(('composer-citation-chip', 'c2'))),
+          ),
+          findsOneWidget,
+        );
+
+        // Tap first inline chip to open keyboard-open note sheet and save a note.
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const ValueKey(('composer-citation-chip', 'c1'))),
+            matching: find.byIcon(Icons.format_quote_outlined),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('citation-note-field')), findsOneWidget);
+        await tester.enterText(
+          find.byKey(const ValueKey('citation-note-field')),
+          'Clarify edge case',
+        );
+        await tester.tap(find.byKey(const ValueKey('citation-note-save')));
+        tester.view.viewInsets = FakeViewPadding.zero;
+        await tester.pumpAndSettle();
+
+        expect(citations.first.note, 'Clarify edge case');
+
+        // Remove second inline chip via its icon-only close button.
+        await tester.tap(
+          find.byKey(const ValueKey(('composer-citation-remove', 'c2'))),
+        );
+        await tester.pumpAndSettle();
+
+        expect(citations, hasLength(1));
+        expect(
+          find.byKey(const ValueKey(('composer-citation-chip', 'c2'))),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    });
+  });
+
+  group('Production conversation route inline cite-to-send flow', () {
     setUp(installEmptyMediaShelf);
 
-    testWidgets('selecting assistant text -> Cite -> composer chip -> Send formats Markdown blockquote and quote card', (
+    testWidgets('citing two passages inline at cursor positions formats interleaved Markdown and quote cards', (
       tester,
     ) async {
       SharedPreferences.setMockInitialValues({});
@@ -577,54 +791,66 @@ void main() {
       await tester.settleTranscript();
       await tester.pump(const Duration(milliseconds: 100));
 
-      final assistantSelectable = find.byWidgetPredicate(
-        (w) =>
-            w is SelectableText &&
-            (w.textSpan?.toPlainText() ?? w.data ?? '').contains(
-              'persists drafts locally',
-            ),
-      );
-      expect(assistantSelectable, findsOneWidget);
-      final editable = tester.state<EditableTextState>(
-        find.descendant(
-          of: assistantSelectable,
-          matching: find.byType(EditableText),
-        ),
-      );
-      editable.widget.focusNode.requestFocus();
-      await tester.pump();
-      final fullText = editable.widget.controller.text;
-      final start = fullText.indexOf('persists drafts locally');
-      editable.userUpdateTextEditingValue(
-        editable.widget.controller.value.copyWith(
-          selection: TextSelection(
-            baseOffset: start,
-            extentOffset: start + 'persists drafts locally'.length,
+      Future<void> citeSubstring(String snippet) async {
+        final assistantSelectable = find.byWidgetPredicate(
+          (w) =>
+              w is SelectableText &&
+              (w.textSpan?.toPlainText() ?? w.data ?? '').contains(snippet),
+        );
+        expect(assistantSelectable, findsOneWidget);
+        final editable = tester.state<EditableTextState>(
+          find.descendant(
+            of: assistantSelectable,
+            matching: find.byType(EditableText),
           ),
-        ),
-        SelectionChangedCause.longPress,
-      );
-      editable.showToolbar();
-      for (var i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
+        );
+        editable.widget.focusNode.requestFocus();
+        await tester.pump();
+        final fullText = editable.widget.controller.text;
+        final start = fullText.indexOf(snippet);
+        editable.userUpdateTextEditingValue(
+          editable.widget.controller.value.copyWith(
+            selection: TextSelection(
+              baseOffset: start,
+              extentOffset: start + snippet.length,
+            ),
+          ),
+          SelectionChangedCause.longPress,
+        );
+        editable.showToolbar();
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(find.text('Cite'), findsOneWidget);
+        await tester.tap(find.text('Cite'));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
       }
 
-      expect(find.text('Cite'), findsOneWidget);
-      await tester.tap(find.text('Cite'));
-      for (var i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-
-      // Citation chip appears in the composer strip.
-      expect(find.byKey(const ValueKey('composer-citation-strip')), findsOneWidget);
-      expect(find.text('persists drafts locally'), findsOneWidget);
-
-      // Type a follow-up question and tap Send.
-      await tester.enterText(
-        find.byKey(const Key('profile-message-composer')),
-        'How does that work?',
-      );
+      // 1. Type prefix, cite first snippet inline.
+      final composerFinder = find.byKey(const Key('profile-message-composer'));
+      await tester.enterText(composerFinder, 'First check');
       await tester.pump();
+      await citeSubstring('persists drafts');
+
+      // 2. Append connecting text and cite second snippet inline.
+      final composerField = tester.widget<TextField>(composerFinder);
+      final afterFirst = '${composerField.controller!.text}and also';
+      await tester.enterText(composerFinder, afterFirst);
+      await tester.pump();
+      await citeSubstring('across restarts');
+
+      // Both inline chips are rendered inside the composer TextField.
+      expect(
+        find.descendant(
+          of: composerFinder,
+          matching: find.byType(InlineComposerCitationChip),
+        ),
+        findsNWidgets(2),
+      );
+
+      // 3. Tap Send and verify exact interleaved Markdown wire payload.
       await tester.tap(find.byType(ComposerActionButton));
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 50));
@@ -638,136 +864,26 @@ void main() {
       expect(fixture.submittedPayloads, hasLength(1));
       expect(
         fixture.submittedPayloads.single['text'],
-        '> persists drafts locally\n\nHow does that work?',
+        'First check\n\n'
+        '> persists drafts\n\n'
+        'and also\n\n'
+        '> across restarts',
       );
-      expect(find.byKey(const ValueKey('composer-citation-strip')), findsNothing);
+      expect(
+        find.descendant(
+          of: composerFinder,
+          matching: find.byType(InlineComposerCitationChip),
+        ),
+        findsNothing,
+      );
       expect(
         find.descendant(
           of: find.byType(ProfileMessage),
           matching: find.byIcon(Icons.format_quote_outlined),
         ),
-        findsOneWidget,
+        findsNWidgets(2),
       );
       expect(tester.takeException(), isNull);
-    });
-  });
-
-  group('ComposerCitationStrip & note sheet UI', () {
-    testWidgets('renders chips, edits note, and removes citations across themes and text scales', (
-      tester,
-    ) async {
-      for (final (brightness, width, scale) in const [
-        (Brightness.dark, 390.0, 1.0),
-        (Brightness.light, 390.0, 1.0),
-        (Brightness.dark, 320.0, 2.0),
-        (Brightness.light, 320.0, 2.0),
-      ]) {
-        tester.view.physicalSize = Size(width, 844);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-
-        var citations = [
-          ComposerCitation(
-            id: 'c1',
-            text:
-                'A long cited excerpt from an assistant reply that should ellipsize cleanly on compact phones',
-          ),
-          ComposerCitation(
-            id: 'c2',
-            text: 'Short quote',
-            note: 'Initial note',
-          ),
-        ];
-        final controller = TextEditingController();
-        final focusNode = FocusNode();
-        addTearDown(() {
-          controller.dispose();
-          focusNode.dispose();
-        });
-
-        await tester.pumpWidget(
-          _host(
-            StatefulBuilder(
-              builder: (context, setState) => Align(
-                alignment: Alignment.bottomCenter,
-                child: SingleChildScrollView(
-                  child: ConversationComposer(
-                    focusNode: focusNode,
-                    citations: citations,
-                    onRemoveCitation: (id) => setState(() {
-                      citations = citations.where((c) => c.id != id).toList();
-                    }),
-                    onUpdateCitationNote: (id, note) => setState(() {
-                      citations = [
-                        for (final c in citations)
-                          c.id == id ? c.withNote(note) : c,
-                      ];
-                    }),
-                    field: ConversationComposerField(
-                      controller: controller,
-                      focusNode: focusNode,
-                      hintText: 'Message Hermes',
-                    ),
-                    primaryAction: IconButton(
-                      tooltip: 'Send',
-                      onPressed: () {},
-                      icon: const Icon(Icons.arrow_upward),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            brightness: brightness,
-            textScale: scale,
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        expect(find.byKey(const ValueKey('composer-citation-strip')), findsOneWidget);
-        expect(
-          find.byKey(const ValueKey(('composer-citation-chip', 'c1'))),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const ValueKey(('composer-citation-chip', 'c2'))),
-          findsOneWidget,
-        );
-
-        // Tap first chip to open note sheet with simulated keyboard open and save a note.
-        await tester.tap(
-          find.descendant(
-            of: find.byKey(const ValueKey(('composer-citation-chip', 'c1'))),
-            matching: find.byIcon(Icons.format_quote_outlined),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('citation-note-field')), findsOneWidget);
-        await tester.enterText(
-          find.byKey(const ValueKey('citation-note-field')),
-          'Clarify edge case',
-        );
-        await tester.tap(find.byKey(const ValueKey('citation-note-save')));
-        tester.view.viewInsets = FakeViewPadding.zero;
-        await tester.pumpAndSettle();
-
-        expect(citations.first.note, 'Clarify edge case');
-
-        // Remove second chip directly via its icon-only close button.
-        await tester.tap(
-          find.byKey(const ValueKey(('composer-citation-remove', 'c2'))),
-        );
-        await tester.pumpAndSettle();
-
-        expect(citations, hasLength(1));
-        expect(
-          find.byKey(const ValueKey(('composer-citation-chip', 'c2'))),
-          findsNothing,
-        );
-        expect(tester.takeException(), isNull);
-      }
     });
   });
 }

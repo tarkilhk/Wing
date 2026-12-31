@@ -1,5 +1,6 @@
 import '../../widgets/live_voice_scope.dart';
 import '../../models/recent_conversation.dart';
+import '../../widgets/composer_citation_strip.dart';
 import '../../widgets/conversation_composer.dart';
 import '../../widgets/gateway_approval_panel.dart';
 import '../../models/gateway_approval.dart';
@@ -299,10 +300,42 @@ class _BotGroupScreenState extends State<BotGroupScreen>
     WidgetsBinding.instance.addObserver(this);
     _composer.text = _session.draftText;
     _composer.observeReferences(_session.composerReferences);
+    _observeGroupCitations();
     _session.addListener(_changed);
     _composer.addListener(_composerChanged);
     _voiceInput.addListener(_voiceChanged);
     _session.setVisible(true);
+  }
+
+  void _observeGroupCitations() {
+    final canEdit = _session.canEditCitations && !_voiceInput.active;
+    _composer.observeCitations(
+      _session.citations,
+      onTap: canEdit
+          ? (citation) => unawaited(
+              showComposerCitationNoteSheet(
+                context,
+                citation: citation,
+                onRemove: _removeGroupCitation,
+                onUpdateNote: (id, note) =>
+                    unawaited(_session.updateCitationNote(id, note)),
+              ),
+            )
+          : null,
+      onRemove: canEdit ? _removeGroupCitation : null,
+    );
+  }
+
+  void _removeGroupCitation(String id) {
+    unawaited(
+      _session.removeCitation(id).then((cursor) {
+        if (cursor != null && mounted) {
+          _composer.selection = TextSelection.collapsed(
+            offset: cursor.clamp(0, _composer.text.length),
+          );
+        }
+      }),
+    );
   }
 
   void _changed() {
@@ -314,6 +347,7 @@ class _BotGroupScreenState extends State<BotGroupScreen>
       );
     }
     _composer.observeReferences(_session.composerReferences);
+    _observeGroupCitations();
     setState(() {});
   }
 
@@ -1014,10 +1048,23 @@ class _BotGroupScreenState extends State<BotGroupScreen>
           messageBuilder: _message,
           onCite: _session.canEditCitations && !_voiceInput.active
               ? (selectedText) {
+                  final insertOffset = _composer.selection.isValid
+                      ? _composer.selection.extentOffset.clamp(
+                          0,
+                          _composer.text.length,
+                        )
+                      : _composer.text.length;
                   unawaited(
-                    _session.addCitation(selectedText).then((added) {
-                      if (added && mounted) _focus.requestFocus();
-                    }),
+                    _session
+                        .addCitation(selectedText, offset: insertOffset)
+                        .then((cursor) {
+                          if (cursor != null && mounted) {
+                            _composer.selection = TextSelection.collapsed(
+                              offset: cursor.clamp(0, _composer.text.length),
+                            );
+                            _focus.requestFocus();
+                          }
+                        }),
                   );
                 }
               : null,
@@ -1124,13 +1171,6 @@ class _BotGroupScreenState extends State<BotGroupScreen>
       composer: ValueListenableBuilder<TextEditingValue>(
         valueListenable: _composer,
         builder: (context, _, _) => ConversationComposer(
-          citations: _session.citations,
-          onRemoveCitation: _session.canEditCitations && !_voiceInput.active
-              ? (id) => unawaited(_session.removeCitation(id))
-              : null,
-          onUpdateCitationNote: _session.canEditCitations && !_voiceInput.active
-              ? (id, note) => unawaited(_session.updateCitationNote(id, note))
-              : null,
           beforeField: [
             if (_session.reply case final reply?)
               Padding(
