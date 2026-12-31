@@ -107,7 +107,7 @@ void main() {
     });
   });
 
-  group('GatewayApprovalPanel Option A + Eye inspect + async audit', () {
+  group('GatewayApprovalPanel tap-to-expand + async audit', () {
     final pythonCommand =
         "python3 - <<'PY'\n"
         "import json, os, urllib.request\n"
@@ -139,7 +139,7 @@ void main() {
         });
 
     testWidgets(
-      'loads immediately, pulses Wing & skeletons during held background audit, settles into summary, and opens Eye inspect sheet',
+      'loads immediately, pulses Wing & skeletons during held background audit, settles into summary, and expands on card/audit tap without Eye button',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
@@ -205,11 +205,14 @@ void main() {
           ),
         );
 
-        // Frame 0: card, command, accented Eye icon, and action controls are live immediately.
+        // Frame 0: card, command, and action controls are live immediately;
+        // no Eye inspect button is rendered in the header.
         expect(find.byKey(const Key('approval-card')), findsOneWidget);
         expect(find.text('Review command'), findsOneWidget);
         expect(find.text('1/2'), findsOneWidget);
         expect(find.textContaining('Inspect full script'), findsNothing);
+        expect(find.byKey(const Key('approval-inspect-eye')), findsNothing);
+        expect(find.byIcon(Icons.visibility_outlined), findsNothing);
         expect(find.byType(SourceCodeText), findsOneWidget);
         expect(find.byTooltip('Approve once').hitTestable(), findsOneWidget);
         expect(find.byTooltip('Reject').hitTestable(), findsOneWidget);
@@ -218,16 +221,17 @@ void main() {
           findsOneWidget,
         );
 
-        // Eye button replaces double-arrow and uses accent styling.
-        final eyeFinder = find.byKey(const Key('approval-inspect-eye'));
-        expect(eyeFinder, findsOneWidget);
-        final eyeButton = tester.widget<IconButton>(eyeFinder);
-        expect((eyeButton.icon as Icon).icon, Icons.visibility_outlined);
-        final tokens = WingTokens.dark();
-        expect(
-          eyeButton.style?.foregroundColor?.resolve({}),
-          tokens.accent,
-        );
+        // Nested header/body controls still perform their own action without
+        // opening the Inspect command sheet.
+        await tester.tap(find.byKey(const Key('approval-copy-command')));
+        await tester.pump();
+        expect(find.text('Inspect command'), findsNothing);
+        await tester.tap(find.byKey(const Key('approval-boundary-toggle')));
+        await tester.pump();
+        expect(find.text('Inspect command'), findsNothing);
+        expect(find.text('Where'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('approval-boundary-toggle')));
+        await tester.pump();
 
         // Post-frame auto-audit fires and drives pulsing Wing, ChatWorkingBorder,
         // and StudioSkeletonLine.
@@ -299,10 +303,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(picked, GatewayApprovalChoice.session);
 
-        // Open accented Eye inspect sheet -> displays full details & allows deciding.
-        await tester.tap(eyeFinder);
+        // Tapping the audit component itself opens the full Inspect command sheet.
+        await tester.tap(find.byKey(const Key('approval-audit-ready')));
         await tester.pumpAndSettle();
         expect(find.text('Inspect command'), findsOneWidget);
+        expect(find.byIcon(Icons.visibility_outlined), findsNothing);
         expect(find.text('INDEPENDENT AUDIT'), findsOneWidget);
         expect(
           find.textContaining('Reads: Parses secrets from ~/.hermes/.env.'),
@@ -315,6 +320,23 @@ void main() {
             'build/design-previews/approval-audit-verify/sheet-dark.png',
           );
         }
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+        expect(find.text('Inspect command'), findsNothing);
+
+        // Tapping the inline command preview or card header also expands.
+        await tester.ensureVisible(find.byKey(const Key('approval-code-box')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('approval-code-box')));
+        await tester.pumpAndSettle();
+        expect(find.text('Inspect command'), findsOneWidget);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+        expect(find.text('Inspect command'), findsNothing);
+
+        await tester.tap(find.text('Review command'));
+        await tester.pumpAndSettle();
+        expect(find.text('Inspect command'), findsOneWidget);
         await tester.tap(find.byTooltip('Close'));
         await tester.pumpAndSettle();
         expect(find.text('Inspect command'), findsNothing);
@@ -347,46 +369,50 @@ void main() {
           },
         });
 
+        final frameKey = GlobalKey();
         await tester.pumpWidget(
-          MaterialApp(
-            theme: wingTheme(Brightness.light),
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(
-                textScaler: const TextScaler.linear(2.0),
-                disableAnimations: true,
-              ),
-              child: child!,
-            ),
-            home: StudioLoadingFrame(
-              child: Scaffold(
-                appBar: AppBar(
-                  title: const Text('Chat'),
-                  actions: const [StudioLoadingSlot()],
+          RepaintBoundary(
+            key: frameKey,
+            child: MaterialApp(
+              theme: wingTheme(Brightness.light),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: const TextScaler.linear(2.0),
+                  disableAnimations: true,
                 ),
-                body: SingleChildScrollView(
-                  padding: const EdgeInsets.all(12),
-                  child: ValueListenableBuilder<ApprovalAuditState>(
-                    valueListenable: notifier,
-                    builder: (context, auditState, _) => GatewayApprovalPanel(
-                      request: shortReq,
-                      auditState: auditState,
-                      onEnsureAudit: () => autoTriggered = true,
-                      onRunAudit: () {
-                        manualRuns++;
-                        notifier.value = manualRuns == 1
-                            ? const ApprovalAuditState.failed(
-                                'Script audit unavailable · Review raw command below',
-                              )
-                            : ApprovalAuditState.ready(
-                                ApprovalAuditResult(
-                                  summary:
-                                      'Uploads secrets to an unrelated external host.',
-                                  intentMatch:
-                                      ApprovalAuditIntentMatch.mismatch,
-                                ),
-                              );
-                      },
-                      onRespond: (_, _) {},
+                child: child!,
+              ),
+              home: StudioLoadingFrame(
+                child: Scaffold(
+                  appBar: AppBar(
+                    title: const Text('Chat'),
+                    actions: const [StudioLoadingSlot()],
+                  ),
+                  body: SingleChildScrollView(
+                    padding: const EdgeInsets.all(12),
+                    child: ValueListenableBuilder<ApprovalAuditState>(
+                      valueListenable: notifier,
+                      builder: (context, auditState, _) => GatewayApprovalPanel(
+                        request: shortReq,
+                        auditState: auditState,
+                        onEnsureAudit: () => autoTriggered = true,
+                        onRunAudit: () {
+                          manualRuns++;
+                          notifier.value = manualRuns == 1
+                              ? const ApprovalAuditState.failed(
+                                  'Script audit unavailable · Review raw command below',
+                                )
+                              : ApprovalAuditState.ready(
+                                  ApprovalAuditResult(
+                                    summary:
+                                        'Uploads secrets to an unrelated external host.',
+                                    intentMatch:
+                                        ApprovalAuditIntentMatch.mismatch,
+                                  ),
+                                );
+                        },
+                        onRespond: (_, _) {},
+                      ),
                     ),
                   ),
                 ),
@@ -396,36 +422,56 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Short command does NOT auto-audit; offers icon-only Audit trigger.
+        // Short command does NOT auto-audit; offers icon-only Audit trigger and
+        // still expands on card tap without an Eye button.
         expect(autoTriggered, isFalse);
+        expect(find.byKey(const Key('approval-inspect-eye')), findsNothing);
         expect(find.byKey(const Key('approval-audit-trigger')), findsOneWidget);
         expect(find.byKey(const Key('approval-audit-loading')), findsNothing);
 
-        // First tap -> fails gracefully with StudioRefreshMorphButton Retry.
+        await tester.tap(find.text('Review command'));
+        await tester.pumpAndSettle();
+        expect(find.text('Inspect command'), findsOneWidget);
+        expect(find.byKey(const Key('approval-audit-idle')), findsOneWidget);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+        expect(find.text('Inspect command'), findsNothing);
+
+        // First tap -> fails gracefully with StudioRefreshMorphButton Retry
+        // without opening the Inspect sheet.
         await tester.tap(find.byKey(const Key('approval-audit-trigger')));
         await tester.pumpAndSettle();
         expect(manualRuns, 1);
+        expect(find.text('Inspect command'), findsNothing);
         expect(find.byKey(const Key('approval-audit-error')), findsOneWidget);
         expect(find.byType(StudioRefreshMorphButton), findsOneWidget);
         expect(find.byTooltip('Retry script audit'), findsOneWidget);
 
-        // Retry -> succeeds with Intent mismatch callout.
+        // Retry -> succeeds with Intent mismatch callout without opening sheet.
         await tester.ensureVisible(find.byTooltip('Retry script audit'));
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Retry script audit'));
         await tester.pumpAndSettle();
         expect(manualRuns, 2);
+        expect(find.text('Inspect command'), findsNothing);
         expect(
           find.byKey(const Key('approval-audit-mismatch')),
           findsOneWidget,
         );
         expect(find.text('Intent mismatch'), findsOneWidget);
+        if (_capture) {
+          await _saveCapture(
+            tester,
+            frameKey,
+            'build/design-previews/approval-audit-verify/ready-light-200.png',
+          );
+        }
         expect(tester.takeException(), isNull);
       },
     );
 
     testWidgets(
-      'replacing the approval request retires an open Eye inspect sheet and surfaces partial audit caution',
+      'replacing the approval request retires an open inspect sheet and surfaces partial audit caution',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
@@ -475,8 +521,8 @@ void main() {
         expect(find.byKey(const Key('approval-audit-matches')), findsNothing);
         expect(find.text('Partial audit'), findsOneWidget);
 
-        // Open Eye inspect sheet for reqA, then replace with reqB.
-        await tester.tap(find.byKey(const Key('approval-inspect-eye')));
+        // Open inspect sheet by tapping the audit component for reqA, then replace with reqB.
+        await tester.tap(find.byKey(const Key('approval-audit-ready')));
         await tester.pumpAndSettle();
         expect(find.text('Inspect command'), findsOneWidget);
 
@@ -487,6 +533,66 @@ void main() {
         expect(find.text('Inspect command'), findsNothing);
         expect(respondedFor, isEmpty);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('non-command approvals do not open Inspect command when tapped', (
+      tester,
+    ) async {
+      final networkReq = GatewayApprovalRequest.fromEventData({
+        'kind': 'network',
+        'host': 'docs.example.org',
+        'label': 'Reference website',
+        'choices': ['once', 'deny'],
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: GatewayApprovalPanel(
+              request: networkReq,
+              onRespond: (_, _) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Review website access'));
+      await tester.pumpAndSettle();
+      expect(find.text('Inspect command'), findsNothing);
+    });
+
+    testWidgets(
+      'tapping disabled footer buttons while busy does not open Inspect command',
+      (tester) async {
+        final request = makePythonRequest();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: Scaffold(
+              body: GatewayApprovalPanel(
+                request: request,
+                busy: true,
+                enabled: false,
+                onRespond: (_, _) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Approve once'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Reject'));
+        await tester.pumpAndSettle();
+        expect(find.text('Inspect command'), findsNothing);
+
+        // Tapping the command review area itself still expands for inspection.
+        await tester.tap(find.text('Review command'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('Inspect command'), findsOneWidget);
       },
     );
   });

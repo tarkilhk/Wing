@@ -1133,10 +1133,12 @@ void main() {
         findsNothing,
       );
 
-      // Accented Eye opens Inspect command sheet with full details.
-      await tester.ensureVisible(find.byKey(const Key('approval-inspect-eye')));
+      // Tapping the audit component opens Inspect command sheet with full details;
+      // no Eye button is shown in the header.
+      expect(find.byKey(const Key('approval-inspect-eye')), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('approval-audit-ready')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('approval-inspect-eye')));
+      await tester.tap(find.byKey(const Key('approval-audit-ready')));
       await tester.pumpAndSettle();
       expect(find.text('Inspect command'), findsOneWidget);
       expect(

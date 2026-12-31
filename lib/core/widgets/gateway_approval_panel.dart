@@ -24,6 +24,7 @@ class ApprovalRequestDetails extends StatelessWidget {
     this.showDetailsDisclosure = true,
     this.codeMaxHeight = 148,
     this.wrapCode = true,
+    this.interactiveCode = true,
     this.beforeSubject,
   });
 
@@ -32,6 +33,7 @@ class ApprovalRequestDetails extends StatelessWidget {
   final bool showDetailsDisclosure;
   final double codeMaxHeight;
   final bool wrapCode;
+  final bool interactiveCode;
   final Widget? beforeSubject;
 
   @override
@@ -115,6 +117,7 @@ class ApprovalRequestDetails extends StatelessWidget {
             language: request.highlightLanguage,
             maxHeight: codeMaxHeight,
             wrap: wrapCode,
+            interactive: interactiveCode,
           ),
         ] else ...[
           viewportSelection(
@@ -202,12 +205,14 @@ class _ApprovalCodeBox extends StatefulWidget {
     required this.language,
     required this.maxHeight,
     required this.wrap,
+    this.interactive = true,
   });
 
   final String code;
   final String? language;
   final double maxHeight;
   final bool wrap;
+  final bool interactive;
 
   @override
   State<_ApprovalCodeBox> createState() => _ApprovalCodeBoxState();
@@ -219,6 +224,21 @@ class _ApprovalCodeBoxState extends State<_ApprovalCodeBox> {
   @override
   Widget build(BuildContext context) {
     final tokens = WingTokens.of(context);
+    final codeView = SourceCodeText(
+      text: widget.code,
+      language: widget.language,
+      wrap: widget.wrap,
+      maxHeight: widget.maxHeight,
+      style: tokens.typography.mono.copyWith(
+        height: 1.45,
+        color: tokens.onSurface,
+      ),
+      onOverflowChanged: (overflow) {
+        if (mounted && _overflowing != overflow) {
+          setState(() => _overflowing = overflow);
+        }
+      },
+    );
     return Container(
       key: const Key('approval-code-box'),
       decoration: BoxDecoration(
@@ -231,21 +251,9 @@ class _ApprovalCodeBoxState extends State<_ApprovalCodeBox> {
         children: [
           Padding(
             padding: const EdgeInsets.all(10),
-            child: SourceCodeText(
-              text: widget.code,
-              language: widget.language,
-              wrap: widget.wrap,
-              maxHeight: widget.maxHeight,
-              style: tokens.typography.mono.copyWith(
-                height: 1.45,
-                color: tokens.onSurface,
-              ),
-              onOverflowChanged: (overflow) {
-                if (mounted && _overflowing != overflow) {
-                  setState(() => _overflowing = overflow);
-                }
-              },
-            ),
+            child: widget.interactive
+                ? codeView
+                : IgnorePointer(child: codeView),
           ),
           if (_overflowing)
             Positioned(
@@ -1326,6 +1334,7 @@ class _ApprovalPanelState extends State<GatewayApprovalPanel> {
   }
 
   Future<void> _openInspectSheet() async {
+    if (_inspectSheetRoute != null && _inspectSheetRoute!.isActive) return;
     final expectedRequest = widget.request;
     final expectedIdentity = widget.requestIdentity;
     final navigator = Navigator.of(context);
@@ -1461,6 +1470,248 @@ class _ApprovalPanelState extends State<GatewayApprovalPanel> {
               ? tokens.dangerSurface
               : tokens.blocked.withValues(alpha: 0.14);
           final leadFg = mismatch ? tokens.danger : tokens.blocked;
+          final canInspect = isCommand && !_denying;
+          final reviewSection = Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Pinned header: never scrolls away with long scripts.
+                Row(
+                  children: [
+                    Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: leadBg,
+                        borderRadius: WingRadius.control,
+                      ),
+                      child: Icon(
+                        mismatch
+                            ? Icons.warning_amber_rounded
+                            : Icons.shield_outlined,
+                        size: 15,
+                        color: leadFg,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Semantics(
+                              header: true,
+                              child: Text(
+                                widget.request.title,
+                                style: theme.textTheme.titleMedium,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          if (widget.total > 1) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.surface,
+                                borderRadius: WingRadius.control,
+                                border: Border.all(color: tokens.border),
+                              ),
+                              child: Text(
+                                '${widget.position}/${widget.total}',
+                                style: tokens.typography.label.copyWith(
+                                  color: tokens.muted,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (showOnDemandAudit)
+                      StudioRefreshMorphButton(
+                        key: const Key('approval-audit-trigger'),
+                        tooltip: 'Audit command',
+                        icon: Icons.manage_search_rounded,
+                        iconSize: 20,
+                        color: tokens.accent,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: widget.auditState.isLoading
+                            ? null
+                            : widget.onRunAudit,
+                      ),
+                    if (isCommand)
+                      StudioButtonPress(
+                        child: IconButton(
+                          key: const Key('approval-copy-command'),
+                          tooltip: 'Copy command',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _copySubject,
+                          icon: Icon(
+                            _copied ? Icons.check : Icons.copy_outlined,
+                            size: 18,
+                            color: _copied ? tokens.success : tokens.muted,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: bodyMaxHeight),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (widget.error case final message?) ...[
+                          StudioError(
+                            message,
+                            icon: Icons.rule_outlined,
+                            framed: false,
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        ApprovalRequestDetails(
+                          request: widget.request,
+                          compactBoundary: true,
+                          showDetailsDisclosure:
+                              widget.request.boundary == null &&
+                              !widget.request.hasNonLocalRunsOn,
+                          codeMaxHeight: 112,
+                          interactiveCode: !canInspect,
+                          beforeSubject:
+                              widget.auditState.status !=
+                                  ApprovalAuditStatus.idle
+                              ? _ApprovalAuditCard(
+                                  auditState: widget.auditState,
+                                  expandedDetails: false,
+                                  onRetry: widget.onRunAudit,
+                                )
+                              : null,
+                        ),
+                        if (widget.request.isSchedule &&
+                            widget.request.hasJobs) ...[
+                          const SizedBox(height: 8),
+                          for (final job in widget.request.jobs)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: StudioSelectionTile(
+                                key: ValueKey('approval-job-${job.index}'),
+                                value: _selectedJobIndices.contains(job.index),
+                                onChanged: widget.enabled && !widget.busy
+                                    ? (selected) => setState(() {
+                                        if (selected) {
+                                          _selectedJobIndices.add(job.index);
+                                        } else {
+                                          _selectedJobIndices.remove(job.index);
+                                        }
+                                      })
+                                    : null,
+                                title: Text(
+                                  '${job.index}. ${job.name.isNotEmpty ? job.name : job.summary}',
+                                ),
+                                subtitle:
+                                    job.name.isNotEmpty &&
+                                        job.summary.isNotEmpty
+                                    ? Text(job.summary)
+                                    : job.schedule != null
+                                    ? Text(job.schedule!)
+                                    : null,
+                              ),
+                            ),
+                          Text(
+                            _selectedJobIndices.isEmpty
+                                ? 'Select at least one routine to allow'
+                                : '${_selectedJobIndices.length} of ${widget.request.jobs.length} selected',
+                            key: const Key('approval-jobs-count'),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                        if (widget.request.isSandbox) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            widget.request.scopeDescription,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: tokens.muted,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+          final footerSection = Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_denying) ...[
+                  viewportSelection(
+                    TextField(
+                      controller: _reason,
+                      autofocus: true,
+                      enabled: widget.enabled && !widget.busy,
+                      maxLength: 500,
+                      // Keep the decision row reachable when the keyboard
+                      // leaves a short transcript. Top padding would push
+                      // it below that viewport.
+                      scrollPadding: const EdgeInsets.only(
+                        bottom: kMinInteractiveDimension,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Reason (optional)',
+                      ),
+                      onSubmitted: widget.enabled && !widget.busy
+                          ? (_) => _dispatch(
+                              GatewayApprovalChoice.deny,
+                              _reason.text,
+                            )
+                          : null,
+                      selectionWidthStyle: .tight,
+                    ),
+                  ),
+                  StudioFormActions(
+                    onCancel: widget.busy
+                        ? null
+                        : () => setState(() => _denying = false),
+                    onConfirm: widget.enabled && !widget.busy
+                        ? () => _dispatch(
+                            GatewayApprovalChoice.deny,
+                            _reason.text,
+                          )
+                        : null,
+                    confirmLabel: 'Reject request',
+                    confirmIcon: Icons.block,
+                  ),
+                ] else
+                  _buildActionBar(
+                    context,
+                    allowEnabled: allowEnabled,
+                    rejectEnabled: rejectEnabled,
+                    mismatch: mismatch,
+                    guardNote:
+                        !widget.request.isSchedule &&
+                            widget.request.description.isNotEmpty
+                        ? widget.request.description
+                        : null,
+                  ),
+              ],
+            ),
+          );
 
           return Column(
             mainAxisSize: MainAxisSize.min,
@@ -1477,270 +1728,31 @@ class _ApprovalPanelState extends State<GatewayApprovalPanel> {
                 ),
                 const SizedBox(height: 8),
               ],
-              Container(
+              Material(
                 key: const Key('approval-card'),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: tokens.raised,
+                color: tokens.raised,
+                shape: RoundedRectangleBorder(
                   borderRadius: WingRadius.card,
-                  border: Border.all(color: cardBorder),
+                  side: BorderSide(color: cardBorder),
                 ),
+                clipBehavior: Clip.antiAlias,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Pinned header: never scrolls away with long scripts.
-                    Row(
-                      children: [
-                        Container(
-                          width: 24,
-                          height: 24,
-                          decoration: BoxDecoration(
-                            color: leadBg,
-                            borderRadius: WingRadius.control,
-                          ),
-                          child: Icon(
-                            mismatch
-                                ? Icons.warning_amber_rounded
-                                : Icons.shield_outlined,
-                            size: 15,
-                            color: leadFg,
+                    if (canInspect)
+                      StudioButtonPress(
+                        child: Semantics(
+                          onTapHint: 'Inspect command',
+                          child: InkWell(
+                            onTap: _openInspectSheet,
+                            child: reviewSection,
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Flexible(
-                                child: Semantics(
-                                  header: true,
-                                  child: Text(
-                                    widget.request.title,
-                                    style: theme.textTheme.titleMedium,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                              if (widget.total > 1) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 1,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: tokens.surface,
-                                    borderRadius: WingRadius.control,
-                                    border: Border.all(color: tokens.border),
-                                  ),
-                                  child: Text(
-                                    '${widget.position}/${widget.total}',
-                                    style: tokens.typography.label.copyWith(
-                                      color: tokens.muted,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        if (showOnDemandAudit)
-                          StudioRefreshMorphButton(
-                            key: const Key('approval-audit-trigger'),
-                            tooltip: 'Audit command',
-                            icon: Icons.manage_search_rounded,
-                            iconSize: 20,
-                            color: tokens.accent,
-                            visualDensity: VisualDensity.compact,
-                            onPressed: widget.auditState.isLoading
-                                ? null
-                                : widget.onRunAudit,
-                          ),
-                        if (isCommand) ...[
-                          StudioButtonPress(
-                            child: IconButton(
-                              key: const Key('approval-copy-command'),
-                              tooltip: 'Copy command',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: _copySubject,
-                              icon: Icon(
-                                _copied ? Icons.check : Icons.copy_outlined,
-                                size: 18,
-                                color: _copied ? tokens.success : tokens.muted,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 2),
-                          StudioButtonPress(
-                            child: IconButton(
-                              key: const Key('approval-inspect-eye'),
-                              tooltip: 'Inspect command',
-                              visualDensity: VisualDensity.compact,
-                              style: IconButton.styleFrom(
-                                foregroundColor: tokens.accent,
-                                backgroundColor: tokens.accent.withValues(
-                                  alpha: 0.14,
-                                ),
-                                side: BorderSide(
-                                  color: tokens.accent.withValues(alpha: 0.45),
-                                ),
-                              ),
-                              onPressed: _openInspectSheet,
-                              icon: const Icon(
-                                Icons.visibility_outlined,
-                                size: 19,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: bodyMaxHeight),
-                      child: SingleChildScrollView(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (widget.error case final message?) ...[
-                              StudioError(
-                                message,
-                                icon: Icons.rule_outlined,
-                                framed: false,
-                              ),
-                              const SizedBox(height: 8),
-                            ],
-                            ApprovalRequestDetails(
-                              request: widget.request,
-                              compactBoundary: true,
-                              showDetailsDisclosure:
-                                  widget.request.boundary == null &&
-                                  !widget.request.hasNonLocalRunsOn,
-                              codeMaxHeight: 112,
-                              beforeSubject:
-                                  widget.auditState.status !=
-                                      ApprovalAuditStatus.idle
-                                  ? _ApprovalAuditCard(
-                                      auditState: widget.auditState,
-                                      expandedDetails: false,
-                                      onRetry: widget.onRunAudit,
-                                    )
-                                  : null,
-                            ),
-                            if (widget.request.isSchedule &&
-                                widget.request.hasJobs) ...[
-                              const SizedBox(height: 8),
-                              for (final job in widget.request.jobs)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 6),
-                                  child: StudioSelectionTile(
-                                    key: ValueKey('approval-job-${job.index}'),
-                                    value: _selectedJobIndices.contains(
-                                      job.index,
-                                    ),
-                                    onChanged: widget.enabled && !widget.busy
-                                        ? (selected) => setState(() {
-                                            if (selected) {
-                                              _selectedJobIndices.add(
-                                                job.index,
-                                              );
-                                            } else {
-                                              _selectedJobIndices.remove(
-                                                job.index,
-                                              );
-                                            }
-                                          })
-                                        : null,
-                                    title: Text(
-                                      '${job.index}. ${job.name.isNotEmpty ? job.name : job.summary}',
-                                    ),
-                                    subtitle:
-                                        job.name.isNotEmpty &&
-                                            job.summary.isNotEmpty
-                                        ? Text(job.summary)
-                                        : job.schedule != null
-                                        ? Text(job.schedule!)
-                                        : null,
-                                  ),
-                                ),
-                              Text(
-                                _selectedJobIndices.isEmpty
-                                    ? 'Select at least one routine to allow'
-                                    : '${_selectedJobIndices.length} of ${widget.request.jobs.length} selected',
-                                key: const Key('approval-jobs-count'),
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                            if (widget.request.isSandbox) ...[
-                              const SizedBox(height: 8),
-                              Text(
-                                widget.request.scopeDescription,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: tokens.muted,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    if (_denying) ...[
-                      viewportSelection(
-                        TextField(
-                          controller: _reason,
-                          autofocus: true,
-                          enabled: widget.enabled && !widget.busy,
-                          maxLength: 500,
-                          // Keep the decision row reachable when the keyboard
-                          // leaves a short transcript. Top padding would push
-                          // it below that viewport.
-                          scrollPadding: const EdgeInsets.only(
-                            bottom: kMinInteractiveDimension,
-                          ),
-                          decoration: const InputDecoration(
-                            labelText: 'Reason (optional)',
-                          ),
-                          onSubmitted: widget.enabled && !widget.busy
-                              ? (_) => _dispatch(
-                                  GatewayApprovalChoice.deny,
-                                  _reason.text,
-                                )
-                              : null,
-                          selectionWidthStyle: .tight,
-                        ),
-                      ),
-                      StudioFormActions(
-                        onCancel: widget.busy
-                            ? null
-                            : () => setState(() => _denying = false),
-                        onConfirm: widget.enabled && !widget.busy
-                            ? () => _dispatch(
-                                GatewayApprovalChoice.deny,
-                                _reason.text,
-                              )
-                            : null,
-                        confirmLabel: 'Reject request',
-                        confirmIcon: Icons.block,
-                      ),
-                    ] else
-                      _buildActionBar(
-                        context,
-                        allowEnabled: allowEnabled,
-                        rejectEnabled: rejectEnabled,
-                        mismatch: mismatch,
-                        guardNote:
-                            !widget.request.isSchedule &&
-                                widget.request.description.isNotEmpty
-                            ? widget.request.description
-                            : null,
-                      ),
+                      )
+                    else
+                      reviewSection,
+                    footerSection,
                   ],
                 ),
               ),
@@ -2022,7 +2034,7 @@ class _ApprovalInspectSheetState extends State<_ApprovalInspectSheet> {
                       Icon(
                         mismatch
                             ? Icons.warning_amber_rounded
-                            : Icons.visibility_outlined,
+                            : Icons.shield_outlined,
                         size: 18,
                         color: mismatch ? tokens.danger : tokens.accent,
                       ),
