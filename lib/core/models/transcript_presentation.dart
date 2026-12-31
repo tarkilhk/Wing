@@ -13,6 +13,7 @@ final class TranscriptPresentation {
     required TranscriptReader reader,
     required this.timeline,
     required this.needsInput,
+    this.inputNeededLabel,
     required this.turnAdmissionBlocked,
   }) : readingIdentity = reader,
        history = TranscriptHistoryPresentation._(
@@ -37,6 +38,7 @@ final class TranscriptPresentation {
   final String streaming;
   final bool hasMessages;
   final bool needsInput;
+  final String? inputNeededLabel;
   final bool turnAdmissionBlocked;
   final TranscriptPosition readingPosition;
   final void Function(TranscriptBookmark? resume, {int? readThrough})

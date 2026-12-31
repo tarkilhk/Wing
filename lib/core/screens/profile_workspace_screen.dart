@@ -279,6 +279,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   RemoteAgentsSession? _hostRemoteAgents;
   String? _hostRemoteAgentsIdentity;
+  final _transcriptController = ConversationTranscriptController();
 
   void _releaseHostRemoteAgents() {
     _hostRemoteAgents?.dispose();
@@ -4048,6 +4049,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       child: ConversationLayout(
         needsInput: chat.runtime.needsInput,
         transcript: ProfileTranscript(
+          controller: _transcriptController,
           outcomes: chat.outcomes,
           key: ValueKey((
             chat.key,
@@ -4059,6 +4061,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             reader: chat.reading,
             timeline: timeline,
             needsInput: chat.runtime.needsInput,
+            inputNeededLabel: chat.runtime.inputNeededLabel,
             turnAdmissionBlocked: chat.runtime.blocksTurnAdmission,
           ),
           openingContent: chat.runtime.opening
@@ -5435,6 +5438,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     switch (action) {
       case ComposerAction.send:
         _clearSteerError(chat, composerOnly: true);
+        unawaited(_transcriptController.showLatest());
         final notification = await _runValue(
           () => controller.send(
             chat,

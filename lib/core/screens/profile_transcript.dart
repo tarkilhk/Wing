@@ -646,10 +646,10 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
   late String _streaming;
   Object? _streamingPresentationId;
   String? _segment;
-  late final _jumpLabel = ValueNotifier<String?>(
+  late final _jump = ValueNotifier<({String label, bool attention})?>(
     widget.focusedMessageId == null &&
             widget.presentation.readingPosition.resume != null
-        ? 'Latest'
+        ? (label: 'Latest', attention: false)
         : null,
   );
 
@@ -986,7 +986,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     });
   }
 
-  bool _isTailBottomVisible() {
+  bool _isTailVisible() {
     final tailContext = _tail.currentContext;
     final viewportContext = _viewport.currentContext;
     if (tailContext == null || viewportContext == null) return false;
@@ -1004,8 +1004,9 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     final viewportBottom = viewportTop + viewportBox.size.height;
     final tailTop = tailBox.localToGlobal(Offset.zero).dy;
     final tailBottom = tailTop + tailBox.size.height;
-    return tailBottom <= viewportBottom + 8 &&
-        tailBottom - math.max(viewportTop, tailTop) >= 48;
+    final visibleTop = math.max(viewportTop, tailTop);
+    final visibleBottom = math.min(viewportBottom, tailBottom);
+    return visibleBottom - visibleTop > 4;
   }
 
   void _updateJump() {
@@ -1030,20 +1031,22 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
       }
     }
     final attention = widget.presentation.needsInput;
-    // Never replace a visible approval/input card's bottom action buttons with
-    // the separate "Input needed" jump bar when the tail's bottom is on screen.
-    if (attention && _isTailBottomVisible()) {
-      _jumpLabel.value = null;
+    // Never float an attention jump chip over an approval, question, or secure
+    // input card that is already visible on screen.
+    if (attention && _isTailVisible()) {
+      _jump.value = null;
       return;
     }
-    _jumpLabel.value =
+    final attentionLabel =
+        widget.presentation.inputNeededLabel ?? 'Input needed';
+    _jump.value =
         distance <= 24 || (distance <= 48 && !_hasNewContent && !attention)
         ? null
         : attention
-        ? 'Input needed'
+        ? (label: attentionLabel, attention: true)
         : _hasNewContent
-        ? 'New activity'
-        : 'Latest';
+        ? (label: 'New activity', attention: false)
+        : (label: 'Latest', attention: false);
   }
 
   Future<void> _latest() async {
@@ -1143,14 +1146,25 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     _newestId = newest;
     _streaming = widget.presentation.streaming;
     _segment = widget.presentation.segment;
+    final revealNewInput =
+        !oldWidget.presentation.needsInput &&
+        widget.presentation.needsInput &&
+        !_userScrolling &&
+        !_scroll.position.isScrollingNotifier.value &&
+        _centerMessage == null &&
+        _readingThrough == null &&
+        widget.presentation.readingPosition.resume == null &&
+        _latestDistance <= 180;
     if (_scroll.hasExpansionAnchor &&
         oldWidget.presentation.timeline.hasLiveMessage !=
             widget.presentation.timeline.hasLiveMessage) {
       // First-token insertion can move an expanded sibling without changing
       // its height. Retain its content position across this structural change.
       _scroll.preserveReaderAnchor(_scroll.expansionRow);
-    } else {
+    } else if (!revealNewInput) {
       _preserveReaderAnchor(growingRow);
+    } else {
+      _scroll.preserveReaderAnchor(null);
     }
     _streamingPresentationId = widget.presentation.timeline.entries
         .where((entry) => entry.streaming)
@@ -1168,6 +1182,9 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
       if (latestAfterReplacement) {
         unawaited(_latest());
         return;
+      }
+      if (revealNewInput && !_userScrolling) {
+        _scroll.jumpTo(0);
       }
       _scheduleReadingObservation();
       _updateJump();
@@ -1224,7 +1241,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     WidgetsBinding.instance.removeObserver(this);
     if (widget.controller?._state == this) widget.controller?._state = null;
     _scroll.dispose();
-    _jumpLabel.dispose();
+    _jump.dispose();
     _railViewport.dispose();
     super.dispose();
   }
@@ -1873,20 +1890,43 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
         ),
       ),
     );
-    final navigation = ValueListenableBuilder<String?>(
-      valueListenable: _jumpLabel,
-      builder: (_, label, _) => label != null
+    final tokens = WingTokens.of(context);
+    final navigation = ValueListenableBuilder<({String label, bool attention})?>(
+      valueListenable: _jump,
+      builder: (_, state, _) => state != null
           ? Center(
-              child: TranscriptLatestButton(
-                key: const ValueKey('jump-to-latest'),
-                onPressed: _latest,
-                label: label,
-                icon: label == 'Input needed'
-                    ? Icons.question_answer_outlined
-                    : Icons.arrow_downward,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: WingSpacing.lg),
+                child: TranscriptLatestButton(
+                  key: const ValueKey('jump-to-latest'),
+                  onPressed: _latest,
+                  label: state.label,
+                  icon: Icons.arrow_downward,
+                  attention: state.attention,
+                ),
               ),
             )
           : const SizedBox.shrink(),
+    );
+    final bottomScrim = ValueListenableBuilder<({String label, bool attention})?>(
+      valueListenable: _jump,
+      builder: (_, state, _) => state == null
+          ? const SizedBox.shrink()
+          : IgnorePointer(
+              child: Container(
+                height: 44,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      tokens.surface.withValues(alpha: 0),
+                      tokens.surface.withValues(alpha: .9),
+                    ],
+                  ),
+                ),
+              ),
+            ),
     );
     final needsInput = widget.presentation.needsInput;
     if (CompletionDiagnostics.enabled) {
@@ -1934,101 +1974,74 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
               !showOpening &&
               !showWelcome &&
               (ConversationPresentationScope.maybeOf(context)?.visible ?? true);
-          final body = Flex(
-            direction: sideNavigation ? Axis.horizontal : Axis.vertical,
+          final body = Stack(
+            key: _viewport,
+            fit: StackFit.expand,
             children: [
-              Expanded(
-                child: Stack(
-                  key: _viewport,
-                  fit: StackFit.expand,
-                  children: [
-                    ScrollCaptureViewport(
-                      controller: _scroll,
-                      onCaptureChanged: (active) {
-                        _capturing = active;
-                        widget.onCaptureChanged?.call(active);
-                      },
-                      child: NotificationListener<MarkdownContentWillChange>(
-                        onNotification: (event) {
-                          _preserveReaderAnchor(
-                            event.source
-                                .findAncestorRenderObjectOfType<
-                                  TranscriptAnchorBox
-                                >(),
-                          );
-                          _scheduleReadingObservation();
-                          if (_restoringMarkdown) {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              _finishMarkdownRestoration();
-                            });
-                          }
-                          return false;
-                        },
-                        child: transcript,
-                      ),
-                    ),
-                    if (_restoringMarkdown &&
-                        presentation.history.error != null)
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        child: Material(
-                          color: Theme.of(context).colorScheme.surface,
-                          child: Padding(
-                            padding: EdgeInsets.fromLTRB(
-                              WingSpacing.lg + extraHorizontal,
-                              WingSpacing.lg,
-                              WingSpacing.lg + extraHorizontal,
-                              WingSpacing.lg,
-                            ),
-                            child: _historyEdge(),
-                          ),
-                        ),
-                      ),
-                    if (!needsInput)
-                      Positioned(
-                        bottom: 8,
-                        left: 0,
-                        right: 0,
-                        child: navigation,
-                      ),
-                    if (showRail)
-                      Positioned.fill(
-                        child: TranscriptTimelineRail(
-                          entries: _railEntries,
-                          viewportState: _railViewport,
-                          busyRowId: widget.timelineBusyRowId,
-                          onJump: _jumpToTimelineEntry,
-                          onScrollToFraction: _scrollToTimelineFraction,
-                        ),
-                      ),
-                  ],
+              ScrollCaptureViewport(
+                controller: _scroll,
+                onCaptureChanged: (active) {
+                  _capturing = active;
+                  widget.onCaptureChanged?.call(active);
+                },
+                child: NotificationListener<MarkdownContentWillChange>(
+                  onNotification: (event) {
+                    _preserveReaderAnchor(
+                      event.source
+                          .findAncestorRenderObjectOfType<
+                            TranscriptAnchorBox
+                          >(),
+                    );
+                    _scheduleReadingObservation();
+                    if (_restoringMarkdown) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        _finishMarkdownRestoration();
+                      });
+                    }
+                    return false;
+                  },
+                  child: transcript,
                 ),
               ),
-              // A floating navigation button can intercept taps on form actions.
-              // Keep the transcript mounted while input gains its own row or,
-              // in a short viewport, a separate navigation gutter.
-              if (needsInput)
-                ValueListenableBuilder<String?>(
-                  valueListenable: _jumpLabel,
-                  builder: (_, label, _) => label == null
-                      ? const SizedBox.shrink()
-                      : Padding(
-                          padding: sideNavigation
-                              ? const EdgeInsets.symmetric(
-                                  horizontal: WingSpacing.sm,
-                                )
-                              : const EdgeInsets.symmetric(
-                                  vertical: WingSpacing.sm,
-                                ),
-                          child: sideNavigation
-                              ? SizedBox(
-                                  width: kMinInteractiveDimension,
-                                  child: navigation,
-                                )
-                              : navigation,
-                        ),
+              if (_restoringMarkdown && presentation.history.error != null)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: Material(
+                    color: Theme.of(context).colorScheme.surface,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        WingSpacing.lg + extraHorizontal,
+                        WingSpacing.lg,
+                        WingSpacing.lg + extraHorizontal,
+                        WingSpacing.lg,
+                      ),
+                      child: _historyEdge(),
+                    ),
+                  ),
+                ),
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: bottomScrim,
+              ),
+              Positioned(
+                bottom: 10,
+                left: 0,
+                right: 0,
+                child: navigation,
+              ),
+              if (showRail)
+                Positioned.fill(
+                  child: TranscriptTimelineRail(
+                    entries: _railEntries,
+                    viewportState: _railViewport,
+                    busyRowId: widget.timelineBusyRowId,
+                    onJump: _jumpToTimelineEntry,
+                    onScrollToFraction: _scrollToTimelineFraction,
+                  ),
                 ),
             ],
           );

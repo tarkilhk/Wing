@@ -2054,13 +2054,39 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
         'command': 'test command',
       });
       await rebuildPresentation(tester);
-      expect(find.byTooltip('Input needed'), findsOneWidget);
+      expect(find.byTooltip('Approval waiting'), findsOneWidget);
+      expect(find.text('Approval waiting'), findsOneWidget);
+      expect(find.byIcon(Icons.question_answer_outlined), findsNothing);
+      expect(
+        find.descendant(of: jump, matching: find.byIcon(Icons.arrow_downward)),
+        findsOneWidget,
+      );
+      expect(tester.getSize(jump).height, greaterThanOrEqualTo(48));
       final before = host.calls.length;
       await tester.tap(jump);
       await tester.pumpAndSettle();
       expect(chat.reading.readingPosition.resume, isNull);
       expect(chat.runtime.approval, isNotNull);
       expect(host.calls.length, before);
+    },
+  );
+
+  testWidgets(
+    'newly arrived approval near bottom auto-reveals without showing jump chip',
+    (tester) async {
+      await show(tester);
+      final scroll = tester.widget<ScrollView>(list).controller!;
+      scroll.jumpTo(72);
+      await tester.pumpAndSettle();
+      chat.reading.recordReading(null);
+      runtime.receiveApproval({
+        'request_id': 'near-bottom-approval',
+        'command': 'echo ok',
+      });
+      await rebuildPresentation(tester);
+      await tester.pumpAndSettle();
+      expect(scroll.offset, closeTo(0, 1));
+      expect(jump, findsNothing);
     },
   );
 
@@ -2076,7 +2102,8 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
     )!;
     runtime.receiveSecure(request);
     await rebuildPresentation(tester);
-    expect(find.byTooltip('Input needed'), findsOneWidget);
+    expect(find.byTooltip('Confirm login save'), findsOneWidget);
+    expect(find.text('Confirm login save'), findsOneWidget);
     final before = host.calls.length;
     await tester.tap(jump);
     await tester.pumpAndSettle();
@@ -2100,13 +2127,13 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
       )!,
     );
     await rebuildPresentation(tester);
-    expect(find.byTooltip('Input needed'), findsOneWidget);
+    expect(find.byTooltip('Confirm login save'), findsOneWidget);
     final before = host.calls.length;
 
     runtime.reconcileOpenRequests(const []);
     await rebuildPresentation(tester);
 
-    expect(find.byTooltip('Input needed'), findsNothing);
+    expect(find.byTooltip('Confirm login save'), findsNothing);
     expect(find.byTooltip('New activity').hitTestable(), findsOneWidget);
     expect(chat.reading.readingPosition.resume, isNotNull);
     await tester.tap(jump);

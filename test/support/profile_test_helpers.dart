@@ -239,6 +239,7 @@ Widget buildTestProfileTranscript({
           : chat.reading.messages.length,
     ),
     needsInput: chat.runtime.needsInput,
+    inputNeededLabel: chat.runtime.inputNeededLabel,
     turnAdmissionBlocked: chat.runtime.blocksTurnAdmission,
   ),
   openingContent: chat.runtime.opening

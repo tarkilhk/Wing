@@ -3964,7 +3964,14 @@ void main() {
           expect(
             find.descendant(
               of: attention,
-              matching: find.byTooltip('Input needed'),
+              matching: find.byTooltip('Question waiting'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: attention,
+              matching: find.text('Question waiting'),
             ),
             findsOneWidget,
           );

@@ -194,6 +194,32 @@ class ChatRuntimeObservation {
   String? get tool => mainToolActivity?.name;
   bool get needsInput =>
       approvals.isNotEmpty || pendingQuestion != null || secureInput != null;
+
+  /// Prompt-specific attention label shown when scrolled away from a pending
+  /// approval, question, or sensitive prompt.
+  String? get inputNeededLabel {
+    if (approvals.isNotEmpty) {
+      final count = approvalTotal > approvals.length
+          ? approvalTotal
+          : approvals.length;
+      return count > 1 ? '$count approvals waiting' : 'Approval waiting';
+    }
+    if (pendingQuestion != null) {
+      final count = questions?.pendingCount ?? 1;
+      return count > 1 ? '$count questions waiting' : 'Question waiting';
+    }
+    final secure = secureInput;
+    if (secure != null) {
+      return switch (secure.kind) {
+        GatewaySensitivePromptKind.sudo => 'Password needed',
+        GatewaySensitivePromptKind.secret => 'Secret needed',
+        GatewaySensitivePromptKind.vaultUnlock => 'Vault unlock needed',
+        GatewaySensitivePromptKind.vaultSaveLogin => 'Confirm login save',
+        GatewaySensitivePromptKind.vaultCode => 'Code needed',
+      };
+    }
+    return null;
+  }
   bool get executionActive =>
       execution == ChatExecution.submitting ||
       execution == ChatExecution.running;

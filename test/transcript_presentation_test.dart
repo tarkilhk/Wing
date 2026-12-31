@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:wing/core/models/gateway_sensitive_prompt.dart';
 import 'package:wing/core/models/hermes_question.dart';
 import 'package:wing/core/models/chat_runtime.dart';
 import 'package:wing/core/models/transcript_position.dart';
@@ -218,5 +219,51 @@ void main() {
     expect(second.readingPosition.resume?.messageId, 20);
     expect(captured.readingPosition.resume?.messageId, 80);
     expect(first.capture().readingPosition.resume?.messageId, 120);
+  });
+
+  test('inputNeededLabel adapts to approvals, questions, and secure prompts', () {
+    final runtime = execution.ChatRuntime(runtimeId: 'labels');
+    expect(runtime.observation.inputNeededLabel, isNull);
+
+    runtime.receiveApproval({'request_id': 'a1', 'command': 'ls'});
+    expect(runtime.observation.inputNeededLabel, 'Approval waiting');
+
+    runtime.receiveApproval({'request_id': 'a2', 'command': 'pwd'});
+    expect(runtime.observation.inputNeededLabel, '2 approvals waiting');
+
+    runtime.reconcileOpenRequests(const []);
+    runtime.receiveQuestions({
+      'request_id': 'q1',
+      'question': 'Continue?',
+    });
+    expect(runtime.observation.inputNeededLabel, 'Question waiting');
+
+    runtime.reconcileOpenRequests(const []);
+    runtime.receiveQuestions({
+      'request_id': 'q2',
+      'questions': [
+        {'qid': 'q0', 'question': 'First?'},
+        {'qid': 'q1', 'question': 'Second?'},
+      ],
+    });
+    expect(runtime.observation.inputNeededLabel, '2 questions waiting');
+
+    final expectedSecure = <GatewaySensitivePromptKind, String>{
+      GatewaySensitivePromptKind.sudo: 'Password needed',
+      GatewaySensitivePromptKind.secret: 'Secret needed',
+      GatewaySensitivePromptKind.vaultUnlock: 'Vault unlock needed',
+      GatewaySensitivePromptKind.vaultSaveLogin: 'Confirm login save',
+      GatewaySensitivePromptKind.vaultCode: 'Code needed',
+    };
+    for (final entry in expectedSecure.entries) {
+      runtime.reconcileOpenRequests(const []);
+      runtime.receiveSecure(
+        GatewaySensitivePromptRequest.fromEventData(
+          kind: entry.key,
+          data: {'request_id': 'sec-${entry.key.name}', 'site': 'Example'},
+        )!,
+      );
+      expect(runtime.observation.inputNeededLabel, entry.value);
+    }
   });
 }
