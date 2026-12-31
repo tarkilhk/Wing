@@ -1,7 +1,7 @@
 # Talk to Wing
 
 Wing supports live conversations, speech-to-text dictation and reading replies aloud.
-Live conversations use Hermes's native GPT-Live voice support — no plugin is required.
+Live conversations use Hermes's native GPT-Live voice support, with no plugin required.
 
 ## Choose where speech is processed
 
@@ -49,14 +49,13 @@ notification access; Bluetooth access enables headset routing. The persistent
 notification provides Mute and End voice. Incoming calls or loss of audio focus
 end voice; start a new call when ready.
 
-On **GPT-Live 1.2** models, the call card also offers live **Camera** (with
-front/rear lens switch) and Android **Screen sharing** (with the system consent
-prompt and a persistent foreground screen-share notification). Camera and screen
-sharing are mutually exclusive; camera turns off automatically if you background
-the app or lock the phone, while screen sharing continues across other apps
-until you stop it from the call card or notification. Wing shows a compact
-video timer and lets GPT-Live know when live video stops so it relies on visual
-memory rather than outdated assumptions.
+On GPT-Live 1.2 calls that negotiate video, the call card also offers Camera
+(with front and rear lens switching) and Android screen sharing (with Android's
+screen-capture prompt and an ongoing notification). Only one can run at a time.
+Camera turns off automatically when you leave the app or lock your phone, while
+screen sharing stays live across other apps until you stop it from the call card
+or notification. Wing shows a combined video timer and lets GPT-Live know when
+video stops so it does not assume the old frame is still live.
 
 Voice requests use the original chat's queue and steering controls, preserving
 any typed draft. Review approvals and other required input in that chat. Talking

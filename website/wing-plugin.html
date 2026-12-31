@@ -82,7 +82,7 @@
 <li><strong>Interactive A2UI cards</strong>Choose dates, compare options, and send your selections back to a private chat.</li>
 <li><strong>Email drafts</strong>Review a draft in Wing, then edit and send it in your Android mail app.</li>
 <li><strong>Seven-day usage charts</strong>Track changes in provider allowances and credit balances as readings accumulate. Companion also identifies chats you started in Wing.</li>
-<li><strong>Async A2A remote agents</strong>Delegate long-running tasks from allowed profiles to trusted external A2A v1.0 push agents and receive signed replies back in the originating chat.</li>
+<li><strong>Async A2A remote agents</strong>Hand off long tasks from allowed profiles to external A2A agents and get replies back in the same chat.</li>
 </ul>
 <p>Updating the Android app leaves your server unchanged. You can chat and make GPT Live calls without Companion.</p>
 </section>
@@ -126,11 +126,11 @@
 </section>
 <section id="remote-agents" aria-labelledby="remote-agents-title">
 <h2 id="remote-agents-title">Connect remote A2A agents</h2>
-<p>On Hermes 1.1.2+, Wing Companion <code>0.8.2+</code> adds opt-in standard A2A v1.0 (with v0.3 fallback) delegation (<code>wing_a2a</code> toolset and <code>wing:async</code> skill), unified with Hermes’s native <code>a2a_agents</code> config and coordinated by a single supervised host broker on <code>default</code>.</p>
+<p>On Hermes 1.1.2+, Wing Companion <code>0.8.2+</code> adds opt-in A2A v1.0 and v0.3 delegation (the <code>wing_a2a</code> toolset and <code>wing:async</code> skill). It reads Hermes's existing <code>a2a_agents</code> config and runs one supervised host broker on <code>default</code>.</p>
 <ol>
-<li>Add trusted A2A agents in <a href="bots.html#remote">Bots → Remote</a> on Android (or <strong>Settings → Plugins → Wing Companion</strong> in Hermes Desktop), run <strong>Test connection</strong> to check the Agent Card and <code>GetTask</code> support, set an optional write-only bearer token (stored in <code>default</code>’s <code>.env</code>; unauthenticated/loopback peers need no token), and choose which local profiles may delegate to it.</li>
-<li><strong>Works out of the box with polling — optional instant push:</strong> Delegations complete automatically via bounded <code>GetTask</code> polling (with in-chat <strong>Message sent</strong> cards, manual <strong>Check now</strong>, and <strong>Cancel</strong>). To enable <strong>Instant push</strong> callbacks for push-capable peers, open <strong>Hermes administration → Agent plugins → Wing Companion</strong> on <code>default</code> and enter the optional host <strong>Callback base URL</strong> (routing <code>/a2a/notifications</code> to port <code>8644</code> on <code>default</code>).</li>
-<li>Any allowed profile with Wing Companion and <code>wing_a2a</code> enabled can call <code>delegate_async</code>; completed reports return through the <code>default</code> host broker strictly to the originating profile and chat.</li>
+<li>Add external A2A agents in <a href="bots.html#remote">Bots → Remote</a> on Android (or <strong>Settings → Plugins → Wing Companion</strong> in Hermes Desktop). Run <strong>Test connection</strong> to check the Agent Card and polling support, add a bearer token if the peer requires one (stored in <code>default</code>'s <code>.env</code>), and pick which local profiles can reach it.</li>
+<li>Polling works without extra network setup. Outgoing tasks check back on their own, and you can tap Check now or Cancel from the chat card. To get instant push callbacks instead, open <strong>Hermes administration → Agent plugins → Wing Companion</strong> on <code>default</code> and set a <strong>Callback base URL</strong> routing <code>/a2a/notifications</code> to port <code>8644</code>.</li>
+<li>Any allowed profile with Wing Companion and <code>wing_a2a</code> enabled can call <code>delegate_async</code>. Completed reports return through the broker to the exact profile and chat that sent the request.</li>
 </ol>
 <figure class="guide-shot guide-inline-shot">
   <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agents-dark.png" aria-label="Enlarge screenshot: Wing Bots Remote tab with Receiver ready and configured external A2A agents"><img src="assets/screenshots/remote-agents-dark.png" width="780" height="1688" alt="Wing Bots Remote tab with Receiver ready and configured external A2A agents" loading="lazy"></a>

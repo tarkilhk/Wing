@@ -96,17 +96,17 @@
 </section>
 <section id="voices" aria-labelledby="voices-title">
 <h2 id="voices-title">Configure voice, model, and billing</h2>
-<p>The voice and model menus follow the account you choose, including OpenAI Live API and <strong>GPT-Live 1.2 regional voices</strong>. Switching auth lanes automatically resets an incompatible voice to that lane’s default. A ChatGPT subscription uses the Codex live model; with an OpenAI API key or Nous credits, you can also select a model or enter a custom voice ID, greeting, and instructions. These settings apply to the Hermes profile.</p>
+<p>The voice and model menus follow the account you choose, including OpenAI Live API and GPT-Live 1.2 regional voices. If you switch accounts to one that does not support your previous voice, Wing resets it to that account's default. A ChatGPT subscription uses the Codex live model; with an OpenAI API key or Nous credits, you can also pick a model or enter a custom voice ID, greeting, and instructions. These settings apply to the Hermes profile.</p>
 </section>
 <section id="video" aria-labelledby="video-title">
 <h2 id="video-title">Share your camera or screen</h2>
-<p>When a <code>gpt-live-1.2</code> non-Nous call negotiates H.264 video over WebRTC, the floating call card adds mutually exclusive icon-only <strong>Share camera</strong> and <strong>Share screen</strong> controls.</p>
-<p><strong>Share camera</strong> lets you switch between front and rear lenses and collapse the local camera preview; the camera pauses and releases automatically when you switch apps or lock your phone. <strong>Share screen</strong> prompts for Android 14+ fresh screen-capture consent, stays live across app switches with a compact <strong>Sharing screen</strong> banner, and adds a <strong>Stop sharing</strong> button right in the Android notification.</p>
-<p>Stopping camera or screen sharing queues a silent video-off context note on your next spoken turn so Hermes knows the visual stream ended. Active camera and screen-share time combine in the call stats alongside the blended API spend estimate on OpenAI API key calls.</p>
+<p>On a <code>gpt-live-1.2</code> call that negotiates H.264 video (non-Nous accounts), the call card adds Camera and Screen sharing buttons. Only one can run at a time.</p>
+<p>Camera sharing lets you flip between front and rear lenses and tuck away the local preview. It turns off automatically if you lock your phone or switch to another app. Screen sharing asks for Android's screen-capture permission each time, stays live while you browse other apps, and puts a Stop sharing button in the call card and Android notification.</p>
+<p>When you stop sharing video, Wing sends a quiet note on your next turn so Hermes knows the live feed ended. Video time shows alongside voice time in the call card, and OpenAI API calls estimate the combined voice and video spend as you talk.</p>
 </section>
 <section id="controls" aria-labelledby="controls-title">
 <h2 id="controls-title">Keep talking while you move</h2>
-<p>A compact floating call card stays above the app as you navigate. Its main row shows the original chat title, negotiated lane/model, live elapsed duration (with a metered API-only spend estimate on OpenAI API key calls), mute, audio routing and End voice. Calls use WebRTC with graceful audio-only fallback and can continue while you switch apps or lock your phone. The Android notification also offers Mute and End voice.</p>
+<p>A compact floating call card stays above the app while you move around. Its top row shows the chat title, active model, elapsed time (plus a rough cost estimate on OpenAI API key calls), mute, audio routing, and End voice. Calls run over WebRTC, fall back to audio only if video is unavailable, and keep going if you switch apps or lock your phone. The Android notification also offers Mute and End voice.</p>
 <p>In the original chat, read spoken text directly in the conversation. Enter another chat or group and the card adds a lower row with captions and <strong>Return to voice chat</strong>, the speech bubble with a waveform. The call stays in the original chat.</p>
 <p>Captions start off. When enabled, they scroll within two lines beside the controls. Returning to the voice chat keeps the call connected, hides the extra controls and resets captions off. Opening a list or menu alone does not reveal them.</p>
 <figure class="guide-shot guide-inline-shot"><div class="app-frame">

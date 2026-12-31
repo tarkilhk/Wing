@@ -8,7 +8,7 @@
 
 Wing is a free, open-source Android app for [Hermes Agent](https://github.com/NousResearch/hermes-agent). Start a task on your phone, put it away, and let Hermes work on your server. When you come back, you can see what it tried, answer a question, or send the finished report.
 
-[**Download the signed APK**](https://github.com/tarkilhk/Wing/releases/latest) · [Explore Wing 2.1](https://tarkilhk.github.io/Wing/wing-2.html) · [Read the changelog](CHANGELOG.md) · [All 95 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
+[**Download the signed APK**](https://github.com/tarkilhk/Wing/releases/latest) · [Explore Wing 2.1](https://tarkilhk.github.io/Wing/wing-2.html) · [Read the changelog](CHANGELOG.md) · [All 96 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ## Try it in one conversation
 
@@ -32,7 +32,7 @@ With **Wing Companion**, Hermes can build an interactive **A2UI** card inside a 
 
 ## Delegate to remote A2A agents
 
-With **Wing Companion**, connect external A2A v1.0 (or v0.3) agents from **Bots → Remote**, test each Agent Card and `GetTask` capability probe, and choose which profiles can reach them. Works out of the box via bounded polling (with **Message sent** cards and manual **Check now**), or upgrades to instant push callbacks when a Callback base URL is set on `default`. Mention an allowed agent with `@` in chat and receive reports right back in your conversation with icon-only **Copy** and **Follow-up** controls.
+With **Wing Companion**, add external A2A v1.0 or v0.3 agents in **Bots → Remote**, test the connection before saving, and choose which profiles can reach them. Polling works right away without setting up a webhook, or you can add a callback URL on `default` for instant push. Mention an agent with `@` in chat and get reports back in the same conversation with Copy and Follow-up controls.
 
 <p align="center">
   <a href="https://tarkilhk.github.io/Wing/bots.html#remote"><img src="website/assets/screenshots/remote-agents-dark.png" width="30%" alt="Bots Remote tab with Receiver ready and configured external A2A agents"></a>
@@ -53,20 +53,20 @@ Schedule a weekday briefing in **Routines** and send it to **Hermes Inbox**. Ope
 ## Work across conversations
 
 - **Switch chats with two fingers.** Swipe sideways to move between recent conversations. Pinch inward to browse a [stack of chat previews](https://tarkilhk.github.io/Wing/recents.html#switch).
-- **Check the work behind an answer.** Follow live reasoning and tools chronologically in the Focus Stage, or open Activity to read tool output and subagent conversations. Select any snippet to insert an inline **Cite** chip at your cursor, quote-reply, jump a queued follow-up ahead, or review commands in the redesigned approval card with an **Inspect command** sheet and async script audit.
-- **Talk and show Hermes what you see.** Start [GPT Live](docs/VOICE.md) in a chat or Bot Chat with regional GPT-Live 1.2 voices, live call stats, and mutually exclusive **live camera** or **Android screen sharing** on supported `gpt-live-1.2` calls (keep audio going with the screen locked, or share your screen across apps). Calls use your profile’s ChatGPT subscription, OpenAI API key, or paid Nous credits. No plugin is required.
-- **Get a second opinion or delegate remotely.** Ask one bot to plan and another to check its assumptions in [hosted discussions with 2–6 bots](https://tarkilhk.github.io/Wing/bots.html) (cross-server groups need RoomLink and support text only). With Wing Companion, delegate long-running tasks to external [async A2A remote agents](https://tarkilhk.github.io/Wing/bots.html#remote) and receive signed reports right in your chat.
+- **Check the work behind an answer.** Watch live reasoning and tool calls unfold step by step, or open Activity afterward to read tool output and subagent chats. Highlight any snippet to drop a Cite chip into your draft, quote-reply, bump a queued message ahead, or inspect shell commands with a background script audit before approving.
+- **Talk and show Hermes what you see.** Start a [GPT Live](docs/VOICE.md) call in any chat or Bot Chat with GPT-Live 1.2 regional voices, live call stats, and camera or Android screen sharing on supported calls. Keep talking with the screen locked, or share your screen across apps. Calls use your profile's ChatGPT subscription, OpenAI API key, or paid Nous credits, with no plugin needed.
+- **Get a second opinion or delegate remotely.** Ask one bot to plan and another to poke holes in it in [hosted discussions with 2 to 6 bots](https://tarkilhk.github.io/Wing/bots.html) (cross-server groups need RoomLink and accept text only). With Wing Companion, hand off longer jobs to external [A2A remote agents](https://tarkilhk.github.io/Wing/bots.html#remote) and get their reports back in the same chat.
 - **Take over a bot’s desktop.** With [Hermes Bot Screen](https://tarkilhk.github.io/Wing/bots.html#screen) configured, finish a step yourself and hand back control with a note.
 
 <p align="center">
-  <a href="https://tarkilhk.github.io/Wing/live-work.html#activity"><img src="website/assets/screenshots/focus-stage-dark.png" width="30%" alt="Chronological live Focus Stage with completed phase rail and active Focus Card"></a>
+  <a href="https://tarkilhk.github.io/Wing/live-work.html#activity"><img src="website/assets/screenshots/focus-stage-dark.png" width="30%" alt="Step-by-step live Focus Stage with completed phase rail and active Focus Card"></a>
   <a href="https://tarkilhk.github.io/Wing/live-work.html#review"><img src="website/assets/screenshots/approval-audit-dark.png" width="30%" alt="Live command approval card with async Script Audit, Eye inspect button, and anchored actions"></a>
   <a href="https://tarkilhk.github.io/Wing/results.html#messages"><img src="website/assets/screenshots/cite-chips-dark.png" width="30%" alt="Inline Cite chips inside the composer and quote card in chat"></a>
 </p>
 
 ## Know which account or server needs attention
 
-Tap the quota indicator above your message to check the account you’re using and when its limits reset. In the redesigned **Connections** hub, browse 139 official brand icons, paste an API key with automatic provider detection and live verification, and choose which apps and MCP tools each profile can use. Update **Agent plugins** across several profiles at once. Open [Fleet](https://tarkilhk.github.io/Wing/health.html) to see which server needs an update or is running low on disk.
+Tap the quota indicator above your message to check the account you're using and when its limits reset. In **Connections**, see what needs attention first, browse 139 official icons, paste an API key to auto-detect the provider and test it live, and choose which apps and MCP tools each profile can use. Update **Agent plugins** across several profiles at once. Open [Fleet](https://tarkilhk.github.io/Wing/health.html) to see which server needs an update or is running low on disk.
 
 <p align="center">
   <a href="https://tarkilhk.github.io/Wing/usage.html"><img src="website/assets/screenshots/account-dark.png" width="30%" alt="Account usage with live quotas, burn pace, credits, and 7-day trends"></a>

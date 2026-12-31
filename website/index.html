@@ -106,7 +106,7 @@
 <li><strong>Interactive A2UI cards</strong>Pick dates, adjust a budget, or choose between options. Hermes gets your answers in the same private chat.</li>
 <li><strong>Email drafts</strong>Review the recipients and message, then open your mail app to send. Hermes doesn’t need access to your mailbox.</li>
 <li><strong>Seven-day quota history</strong>See how quickly you’re using a subscription or drawing down credits as Companion collects readings.</li>
-<li><strong>Async A2A remote agents</strong>Delegate long-running work from allowed profiles to standard A2A v1.0 (or v0.3) agents with zero-setup polling or optional instant push callbacks.</li>
+<li><strong>Async A2A remote agents</strong>Hand off long tasks from allowed profiles to external A2A agents. Polling works right away, or add a callback URL for instant push.</li>
 </ul>
 <a class="text-link" href="wing-plugin.html">Set up Wing Companion and A2UI</a>
 </div>
@@ -141,8 +141,8 @@
 <section id="remote-agents" class="page-width section-space operations" aria-labelledby="remote-agents-title">
 <div class="feature-copy">
 <h2 id="remote-agents-title">Delegate work to remote A2A agents</h2>
-<p>With <strong>Wing Companion</strong>, add standard A2A v1.0 (or v0.3) agents in <strong>Bots → Remote</strong>, run a zero-cost Agent Card and <code>GetTask</code> probe, and choose which profiles can reach them. Works out of the box with bounded polling, or upgrades to instant push when a Callback base URL is set on <code>default</code>.</p>
-<p>Mention an allowed agent with <code>@</code> in chat. Outgoing tasks appear as <strong>Message sent</strong> cards with manual <strong>Check now</strong> and <strong>Cancel</strong>; reports arrive in floating-avatar bubbles with <strong>Copy</strong> and <strong>Follow-up</strong> controls.</p>
+<p>With <strong>Wing Companion</strong>, add external A2A agents in <strong>Bots → Remote</strong>, test the connection before saving, and choose which profiles can talk to them. Polling works right away without exposing a webhook. If you want instant callbacks, add a callback URL on <code>default</code>.</p>
+<p>Mention an agent with <code>@</code> in chat to hand off a task. Outgoing requests sit on compact cards where you can check status or cancel. When the agent finishes or needs input, its report lands back in the chat with Copy and Follow-up buttons.</p>
 <a class="text-link" href="bots.html#remote">Set up Remote A2A agents</a>
 </div>
 <figure class="guide-shot">
@@ -181,7 +181,7 @@
 <div class="work-panel" id="panel-follow" role="tabpanel" aria-labelledby="tab-follow" tabindex="0">
 <div class="panel-copy">
 <h3>Change course mid-answer</h3>
-<p>Follow live reasoning and tools chronologically in the Focus Stage, cite any passage inline with a <strong>Cite</strong> chip, or review commands in the redesigned approval card with an <strong>Inspect command</strong> sheet and async script audit.</p>
+<p>Watch live thinking and tool calls unfold step by step while Hermes works. Highlight any passage to drop a Cite chip into your reply, or open a full-screen command sheet with a background script audit before you approve a shell command.</p>
 </div>
 <figure class="panel-image">
 <a class="screenshot-link" data-screenshot href="assets/screenshots/activity-dark.png" aria-label="Enlarge screenshot: Wing Activity with Timeline, Tasks and Agents tabs, showing expanded Python code and output"><img data-app-image="activity" src="assets/screenshots/activity-dark.png" width="780" height="1688" alt="Wing Activity with Timeline, Tasks and Agents tabs, showing expanded Python code and output" loading="lazy"></a>
@@ -228,12 +228,12 @@
 <div class="team-copy">
 <article id="bots">
 <h3>Ask for a second opinion or delegate remotely</h3>
-<p>Ask one bot to propose a rollout and another to find the risks in a hosted discussion for 2–6 bots (cross-server groups require RoomLink and accept text only). With Wing Companion, delegate long-running work to external <a href="bots.html#remote">async A2A remote agents</a> and receive signed reports back in your chat.</p>
+<p>Ask one bot to propose a rollout and another to poke holes in it in a hosted discussion for 2 to 6 bots (cross-server groups need RoomLink and accept text only). With Wing Companion, hand off longer jobs to external <a href="bots.html#remote">A2A remote agents</a> and get their reports back in the same chat.</p>
 <a class="text-link" href="bots.html#discussion">Bots, groups, and remote agents</a>
 </article>
 <article id="voice">
 <h3>Talk and show Hermes what you see</h3>
-<p>Start a GPT Live call in an ordinary chat or Bot Chat — keep talking with the screen locked, or toggle <strong>Share camera</strong> or <strong>Share screen</strong> on supported GPT-Live 1.2 calls. Calls use your profile’s ChatGPT subscription, OpenAI API key, or paid Nous credits. No plugin is required.</p>
+<p>Start a GPT Live call in any chat or Bot Chat. Keep talking with the screen locked, or turn on your camera or share your Android screen during a GPT-Live 1.2 call. Calls use your profile's ChatGPT subscription, OpenAI API key, or paid Nous credits, with no plugin needed.</p>
 <a class="text-link" href="voice.html">Set up voice, video, and screen sharing</a>
 </article>
 </div>
@@ -265,7 +265,7 @@
 <p>Open <strong>Fleet</strong> to spot a stopped gateway, a full disk, or an update waiting on active work. Tap a server to see its alerts and what you can do about them.</p>
 <a class="text-link" href="health.html">Fleet and Health</a>
 <h3>Choose what each agent can use</h3>
-<p>In the redesigned <strong>Connections</strong> hub, browse 139 official brand icons, paste an API key with automatic provider detection and live verification, or limit an MCP server to the tools a profile needs.</p>
+<p>Open <strong>Connections</strong> to see what needs attention first, browse providers and apps with 139 official icons, paste an API key to auto-detect the provider and test it live, or restrict an MCP server to the tools a profile needs.</p>
 <a class="text-link" href="administration.html#connections">Connections and Agent plugins</a>
 </div>
 <figure class="guide-shot">
@@ -327,7 +327,7 @@
 <p>No. Wing connects to a Hermes gateway Webapp, which manages your profiles, tools, and model providers. Follow the <a href="get-started.html">connection guide</a> to get started.</p></details>
 </div>
 <div class="section-more">
-<a class="text-link" href="https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0">Browse all 95 commits since 2.0.0</a>
+<a class="text-link" href="https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0">Browse all 96 commits since 2.0.0</a>
 <a class="text-link" href="get-started.html">Connection guide</a>
 <a class="text-link" href="get-started.html#connection-help">Connection troubleshooting</a>
 </div>

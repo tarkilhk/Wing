@@ -6,148 +6,125 @@ User-facing changes for Wing. Download published APKs from [GitHub Releases](htt
 
 ## [2.1.0] - 2027-01-01
 
-Wing 2.1 adds GPT-Live 1.2 voice with live camera and Android screen sharing,
-standard asynchronous A2A remote agents with Wing Companion, inline
-text-selection Cite chips, redesigned live command approval cards with
-asynchronous script auditing, a chronological live Focus Stage while replies
-stream, redesigned Connections with 139 official brand vector icons and smart
-API key paste, single-file history restore, and expanded Hermes 1.1+
-administration controls.
+Wing 2.1 adds live camera and Android screen sharing in GPT-Live 1.2, external
+A2A remote agents with Wing Companion, inline Cite chips, background script
+audits on command approvals, a step-by-step live Focus Stage, and a cleaner
+Connections screen with 139 official icons and paste-first API key setup.
 
-[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2.html#shortcuts) · [Browse all 95 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
+[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2.html#shortcuts) · [Browse all 96 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ### Before you update
 
 - **Install the signed APK** for Android 10 or newer. Choose **arm64-v8a** for
   most phones.
 - **Update [Wing Companion](https://github.com/tarkilhk/wing-hermes-plugin) to
-  `0.8.2+`** on your Hermes server (Hermes 1.1.2+) for **Remote agents (Async
-  A2A)**, including zero-setup bounded polling, manual check, cancellation,
-  inline renaming, richer failure diagnostics, and scoped A2A revision tracking.
-  Configuring a host **Callback base URL** on `default` is optional and enables
-  **Instant push** callbacks for push-capable peers.
+  `0.8.2+`** on Hermes 1.1.2+ if you want **Remote agents (Async A2A)**.
+  Polling works right away with no callback URL. Adding a Callback base URL on
+  `default` is optional and turns on instant push for peers that support it.
 
 ### Remote agents (Async A2A)
 
-- **Bots → Remote (unified with Hermes `a2a_agents`).** Manage standard A2A
-  v1.0 (with v0.3 fallback) remote agents beside local Bots and Groups,
-  distinguished by a persistent external-agent badge on every avatar. Works out
-  of the box in bounded **Auto-check (polling)** mode without a Callback base
-  URL, or upgrades to **Instant push** when an optional Callback base URL is
-  configured on `default`.
-- **Direct editing, atomic rename, and synced avatars.** Add a remote agent
-  with `+` or edit its name (inline pen icon for atomic rename migrating token,
-  Agent Card, avatar, and delegation history), shape, color, server-synced
-  custom avatar (resized automatically to 256 px / 45 KB), path-capable A2A
-  URL, optional write-only bearer token (unauthenticated/loopback peers need no
-  token), and per-profile access toggles directly on the detail screen.
-  Pre-save **Test connection** runs a zero-cost `GetTask` probe and shows a
-  clear delivery scenario banner (**Instant push**, **Push available · Callback
-  not set**, **Auto-check (polling)**, or **Sync only · No polling**). Enabling
-  a sibling profile auto-enables `wing_a2a` or links to **Deploy Wing**.
-- **In-chat mentions, Message sent cards, and reports.** Type `@` in a chat
-  with `wing_a2a` enabled to mention allowed remote agents. Outgoing
-  delegations appear as collapsed-by-default **Message sent** cards with an
-  animated **Polling** pill, concise **Last checked** footer, and icon-only
-  manual **Check now** and **Cancel** (`CancelTask`) controls. Incoming reports
-  render in floating-avatar bot bubbles—collapsed by default for `Completed`
-  and showing an inline preview for `Needs input` and `Failed` (including
-  surfaced failure reasons and diagnostics)—with icon-only **Copy** and
-  **Follow-up** (`follow_up_to`) controls. Detail screens refresh config on
-  open and recover cleanly from 409 revision conflicts. Active, uncertain, and
-  `Needs input` delegations stay tracked in **Background** and jump straight to
-  the chat from cross-profile **Delegations**.
+- **Bots → Remote.** Manage external A2A v1.0 and v0.3 agents beside your local
+  bots and groups using Hermes's existing `a2a_agents` config. Every remote
+  avatar carries an external badge so remote peers never blend in with local
+  profiles.
+- **Setup, testing, and inline edits.** Tap `+` to add an agent with its name,
+  custom avatar (resized to 256 px / 45 KB for server sync), shape, color, A2A
+  URL, and optional bearer token. Run **Test connection** before saving to fetch
+  the Agent Card and see whether the peer supports instant push, polling, or
+  sync-only calls. Toggle which local profiles can reach the agent (turning on
+  a sibling profile enables `wing_a2a` or links to Deploy Wing). Tap any saved
+  agent to edit it in place, or use the pen icon beside its name to rename it
+  across `.env`, its Agent Card, avatar, and delegation history.
+- **Mentions, cards, and reports in chat.** Type `@` in a chat with `wing_a2a`
+  enabled to mention an allowed remote agent. Outgoing tasks sit on collapsed
+  **Message sent** cards with a live Polling pill, a Last checked timestamp,
+  and Check now / Cancel buttons. Reports arrive in floating-avatar bubbles
+  (collapsed when Completed, with a preview and failure details when Needs
+  input or Failed) with Copy and Follow-up buttons. Detail screens refresh on
+  open and recover from 409 revision conflicts. Active and waiting delegations
+  stay tracked in **Background** and open straight to the chat from
+  **Delegations**.
 
 ### Live Focus Stage, approvals, and Cite chips
 
-- **Chronological Focus Stage.** While a reply streams, completed steps stay on
-  a quiet vertical rail above one active Focus Card with a 3-line reasoning
-  preview and live tool rows, folding into saved **Activity** tabs once the
-  reply finishes (or starting collapsed in **Minimal** mode).
-- **Redesigned command approvals & async script audit.** Live command approval
-  cards feature a framed Studio layout, pinned header with queue badge, Copy,
-  and accented **Eye** button opening the full-height **Inspect command**
-  sheet, syntax-highlighted monospace commands, compact boundary/provenance
-  pills, and anchored `[ × ] [ ▾ ] [ ✓ ]` controls. Multi-line or long commands
-  automatically run an independent asynchronous script audit (with
-  intent-mismatch checking and a travelling accent border) while decision
-  buttons remain immediately operable; short commands offer an on-demand
-  **Audit** icon button that morphs into the top-right Wing slot.
-- **Adaptive input-needed chip & keyboard reveal.** When scrolled up away from
-  a waiting approval, question, password, or secret prompt, a floating 8 dp
-  Studio chip adapts its label to the pending request with an amber dot and
-  downward arrow; sending a message snaps back to latest, and opening the
-  keyboard reveals clipped input card footers.
-- **Inline text-selection Cite chips & quote-reply.** Select any passage in
-  prose, tables, user bubbles, or code blocks and tap **Cite** (**Cite
-  selection** in code blocks) to insert removable inline citation chips at the
-  composer cursor across normal chats, Bot Chats, and group discussions,
-  serialized as Markdown blockquotes and shown as interleaved quote cards in
-  sent messages. Also adds whole-message **Quote-reply** and one-tap **Copy
-  quote** beside any Markdown blockquote.
-- **Interrupt and run next, goals, and persistent reasoning.** Jump an accepted
-  queued message ahead of the rest of the queue while keeping its original
-  attachments and quote; stale steer errors clear cleanly on resend, draft
-  edits, and chat switches. Added live goal controls, `persistent` reasoning
-  effort when declared by the selected model, steered/inbound media rendered as
-  clean user attachment cards, and shared-project sync via live
-  `sessions.changed` deltas.
+- **Step-by-step Focus Stage.** While a reply streams, completed steps stack on
+  a quiet vertical rail above the active step and its live tool calls. Once the
+  answer lands, the sequence folds into saved **Activity** tabs (or starts
+  collapsed in Minimal mode).
+- **Command approvals and script audits.** Approval cards now open full screen
+  through the Eye button, show syntax-highlighted code with compact provenance
+  pills, and keep Reject, scope options, and Approve once pinned along the
+  bottom. Multi-line and long commands run an independent script audit in the
+  background to flag mismatches against what you asked while keeping approve
+  and reject ready. Short commands have an on-demand Audit button.
+- **Pending-input chip and keyboard reveal.** If you scroll up while an
+  approval, question, password, or secret prompt is waiting, a floating chip
+  shows what needs you and jumps straight back to it. Sending a message snaps
+  to the bottom, and opening the keyboard keeps card footers visible.
+- **Inline Cite chips and quote-reply.** Select text in prose, tables, user
+  messages, or code blocks and tap **Cite** (Cite selection in code) to drop a
+  removable chip right at your cursor in chats, Bot Chats, and groups. Sent
+  citations appear as quote cards. Also adds whole-message **Quote-reply** and
+  one-tap **Copy quote** beside any Markdown blockquote.
+- **Queue jumping, goals, and persistent reasoning.** Tap a queued message to
+  **Interrupt and run next** while keeping its original attachments and quote.
+  Stale steer errors clear when you resend, edit a draft, or switch chats.
+  Added live goal controls, `persistent` reasoning effort when offered by the
+  model, clean attachment cards for steered media, and live shared-project sync
+  via `sessions.changed` deltas.
 
 ### Connections, voice, and administration
 
-- **Redesigned Connections & smart API key setup.** **Connections** puts
-  **Needs attention** first above scannable **AI providers**, **Apps**,
-  **Messaging**, and **MCP & Tool keys** sections with single-row category
-  filters, live search, and **139 official brand vector icons** (with hosted
-  fallback). Use the floating **`+` / `Key+`** button to paste an API key with
-  automatic prefix detection, reveal/hide draft input, run a read-only live key
-  check, and manage per-provider **Backup keys** rotation inside the same
-  editor. Also adds CLI-backed provider logins, pooled multi-account OAuth,
-  live stale-login alerts with one-tap refresh, per-agent app availability
-  toggles, and failed MCP sign-in recovery with explicit sign-out.
-- **GPT-Live 1.2 voice, live camera, and Android screen sharing.** Supports
-  **GPT-Live 1.2 regional voices** (auto-resetting an incompatible voice when
-  switching auth lanes), preflight call identity, live elapsed duration with a
-  metered API-only spend estimate on OpenAI API key calls, and WebRTC transport
-  with graceful audio-only fallback. On `gpt-live-1.2` non-Nous calls
-  negotiating H.264 video, the call card adds mutually exclusive icon-only
-  **Share camera** (front/rear switch, collapsible local preview, automatic
-  pause on background or screen lock) and **Share screen** (Android 14+ fresh
-  `MediaProjection` consent, stays live across app switches, compact sharing
-  banner, notification **Stop sharing** action, and OS revocation recovery)
-  controls, queuing a silent video-off context note when video stops and
-  tracking combined video time with blended `$0.05`/`$0.07` API spend.
-- **Skills, plugins, and pending memory review.** Protected revoked skills with
-  full notices, added **Skill Hub** security scanning before install, plugin
-  capability consent, live hot-reload activation receipts, explicit force
-  confirmation when disabling/removing a plugin active on another profile, and
-  an inline accent **Update** button directly on available plugin and Wing
-  Companion update rows. Inspect, approve, or discard **Pending memory
-  changes** individually under **Memory**.
+- **Connections and paste-first API keys.** **Connections** puts **Needs
+  attention** at the top above AI providers, Apps, Messaging, and MCP & Tool
+  keys, with single-row filters, search, and 139 official brand icons. Tap the
+  floating `+ / Key+` button to paste an API key: Wing guesses the provider
+  from the prefix, lets you reveal the input, runs a live key check, and stores
+  per-provider backup keys in the same editor. Also adds CLI-backed logins,
+  pooled multi-account OAuth, one-tap recovery for stale logins, per-agent app
+  toggles, and cleaner MCP sign-in recovery with explicit sign-out.
+- **GPT-Live 1.2 voice, camera, and Android screen sharing.** Adds GPT-Live 1.2
+  regional voices (resetting to the default voice if you switch to an account
+  that does not support the old one), call duration and a live spend estimate
+  on OpenAI API key calls, and WebRTC transport with audio-only fallback. On
+  `gpt-live-1.2` non-Nous calls that negotiate H.264 video, the call card adds
+  Camera (front/rear switch, collapsible preview, auto-pause on background or
+  lock) and Screen sharing (fresh Android 14+ capture consent, stays live
+  across apps, compact sharing banner, and Stop sharing in the notification).
+  Stopping video sends a quiet note on your next turn so Hermes knows the feed
+  ended, and call stats combine voice and video time with the blended API spend
+  estimate.
+- **Skills, plugins, and pending memory.** Revoked skills now show full notices
+  and cannot be edited or enabled. **Skill Hub** shows pre-install security
+  scans. Plugins add capability consent, live hot-reload receipts, explicit
+  confirmation before removing a plugin active on another profile, and inline
+  **Update** buttons directly on plugin rows. Review, approve, or discard
+  **Pending memory changes** one by one under **Memory**.
 - **Update channels and paused routines.** Switch between **Stable**,
-  **Canary**, and **Main** Hermes update channels (with paginated GitHub
-  comparison fallback when stock Hermes truncates large diffs), and **Save
-  paused** drafts in **Routines**.
+  **Canary**, and **Main** Hermes update channels (with GitHub diff fallback
+  when Hermes truncates large comparisons), and save paused drafts in
+  **Routines**.
 
 ### Files, sharing, notifications, and reliability
 
-- **Single-file history restore & in-place rename.** Open a file's History icon
-  in **Chat items** to inspect checkpoints, compare against disk, and restore
+- **Single-file history restore and in-place rename.** Tap a file's History
+  icon in **Chat items** to compare checkpoints against disk and restore that
   one file without rewinding the chat. Rename server files and folders in place
   under **Files** when supported by Hermes.
-- **Multi-select pickers, multi-photo shares, and Library thumbnails.** Select
-  multiple items directly in **Photo library** and **Files** pickers.
-  Multi-photo shares open **Add shared content** immediately with live import
-  progress and a compact 4-column thumbnail mosaic (`+N` expansion and
-  swipeable preview). Library renders admitted external HTTP(S) image
-  thumbnails and retries transiently failed tiles on pull-to-refresh.
-- **Delta-backed notifications & reliability.** Reconcile short and finalized
-  turns via `sessions.changed` deltas for reliable unopened-chat notifications;
-  enforce abortable deadlines on dashboard HTTP writes and multipart uploads;
-  keep connection status and workspace actions live during background
-  pending-chat restoration; accept coalesced WebSocket replay jumps cleanly;
-  fix Health grouped attention alert counts, wrapped scroll anchors in source
-  viewers, user timestamp spacing, and delegation status header bounds.
+- **Multi-select pickers, photo mosaics, and Library thumbnails.** Pick several
+  items at once in Photo library and Files. Sharing multiple photos from
+  another app opens **Add shared content** right away with live import progress
+  and a 4-column thumbnail mosaic (`+N` expansion and swipeable preview).
+  Library loads allowed external image thumbnails and retries failed tiles when
+  you pull to refresh.
+- **Notifications and reliability.** Reconciles short and finished turns via
+  `sessions.changed` deltas for more reliable notifications on unopened chats.
+  Adds abortable deadlines on dashboard HTTP writes and multipart uploads,
+  keeps workspace actions responsive during background pending-chat recovery,
+  and handles coalesced WebSocket replay jumps. Fixes grouped alert counts in
+  Health, wrapped scroll anchors in source viewers, user timestamp spacing, and
+  delegation status header bounds.
 
 ## [2.0.0] - 2026-12-24
 
