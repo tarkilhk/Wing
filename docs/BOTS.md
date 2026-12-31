@@ -385,29 +385,38 @@ does not measure how long the teammate has been working.
 
 ## Remote agents (Async A2A)
 
-Open **Bots → Remote** to manage external A2A agents configured through **Wing
-Companion** on your Hermes server. Remote agents stay distinct from local
+Open **Bots → Remote** to manage external standard A2A v1.0 (or v0.3) agents
+configured through **Wing Companion** on your Hermes server and unified with
+Hermes's native `a2a_agents` config. Remote agents stay distinct from local
 Hermes profiles with a persistent external badge on every avatar (including
 server-synced custom avatars) and their own detail/configuration screens.
 
-- **Add or edit a remote agent:** Tap `+` on **Bots → Remote** to add a new
-  remote agent with its name, appearance (custom avatar resized automatically to
-  256 px / 45 KB, shape, and color), A2A agent URL, write-only shared secret
-  (stored in `default`'s `.env`), pre-save **Test connection** (verifying A2A
-  push support and previewing Agent Card metadata), and per-profile access
-  toggles (defaulting to `default` only; enabling a sibling profile auto-enables
-  `wing_a2a` when Wing Companion is installed or links to **Deploy Wing**). Tap
-  an existing remote agent to edit its avatar, shape, color, A2A URL/secret, and
-  profile access directly on its detail screen. Changing an agent's URL requires
-  entering a fresh shared secret.
-- **Host callback setup:** Configure the server's **Callback base URL** once on
-  `default` under **Hermes administration → Agent plugins → Wing Companion** (or
-  in Hermes Desktop under **Settings → Plugins → Wing Companion**). A single
-  host broker on `default` routes signed callbacks back to whichever allowed
-  profile originated each delegation.
+- **Add, edit, or rename a remote agent:** Tap `+` on **Bots → Remote** to add
+  a new remote agent with its name, appearance (custom avatar resized
+  automatically to 256 px / 45 KB, shape, and color), path-capable A2A agent
+  URL, optional write-only bearer token (stored in `default`'s `.env`;
+  unauthenticated/loopback peers need no token), pre-save **Test connection**
+  (running a zero-cost `GetTask` probe and showing Agent Card metadata plus a
+  delivery scenario banner for **Instant push**, **Auto-check (polling)**, or
+  **Sync only**), and per-profile access toggles (defaulting to `default` only;
+  enabling a sibling profile auto-enables `wing_a2a` when Wing Companion is
+  installed or links to **Deploy Wing**). Tap an existing remote agent to edit
+  its avatar, shape, color, A2A URL/token, and profile access directly on its
+  detail screen, or tap the inline pen icon beside its name to rename it
+  atomically across `.env`, Agent Card, avatar, and delegation history.
+- **Zero-setup polling and optional instant push:** Remote agents work out of
+  the box via bounded **Auto-check (polling)** without configuring a host
+  callback URL. To enable **Instant push** callbacks for push-capable peers,
+  configure the optional server **Callback base URL** once on `default` under
+  **Hermes administration → Agent plugins → Wing Companion** (or in Hermes
+  Desktop under **Settings → Plugins → Wing Companion**).
 - **In conversation:** Type `@` in an ordinary chat or Bot Chat with `wing_a2a`
-  enabled to reference allowed remote agents. Incoming remote reports appear in
-  Wing's floating-avatar bot-bubble design—collapsed by default for `Completed`
-  and showing an inline preview for `Needs input` and `Failed`—with icon-only
-  Copy and Follow-up (`follow_up_to`) controls. Active, uncertain and
-  `Needs input` delegations also appear in the chat's **Background** drawer.
+  enabled to reference allowed remote agents. Outgoing delegations render as
+  collapsed-by-default **Message sent** cards with a **Polling** pill,
+  animated working border, concise **Last checked** footer, and icon-only
+  manual **Check now** and **Cancel** (`CancelTask`) controls. Incoming remote
+  reports appear in Wing's floating-avatar bot-bubble design—collapsed by
+  default for `Completed` and showing an inline preview for `Needs input` and
+  `Failed`—with icon-only Copy and Follow-up (`follow_up_to`) controls. Active,
+  uncertain, and `Needs input` delegations also appear in the chat's
+  **Background** drawer.

@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0c304a">
-  <meta name="description" content="See Wing 2.1 in action. Delegate to async A2A remote agents, follow live work in the chronological Focus Stage, try A2UI cards, and discover 18 Android shortcuts.">
+  <meta name="description" content="See Wing 2.1 in action. Delegate to standard A2A remote agents, cite passages inline with Cite chips, audit command approvals, explore redesigned Connections, and discover 18 Android shortcuts.">
   <meta property="og:title" content="What’s new in Wing 2.1">
-  <meta property="og:description" content="See Wing 2.1 in action. Delegate to async A2A remote agents, follow live work in the chronological Focus Stage, try A2UI cards, and discover 18 Android shortcuts.">
+  <meta property="og:description" content="See Wing 2.1 in action. Delegate to standard A2A remote agents, cite passages inline with Cite chips, audit command approvals, explore redesigned Connections, and discover 18 Android shortcuts.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -49,8 +49,8 @@
 <div class="page-width tour-head">
 <h1>What’s new in <span>Wing 2.1</span></h1>
 <div>
-<p>Delegate long-running work to external A2A remote agents. Follow live reasoning and tools chronologically in the Focus Stage. Restore a single file from history or quote-reply in any chat.</p>
-<nav aria-label="Skip ahead"><a href="#upgrade">Before you update</a><a href="#shortcuts">18 shortcuts</a><a href="https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0">All 63 commits since 2.0.0</a></nav>
+<p>Delegate work to standard A2A remote agents with zero-setup polling. Cite snippets inline with Cite chips, inspect command approvals with async script audits, and follow live work chronologically in the Focus Stage.</p>
+<nav aria-label="Skip ahead"><a href="#upgrade">Before you update</a><a href="#shortcuts">18 shortcuts</a><a href="https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0">All 89 commits since 2.0.0</a></nav>
 </div>
 </div>
 </div>
@@ -70,8 +70,8 @@
 <a href="#groups">Bot groups</a>
 </nav>
 <div>
-<p><strong>Update Wing Companion for Remote A2A agents.</strong> Install <a href="wing-plugin.html#remote-agents">Wing Companion 0.7.1+</a> on Hermes 1.1.2+ and set the server’s <strong>Callback base URL</strong> once on <code>default</code> to enable asynchronous A2A delegations.</p>
-<p>Use Android 10 or newer and a current Hermes gateway Webapp. <strong>GPT Live</strong> runs directly on stock Hermes without a plugin; check your <a href="voice.html#voices">profile’s voice settings</a> before calling.</p>
+<p><strong>Update Wing Companion for Remote A2A agents.</strong> Install <a href="wing-plugin.html#remote-agents">Wing Companion 0.8.0+</a> on Hermes 1.1.2+ to connect standard A2A v1.0 (or v0.3) agents out of the box with bounded polling—no Callback base URL required (set one on <code>default</code> anytime for instant push).</p>
+<p>Use Android 10 or newer and a current Hermes gateway Webapp. <strong>GPT Live</strong> runs directly on stock Hermes without a plugin, now with GPT-Live 1.2 regional voices and live call stats; check your <a href="voice.html#voices">profile’s voice settings</a> before calling.</p>
 </div>
 </section>
 <section class="tour-a2ui" id="remote-agents" aria-labelledby="remote-agents-title">
@@ -80,8 +80,8 @@
 <h2 id="remote-agents-title">Delegate to external A2A remote agents</h2>
 </div>
 <div>
-<p>Open <strong>Bots → Remote</strong> to connect external A2A v1.0 push agents through Wing Companion. Test each agent’s Agent Card before saving, upload a server-synced avatar, store its shared secret write-only in <code>default</code>’s <code>.env</code>, and pick which profiles can delegate to it.</p>
-<p>Mention allowed remote agents with <code>@</code> in chat. Signed replies arrive automatically in floating-avatar report bubbles with icon-only <strong>Copy</strong> and <strong>Follow-up</strong> controls, while active and pending delegations stay tracked in <strong>Background</strong>.</p>
+<p>Open <strong>Bots → Remote</strong> to connect standard A2A v1.0 (or v0.3) agents unified with Hermes’s native <code>a2a_agents</code> config. Run a zero-cost Agent Card and <code>GetTask</code> probe before saving, upload a server-synced avatar, rename agents atomically inline, and pick which profiles can delegate to them.</p>
+<p>Works out of the box with bounded <strong>Auto-check (polling)</strong> and in-chat <strong>Message sent</strong> cards (with manual <strong>Check now</strong> and <strong>Cancel</strong>), or upgrades to <strong>Instant push</strong> when an optional Callback base URL is set on <code>default</code>. Completed reports arrive in floating-avatar bubbles with icon-only <strong>Copy</strong> and <strong>Follow-up</strong> controls.</p>
 <a class="text-link" href="bots.html#remote">Set up Remote A2A agents</a>
 </div>
 </div>
@@ -92,19 +92,19 @@
 </article>
 <article class="a2ui-card">
 <p class="a2ui-prompt">Edit profile access &amp; Agent Card inline</p>
-<figure><a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agent-detail-dark.png" aria-label="Enlarge screenshot: Remote agent detail screen for pi-sre with skills, URL, appearance swatches, profile access toggles, and delegations"><img src="assets/screenshots/remote-agent-detail-dark.png" width="780" height="1688" alt="Remote agent detail screen for pi-sre with skills, URL, appearance swatches, profile access toggles, and delegations" loading="lazy"></a></figure>
+<figure><a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agent-detail-dark.png" aria-label="Enlarge screenshot: Remote agent detail screen for ops-agent with inline rename, skills, URL, appearance swatches, profile access toggles, and delegations"><img src="assets/screenshots/remote-agent-detail-dark.png" width="780" height="1688" alt="Remote agent detail screen for ops-agent with inline rename, skills, URL, appearance swatches, profile access toggles, and delegations" loading="lazy"></a></figure>
 </article>
 <article class="a2ui-card">
 <p class="a2ui-prompt">Signed report bubbles right in chat</p>
-<figure><a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-report-dark.png" aria-label="Enlarge screenshot: In-chat signed Remote Agent report bubble from pi-sre with Needs input status, question, Follow-up, and Copy controls"><img src="assets/screenshots/remote-report-dark.png" width="780" height="1688" alt="In-chat signed Remote Agent report bubble from pi-sre with Needs input status, question, Follow-up, and Copy controls" loading="lazy"></a></figure>
+<figure><a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-report-dark.png" aria-label="Enlarge screenshot: In-chat Remote Agent report bubble from ops-agent with Needs input status, question, Follow-up, and Copy controls"><img src="assets/screenshots/remote-report-dark.png" width="780" height="1688" alt="In-chat Remote Agent report bubble from ops-agent with Needs input status, question, Follow-up, and Copy controls" loading="lazy"></a></figure>
 </article>
 </div>
 </section>
 <article class="tour-story" id="focus-stage">
-<div><h2>Follow live work chronologically</h2>
+<div><h2>Follow live work, cite passages, and audit approvals</h2>
 <p>While Hermes streams a reply, the <strong>Focus Stage</strong> keeps completed phases on a quiet vertical rail above one active Focus Card with a 3-line reasoning preview and live tool rows—then folds cleanly into saved <strong>Activity</strong> tabs when the reply finishes.</p>
-<p>Wing 2.1 also adds <strong>Quote-reply</strong>, one-tap <strong>Copy quote</strong> on Markdown blockquotes, <strong>Interrupt and run next</strong> in the queue, single-file <strong>History</strong> restore in Chat items, multi-photo share mosaics, and pending memory review.</p>
-<a class="text-link" href="live-work.html#activity">Live Focus Stage and queues</a></div>
+<p>Select any text in prose, tables, user bubbles, or code blocks to insert an inline <strong>Cite</strong> chip at your composer cursor. Live command approvals add a full-height <strong>Inspect command</strong> sheet, automatic asynchronous script auditing on multi-line commands, and a floating adaptive chip whenever input is waiting offscreen.</p>
+<a class="text-link" href="live-work.html#activity">Live Focus Stage, Cite chips, and approvals</a></div>
 <figure class="guide-shot">
   <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/focus-stage-dark.png" aria-label="Enlarge screenshot: Chronological live Focus Stage with a completed phase on the vertical rail above the active Focus Card and live tool rows"><img src="assets/screenshots/focus-stage-dark.png" width="780" height="1688" alt="Chronological live Focus Stage with a completed phase on the vertical rail above the active Focus Card and live tool rows" loading="lazy"></a>
 </figure>
@@ -165,7 +165,7 @@
 </article>
 <article class="tour-story" id="connections">
 <div><h2>Give each profile the tools it needs</h2>
-<p>Open <strong>Connections</strong> to sign in to a provider, pair a messaging account, or connect an app. Pick a suggested task to open a draft in the right profile. You can edit it before sending.</p>
+<p>The redesigned <strong>Connections</strong> hub puts <strong>Needs attention</strong> first above scannable Providers, Apps, Messaging, and MCP sections with <strong>139 official brand vector icons</strong>, category filters, and live search. Tap the floating <strong>+ / Key+</strong> button to paste an API key with automatic provider detection, reveal toggle, live verification, and backup-key rotation.</p>
 <p>In an MCP connector, open <strong>Tool access</strong> and select the tools this profile can use. For example, allow a research agent to search your notes while keeping editing tools off.</p>
 <a class="text-link" href="administration.html#connections">Configure Connections</a></div>
 <figure class="guide-shot">
@@ -217,8 +217,8 @@
 <div class="shortcut-group">
 <h3>Composing and queues <span>5</span></h3>
 <dl>
-<dt>Hold + and slide to capture <span class="badge-new">2.0</span></dt><dd>Slide directly to Camera, Photo library, or Files. Slide away to cancel.</dd>
-<dt>Send photos in order <span class="badge-new">2.0</span></dt><dd>Hold the first media thumbnail, tap the rest in sequence, and confirm.</dd>
+<dt>Cite any passage inline <span class="badge-new">2.1</span></dt><dd>Select text in prose, tables, or code blocks and tap <strong>Cite</strong> to drop a removable citation chip directly at your cursor.</dd>
+<dt>Inspect or audit a command approval <span class="badge-new">2.1</span></dt><dd>Tap the Eye button on a live approval card for the full-height command sheet, or tap Audit on short commands to run an async script check.</dd>
 <dt>Edit a prompt mid-answer <span class="badge-new">2.0</span></dt><dd>Wing stops the active reply, shows which later turns will be removed, and waits before resending.</dd>
 <dt>Mention a remote A2A agent <span class="badge-new">2.1</span></dt><dd>Type <code>@</code> in a chat with <code>wing_a2a</code> enabled to pick an allowed remote agent alongside local bots.</dd>
 <dt>Pause or jump the queue <span class="badge-new">2.1</span></dt><dd>Stop holds accepted server follow-ups. Tap a queued message to <strong>Resume</strong> or <strong>Interrupt and run next</strong> with its original attachments.</dd>
@@ -239,7 +239,7 @@
 <dt>Favorite &amp; recent models <span class="badge-new">2.0</span></dt><dd>Star your favorites or pick from the last five models used. A pending change shows <strong>Next turn</strong>.</dd>
 <dt>Check the account behind a chat <span class="badge-new">2.0</span></dt><dd>Tap the quota indicator above your draft. In App settings you can hide it until usage runs high.</dd>
 <dt>Lock skills against agent edits <span class="badge-new">2.0</span></dt><dd>Lock any skill in its detail view while keeping your own editing rights.</dd>
-<dt>Set turn limits to zero <span class="badge-new">2.0</span></dt><dd>Set <strong>Maximum turns</strong> or <strong>Subagent iterations</strong> to <code>0</code> for unlimited runs.</dd>
+<dt>Paste an API key from anywhere <span class="badge-new">2.1</span></dt><dd>Tap the floating <strong>+ / Key+</strong> button in Connections to paste a key with prefix detection, live verification, and backup-key rotation.</dd>
 <dt>Follow a plugin update <span class="badge-new">2.0</span></dt><dd>Keep using Wing during installation. Tap the floating card to review results or approve a request.</dd>
 </dl>
 </div>

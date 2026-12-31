@@ -107,19 +107,27 @@ samples arrive.
 
 ## Connect remote A2A agents
 
-On Hermes 1.1.2+, Wing Companion (`0.7.0+`) includes an opt-in **Remote agents**
-module (`wing_a2a` toolset and `async` skill) for delegating long-running tasks
-to external A2A v1.0 push agents:
+On Hermes 1.1.2+, Wing Companion (`0.7.2+` / `0.8.0+`) includes an opt-in
+**Remote agents** module (`wing_a2a` toolset and `async` skill) unified with
+Hermes's native `a2a_agents` config for delegating long-running tasks to
+external standard A2A v1.0 (or v0.3) agents:
 
-1. Open **Hermes administration → Agent plugins → Wing Companion** on the
-   **`default`** profile and enter the host **Callback base URL** (once per
-   server; route `/a2a/notifications` to port `8644` on `default`).
-2. Add remote agents from **Bots → Remote** on Android (or **Settings → Plugins
-   → Wing Companion** in Hermes Desktop), test each agent's A2A push Agent Card,
-   and choose which local profiles may delegate to it. Shared secrets are saved
-   write-only in `default`'s `.env` and never written to `config.yaml`.
+1. Add remote agents from **Bots → Remote** on Android (or **Settings → Plugins
+   → Wing Companion** in Hermes Desktop). Pre-save **Test connection** verifies
+   the peer's Agent Card and `GetTask` support at zero LLM cost and shows the
+   delivery mode (**Instant push**, **Auto-check (polling)**, or **Sync only**).
+   Optional bearer tokens are saved write-only in `default`'s `.env`
+   (unauthenticated/loopback peers need no token), and agents can be renamed
+   atomically inline.
+2. **Works out of the box with polling — optional instant push:** Delegations
+   complete automatically via bounded `GetTask` auto-check polling (with
+   in-chat **Message sent** cards, manual **Check now**, and **Cancel**). To
+   enable **Instant push** callbacks for push-capable peers, open **Hermes
+   administration → Agent plugins → Wing Companion** on `default` and enter the
+   optional host **Callback base URL** (routing `/a2a/notifications` to port
+   `8644` on `default`).
 3. Any allowed profile with Wing Companion and `wing_a2a` enabled can call
-   `delegate_async`; signed callbacks route back through the `default` host
+   `delegate_async`; completed reports route back through the `default` host
    broker strictly to the originating profile and chat.
 
 ## Update and recover
