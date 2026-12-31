@@ -58,11 +58,15 @@ class RemoteAgentDetailScreen extends StatefulWidget {
 }
 
 class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
+  final TextEditingController _nameController = TextEditingController();
   final TextEditingController _urlController = TextEditingController();
   final TextEditingController _secretController = TextEditingController();
 
+  late String _agentName = widget.agentName;
   bool _refreshing = false;
   bool _savingAppearance = false;
+  bool _editingName = false;
+  bool _savingName = false;
   bool _editingConnection = false;
   bool _savingConnection = false;
   bool _obscureSecret = true;
@@ -75,6 +79,8 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   String? _partialToolsetProfile;
   String? _profileAccessError;
   String? _appearanceError;
+  String? _nameError;
+  String? _renameError;
   String? _urlError;
   String? _secretError;
   String? _connectionError;
@@ -90,7 +96,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     }
     _startDetailPolling(
       immediate:
-          !widget.session.hasAgentDelegations(widget.agentName) &&
+          !widget.session.hasAgentDelegations(_agentName) &&
           !widget.session.loadingDelegations,
     );
   }
@@ -100,20 +106,32 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.session != widget.session) {
       oldWidget.session.stopPolling();
+      _agentName = widget.agentName;
+      _resetInlineNameEditor();
       _resetInlineConnectionEditor();
       _startDetailPolling(
         immediate:
-            !widget.session.hasAgentDelegations(widget.agentName) &&
+            !widget.session.hasAgentDelegations(_agentName) &&
             !widget.session.loadingDelegations,
       );
     } else if (oldWidget.agentName != widget.agentName) {
+      _agentName = widget.agentName;
+      _resetInlineNameEditor();
       _resetInlineConnectionEditor();
       _startDetailPolling(
         immediate:
-            !widget.session.hasAgentDelegations(widget.agentName) &&
+            !widget.session.hasAgentDelegations(_agentName) &&
             !widget.session.loadingDelegations,
       );
     }
+  }
+
+  void _resetInlineNameEditor() {
+    _editingName = false;
+    _savingName = false;
+    _nameError = null;
+    _renameError = null;
+    _nameController.clear();
   }
 
   void _resetInlineConnectionEditor() {
@@ -131,7 +149,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   void _startDetailPolling({bool immediate = true}) {
     if (widget.session.pluginUnavailable) return;
     widget.session.startPolling(
-      agent: widget.agentName,
+      agent: _agentName,
       immediate: immediate,
     );
   }
@@ -139,6 +157,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   @override
   void dispose() {
     _testConfirmTimer?.cancel();
+    _nameController.dispose();
     _urlController.dispose();
     _secretController.dispose();
     widget.session.stopPolling();
@@ -147,7 +166,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
 
   RemoteAgentConfig? _currentAgent(RemoteAgentsConfigSnapshot? config) {
     final fromConfig = config?.agents
-        .where((item) => item.agent == widget.agentName)
+        .where((item) => item.agent == _agentName)
         .firstOrNull;
     if (fromConfig != null) return fromConfig;
     if (config == null) return widget.initialAgent;
@@ -155,7 +174,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   }
 
   List<RemoteDelegation> _agentDelegations() =>
-      widget.session.delegationsForAgent(widget.agentName);
+      widget.session.delegationsForAgent(_agentName);
 
   bool get _headerOperationBusy =>
       _refreshing || _savingAppearance || _grantingProfile != null;
@@ -165,18 +184,24 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
       return 'Updating profile access for $_grantingProfile';
     }
     if (_savingAppearance) return 'Saving avatar appearance';
-    if (_refreshing) return 'Refreshing ${widget.agentName}';
-    return 'Loading ${widget.agentName}';
+    if (_refreshing) return 'Refreshing $_agentName';
+    return 'Loading $_agentName';
   }
 
   Future<void> _refresh() async {
-    if (_refreshing || _editingConnection || _savingConnection) return;
+    if (_refreshing ||
+        _editingName ||
+        _savingName ||
+        _editingConnection ||
+        _savingConnection) {
+      return;
+    }
     setState(() => _refreshing = true);
     try {
       await Future.wait([
         widget.session.refreshConfig(explicit: true),
         widget.session.refreshDelegations(
-          agent: widget.agentName,
+          agent: _agentName,
           explicit: true,
         ),
       ]);
@@ -190,11 +215,93 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   bool _urlChangedFrom(RemoteAgentConfig agent) =>
       _urlController.text.trim() != (agent.url?.trim() ?? '');
 
+  void _beginEditingName(RemoteAgentConfig agent) {
+    if (_headerOperationBusy || _savingConnection || _savingName) return;
+    _nameController.text = agent.agent;
+    setState(() {
+      _editingConnection = false;
+      _editingName = true;
+      _nameError = null;
+      _renameError = null;
+    });
+  }
+
+  void _cancelEditingName() {
+    if (_savingName) return;
+    setState(() {
+      _editingName = false;
+      _nameError = null;
+      _renameError = null;
+    });
+  }
+
+  Future<void> _saveName(RemoteAgentConfig agent) async {
+    if (_savingName || _savingConnection || _headerOperationBusy) return;
+    final config = widget.session.config;
+    if (config == null || !config.writable) {
+      setState(() {
+        _renameError =
+            'Remote agent changes must be saved on the default host profile.';
+      });
+      return;
+    }
+
+    final nextName = _nameController.text.trim();
+    if (nextName == agent.agent) {
+      _cancelEditingName();
+      return;
+    }
+
+    final nameError = validateRemoteAgentName(
+      nextName,
+      existingNames: config.agents.map((item) => item.agent),
+      currentName: agent.agent,
+    );
+    if (nameError != null) {
+      setState(() {
+        _nameError = nameError;
+        _renameError = null;
+      });
+      return;
+    }
+
+    setState(() {
+      _savingName = true;
+      _nameError = null;
+      _renameError = null;
+    });
+
+    final saved = await widget.session.renameAgent(
+      agent: agent.agent,
+      newName: nextName,
+      revision: config.revision,
+    );
+    if (!mounted) return;
+    if (saved == null) {
+      setState(() {
+        _savingName = false;
+        _renameError =
+            widget.session.saveError ?? 'Remote agent could not be renamed.';
+      });
+      return;
+    }
+
+    setState(() {
+      _agentName = nextName;
+      _savingName = false;
+      _editingName = false;
+      _nameError = null;
+      _renameError = null;
+    });
+    _startDetailPolling(immediate: true);
+  }
+
   void _beginEditingConnection(RemoteAgentConfig agent) {
-    if (_headerOperationBusy || _savingConnection) return;
+    if (_headerOperationBusy || _savingConnection || _savingName) return;
     _urlController.text = agent.url?.trim() ?? '';
     _secretController.clear();
     setState(() {
+      _editingName = false;
       _editingConnection = true;
       _obscureSecret = true;
       _clearSecret = false;
@@ -862,15 +969,15 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
       final loadingInitial =
           agent == null && widget.session.loadingConfig;
       final pageBusy = loadingInitial || _headerOperationBusy;
-      final controlsLocked = pageBusy || _savingConnection;
+      final controlsLocked = pageBusy || _savingConnection || _savingName;
       final delegations = _agentDelegations();
 
       return PopScope(
-        canPop: !_savingConnection,
+        canPop: !_savingConnection && !_savingName,
         child: Scaffold(
           appBar: WingAppBar(
             context: context,
-            title: Text(agent?.agent ?? widget.agentName),
+            title: Text(agent?.agent ?? _agentName),
             actions: [
               if (agent != null && writable)
                 StudioButtonPress(
@@ -896,8 +1003,8 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
             label: _headerLoadingLabel,
             child: StudioRefresh(
               available: agent != null,
-              enabled: !controlsLocked && !_editingConnection,
-              label: 'Refreshing ${widget.agentName}',
+              enabled: !controlsLocked && !_editingConnection && !_editingName,
+              label: 'Refreshing $_agentName',
               onRefresh: _refresh,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -957,7 +1064,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
       );
     }
     return AdminNotice(
-      '${widget.agentName} is no longer configured on this host.',
+      '$_agentName is no longer configured on this host.',
     );
   }
 
@@ -1005,11 +1112,38 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
     final headingColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          card != null && card.name.isNotEmpty ? card.name : agent.agent,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Text(
+                card != null && card.name.isNotEmpty ? card.name : agent.agent,
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            if (writable && !_editingName)
+              StudioButtonPress(
+                child: IconButton(
+                  key: const ValueKey('remote-agent-detail-edit-name'),
+                  tooltip: 'Rename remote agent',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                  style: const ButtonStyle(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: controlsLocked
+                      ? null
+                      : () => _beginEditingName(agent),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                ),
+              ),
+          ],
         ),
         if (card != null && card.name.isNotEmpty && card.name != agent.agent) ...[
           const SizedBox(height: 2),
@@ -1065,6 +1199,10 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                 );
               },
             ),
+            if (_editingName && writable) ...[
+              const SizedBox(height: WingSpacing.md),
+              _buildInlineNameEditor(context, agent: agent),
+            ],
             if (card != null && card.skills.isNotEmpty) ...[
               const SizedBox(height: WingSpacing.md),
               Wrap(
@@ -1308,6 +1446,74 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                     widget.session.config?.receiver.isPushReady ?? false,
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInlineNameEditor(
+    BuildContext context, {
+    required RemoteAgentConfig agent,
+  }) {
+    final tokens = WingTokens.of(context);
+    return Material(
+      key: const ValueKey('remote-agent-detail-name-editor'),
+      color: tokens.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: WingRadius.control,
+        side: BorderSide(color: tokens.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(WingSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            viewportSelection(
+              TextField(
+                key: const ValueKey('remote-agent-detail-name-field'),
+                controller: _nameController,
+                enabled: !_savingName,
+                autofocus: true,
+                autocorrect: false,
+                textInputAction: TextInputAction.done,
+                style: tokens.typography.mono,
+                decoration: InputDecoration(
+                  labelText: 'Remote agent name',
+                  hintText: 'researcher',
+                  errorText: _nameError,
+                  errorMaxLines: 3,
+                ),
+                onChanged: (_) {
+                  if (_nameError != null || _renameError != null) {
+                    setState(() {
+                      _nameError = null;
+                      _renameError = null;
+                    });
+                  }
+                },
+                onSubmitted: (_) => _saveName(agent),
+                selectionWidthStyle: .tight,
+              ),
+            ),
+            if (_renameError != null) ...[
+              const SizedBox(height: WingSpacing.sm),
+              StudioError(
+                _renameError!,
+                key: const ValueKey('remote-agent-detail-name-error'),
+              ),
+            ],
+            const SizedBox(height: WingSpacing.md),
+            StudioFormActions(
+              cancelKey: const ValueKey('remote-agent-detail-name-cancel'),
+              confirmKey: const ValueKey('remote-agent-detail-name-save'),
+              onCancel: _savingName ? null : _cancelEditingName,
+              onConfirm: _savingName ? null : () => _saveName(agent),
+              confirmLabel: 'Save name',
+              busy: _savingName,
+              progressLabel: 'Renaming $_agentName',
+            ),
           ],
         ),
       ),
@@ -1643,7 +1849,7 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
                 ? null
                 : () => unawaited(
                     widget.session.refreshDelegations(
-                      agent: widget.agentName,
+                      agent: _agentName,
                       explicit: true,
                     ),
                   ),

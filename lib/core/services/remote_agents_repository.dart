@@ -196,6 +196,9 @@ class RemoteAgentsRepository {
   static String avatarEndpoint(String agent) =>
       '$basePath/agents/${Uri.encodeComponent(agent)}/avatar';
 
+  static String renameEndpoint(String agent) =>
+      '$basePath/agents/${Uri.encodeComponent(agent)}/rename';
+
   static String cancelRequestEndpoint(String requestId) =>
       '$requestsEndpoint/${Uri.encodeComponent(requestId)}/cancel';
 
@@ -246,6 +249,20 @@ class RemoteAgentsRepository {
         'callback_base_url': callbackBaseUrl,
         'agents': agents,
       },
+      query: const {'profile': 'default'},
+    );
+    return RemoteAgentsConfigSnapshot.fromJson(result);
+  }
+
+  /// Atomically renames a configured remote agent on `default` with CAS revision checking.
+  Future<RemoteAgentsConfigSnapshot> renameAgent({
+    required String agent,
+    required String newName,
+    required String revision,
+  }) async {
+    final result = await transport.postJson(
+      renameEndpoint(agent),
+      {'new_name': newName, 'revision': revision},
       query: const {'profile': 'default'},
     );
     return RemoteAgentsConfigSnapshot.fromJson(result);

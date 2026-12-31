@@ -26,6 +26,7 @@ import 'package:wing/core/services/remote_agents_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/remote_agent_avatar.dart';
 import 'package:wing/core/widgets/remote_report_card.dart';
+import 'package:wing/core/widgets/studio_form_actions.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
 const _captureRemoteAgentDetail = bool.fromEnvironment(
@@ -2666,6 +2667,177 @@ void main() {
         await tester.pumpAndSettle();
         final detailUrlField = tester.widget<TextField>(detailUrlFinder);
         expect(detailUrlField.decoration?.hintText, 'https://agent.example.org');
+      },
+    );
+
+    testWidgets(
+      'RemoteAgentDetailScreen inline pen renames agent with validation, held loading, error retention, and clean 320dp/200% layout',
+      (tester) async {
+        var currentName = 'pi-rse';
+        var currentRev = 'rev-1';
+        Completer<Map<String, dynamic>>? renameGate;
+        final renameCalls = <(String, Map<String, dynamic>)>[];
+
+        final transport = _FakeRemoteAgentsTransport()
+          ..onGetJson = (path, query) async {
+            if (path == 'plugins/wing/a2a/v1/config') {
+              return _configJson(
+                revision: currentRev,
+                agents: [
+                  {
+                    'agent': currentName,
+                    'url': 'http://pi-sre:30142',
+                    'has_secret': false,
+                    'allowed_profiles': ['default'],
+                    'appearance': {'shape': 'hexagon', 'color': 'teal'},
+                  },
+                ],
+              );
+            }
+            return {'requests': const <Map<String, dynamic>>[]};
+          }
+          ..onPostJson = (path, body, query) async {
+            renameCalls.add((path, body));
+            if (renameGate != null) {
+              return renameGate.future;
+            }
+            throw DashboardHttpException(409, 'Conflict');
+          };
+
+        final session = RemoteAgentsSession(
+          repository: RemoteAgentsRepository(transport: transport),
+        );
+        addTearDown(session.dispose);
+        await session.refreshConfig(explicit: true);
+
+        await tester.pumpWidget(
+          _app(
+            brightness: Brightness.dark,
+            size: const Size(390, 844),
+            textScale: 1.0,
+            child: RemoteAgentDetailScreen(
+              session: session,
+              agentName: 'pi-rse',
+              initialAgent: session.config!.agents.first,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('pi-rse'), findsWidgets);
+        final editPen = find.byKey(
+          const ValueKey('remote-agent-detail-edit-name'),
+        );
+        expect(editPen, findsOneWidget);
+        await tester.tap(editPen);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-name-editor')),
+          findsOneWidget,
+        );
+        final nameField = find.byKey(
+          const ValueKey('remote-agent-detail-name-field'),
+        );
+
+        // Invalid slug rejected locally without hitting the server.
+        await tester.enterText(nameField, 'bad name!');
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-detail-name-save')),
+        );
+        await tester.pumpAndSettle();
+        expect(renameCalls, isEmpty);
+        expect(
+          find.textContaining('Use letters, numbers, hyphens'),
+          findsOneWidget,
+        );
+
+        // First server attempt fails -> keeps editor open with draft and error.
+        await tester.enterText(nameField, 'pi-sre');
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-detail-name-save')),
+        );
+        await tester.pumpAndSettle();
+        expect(renameCalls, hasLength(1));
+        expect(
+          renameCalls.single.$1,
+          'plugins/wing/a2a/v1/agents/pi-rse/rename',
+        );
+        expect(renameCalls.single.$2, {
+          'new_name': 'pi-sre',
+          'revision': 'rev-1',
+        });
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-name-error')),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<TextField>(nameField).controller?.text,
+          'pi-sre',
+        );
+
+        // Retry with held request -> StudioFormActions shows single busy cue, then settles on pi-sre.
+        renameGate = Completer<Map<String, dynamic>>();
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-detail-name-save')),
+        );
+        await tester.pump();
+        final actions = tester.widget<StudioFormActions>(
+          find.byType(StudioFormActions),
+        );
+        expect(actions.busy, isTrue);
+        expect(actions.progressLabel, 'Renaming pi-rse');
+
+        currentName = 'pi-sre';
+        currentRev = 'rev-2';
+        renameGate.complete({
+          ..._configJson(
+            revision: currentRev,
+            agents: [
+              {
+                'agent': 'pi-sre',
+                'url': 'http://pi-sre:30142',
+                'has_secret': false,
+                'allowed_profiles': ['default'],
+                'appearance': {'shape': 'hexagon', 'color': 'teal'},
+              },
+            ],
+          ),
+          'agent': 'pi-sre',
+        });
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-name-editor')),
+          findsNothing,
+        );
+        expect(find.text('pi-sre'), findsWidgets);
+        expect(find.text('pi-rse'), findsNothing);
+
+        // Verify inline editor renders without overflow at 320dp / 200% light theme.
+        await tester.pumpWidget(
+          _app(
+            brightness: Brightness.light,
+            size: const Size(320, 844),
+            textScale: 2.0,
+            child: RemoteAgentDetailScreen(
+              session: session,
+              agentName: 'pi-sre',
+              initialAgent: session.config!.agents.first,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.tap(
+          find.byKey(const ValueKey('remote-agent-detail-edit-name')),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const ValueKey('remote-agent-detail-name-editor')),
+          findsOneWidget,
+        );
       },
     );
   });

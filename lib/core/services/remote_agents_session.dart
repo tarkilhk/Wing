@@ -535,6 +535,68 @@ class RemoteAgentsSession extends ChangeNotifier {
     }
   }
 
+  /// Atomically renames a configured remote agent on `default` with CAS revision
+  /// checking, preserving its avatar, card, secret, and delegation caches.
+  Future<RemoteAgentsConfigSnapshot?> renameAgent({
+    required String agent,
+    required String newName,
+    required String revision,
+  }) async {
+    if (_disposed) return null;
+    final oldKey = agent.trim();
+    final nextKey = newName.trim();
+    final generation = ++_configGeneration;
+    _saving = true;
+    _saveError = null;
+    _notify();
+    try {
+      final updated = await repository.renameAgent(
+        agent: oldKey,
+        newName: nextKey,
+        revision: revision,
+      );
+      if (_disposed || generation != _configGeneration) return null;
+      _pluginUnavailable = false;
+      _config = updated;
+      _configError = null;
+      _saving = false;
+      _saveError = null;
+      final cachedAvatar = _avatars.remove(oldKey);
+      if (cachedAvatar != null) {
+        _avatars[nextKey] = cachedAvatar;
+      }
+      final cachedHash = _avatarHashes.remove(oldKey);
+      if (cachedHash != null) {
+        _avatarHashes[nextKey] = cachedHash;
+      }
+      final cachedDelegations = _agentDelegations.remove(oldKey);
+      if (cachedDelegations != null) {
+        _agentDelegations[nextKey] = cachedDelegations;
+      }
+      if (_pollAgent == oldKey) {
+        _pollAgent = nextKey;
+      }
+      _reconcileAvatars(updated, loadMissing: true);
+      _notify();
+      return updated;
+    } catch (error) {
+      if (_disposed || generation != _configGeneration) return null;
+      _saving = false;
+      if (error is DashboardHttpException &&
+          (error.statusCode == 404 || error.statusCode == 405)) {
+        _saveError =
+            'Update Wing Companion on default to rename remote agents.';
+      } else {
+        _saveError = _friendlyError(
+          error,
+          fallback: 'Remote agent could not be renamed.',
+        );
+      }
+      _notify();
+      return null;
+    }
+  }
+
   /// Tests connectivity to a remote agent. Does not mutate saved state except
   /// refreshing cached Agent Card metadata in memory when the tested agent
   /// matches an existing saved config entry.

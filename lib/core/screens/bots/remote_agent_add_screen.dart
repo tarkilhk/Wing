@@ -54,6 +54,24 @@ final RegExp _remoteAgentNamePattern = RegExp(
   r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$',
 );
 
+/// Validates a remote A2A agent slug name against Wing Companion's rules.
+String? validateRemoteAgentName(
+  String value, {
+  Iterable<String> existingNames = const [],
+  String? currentName,
+}) {
+  final trimmed = value.trim();
+  if (trimmed.isEmpty) return 'Enter an agent name.';
+  if (!_remoteAgentNamePattern.hasMatch(trimmed)) {
+    return 'Use letters, numbers, hyphens, underscores, or dots (starting with a letter or number).';
+  }
+  if (trimmed != currentName &&
+      existingNames.any((existing) => existing == trimmed)) {
+    return 'A remote agent named "$trimmed" already exists.';
+  }
+  return null;
+}
+
 /// Validates an A2A remote agent endpoint URL.
 String? validateRemoteAgentUrl(String value) {
   final trimmed = value.trim();
@@ -463,15 +481,10 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
     final url = _urlController.text.trim();
     final secret = _secretController.text.trim();
 
-    String? nameError;
-    if (agentName.isEmpty) {
-      nameError = 'Enter an agent name.';
-    } else if (!_remoteAgentNamePattern.hasMatch(agentName)) {
-      nameError =
-          'Use letters, numbers, hyphens, underscores, or dots (starting with a letter or number).';
-    } else if (config.agents.any((existing) => existing.agent == agentName)) {
-      nameError = 'A remote agent named "$agentName" already exists.';
-    }
+    final nameError = validateRemoteAgentName(
+      agentName,
+      existingNames: config.agents.map((existing) => existing.agent),
+    );
 
     final urlError = validateRemoteAgentUrl(url);
 
