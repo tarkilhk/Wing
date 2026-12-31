@@ -2093,6 +2093,10 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
   testWidgets(
     'opening keyboard reveals clipped bottom of a visible input card',
     (tester) async {
+      tester.view.physicalSize = const Size(360, 760);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = FakeViewPadding.zero;
+      addTearDown(tester.view.reset);
       tailHeight = 220;
       runtime.receiveQuestions({
         'request_id': 'keyboard-question',
