@@ -1309,8 +1309,17 @@ void main() {
       firstLock.complete();
       await _pumpUntil(
         tester,
-        () => find.byKey(const Key('clarify-error')).evaluate().isNotEmpty,
+        () =>
+            find.byKey(const Key('clarify-error')).evaluate().isNotEmpty &&
+            find
+                .text('Send failed. Try again.')
+                .hitTestable()
+                .evaluate()
+                .isNotEmpty,
       );
+      // Let GatewayClarifyDialog's post-frame Scrollable.ensureVisible settle
+      // before dragging back to the retry action.
+      await tester.pump();
       expect(chat.runtime.questions!.answeredIds, {'q1'});
       expect(chat.composer.observation.text, 'Keep this unrelated draft');
       await captureJourney(
@@ -1946,6 +1955,7 @@ void main() {
           // Let Android finish hiding that keyboard before releasing the
           // failure and asking the same field to open a new connection.
           await _pumpUntil(tester, () => tester.view.viewInsets.bottom == 0);
+          await tester.pump(const Duration(milliseconds: 300));
           harness.fixture.typedApprovalGate!.complete();
           await _pumpUntil(tester, () => !chat.runtime.approvalResponding);
           expect(chat.runtime.approval, isNotNull);
@@ -4090,7 +4100,7 @@ Future<void> _waitForFocusedKeyboard(
   EditableTextState editor,
 ) async {
   final clock = tester.binding.clock;
-  var nextRequest = clock.now();
+  var nextRequest = clock.now().add(const Duration(milliseconds: 500));
   await _pumpUntil(tester, () {
     if (!editor.mounted || !editor.widget.focusNode.hasFocus) return false;
     if (tester.view.viewInsets.bottom > 0) return true;
