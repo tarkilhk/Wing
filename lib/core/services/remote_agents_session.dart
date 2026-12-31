@@ -531,6 +531,9 @@ class RemoteAgentsSession extends ChangeNotifier {
         fallback: 'Remote agent settings could not be saved.',
       );
       _notify();
+      if (error is DashboardHttpException && error.statusCode == 409) {
+        await refreshConfig(explicit: false);
+      }
       return null;
     }
   }
@@ -593,6 +596,9 @@ class RemoteAgentsSession extends ChangeNotifier {
         );
       }
       _notify();
+      if (error is DashboardHttpException && error.statusCode == 409) {
+        await refreshConfig(explicit: false);
+      }
       return null;
     }
   }

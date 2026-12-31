@@ -91,8 +91,10 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.session.config == null && !widget.session.loadingConfig) {
-      unawaited(widget.session.refreshConfig(explicit: true));
+    if (!widget.session.loadingConfig) {
+      unawaited(
+        widget.session.refreshConfig(explicit: widget.session.config == null),
+      );
     }
     _startDetailPolling(
       immediate:
@@ -205,6 +207,24 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
           explicit: true,
         ),
       ]);
+    } finally {
+      if (mounted) {
+        setState(() => _refreshing = false);
+      }
+    }
+  }
+
+  Future<void> _reloadConfigForEditor() async {
+    if (_refreshing || _savingName || _savingConnection) return;
+    setState(() => _refreshing = true);
+    try {
+      final refreshed = await widget.session.refreshConfig(explicit: true);
+      if (mounted && refreshed != null) {
+        setState(() {
+          _renameError = null;
+          _connectionError = null;
+        });
+      }
     } finally {
       if (mounted) {
         setState(() => _refreshing = false);
@@ -1502,6 +1522,19 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
               StudioError(
                 _renameError!,
                 key: const ValueKey('remote-agent-detail-name-error'),
+                action: StudioRefreshMorphButton(
+                  key: const ValueKey('remote-agent-detail-name-reload'),
+                  tooltip: 'Reload settings',
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size.square(48),
+                    maximumSize: const Size.square(48),
+                  ),
+                  onPressed: (_refreshing || _savingName)
+                      ? null
+                      : () => unawaited(_reloadConfigForEditor()),
+                  icon: Icons.refresh,
+                  iconSize: 20,
+                ),
               ),
             ],
             const SizedBox(height: WingSpacing.md),
@@ -1646,6 +1679,19 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
             StudioError(
               _connectionError!,
               key: const ValueKey('remote-agent-detail-connection-error'),
+              action: StudioRefreshMorphButton(
+                key: const ValueKey('remote-agent-detail-connection-reload'),
+                tooltip: 'Reload settings',
+                style: IconButton.styleFrom(
+                  minimumSize: const Size.square(48),
+                  maximumSize: const Size.square(48),
+                ),
+                onPressed: (_refreshing || _savingConnection)
+                    ? null
+                    : () => unawaited(_reloadConfigForEditor()),
+                icon: Icons.refresh,
+                iconSize: 20,
+              ),
             ),
           ],
           const SizedBox(height: WingSpacing.md),

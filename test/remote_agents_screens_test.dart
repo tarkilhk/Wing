@@ -2972,7 +2972,9 @@ void main() {
           findsOneWidget,
         );
 
-        // First server attempt fails -> keeps editor open with draft and error.
+        // First server attempt fails with stale 409 -> refreshes config to fresh server revision
+        // while keeping editor open with draft, error, and explicit Reload action.
+        currentRev = 'rev-fresh';
         await tester.enterText(nameField, 'pi-sre');
         await tester.tap(
           find.byKey(const ValueKey('remote-agent-detail-name-save')),
@@ -2992,16 +2994,26 @@ void main() {
           findsOneWidget,
         );
         expect(
+          find.byKey(const ValueKey('remote-agent-detail-name-reload')),
+          findsOneWidget,
+        );
+        expect(session.config?.revision, 'rev-fresh');
+        expect(
           tester.widget<TextField>(nameField).controller?.text,
           'pi-sre',
         );
 
-        // Retry with held request -> StudioFormActions shows single busy cue, then settles on pi-sre.
+        // Retry with held request -> sends refreshed revision 'rev-fresh', StudioFormActions shows
+        // single busy cue, then settles on pi-sre.
         renameGate = Completer<Map<String, dynamic>>();
         await tester.tap(
           find.byKey(const ValueKey('remote-agent-detail-name-save')),
         );
         await tester.pump();
+        expect(renameCalls.last.$2, {
+          'new_name': 'pi-sre',
+          'revision': 'rev-fresh',
+        });
         final actions = tester.widget<StudioFormActions>(
           find.byType(StudioFormActions),
         );
