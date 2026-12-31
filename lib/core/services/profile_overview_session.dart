@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/app_connections.dart';
 import '../models/hermes_profile.dart';
 import '../models/model_choice.dart';
 import '../models/profile_overview_summary.dart';
@@ -10,7 +10,6 @@ import '../models/provider_access.dart';
 import '../models/settings_edit.dart';
 import 'administration_overview.dart';
 import 'administration_repository.dart';
-import 'scheduled_tasks_controller.dart';
 
 /// One actionable operational issue derived from existing profile observations.
 @immutable
@@ -36,6 +35,7 @@ class ProfileOperationalOverviewSummary extends ProfileOverviewSummary {
     required super.modelMetadata,
     required super.modelAttention,
     required super.rows,
+    super.connectionBadges,
     super.modelLoading,
     super.modelMetadataLoading,
     required Iterable<ProfileOperationalAttention> operationalAttention,
@@ -44,23 +44,23 @@ class ProfileOperationalOverviewSummary extends ProfileOverviewSummary {
   final List<ProfileOperationalAttention> operationalAttention;
 }
 
-/// Owns one overview route's coordination and projection. The existing owners
-/// remain the only observation cache and task action/journal owner respectively.
+/// Owns one overview route's coordination and projection. The existing
+/// connection inventory remains the sole observation cache owner.
 class ProfileOverviewSession extends ChangeNotifier {
   ProfileOverviewSession(
-    ProfileAdministration profile,
-    SharedPreferences preferences, {
+    ProfileAdministration profile, {
     required this._refreshWorkspace,
     DateTime Function()? now,
   }) : overviewOwner = AdministrationOverview.forProfile(profile),
-       taskOwner = ScheduledTasksController.acquire(profile, preferences),
+       _inventory = profile.inventory,
        _now = now ?? DateTime.now {
     overviewOwner.addListener(_changed);
-    taskOwner.addListener(_changed);
+    _inventory.hosted.addListener(_passiveInventoryChanged);
+    _inventory.messaging.addListener(_passiveInventoryChanged);
   }
 
   final AdministrationOverview overviewOwner;
-  final ScheduledTasksController taskOwner;
+  final ProfileInventory _inventory;
   final DateTime Function() _now;
   final Future<void> Function() _refreshWorkspace;
   WorkspaceScope get scope => overviewOwner.profile.scope;
@@ -72,7 +72,6 @@ class ProfileOverviewSession extends ChangeNotifier {
   bool get refreshing => !_disposed && _refreshes > 0;
   bool get explicitRefreshing => !_disposed && _explicitRefreshes > 0;
   String? get refreshError => _refreshError;
-  final _taskWaiters = <VoidCallback, Completer<void>>{};
 
   bool _observationPendingInitial(String key) {
     final observation = overviewOwner.observations[key];
@@ -85,7 +84,6 @@ class ProfileOverviewSession extends ChangeNotifier {
   /// read for this profile.
   bool get hasPendingInitialReads {
     if (_disposed) return false;
-    if (taskOwner.tasks == null && taskOwner.loading) return true;
     for (final key in AdministrationOverview.endpoints.keys) {
       if (_observationPendingInitial(key)) return true;
     }
@@ -107,8 +105,22 @@ class ProfileOverviewSession extends ChangeNotifier {
     ProfileOverviewDestination.connectors: {'connectors'},
   };
 
+  bool _passivePublishing = false;
+
   void _changed() {
     if (!_disposed) notifyListeners();
+  }
+
+  /// Another route (such as Connections) can start loading hosted or messaging
+  /// inventory during its first build; coalesce updates onto a microtask so
+  /// underlying overview listeners never rebuild mid-frame.
+  void _passiveInventoryChanged() {
+    if (_disposed || _passivePublishing || !hasListeners) return;
+    _passivePublishing = true;
+    scheduleMicrotask(() {
+      _passivePublishing = false;
+      if (!_disposed) notifyListeners();
+    });
   }
 
   /// Entry observes the captured profile without refreshing the workspace.
@@ -150,7 +162,6 @@ class ProfileOverviewSession extends ChangeNotifier {
       await Future.wait([
         ?workspace,
         overviewOwner.refresh(keys: keys, reuseFresh: reuseFresh),
-        if (keys == null || keys.contains('tasks')) _readTasks(),
       ]);
     } catch (error) {
       if (!_disposed) _refreshError = administrationError(error);
@@ -159,23 +170,6 @@ class ProfileOverviewSession extends ChangeNotifier {
       if (explicit) _explicitRefreshes--;
       _changed();
     }
-  }
-
-  Future<void> _readTasks() {
-    if (_disposed) return Future.value();
-    if (!taskOwner.loading) return taskOwner.refresh();
-    final completion = Completer<void>();
-    late final VoidCallback settled;
-    settled = () {
-      if (!_disposed && taskOwner.loading) return;
-      taskOwner.removeListener(settled);
-      _taskWaiters.remove(settled);
-      if (!completion.isCompleted) completion.complete();
-    };
-    _taskWaiters[settled] = completion;
-    taskOwner.addListener(settled);
-    settled();
-    return completion.future;
   }
 
   /// The owner is captured before navigation. A retired route cannot redirect
@@ -191,36 +185,13 @@ class ProfileOverviewSession extends ChangeNotifier {
   }
 
   Future<void> returnedFrom(ProfileOverviewDestination destination) => _refresh(
-    keys: destination == ProfileOverviewDestination.scheduledTasks
-        ? const {'tasks'}
-        : _reads[destination] ?? const {},
+    keys: _reads[destination] ?? const {},
     refreshWorkspace: false,
     reuseFresh: destination == ProfileOverviewDestination.access,
   );
 
   List<ProfileOperationalAttention> get operationalAttention {
     final items = <ProfileOperationalAttention>[];
-    final tasks = taskOwner.tasks;
-    if (tasks != null) {
-      final failing = tasks.where((task) => task.needsAttention).toList();
-      if (failing.isNotEmpty) {
-        final first = failing.first;
-        items.add(
-          ProfileOperationalAttention(
-            destination: ProfileOverviewDestination.scheduledTasks,
-            title: failing.length == 1
-                ? 'Routine needs attention'
-                : '${failing.length} routines need attention',
-            subtitle: failing.length == 1
-                ? (first.error.isNotEmpty
-                      ? '${first.title} · ${first.error}'
-                      : '${first.title} · Review recent runs')
-                : '${first.title} and ${failing.length - 1} more',
-            isError: true,
-          ),
-        );
-      }
-    }
     final accessData = overviewOwner.observations['access']?.data;
     if (accessData != null) {
       final expired = _providers(
@@ -270,6 +241,101 @@ class ProfileOverviewSession extends ChangeNotifier {
     return List.unmodifiable(items);
   }
 
+  List<ProfileOverviewConnectionBadge> _connectionBadges() {
+    final badges = <ProfileOverviewConnectionBadge>[];
+    final seen = <String>{};
+
+    void addBadge(String id, String label, AppConnectionKind kind) {
+      final normalized = id.trim().toLowerCase();
+      if (normalized.isEmpty || !seen.add('${kind.name}:$normalized')) return;
+      badges.add(
+        ProfileOverviewConnectionBadge(id: id, label: label, kind: kind),
+      );
+    }
+
+    // 1. Signed-in OAuth providers (from overview access observation).
+    final accessData = overviewOwner.observations['access']?.data;
+    if (accessData != null) {
+      for (final provider in _providers(accessData)) {
+        if (!provider.hasCredential) continue;
+        addBadge(provider.id, provider.name, AppConnectionKind.provider);
+      }
+    }
+
+    // 2. Connected hosted apps (passively projected when inventory is warm).
+    final hosted = _inventory.hosted.value;
+    if (hosted != null) {
+      final catalogNames = {
+        for (final item in hosted.catalog) item.slug: item.name,
+      };
+      for (final account in hosted.accounts) {
+        if (account.disabled || !account.active) continue;
+        final slug = account.connector;
+        addBadge(
+          slug,
+          catalogNames[slug] ?? slug,
+          AppConnectionKind.hostedApp,
+        );
+      }
+    }
+
+    // 3. Active messaging platforms (passively projected when inventory is warm).
+    final messaging = _inventory.messaging.value;
+    if (messaging != null) {
+      for (final platform in messaging.activePlatforms) {
+        if (!platform.isConnected && !(platform.configured && platform.enabled)) {
+          continue;
+        }
+        addBadge(platform.id, platform.name, AppConnectionKind.messaging);
+      }
+    }
+
+    // 4. Configured MCP connectors (from inventory or overview observation).
+    final connectorSnapshot = _inventory.connectors.value;
+    if (connectorSnapshot != null) {
+      for (final connector in connectorSnapshot.connectors.values) {
+        if (!connector.enabled) continue;
+        addBadge(
+          connector.name,
+          connector.name,
+          AppConnectionKind.mcpServer,
+        );
+      }
+    } else {
+      final connectorsData = overviewOwner.observations['connectors']?.data;
+      if (connectorsData != null) {
+        for (final row in administrationRows(connectorsData['servers'])) {
+          final name = row['name'];
+          if (name is String && name.trim().isNotEmpty) {
+            addBadge(name, name, AppConnectionKind.mcpServer);
+          }
+        }
+      }
+    }
+
+    return badges;
+  }
+
+  int _connectedHostedAppCount() {
+    final hosted = _inventory.hosted.value;
+    if (hosted == null) return 0;
+    final slugs = <String>{};
+    for (final account in hosted.accounts) {
+      if (!account.disabled && account.active && account.connector.isNotEmpty) {
+        slugs.add(account.connector);
+      }
+    }
+    return slugs.length;
+  }
+
+  int _activeMessagingCount() {
+    final messaging = _inventory.messaging.value;
+    if (messaging == null) return 0;
+    return messaging.activePlatforms
+        .where((p) => p.isConnected || (p.configured && p.enabled))
+        .length;
+  }
+
   ProfileOperationalOverviewSummary get summary {
     final modelObservation = overviewOwner.observations['model'];
     final modelData = modelObservation?.data;
@@ -304,13 +370,11 @@ class ProfileOverviewSession extends ChangeNotifier {
     void row(
       ProfileOverviewDestination destination,
       OverviewText text, {
-      String? detail,
       bool loading = false,
     }) {
       rows[destination] = ProfileOverviewRow(
         destination: destination,
         summary: text,
-        detail: detail,
         attention: _attention(destination),
         loading: loading,
       );
@@ -324,9 +388,7 @@ class ProfileOverviewSession extends ChangeNotifier {
     final accessData = overviewOwner.observations['access']?.data;
     final accessLoading =
         _observationPendingInitial('access') ||
-        (accessData != null &&
-            _providers(accessData).any((p) => p.hasCredential) &&
-            _observationPendingInitial('connectors'));
+        (accessData != null && _observationPendingInitial('connectors'));
 
     row(
       ProfileOverviewDestination.identity,
@@ -389,19 +451,38 @@ class ProfileOverviewSession extends ChangeNotifier {
       ProfileOverviewDestination.plugins,
       OverviewText('Installed plugins, Market and Git URL'),
     );
+    final hostedApps = _connectedHostedAppCount();
+    final messagingChannels = _activeMessagingCount();
     row(
       ProfileOverviewDestination.access,
       _describe('access', (data) {
         final providers = _providers(data);
         final stored = providers.where((row) => row.hasCredential).length;
+        final extraSuffix = [
+          if (hostedApps > 0) '$hostedApps ${hostedApps == 1 ? 'app' : 'apps'}',
+          if (messagingChannels > 0)
+            '$messagingChannels ${messagingChannels == 1 ? 'channel' : 'channels'}',
+        ];
         if (stored == 0) {
-          return OverviewText('Apps, providers, MCP and messaging');
+          final connectorsData = overviewOwner.observations['connectors']?.data;
+          final connectorCount = connectorsData == null
+              ? 0
+              : administrationRows(connectorsData['servers']).length;
+          final parts = [
+            ...extraSuffix,
+            if (connectorCount > 0)
+              '$connectorCount ${connectorCount == 1 ? 'connector' : 'connectors'}',
+          ];
+          if (parts.isEmpty) {
+            return OverviewText('Connect AI providers, apps, MCP and messaging');
+          }
+          return OverviewText(parts.join(' · '));
         }
         final access = providers
             .where((row) => row.id == model?.provider)
             .firstOrNull;
         final source = access?.status['source_label'];
-        return OverviewText(
+        var summaryText = OverviewText(
           '$stored ${stored == 1 ? 'sign-in' : 'sign-ins'} reported · ${source is String && source.isNotEmpty ? source : 'Access source unavailable'} · ',
         ).followedBy(
           _describe('connectors', (data) {
@@ -411,58 +492,21 @@ class ProfileOverviewSession extends ChangeNotifier {
             );
           }),
         );
+        if (extraSuffix.isNotEmpty) {
+          summaryText = summaryText.followedBy(
+            OverviewText(' · ${extraSuffix.join(' · ')}'),
+          );
+        }
+        return summaryText;
       }),
       loading: accessLoading,
-    );
-    final tasks = taskOwner.tasks;
-    final tasksLoading = tasks == null && taskOwner.loading;
-    final upcoming =
-        tasks
-            ?.where(
-              (task) =>
-                  task.enabled &&
-                  {'scheduled', 'enabled'}.contains(task.state) &&
-                  task.nextRun != null,
-            )
-            .toList()
-          ?..sort((a, b) => a.nextRun!.compareTo(b.nextRun!));
-    final latest = tasks?.where((task) => task.lastRun != null).toList()
-      ?..sort((a, b) => b.lastRun!.compareTo(a.lastRun!));
-    final running = tasks?.where((task) => task.running).length ?? 0;
-    var activity = tasks == null
-        ? OverviewText(
-            taskOwner.loading ? 'Loading schedules…' : 'Schedules unavailable',
-          )
-        : upcoming!.isNotEmpty
-        ? OverviewText.parts([
-            const OverviewLiteral('Next '),
-            OverviewTaskTime(upcoming.first.nextRun!),
-            OverviewLiteral(running > 0 ? ' · $running running' : ''),
-          ])
-        : OverviewText(
-            tasks.isEmpty ? 'No scheduled tasks' : 'No confirmed upcoming run',
-          );
-    if (tasks != null && latest!.isNotEmpty) {
-      activity = activity.followedBy(
-        OverviewText(
-          '\nLast listed run · ${latest.first.error.isNotEmpty ? 'Error reported' : 'Outcome unavailable'}',
-        ),
-      );
-    }
-    if (tasks != null && taskOwner.error != null) {
-      activity = _stale(activity, taskOwner.checkedAt);
-    }
-    row(
-      ProfileOverviewDestination.scheduledTasks,
-      activity,
-      detail: upcoming?.firstOrNull?.title,
-      loading: tasksLoading,
     );
     return ProfileOperationalOverviewSummary(
       modelTitle: title,
       modelMetadata: metadata,
       modelAttention: _attention(ProfileOverviewDestination.models),
       rows: rows,
+      connectionBadges: _connectionBadges(),
       modelLoading: modelLoading,
       modelMetadataLoading: modelMetadataLoading,
       operationalAttention: operationalAttention,
@@ -526,14 +570,6 @@ class ProfileOverviewSession extends ChangeNotifier {
         }
       }
     }
-    if (destination == ProfileOverviewDestination.scheduledTasks) {
-      final count =
-          taskOwner.tasks?.where((task) => task.needsAttention).length ?? 0;
-      if (count > 0) {
-        return count == 1 ? 'Needs attention' : '$count need attention';
-      }
-      if (taskOwner.error != null) return 'Refresh unavailable';
-    }
     for (final key in _reads[destination] ?? const <String>{}) {
       final observation = overviewOwner.observations[key];
       if (observation?.error != null) {
@@ -549,15 +585,10 @@ class ProfileOverviewSession extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    for (final entry in _taskWaiters.entries.toList()) {
-      taskOwner.removeListener(entry.key);
-      if (!entry.value.isCompleted) entry.value.complete();
-    }
-    _taskWaiters.clear();
     overviewOwner.removeListener(_changed);
-    taskOwner.removeListener(_changed);
+    _inventory.hosted.removeListener(_passiveInventoryChanged);
+    _inventory.messaging.removeListener(_passiveInventoryChanged);
     overviewOwner.dispose();
-    taskOwner.release();
     super.dispose();
   }
 }

@@ -143,7 +143,6 @@ class _HermesAdministrationContentState
         ? null
         : ProfileOverviewSession(
             profile,
-            widget.controller.preferences,
             refreshWorkspace: widget.controller.refresh,
           );
     final session = _overviewSession;
@@ -855,7 +854,7 @@ class _HermesAdministrationContentState
                 ),
               );
             },
-      overviewDestination: ProfileOverviewDestination.scheduledTasks,
+      overviewDestination: null,
     ),
     _Destination(
       'Profile',
@@ -1449,6 +1448,7 @@ class _Destination {
       'Models and reasoning' => 'models intelligence reasoning speed',
       'Run time budget' || 'Subagent timeout' => 'timeout duration seconds',
       'Skill Hub' => 'install discover skills',
+      'Scheduled tasks' => 'routines routine cron schedules automation',
       _ => '',
     };
     return '$title $subtitle $vocabulary'.toLowerCase().contains(

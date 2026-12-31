@@ -289,7 +289,6 @@ void main() {
       };
       final overview = ProfileOverviewSession(
         profile,
-        await SharedPreferences.getInstance(),
         refreshWorkspace: () async {},
       );
       final first = AppConnectionsSession(profile);

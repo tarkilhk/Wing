@@ -1,17 +1,12 @@
 import 'package:wing/core/widgets/studio_loading.dart';
-import 'package:wing/core/services/profile_overview_session.dart';
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/app_connections.dart';
 import 'package:wing/core/screens/analytics_content.dart';
 import 'package:wing/core/screens/administration/admin_connector_routes.dart';
-import 'package:wing/core/screens/administration/admin_profile_overview.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'support/administration_design_fixture.dart';
 import 'support/administration_fixture.dart';
-import 'support/scheduled_tasks_fixture.dart';
 
 void main() {
   testWidgets('zero and unknown costs stay distinct in usage composition', (
@@ -85,65 +80,6 @@ void main() {
         '365',
       );
       expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
-    'task overview finds actual next task independently of attention and does not infer run success',
-    (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final fixture = AdministrationDesignFixture();
-      final overviewPreferences = await SharedPreferences.getInstance();
-      fixture.jobs.addAll([
-        taskJson(id: 'running', name: 'Working now', state: 'running'),
-        taskJson(id: 'next', name: 'Actual next task')
-          ..['next_run_at'] = '2026-09-18T01:00:00Z',
-        taskJson(id: 'later', name: 'Later task')
-          ..['next_run_at'] = '2026-09-19T01:00:00Z',
-      ]);
-      final session = ProfileOverviewSession(
-        fixture.server.profile('personal'),
-        overviewPreferences,
-        refreshWorkspace: () async {},
-      );
-      addTearDown(session.dispose);
-      unawaited(session.load());
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: wingTheme(Brightness.dark),
-          home: Scaffold(
-            body: AdminProfileOverview(
-              metadata: null,
-              session: session,
-              selector: const Text('Personal'),
-              search: const TextField(
-                decoration: InputDecoration(hintText: 'Search settings'),
-              ),
-              destinations: const {},
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('Actual next task'),
-        160,
-        scrollable: find
-            .byWidgetPredicate(
-              (widget) =>
-                  widget is Scrollable &&
-                  widget.axisDirection == AxisDirection.down,
-            )
-            .first,
-      );
-      expect(find.textContaining('1 running'), findsOneWidget);
-      expect(find.textContaining('Last listed run'), findsOneWidget);
-      expect(find.textContaining('Outcome unavailable'), findsOneWidget);
-      expect(find.text('Later task'), findsNothing);
-      expect(find.textContaining('Success'), findsNothing);
-      expect(fixture.requests.every((r) => r.$1 == 'GET'), isTrue);
-      expect(fixture.requests.where((r) => r.$2 == 'cron/jobs'), hasLength(1));
-      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 

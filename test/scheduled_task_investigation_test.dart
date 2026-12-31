@@ -270,14 +270,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     if (administration) {
-      await tester.scrollUntilVisible(
-        find.text('Scheduled tasks'),
-        160,
-        scrollable: find.byType(Scrollable).first,
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (widget) => widget is TextField && !widget.readOnly,
+        ),
+        'Scheduled tasks',
       );
-      await tester.ensureVisible(find.text('Scheduled tasks'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Scheduled tasks'));
+      await tester.tap(find.text('Scheduled tasks').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Morning briefing'));
     } else {

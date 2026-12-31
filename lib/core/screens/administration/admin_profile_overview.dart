@@ -9,7 +9,7 @@ import '../../models/profile_overview_summary.dart';
 import '../../services/profile_overview_session.dart';
 import '../../widgets/studio_error.dart';
 import 'admin_widgets.dart';
-import 'scheduled_task_widgets.dart';
+import 'connection_brand_mark.dart';
 
 class AdminProfileOverview extends StatefulWidget {
   const AdminProfileOverview({
@@ -70,7 +70,6 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
   String _text(OverviewText text) => text.render(
     integer: MaterialLocalizations.of(context).formatDecimal,
     checkedTime: (time) => TimeOfDay.fromDateTime(time).format(context),
-    taskTime: (time) => taskTime(context, time),
   );
 
   Future<void> _openDestination(ProfileOverviewDestination destination) {
@@ -191,70 +190,92 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
     );
   }
 
-  Widget _modelBrief(BuildContext context, ProfileOverviewSummary summary) {
+  Widget _connectionsHero(
+    BuildContext context,
+    ProfileOverviewSummary summary,
+  ) {
+    final row = summary.rows[ProfileOverviewDestination.access]!;
+    final canOpen = widget.destinations[ProfileOverviewDestination.access] != null;
+    return _ConnectionsHeroCard(
+      key: const ValueKey('Connections'),
+      subtitle: _text(row.summary),
+      attention: row.attention,
+      loading: row.loading,
+      badges: summary.connectionBadges,
+      onTap: canOpen
+          ? () => _openDestination(ProfileOverviewDestination.access)
+          : null,
+    );
+  }
+
+  Widget _modelRow(BuildContext context, ProfileOverviewSummary summary) {
     final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
     final model = summary.modelTitle;
     final metadata = _text(summary.modelMetadata);
     final attention = summary.modelAttention;
-    final titleStyle = theme.textTheme.titleLarge?.copyWith(
+    final modelStyle = theme.textTheme.titleMedium?.copyWith(
       fontWeight: FontWeight.w600,
+      color: tokens.onSurface,
     );
-    return _group([
-      StudioButtonPress(
-        child: InkWell(
-          key: const ValueKey('Models and reasoning'),
-          onTap: widget.destinations[ProfileOverviewDestination.models] == null
-              ? null
-              : () => _openDestination(ProfileOverviewDestination.models),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+    final canOpen =
+        widget.destinations[ProfileOverviewDestination.models] != null;
+    return StudioButtonPress(
+      child: InkWell(
+        key: const ValueKey('Models and reasoning'),
+        onTap: canOpen
+            ? () => _openDestination(ProfileOverviewDestination.models)
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Text(
-                        'Models and reasoning',
-                        style: theme.textTheme.bodySmall,
-                      ),
+                    Text(
+                      'Models and reasoning',
+                      style: theme.textTheme.titleSmall,
                     ),
-                    if (widget.destinations[ProfileOverviewDestination
-                            .models] !=
-                        null)
-                      const Icon(Icons.chevron_right, size: 20),
+                    const SizedBox(height: 3),
+                    if (summary.modelLoading)
+                      StudioSkeletonLine(
+                        key: const ValueKey('overview-model-title-placeholder'),
+                        style: modelStyle,
+                        widthFactor: 0.52,
+                        semanticsLabel: model,
+                      )
+                    else
+                      Text(model, style: modelStyle),
+                    const SizedBox(height: 2),
+                    if (summary.modelMetadataLoading)
+                      StudioSkeletonLine(
+                        key: const ValueKey(
+                          'overview-model-metadata-placeholder',
+                        ),
+                        style: theme.textTheme.bodySmall,
+                        widthFactor: 0.62,
+                        semanticsLabel: metadata,
+                      )
+                    else
+                      Text(metadata, style: theme.textTheme.bodySmall),
+                    if (attention != null) ...[
+                      const SizedBox(height: 4),
+                      AdminAttention(attention),
+                    ],
                   ],
                 ),
-                const SizedBox(height: 4),
-                if (summary.modelLoading)
-                  StudioSkeletonLine(
-                    key: const ValueKey('overview-model-title-placeholder'),
-                    style: titleStyle,
-                    widthFactor: 0.52,
-                    semanticsLabel: model,
-                  )
-                else
-                  Text(model, style: titleStyle),
-                const SizedBox(height: 4),
-                if (summary.modelMetadataLoading)
-                  StudioSkeletonLine(
-                    key: const ValueKey('overview-model-metadata-placeholder'),
-                    style: theme.textTheme.bodySmall,
-                    widthFactor: 0.62,
-                    semanticsLabel: metadata,
-                  )
-                else
-                  Text(metadata, style: theme.textTheme.bodySmall),
-                if (attention != null) ...[
-                  const SizedBox(height: 4),
-                  AdminAttention(attention),
-                ],
+              ),
+              if (canOpen) ...[
+                const SizedBox(width: WingSpacing.sm),
+                const Icon(Icons.chevron_right, size: 20),
               ],
-            ),
+            ],
           ),
         ),
       ),
-    ]);
+    );
   }
 
   Widget _group(List<Widget> children) => Material(
@@ -285,10 +306,6 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
   Widget _row(ProfileOverviewRow row) => _ProfileOverviewRow(
     key: ValueKey(row.destination.label),
     attention: row.attention,
-    icon: row.destination == ProfileOverviewDestination.access
-        ? Icons.hub_outlined
-        : null,
-    detail: row.detail,
     title: row.destination.label,
     subtitle: _text(row.summary),
     loading: row.loading,
@@ -296,11 +313,9 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
       'overview-row-placeholder-${row.destination.name}',
     ),
     placeholderWidthFactor: switch (row.destination) {
-      ProfileOverviewDestination.access => 0.72,
       ProfileOverviewDestination.memory => 0.68,
       ProfileOverviewDestination.behavior => 0.64,
       ProfileOverviewDestination.skills => 0.74,
-      ProfileOverviewDestination.scheduledTasks => 0.56,
       _ => 0.62,
     },
     onTap: widget.destinations[row.destination] == null
@@ -324,65 +339,382 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
           label: 'Refreshing profile',
           onRefresh: session.refresh,
           child: ListView(
-          controller: _scrollController,
-          key: PageStorageKey('admin-overview:${session.storageNamespace}'),
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: [
-            widget.selector,
-            if (widget.metadata?.description?.trim() case final description?
-                when description.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  description,
-                  style: Theme.of(context).textTheme.bodySmall,
+            controller: _scrollController,
+            key: PageStorageKey('admin-overview:${session.storageNamespace}'),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: [
+              widget.selector,
+              if (widget.metadata?.description?.trim() case final description?
+                  when description.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    description,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
-              ),
-            const SizedBox(height: 12),
-            widget.search,
-            if (widget.searchResults case final results?)
-              results
-            else ...[
               const SizedBox(height: 12),
-              _group([_row(summary.rows[ProfileOverviewDestination.access]!)]),
-              const SizedBox(height: 12),
-              if (summary.operationalAttention.isNotEmpty) ...[
-                _operationalBanner(context, summary.operationalAttention),
-                const SizedBox(height: 16),
+              widget.search,
+              if (widget.searchResults case final results?)
+                results
+              else ...[
+                const SizedBox(height: 12),
+                _connectionsHero(context, summary),
+                if (summary.operationalAttention.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  _operationalBanner(context, summary.operationalAttention),
+                ],
+                _heading('Agent setup'),
+                _group([
+                  _modelRow(context, summary),
+                  _row(summary.rows[ProfileOverviewDestination.identity]!),
+                  _row(summary.rows[ProfileOverviewDestination.memory]!),
+                  _row(summary.rows[ProfileOverviewDestination.behavior]!),
+                ]),
+                _heading('Capabilities'),
+                _group([
+                  _row(summary.rows[ProfileOverviewDestination.skills]!),
+                  _row(summary.rows[ProfileOverviewDestination.plugins]!),
+                ]),
               ],
-              _modelBrief(context, summary),
-              _heading('Agent setup'),
-              _group([
-                _row(summary.rows[ProfileOverviewDestination.identity]!),
-                _row(summary.rows[ProfileOverviewDestination.memory]!),
-                _row(summary.rows[ProfileOverviewDestination.behavior]!),
-              ]),
-              _heading('Capabilities and automation'),
-              _group([
-                _row(summary.rows[ProfileOverviewDestination.skills]!),
-                _row(summary.rows[ProfileOverviewDestination.plugins]!),
-                _row(summary.rows[ProfileOverviewDestination.scheduledTasks]!),
-              ]),
             ],
-          ],
+          ),
         ),
-      ),
       );
     },
   );
 }
 
+/// Prominent Connections showcase card at the top of Administration.
+/// Reuses [ConnectionBrandMark] for real official brand vectors while keeping
+/// stable loading geometry and Studio contrast in both themes and text scales.
+class _ConnectionsHeroCard extends StatelessWidget {
+  const _ConnectionsHeroCard({
+    super.key,
+    required this.subtitle,
+    required this.badges,
+    required this.loading,
+    this.attention,
+    this.onTap,
+  });
+
+  final String subtitle;
+  final List<ProfileOverviewConnectionBadge> badges;
+  final bool loading;
+  final String? attention;
+  final VoidCallback? onTap;
+
+  static const double _badgeSize = 36;
+  static const double _badgeGap = 8;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final dark = tokens.brightness == Brightness.dark;
+    final baseSurface = Color.alphaBlend(
+      tokens.accent.withValues(alpha: dark ? 0.11 : 0.07),
+      tokens.raised,
+    );
+    final borderColor = Color.lerp(
+      tokens.border,
+      tokens.accent,
+      dark ? 0.50 : 0.36,
+    )!;
+    final subtitleColor = Color.lerp(tokens.muted, tokens.onSurface, 0.25);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+
+    return Material(
+      color: baseSurface,
+      shape: RoundedRectangleBorder(
+        borderRadius: WingRadius.card,
+        side: BorderSide(color: borderColor),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              tokens.accent.withValues(alpha: dark ? 0.13 : 0.09),
+              tokens.accent.withValues(alpha: 0.0),
+            ],
+          ),
+        ),
+        child: StudioButtonPress(
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      ExcludeSemantics(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: tokens.accent.withValues(
+                              alpha: dark ? 0.18 : 0.14,
+                            ),
+                            borderRadius: WingRadius.control,
+                            border: Border.all(
+                              color: tokens.accent.withValues(alpha: 0.32),
+                            ),
+                          ),
+                          child: SizedBox.square(
+                            dimension: 32,
+                            child: Icon(
+                              Icons.hub_outlined,
+                              size: 18,
+                              color: tokens.accent,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'Connections',
+                            maxLines: 1,
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontSize: 20,
+                              height: 1.2,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: -0.2,
+                              color: tokens.onSurface,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (onTap != null) ...[
+                        const SizedBox(width: WingSpacing.sm),
+                        ExcludeSemantics(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: tokens.accent.withValues(
+                                alpha: dark ? 0.18 : 0.13,
+                              ),
+                              borderRadius: WingRadius.control,
+                            ),
+                            child: SizedBox.square(
+                              dimension: 28,
+                              child: Icon(
+                                Icons.chevron_right,
+                                size: 18,
+                                color: tokens.accent,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _buildShowcaseDock(
+                    context,
+                    tokens: tokens,
+                    dark: dark,
+                    largeText: largeText,
+                  ),
+                  const SizedBox(height: 10),
+                  if (loading)
+                    StudioSkeletonLine(
+                      key: const ValueKey('overview-row-placeholder-access'),
+                      style: theme.textTheme.bodySmall,
+                      widthFactor: 0.72,
+                      semanticsLabel: subtitle,
+                    )
+                  else
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: subtitleColor,
+                      ),
+                    ),
+                  if (attention case final warning?) ...[
+                    const SizedBox(height: 6),
+                    AdminAttention(warning),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildShowcaseDock(
+    BuildContext context, {
+    required WingTokens tokens,
+    required bool dark,
+    required bool largeText,
+  }) {
+    if (loading) {
+      return ExcludeSemantics(
+        child: SizedBox(
+          height: _badgeSize,
+          child: Row(
+            children: [
+              for (var i = 0; i < 4; i++) ...[
+                if (i > 0) const SizedBox(width: _badgeGap),
+                StudioSkeletonBar(
+                  key: ValueKey('overview-connections-badge-placeholder-$i'),
+                  width: _badgeSize,
+                  height: _badgeSize,
+                  radius: 10,
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (badges.isNotEmpty) {
+      return ExcludeSemantics(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final maxWidth = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : 320.0;
+            final maxSlots =
+                ((maxWidth + _badgeGap) / (_badgeSize + _badgeGap))
+                    .floor()
+                    .clamp(3, 8);
+            final hasOverflow = badges.length > maxSlots;
+            final visibleCount = hasOverflow ? maxSlots - 1 : badges.length;
+            final visible = badges.take(visibleCount).toList();
+            final remaining = badges.length - visibleCount;
+            return SizedBox(
+              height: _badgeSize,
+              child: Row(
+                children: [
+                  for (var i = 0; i < visible.length; i++) ...[
+                    if (i > 0) const SizedBox(width: _badgeGap),
+                    ConnectionBrandMark(
+                      key: ValueKey(
+                        'overview-connection-badge-${visible[i].kind.name}-${visible[i].id}',
+                      ),
+                      id: visible[i].id,
+                      kind: visible[i].kind,
+                      size: _badgeSize,
+                    ),
+                  ],
+                  if (remaining > 0) ...[
+                    const SizedBox(width: _badgeGap),
+                    Container(
+                      key: const ValueKey('overview-connection-badge-overflow'),
+                      width: _badgeSize,
+                      height: _badgeSize,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: tokens.accent.withValues(
+                          alpha: dark ? 0.18 : 0.12,
+                        ),
+                        borderRadius: BorderRadius.circular(_badgeSize * 0.27),
+                        border: Border.all(
+                          color: tokens.accent.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            '+$remaining',
+                            maxLines: 1,
+                            style: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(
+                                  color: tokens.accent,
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    const categories = <(IconData, String)>[
+      (Icons.auto_awesome_outlined, 'Providers'),
+      (Icons.apps_outlined, 'Apps'),
+      (Icons.send_outlined, 'Messaging'),
+      (Icons.hub_outlined, 'MCP'),
+    ];
+    return ExcludeSemantics(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: largeText ? 0 : _badgeSize),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Wrap(
+            key: const ValueKey('overview-connections-empty-categories'),
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final (icon, label) in categories)
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: tokens.surface.withValues(alpha: dark ? 0.55 : 0.80),
+                    borderRadius: WingRadius.control,
+                    border: Border.all(
+                      color: tokens.border.withValues(alpha: 0.85),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(icon, size: 14, color: tokens.accent),
+                        const SizedBox(width: 5),
+                        Text(
+                          label,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: tokens.onSurface.withValues(alpha: 0.85),
+                                fontWeight: FontWeight.w500,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Compact grouped rows keep changed observations visible without moving the
-/// destination, and let task details and large text grow naturally.
+/// destination, and let enlarged text grow naturally.
 class _ProfileOverviewRow extends StatefulWidget {
   const _ProfileOverviewRow({
     super.key,
     required this.title,
     required this.subtitle,
     this.attention,
-    this.detail,
-    this.icon,
     this.loading = false,
     this.placeholderKey,
     this.placeholderWidthFactor = 0.64,
@@ -392,8 +724,6 @@ class _ProfileOverviewRow extends StatefulWidget {
   final String title;
   final String subtitle;
   final String? attention;
-  final String? detail;
-  final IconData? icon;
   final bool loading;
   final Key? placeholderKey;
   final double placeholderWidthFactor;
@@ -414,7 +744,6 @@ class _ProfileOverviewRowState extends State<_ProfileOverviewRow> {
         !widget.loading &&
         oldWidget.subtitle != widget.subtitle &&
         !oldWidget.subtitle.toLowerCase().contains('loading') &&
-        !oldWidget.subtitle.contains('Schedules unavailable') &&
         !MediaQuery.disableAnimationsOf(context)) {
       _timer?.cancel();
       _changed = true;
@@ -443,15 +772,7 @@ class _ProfileOverviewRowState extends State<_ProfileOverviewRow> {
           contentPadding: const EdgeInsets.symmetric(horizontal: 12),
           minTileHeight: 56,
           minVerticalPadding: 8,
-          leading: widget.icon == null
-              ? null
-              : Icon(widget.icon, color: theme.colorScheme.primary),
-          title: Text(
-            widget.title,
-            style: widget.icon == null
-                ? theme.textTheme.titleSmall
-                : theme.textTheme.titleMedium,
-          ),
+          title: Text(widget.title, style: theme.textTheme.titleSmall),
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -460,8 +781,6 @@ class _ProfileOverviewRowState extends State<_ProfileOverviewRow> {
                 AdminAttention(attention),
                 const SizedBox(height: 4),
               ],
-              if (widget.detail case final detail?)
-                Text(detail, style: theme.textTheme.bodySmall),
               if (widget.loading)
                 StudioSkeletonLine(
                   key: widget.placeholderKey,

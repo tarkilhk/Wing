@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/profile_overview_summary.dart';
 import 'package:wing/core/services/profile_overview_session.dart';
 import 'support/administration_fixture.dart';
@@ -9,7 +8,6 @@ void main() {
     test(
       'invalid provider identity $invalid retains confirmed access data before projection',
       () async {
-        SharedPreferences.setMockInitialValues({});
         final fixture = AdministrationFixture('Access boundary $invalid');
         var malformed = false;
         fixture.override = (_, _, _, _) async => {
@@ -25,7 +23,6 @@ void main() {
         };
         final session = ProfileOverviewSession(
           fixture.server.profile('personal'),
-          await SharedPreferences.getInstance(),
           refreshWorkspace: () async {},
         );
         addTearDown(session.dispose);
@@ -53,8 +50,7 @@ void main() {
   test(
     'initial malformed access response remains unavailable without a rendering crash',
     () async {
-      SharedPreferences.setMockInitialValues({});
-      final fixture = AdministrationFixture('Initial malformed access');
+        final fixture = AdministrationFixture('Initial malformed access');
       fixture.override = (_, _, _, _) async => {
         'providers': [
           {'id': 7},
@@ -62,7 +58,6 @@ void main() {
       };
       final session = ProfileOverviewSession(
         fixture.server.profile('personal'),
-        await SharedPreferences.getInstance(),
         refreshWorkspace: () async {},
       );
       addTearDown(session.dispose);
@@ -81,7 +76,6 @@ void main() {
   test(
     'valid identity retains supported sparse and unknown provider status',
     () async {
-      SharedPreferences.setMockInitialValues({});
       final fixture = AdministrationFixture('Unknown access boundary');
       fixture.override = (_, _, _, _) async => {
         'providers': [
@@ -98,7 +92,6 @@ void main() {
       };
       final session = ProfileOverviewSession(
         fixture.server.profile('personal'),
-        await SharedPreferences.getInstance(),
         refreshWorkspace: () async {},
       );
       addTearDown(session.dispose);
@@ -108,7 +101,6 @@ void main() {
       final text = row.summary.render(
         integer: (n) => '$n',
         checkedTime: (_) => '',
-        taskTime: (_) => '',
       );
       expect(text, startsWith('1 sign-in reported'));
       expect(row.attention, isNull);

@@ -2,7 +2,6 @@ import 'package:wing/core/services/profile_overview_session.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/profile_overview_summary.dart';
 import 'package:wing/core/screens/administration/admin_profile_overview.dart';
 import 'package:wing/core/theme/wing_theme.dart';
@@ -11,15 +10,11 @@ import 'support/administration_fixture.dart';
 
 void main() {
   late AdministrationFixture fixture;
-  late SharedPreferences preferences;
   late ProfileOverviewSession session;
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
-    preferences = await SharedPreferences.getInstance();
     fixture = AdministrationFixture('Overview widget');
     session = ProfileOverviewSession(
       fixture.server.profile('personal'),
-      preferences,
       refreshWorkspace: () async {},
     );
   });
@@ -66,7 +61,124 @@ void main() {
     expect(find.text('stock-model'), findsOneWidget);
     expect(find.text('Automatic provider · Reasoning high'), findsOneWidget);
     expect(find.textContaining('Provider unavailable'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('overview-connections-empty-categories')),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Connect AI providers, apps, MCP and messaging'),
+      findsOneWidget,
+    );
   });
+
+  testWidgets(
+    'Connections hero card renders real brand badges and overflow count',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      fixture.override = (_, path, _, _) async => switch (path) {
+        'model/info' => {'model': 'gpt-6.3-astra', 'provider': 'openai-codex'},
+        'config' => {
+          'agent': {'reasoning_effort': 'high'},
+        },
+        'providers/oauth' => {
+          'providers': [
+            {
+              'id': 'openai-codex',
+              'name': 'ChatGPT',
+              'status': {'logged_in': true, 'source_label': 'chatgpt'},
+            },
+            {
+              'id': 'claude-code',
+              'name': 'Claude',
+              'status': {'logged_in': true, 'source_label': 'claude'},
+            },
+          ],
+        },
+        'mcp/servers' => {
+          'servers': [
+            {
+              'name': 'github',
+              'enabled': true,
+              'transport': 'http',
+              'auth': null,
+              'source': 'config',
+              'plugin': null,
+            },
+            {
+              'name': 'home-assistant',
+              'enabled': true,
+              'transport': 'http',
+              'auth': null,
+              'source': 'config',
+              'plugin': null,
+            },
+            {
+              'name': 'grafana',
+              'enabled': true,
+              'transport': 'http',
+              'auth': null,
+              'source': 'config',
+              'plugin': null,
+            },
+            {
+              'name': 'linear',
+              'enabled': true,
+              'transport': 'http',
+              'auth': null,
+              'source': 'config',
+              'plugin': null,
+            },
+            {
+              'name': 'notion',
+              'enabled': true,
+              'transport': 'http',
+              'auth': null,
+              'source': 'config',
+              'plugin': null,
+            },
+          ],
+        },
+        _ => {'data': []},
+      };
+      var openedConnections = false;
+      await show(
+        tester,
+        theme: profileWorkspaceTheme(wingTheme(Brightness.dark)),
+        destinations: {
+          ProfileOverviewDestination.access: () async {
+            openedConnections = true;
+          },
+        },
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(
+          const ValueKey('overview-connection-badge-provider-openai-codex'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(
+          const ValueKey('overview-connection-badge-provider-claude-code'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('overview-connection-badge-overflow')),
+        findsOneWidget,
+      );
+      expect(
+        find.text('2 sign-ins reported · chatgpt · 5 connectors'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('Connections')));
+      await tester.pumpAndSettle();
+      expect(openedConnections, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'returning from a destination refreshes its captured observations',
@@ -106,7 +218,7 @@ void main() {
   });
 
   testWidgets(
-    'Agent plugins is a top-level overview row and refreshes tools and connectors on return',
+    'Agent plugins is a top-level overview row and Scheduled tasks is omitted',
     (tester) async {
       var openedPlugins = false;
       await show(
@@ -118,6 +230,9 @@ void main() {
         },
       );
       await tester.pumpAndSettle();
+      expect(find.text('Capabilities'), findsOneWidget);
+      expect(find.text('Capabilities and automation'), findsNothing);
+      expect(find.text('Scheduled tasks'), findsNothing);
       expect(find.byKey(const ValueKey('Agent plugins')), findsOneWidget);
       expect(
         find.text('Installed plugins, Market and Git URL'),
@@ -128,6 +243,8 @@ void main() {
         find.byKey(const ValueKey('Agent plugins')),
         200,
       );
+      await tester.ensureVisible(find.byKey(const ValueKey('Agent plugins')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('Agent plugins')));
       await tester.pumpAndSettle();
       expect(openedPlugins, isTrue);
@@ -156,10 +273,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
-          find.byKey(const ValueKey('Scheduled tasks')),
+          find.byKey(const ValueKey('Agent plugins')),
           250,
         );
-        expect(find.text('No scheduled tasks'), findsOneWidget);
+        expect(find.text('Installed plugins, Market and Git URL'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

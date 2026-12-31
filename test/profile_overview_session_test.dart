@@ -1,33 +1,26 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/app_connections.dart';
 import 'package:wing/core/models/profile_overview_summary.dart';
 import 'package:wing/core/services/profile_overview_session.dart';
-import 'package:wing/core/services/scheduled_tasks_controller.dart';
 
 import 'support/administration_fixture.dart';
-import 'support/scheduled_tasks_fixture.dart';
 
 String text(OverviewText value) => value.render(
   integer: (value) => '<$value>',
   checkedTime: (value) => '<checked>',
-  taskTime: (value) => value.toUtc().toIso8601String(),
 );
 
 void main() {
   late AdministrationFixture fixture;
-  late SharedPreferences preferences;
   late ProfileOverviewSession session;
   var workspaceRefreshes = 0;
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
-    preferences = await SharedPreferences.getInstance();
     fixture = AdministrationFixture('Overview tests');
     workspaceRefreshes = 0;
     session = ProfileOverviewSession(
       fixture.server.profile('personal'),
-      preferences,
       refreshWorkspace: () async {
         workspaceRefreshes++;
       },
@@ -38,40 +31,13 @@ void main() {
 
   test('passive summary collections and fragments are immutable', () {
     expect(() => session.summary.rows.clear(), throwsUnsupportedError);
+    expect(
+      () => session.summary.connectionBadges.clear(),
+      throwsUnsupportedError,
+    );
     expect(() => OverviewText('value').parts.clear(), throwsUnsupportedError);
     expect(() => OverviewText.parts([]).parts.clear(), throwsUnsupportedError);
   });
-
-  test(
-    'initial loading and confirmed empty tasks remain different facts',
-    () async {
-      final pending = Completer<Map<String, dynamic>>();
-      fixture.override = (_, _, _, _) => pending.future;
-      final refresh = session.refresh();
-      expect(text(session.summary.modelMetadata), 'Loading…');
-      expect(
-        text(
-          session
-              .summary
-              .rows[ProfileOverviewDestination.scheduledTasks]!
-              .summary,
-        ),
-        'Loading schedules…',
-      );
-      pending.complete({'data': []});
-      await refresh;
-      expect(
-        text(
-          session
-              .summary
-              .rows[ProfileOverviewDestination.scheduledTasks]!
-              .summary,
-        ),
-        'No scheduled tasks',
-      );
-      expect(session.summary.modelAttention, 'Information unavailable');
-    },
-  );
 
   test('automatic provider is a configured stock model route', () async {
     fixture.override = (_, path, _, _) async => switch (path) {
@@ -152,7 +118,7 @@ void main() {
   );
 
   test(
-    'selected provider metadata and expired credential attention are separate',
+    'selected provider metadata, expired credential attention and connection badges are projected cleanly',
     () async {
       fixture.override = (_, path, _, _) async => switch (path) {
         'model/info' => {'model': 'chosen', 'provider': 'selected'},
@@ -160,6 +126,7 @@ void main() {
           'providers': [
             {
               'id': 'selected',
+              'name': 'Selected',
               'status': {
                 'logged_in': true,
                 'source_label': 'Profile credentials',
@@ -167,6 +134,7 @@ void main() {
             },
             {
               'id': 'old',
+              'name': 'Old',
               'status': {
                 'logged_in': true,
                 'expires_at': '2020-01-01T00:00:00Z',
@@ -177,7 +145,7 @@ void main() {
         'mcp/servers' => {
           'servers': [
             {
-              'name': 'local',
+              'name': 'github',
               'enabled': true,
               'transport': 'stdio',
               'auth': null,
@@ -189,41 +157,100 @@ void main() {
         _ => {'data': []},
       };
       await session.refresh(keys: {'model', 'access', 'connectors'});
-      final access = session.summary.rows[ProfileOverviewDestination.access]!;
+      final summary = session.summary;
+      final access = summary.rows[ProfileOverviewDestination.access]!;
       expect(
         text(access.summary),
         '2 sign-ins reported · Profile credentials · 1 connector',
       );
       expect(access.attention, 'Sign-in expired');
+      expect(
+        summary.connectionBadges.map((b) => (b.kind, b.id)),
+        [
+          (AppConnectionKind.provider, 'selected'),
+          (AppConnectionKind.provider, 'old'),
+          (AppConnectionKind.mcpServer, 'github'),
+        ],
+      );
     },
   );
 
   test(
-    'task projection ranks only eligible upcoming runs and reports listed outcomes',
+    'passively reflects warmed hosted apps and messaging platforms without issuing extra overview reads',
     () async {
-      fixture.override = (_, path, _, _) async => {
-        'data': path == 'cron/jobs'
-            ? [
-                taskJson(id: 'later', name: 'Later')
-                  ..['next_run_at'] = '2026-10-07T00:00:00Z',
-                taskJson(id: 'earlier', name: 'Earlier')
-                  ..['next_run_at'] = '2026-10-06T00:00:00Z',
-                taskJson(id: 'paused', name: 'Paused', state: 'paused')
-                  ..['next_run_at'] = '2026-10-05T00:00:00Z',
-                taskJson(id: 'error', name: 'Latest listed')
-                  ..['last_run_at'] = '2026-10-05T00:00:00Z'
-                  ..['last_error'] = 'reported'
-                  ..['next_run_at'] = null,
-              ]
-            : [],
+      fixture.override = (_, path, _, _) async => switch (path) {
+        'providers/oauth' => {'providers': []},
+        'mcp/servers' => {'servers': []},
+        'messaging/platforms' => {
+          'platforms': [
+            {
+              'id': 'telegram',
+              'name': 'Telegram',
+              'configured': true,
+              'enabled': true,
+              'connected': true,
+              'gateway_running': true,
+              'env_vars': [],
+            },
+          ],
+        },
+        _ => {'data': []},
       };
-      await session.refresh(keys: {'tasks'});
-      final tasks =
-          session.summary.rows[ProfileOverviewDestination.scheduledTasks]!;
-      expect(tasks.detail, 'Earlier');
-      expect(text(tasks.summary), contains('Next 2026-10-06T00:00:00.000Z'));
-      expect(text(tasks.summary), contains('Last listed run · Error reported'));
-      expect(tasks.attention, 'Needs attention');
+      fixture.rpcOverride = (method, _) async => switch (method) {
+        'connectors.catalog' => {
+          'connectors': [
+            {
+              'slug': 'gmail',
+              'name': 'Gmail',
+              'description': 'Email',
+              'category': 'productivity',
+            },
+          ],
+        },
+        'connectors.accounts' => {
+          'accounts': [
+            {
+              'connection_id': 'acc-1',
+              'connector': 'gmail',
+              'label': 'Work',
+              'status': 'active',
+              'active': true,
+              'disabled': false,
+            },
+          ],
+        },
+        _ => throw StateError('Unexpected RPC $method'),
+      };
+
+      await session.load();
+      expect(
+        fixture.requests.where((r) => r.$2 == 'messaging/platforms'),
+        isEmpty,
+      );
+      expect(
+        fixture.rpcRequests.where((r) => r.$2.startsWith('connectors.')),
+        isEmpty,
+      );
+
+      // Warm hosted + messaging on the shared profile inventory.
+      final profile = fixture.server.profile('personal');
+      await Future.wait([
+        profile.inventory.hosted.load(),
+        profile.inventory.messaging.load(),
+      ]);
+
+      final summary = session.summary;
+      expect(
+        summary.connectionBadges.map((b) => (b.kind, b.id)),
+        [
+          (AppConnectionKind.hostedApp, 'gmail'),
+          (AppConnectionKind.messaging, 'telegram'),
+        ],
+      );
+      expect(
+        text(summary.rows[ProfileOverviewDestination.access]!.summary),
+        '1 app · 1 channel',
+      );
     },
   );
 
@@ -256,7 +283,6 @@ void main() {
             'mcp/servers',
           },
           ProfileOverviewDestination.connectors => {'mcp/servers'},
-          ProfileOverviewDestination.scheduledTasks => {'cron/jobs'},
         };
         expect(fixture.requests.map((r) => r.$2).toSet(), expected);
         expect(
@@ -268,34 +294,6 @@ void main() {
       },
     );
   }
-
-  test('existing task lease and route share the exact cache owner', () async {
-    final otherLease = ScheduledTasksController.acquire(
-      fixture.server.profile('personal'),
-      preferences,
-    );
-    addTearDown(otherLease.release);
-    expect(identical(otherLease, session.taskOwner), isTrue);
-    await session.refresh(keys: {'tasks'});
-    session.dispose();
-    await otherLease.refresh();
-    expect(otherLease.tasks, isEmpty);
-  });
-
-  test(
-    'task read already in flight is not duplicated by overview refresh',
-    () async {
-      final pending = Completer<Map<String, dynamic>>();
-      fixture.override = (_, _, _, _) => pending.future;
-      final first = session.refresh(keys: {'tasks'});
-      final returning = session.returnedFrom(
-        ProfileOverviewDestination.scheduledTasks,
-      );
-      expect(fixture.requests, hasLength(1));
-      pending.complete({'data': []});
-      await Future.wait([first, returning]);
-    },
-  );
 
   test('retired route never starts reads or refreshes its workspace', () async {
     session.dispose();
@@ -368,16 +366,10 @@ void main() {
         isTrue,
       );
       expect(
-        session
-            .summary
-            .rows[ProfileOverviewDestination.scheduledTasks]!
-            .loading,
-        isTrue,
-      );
-      expect(
         session.summary.rows[ProfileOverviewDestination.identity]!.loading,
         isFalse,
       );
+      expect(completers.containsKey('cron/jobs'), isFalse);
 
       // Complete model/info first: title appears, metadata still waits for config.
       completers['model/info']!.complete({
@@ -390,7 +382,7 @@ void main() {
       expect(session.summary.modelMetadataLoading, isTrue);
       expect(session.showHeaderLoading, isTrue);
 
-      // Complete everything except cron/jobs: header wait stays active for tasks.
+      // Complete everything except tools/toolsets: header wait stays active for skills/tools.
       completers['config']!.complete({
         'agent': {'reasoning_effort': 'high'},
         'memory': {'memory_enabled': true, 'memory_char_limit': 2200},
@@ -400,7 +392,6 @@ void main() {
       completers['providers/oauth']!.complete({'providers': []});
       completers['mcp/servers']!.complete({'servers': []});
       completers['skills']!.complete({'data': []});
-      completers['tools/toolsets']!.complete({'data': []});
       await Future<void>.delayed(Duration.zero);
       expect(session.summary.modelMetadataLoading, isFalse);
       expect(
@@ -409,27 +400,17 @@ void main() {
       );
       expect(
         session.summary.rows[ProfileOverviewDestination.skills]!.loading,
-        isFalse,
-      );
-      expect(
-        session
-            .summary
-            .rows[ProfileOverviewDestination.scheduledTasks]!
-            .loading,
         isTrue,
       );
       expect(session.showHeaderLoading, isTrue);
 
       // Failing the final uncached read settles both the row and header wait.
-      completers['cron/jobs']!.completeError(StateError('offline'));
+      completers['tools/toolsets']!.completeError(StateError('offline'));
       await load;
       expect(session.hasPendingInitialReads, isFalse);
       expect(session.showHeaderLoading, isFalse);
       expect(
-        session
-            .summary
-            .rows[ProfileOverviewDestination.scheduledTasks]!
-            .loading,
+        session.summary.rows[ProfileOverviewDestination.skills]!.loading,
         isFalse,
       );
     },

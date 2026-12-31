@@ -29,7 +29,6 @@ import 'support/administration_fixture.dart';
 import 'support/pull_refresh_helper.dart';
 import 'support/administration_design_fixture.dart';
 import 'support/backend_update_channel_fixture.dart';
-import 'support/scheduled_tasks_fixture.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/services/profiles_repository.dart';
 import 'support/profile_browser_fixture.dart';
@@ -310,7 +309,6 @@ void main() {
         'tools/toolsets',
         'providers/oauth',
         'mcp/servers',
-        'cron/jobs',
       ]) {
         expect(
           admin.requests.where((r) => r.$1 == 'GET' && r.$2 == endpoint),
@@ -318,6 +316,10 @@ void main() {
           reason: endpoint,
         );
       }
+      expect(
+        admin.requests.where((r) => r.$2 == 'cron/jobs'),
+        isEmpty,
+      );
       expect(find.text('Refresh overview', skipOffstage: false), findsNothing);
       expect(admin.requests.where((r) => r.$1 != 'GET'), isEmpty);
     },
@@ -580,10 +582,9 @@ void main() {
         workCompleters['providers/oauth']!.complete({'providers': []});
         workCompleters['mcp/servers']!.complete({'servers': []});
         workCompleters['skills']!.complete({'data': []});
-        workCompleters['tools/toolsets']!.complete({'data': []});
         await tester.pump();
         await tester.pump();
-        // cron/jobs still held -> header Wing remains active.
+        // tools/toolsets still held -> header Wing remains active.
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('studio-loading-slot')),
@@ -592,7 +593,7 @@ void main() {
           findsOneWidget,
         );
 
-        workCompleters['cron/jobs']!.complete({'data': []});
+        workCompleters['tools/toolsets']!.complete({'data': []});
         await tester.pumpAndSettle();
 
         expect(
@@ -859,12 +860,6 @@ void main() {
     testWidgets('profile brief and attention hierarchy $mode', (tester) async {
       final fixture = AdministrationDesignFixture();
       admin = fixture;
-      fixture.jobs.add(
-        taskJson(
-          id: 'next',
-          name: 'Morning research and a deliberately long project name',
-        )..['next_run_at'] = '2026-09-18T01:00:00Z',
-      );
       profiles.discovery = ProfileDiscovery(
         profiles: [
           HermesProfile(
@@ -1017,6 +1012,179 @@ void main() {
     }
   }
 
+  for (final (brightness, scale, width, label) in [
+    (Brightness.dark, 1.0, 390.0, 'dark-phone-connections'),
+    (Brightness.light, 1.0, 390.0, 'light-phone-connections'),
+    (Brightness.dark, 2.0, 320.0, 'dark-narrow-200-connections'),
+    (Brightness.light, 2.0, 320.0, 'light-narrow-200-connections'),
+    (Brightness.dark, 1.0, 1024.0, 'dark-wide-two-pane-connections'),
+  ]) {
+    testWidgets('Connections hero showcase renders cleanly in $label', (
+      tester,
+    ) async {
+      profiles.discovery = const ProfileDiscovery(
+        profiles: [
+          HermesProfile(name: 'default', isDefault: true),
+          HermesProfile(name: 'alfred'),
+          HermesProfile(name: 'butler'),
+          HermesProfile(name: 'client-work'),
+          HermesProfile(name: 'memory'),
+        ],
+        currentName: 'default',
+        activeName: 'default',
+      );
+      admin.override = (method, path, query, body) async => switch (path) {
+        'model/info' => {'model': 'gpt-6.3-astra', 'provider': 'openai-codex'},
+        'config' => {
+          'agent': {'reasoning_effort': 'high'},
+          'memory': {'memory_enabled': true, 'memory_char_limit': 2200},
+          'approvals': {'mode': 'smart'},
+          'compression': {'enabled': true},
+        },
+        'providers/oauth' => {
+          'providers': [
+            {
+              'id': 'openai-codex',
+              'name': 'ChatGPT',
+              'status': {'logged_in': true, 'source_label': 'chatgpt'},
+            },
+            {
+              'id': 'claude-code',
+              'name': 'Claude',
+              'status': {'logged_in': true, 'source_label': 'claude'},
+            },
+          ],
+        },
+        'mcp/servers' => {
+          'servers': [
+            {
+              'name': 'github',
+              'enabled': true,
+              'transport': 'http',
+              'auth': null,
+              'source': 'config',
+              'plugin': null,
+            },
+            {
+              'name': 'home-assistant',
+              'enabled': true,
+              'transport': 'http',
+              'auth': null,
+              'source': 'config',
+              'plugin': null,
+            },
+            {
+              'name': 'grafana',
+              'enabled': true,
+              'transport': 'http',
+              'auth': null,
+              'source': 'config',
+              'plugin': null,
+            },
+          ],
+        },
+        'messaging/platforms' => {
+          'platforms': [
+            {
+              'id': 'telegram',
+              'name': 'Telegram',
+              'configured': true,
+              'enabled': true,
+              'connected': true,
+              'gateway_running': true,
+              'env_vars': [],
+            },
+            {
+              'id': 'discord',
+              'name': 'Discord',
+              'configured': true,
+              'enabled': true,
+              'connected': true,
+              'gateway_running': true,
+              'env_vars': [],
+            },
+          ],
+        },
+        'skills' => {
+          'data': [
+            for (var i = 0; i < 12; i++) {'name': 'skill-$i', 'enabled': true},
+          ],
+        },
+        'tools/toolsets' => {
+          'data': [
+            for (var i = 0; i < 8; i++)
+              {'name': 'tool-$i', 'enabled': true, 'configured': true},
+          ],
+        },
+        _ => {'data': []},
+      };
+      admin.rpcOverride = (method, _) async => switch (method) {
+        'connectors.catalog' => {
+          'connectors': [
+            {
+              'slug': 'gmail',
+              'name': 'Gmail',
+              'description': 'Email',
+              'category': 'productivity',
+            },
+            {
+              'slug': 'googlecalendar',
+              'name': 'Google Calendar',
+              'description': 'Calendar',
+              'category': 'productivity',
+            },
+          ],
+        },
+        'connectors.accounts' => {
+          'accounts': [
+            {
+              'connection_id': 'acc-1',
+              'connector': 'gmail',
+              'label': 'Work',
+              'status': 'active',
+              'active': true,
+              'disabled': false,
+            },
+          ],
+        },
+        'mcp.servers.status' => {'servers': []},
+        _ => throw StateError('Unexpected RPC $method'),
+      };
+      await controller.switchProfile('default');
+      // Warm hosted + messaging on the shared profile inventory just like
+      // ProfileInventory.warmUp() does in production.
+      final defaultProfile = admin.server.profile('default');
+      await Future.wait([
+        defaultProfile.inventory.hosted.load(),
+        defaultProfile.inventory.messaging.load(),
+      ]);
+      await show(tester, brightness, scale: scale, width: width);
+      expect(find.byKey(const ValueKey('Connections')), findsOneWidget);
+      expect(
+        find.byKey(
+          const ValueKey('overview-connection-badge-provider-openai-codex'),
+        ),
+        findsOneWidget,
+      );
+      await screenshot(tester, label);
+      if (scale > 1.0) {
+        await tester.scrollUntilVisible(
+          find.text('Capabilities'),
+          200,
+          scrollable: find
+              .byWidgetPredicate(
+                (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+              )
+              .first,
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Capabilities'), findsOneWidget);
+      expect(find.text('Scheduled tasks'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final brightness in const [Brightness.dark]) {
     testWidgets(
       'administration and Health entry fit ${brightness.name} and preserve ownership',
@@ -1064,7 +1232,7 @@ void main() {
     await show(tester, Brightness.dark, scale: 2, width: 320);
     await screenshot(tester, 'narrow-profile');
     await tester.scrollUntilVisible(
-      find.text('Scheduled tasks'),
+      find.text('Agent plugins'),
       300,
       scrollable: find
           .byWidgetPredicate(
@@ -1073,6 +1241,7 @@ void main() {
           .first,
     );
     await tester.pumpAndSettle();
+    expect(find.text('Scheduled tasks'), findsNothing);
     await screenshot(tester, 'narrow-profile-bottom');
     await show(tester, Brightness.dark, scale: 2, width: 320, healthOnly: true);
     await screenshot(tester, 'narrow-health');
@@ -1473,20 +1642,18 @@ void main() {
     },
   );
 
-  testWidgets('scheduled tasks opens from Profile with captured ownership', (
+  testWidgets('scheduled tasks opens from Administration search with captured ownership', (
     tester,
   ) async {
     await show(tester, Brightness.light);
     final selected = controller.current!.scope.profileName;
     admin.override = (method, path, query, body) async => {'data': []};
-    await tester.scrollUntilVisible(
-      find.text('Scheduled tasks'),
-      250,
-      scrollable: find
-          .byWidgetPredicate(
-            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-          )
-          .first,
+    expect(find.text('Scheduled tasks'), findsNothing);
+    await tester.enterText(
+      find.byWidgetPredicate(
+        (widget) => widget is TextField && !widget.readOnly,
+      ),
+      'routines',
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Scheduled tasks'));
@@ -1503,6 +1670,8 @@ void main() {
     );
     expect(find.text('Server A / $selected'), findsOneWidget);
     await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Clear search'));
     await tester.pumpAndSettle();
     expect(find.text('Models and reasoning'), findsOneWidget);
   });
