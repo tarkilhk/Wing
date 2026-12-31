@@ -6,9 +6,9 @@ Feature ID: `administration-behavior`.
 
 ## Sub-features
 
-- `administration-behavior.draft` — Edit identity instructions or settings.
-- `administration-behavior.conflict` — Compare current and edited values.
-- `administration-behavior.save` — Confirm intended fields while retaining failed drafts.
+- `administration-behavior.draft` — Edit identity instructions (`SOUL.md` & description) or auto-saving profile settings.
+- `administration-behavior.conflict` — Compare current and edited values when another client changes the same field.
+- `administration-behavior.save` — Auto-save profile settings (immediately for toggles and choices; debounced with flush-on-Back for text/numeric fields; pulsing header Wing during writes, inline retry on refusal) and confirm Identity edits while retaining failed drafts.
 - `administration-behavior.refusal` — Read the server's refusal while keeping the
   settings draft editable. An uncertain write remains blocked pending readback.
 - `administration-behavior.prepared-compression` — Explicitly enable or disable
@@ -18,7 +18,7 @@ Feature ID: `administration-behavior`.
 
 ## How to get to it (user POV)
 
-Open Settings or Identity for the selected profile in Hermes administration or Bot settings. Edit a value, compare a conflict if offered, then use Save or Close.
+Open Settings or Identity for the selected profile in Hermes administration or Bot settings. Profile settings pages (**Live voice (GPT-Live)**, **Speech defaults**, **Execution**, **Approval policy**, **Compression**, **Reach and recovery**, **Reasoning and speed**, and **Memory settings**) save automatically—toggles and choices immediately, text and numeric inputs after a short pause or on Back—using the header Wing while writing and pausing with inline recovery on validation errors, conflicts, refusals or uncertain writes. Identity (`SOUL.md` and description) and Memory provider configuration keep explicit Save and Close.
 
 Maximum turns and Subagent iterations accept `0` for unlimited. Negative values
 also have Hermes's unlimited meaning. Other execution limits keep their own
@@ -46,9 +46,9 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   flutter test --no-pub test/settings_owned_transport_test.dart test/administration_screens_test.dart
   ```
 
-  Execution-limit cases save and reopen zero/negative unlimited values. The
-  settings controls retain their pending indicator through a held zero-limit
-  save in both themes at normal and doubled text.
+  Execution-limit cases auto-save and reopen zero/negative unlimited values. The
+  settings header Wing stays visible through a held zero-limit auto-save in both
+  themes at normal and doubled text while controls remain editable.
 
 - **Android `administration`:** the owned-emulator driver exercises its named production-control scenarios. Require the strict receipt and [shared proof rules](../FEATURE_MAP.md#driving-and-proof); read the completed names to establish which paths ran.
 
@@ -58,7 +58,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 
 ## Gotchas
 
-Unsaved text is local to the editor. Refresh, save/readback and another client changing the same field are distinct transitions. Close must retain or discard only what the current form permits.
+Unsaved text is local to the editor. Refresh, save/readback and another client changing the same field are distinct transitions. Back on an auto-saving settings page flushes pending valid edits before closing and asks before discarding only if a draft is invalid, conflicted, refused or uncertain; Identity retains explicit Save and Close.
 
 A definite validation, origin, conflict or administrator-policy refusal displays
 Hermes' safe explanation and allows an explicit corrected save. A timeout,

@@ -332,8 +332,7 @@ void main() {
       await tester.tap(find.text('gpt-live-1.2').last);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('Save changes'));
-      await tester.pumpAndSettle();
+      expect(find.byTooltip('Save changes'), findsNothing);
       expect(setting(f.configs['personal']!, 'voice.gpt_live.auth'), 'api_key');
       expect(setting(f.configs['personal']!, 'voice.gpt_live.voice'), 'marin');
       expect(
@@ -385,9 +384,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Default (Sol)'), findsWidgets);
       expect(find.text('Bailin (not used by ChatGPT)'), findsNothing);
-
-      await tester.tap(find.byTooltip('Save changes'));
-      await tester.pumpAndSettle();
+      expect(find.byTooltip('Save changes'), findsNothing);
       expect(
         setting(f.configs['personal']!, 'voice.gpt_live.auth'),
         'subscription',
@@ -424,9 +421,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Default (Cedar)'), findsWidgets);
       expect(find.text('Sol (ChatGPT only)'), findsNothing);
-
-      await tester.tap(find.byTooltip('Save changes'));
-      await tester.pumpAndSettle();
+      expect(find.byTooltip('Save changes'), findsNothing);
       expect(setting(f.configs['personal']!, 'voice.gpt_live.auth'), 'api_key');
       expect(setting(f.configs['personal']!, 'voice.gpt_live.voice'), '');
     },
@@ -477,9 +472,9 @@ void main() {
       );
       expect(customField, findsOneWidget);
       await tester.enterText(customField, 'voice_custom_123');
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Save changes'));
-      await tester.pumpAndSettle();
+      expect(find.byTooltip('Save changes'), findsNothing);
       expect(
         setting(f.configs['personal']!, 'voice.gpt_live.voice'),
         'voice_custom_123',

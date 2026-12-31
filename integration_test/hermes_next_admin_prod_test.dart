@@ -238,29 +238,20 @@ void main() {
             .value,
         desired,
       );
-      expect(session.state.canSave, isTrue);
+      expect(find.byTooltip('Save changes'), findsNothing);
       await captureJourney(tester, 'prod-n23-memory-draft');
-      await _tap(tester, find.byTooltip('Save changes'));
       await _until(
         tester,
         () =>
             session.state.error != null ||
-            (!session.state.saving &&
-                find
-                    .text('Settings saved.')
-                    .hitTestable()
-                    .evaluate()
-                    .isNotEmpty),
-        'Settings save settles with visible confirmation',
+            (!session.state.saving && session.state.dirtyCount == 0),
+        'Settings auto-save settles',
       );
       expect(session.state.error, isNull);
       expect(session.state.dirtyCount, 0);
-      expect(find.text('Settings saved.').hitTestable(), findsOneWidget);
-      // Observe the transient acknowledgement before any capture or readback
-      // can consume its display interval.
       await captureJourney(tester, 'prod-n23-save-confirmed');
       expect((await profile.config())['memory']['memory_char_limit'], desired);
-      await _tap(tester, find.byTooltip('Cancel'));
+      await tester.pageBack();
       await _until(
         tester,
         () => find.byType(AdminSettingsPage).evaluate().isEmpty,

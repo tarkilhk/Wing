@@ -336,12 +336,7 @@ void registerUpstreamCapabilitiesScenarios({
             EnginePhase.sendSemanticsUpdate,
             const Duration(seconds: 5),
           );
-          await tester.tap(find.byTooltip('Save changes'));
-          await tester.pumpAndSettle(
-            const Duration(milliseconds: 100),
-            EnginePhase.sendSemanticsUpdate,
-            const Duration(seconds: 5),
-          );
+          expect(find.byTooltip('Save changes'), findsNothing);
           expect(
             setting(fixture.configs['personal']!, 'compression.prepare_ahead'),
             isTrue,

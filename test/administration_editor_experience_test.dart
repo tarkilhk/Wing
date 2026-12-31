@@ -40,16 +40,15 @@ void main() {
       await tester.pump();
       (fixture.configs['personal']!['memory'] as Map)['memory_char_limit'] =
           4000;
-      await tester.tap(find.byTooltip('Save changes'));
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
+      expect(find.byTooltip('Save changes'), findsNothing);
       expect(find.text('Current server value: 4000'), findsOneWidget);
       expect(fixture.requests.where((r) => r.$1 == 'PUT'), isEmpty);
-      await tester.ensureVisible(find.text('Keep my value'));
-      await tester.tap(find.text('Keep my value'));
-      await tester.pumpAndSettle();
       (fixture.configs['personal']!['memory'] as Map)['memory_char_limit'] =
           5000;
-      await tester.tap(find.byTooltip('Save changes'));
+      await tester.ensureVisible(find.text('Keep my value'));
+      await tester.tap(find.text('Keep my value'));
       await tester.pumpAndSettle();
       expect(find.text('Current server value: 5000'), findsOneWidget);
       expect(fixture.requests.where((r) => r.$1 == 'PUT'), isEmpty);
@@ -57,7 +56,7 @@ void main() {
       await tester.tap(find.text('Use server value'));
       await tester.pumpAndSettle();
       expect(find.text('5000'), findsOneWidget);
-      expect(find.text('No unsaved changes'), findsOneWidget);
+      expect(find.text('No unsaved changes'), findsNothing);
     },
   );
 

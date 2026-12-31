@@ -61,6 +61,8 @@ class SettingsEditSession extends ChangeNotifier {
     required Iterable<AdminField> fields,
     this.expectedModel,
     Iterable<String> invariantKeys = const [],
+    this.autoSave = false,
+    this.autoSaveDelay = const Duration(milliseconds: 450),
   }) : _requested = List.unmodifiable(fields),
        _invariantKeys = Set.unmodifiable(invariantKeys) {
     if (_requested.map((field) => field.key).toSet().length !=
@@ -79,6 +81,8 @@ class SettingsEditSession extends ChangeNotifier {
   }
   final ProfileAdministration profile;
   final ConfiguredModel? expectedModel;
+  final bool autoSave;
+  final Duration autoSaveDelay;
   final List<AdminField> _requested;
   final Set<String> _invariantKeys;
   List<AdminField> _fields = const [];
@@ -91,6 +95,9 @@ class SettingsEditSession extends ChangeNotifier {
   bool _disposed = false, _loading = true, _saving = false, _uncertain = false;
   int _generation = 0;
   String? _error;
+  Timer? _autosaveTimer;
+  Completer<SettingsSaveOutcome>? _activeSave;
+  bool _resaveRequested = false;
   int get requestedCount => _requested.length;
   bool _owns(int generation) => !_disposed && generation == _generation;
   void _emit() {
@@ -188,10 +195,38 @@ class SettingsEditSession extends ChangeNotifier {
     }
   }
 
+  void _scheduleAutoSave({required bool immediate}) {
+    if (!autoSave ||
+        _disposed ||
+        _loading ||
+        _baseline == null ||
+        _uncertain ||
+        _conflicts.isNotEmpty) {
+      return;
+    }
+    _autosaveTimer?.cancel();
+    _autosaveTimer = null;
+    if (!_fields.any(_changed)) {
+      return;
+    }
+    if (immediate) {
+      if (_saving) {
+        _resaveRequested = true;
+      } else {
+        unawaited(save());
+      }
+      return;
+    }
+    _autosaveTimer = Timer(autoSaveDelay, () {
+      _autosaveTimer = null;
+      unawaited(save());
+    });
+  }
+
   AdminField? _field(String key) =>
       _fields.where((field) => field.key == key).firstOrNull;
-  void setText(String key, String text) {
-    if (_disposed || _saving) {
+  void setText(String key, String text, {bool immediate = false}) {
+    if (_disposed || _baseline == null || (!autoSave && _saving)) {
       return;
     }
     final field = _field(key);
@@ -213,14 +248,15 @@ class SettingsEditSession extends ChangeNotifier {
     } else {
       _inputErrors[key] = problem;
     }
-    if (!_uncertain) {
+    if (!_uncertain && _conflicts.isEmpty) {
       _error = null;
     }
     _emit();
+    _scheduleAutoSave(immediate: immediate);
   }
 
   void setValue(String key, Object? value) {
-    if (_disposed || _saving) {
+    if (_disposed || _baseline == null || (!autoSave && _saving)) {
       return;
     }
     final field = _field(key);
@@ -249,10 +285,11 @@ class SettingsEditSession extends ChangeNotifier {
         _inputErrors.remove('voice.gpt_live.voice');
       }
     }
-    if (!_uncertain) {
+    if (!_uncertain && _conflicts.isEmpty) {
       _error = null;
     }
     _emit();
+    _scheduleAutoSave(immediate: true);
   }
 
   void resolve(String key, {required bool useServer}) {
@@ -271,82 +308,145 @@ class SettingsEditSession extends ChangeNotifier {
       _error = null;
     }
     _emit();
+    _scheduleAutoSave(immediate: true);
   }
 
   Future<SettingsSaveOutcome> save() async {
+    _autosaveTimer?.cancel();
+    _autosaveTimer = null;
     if (_disposed) {
       return SettingsSaveOutcome.retired;
+    }
+    if (_activeSave case final pending?) {
+      _resaveRequested = true;
+      return pending.future;
     }
     if (!state.canSave) {
       return SettingsSaveOutcome.blocked;
     }
-    for (final field in _fields.where(_changed)) {
-      final problem =
-          _inputErrors[field.key] ?? field.validate(_values[field.key]);
-      if (problem != null) {
-        _inputErrors[field.key] = problem;
-      }
-    }
-    if (_inputErrors.isNotEmpty) {
-      _showValidation = true;
-      _emit();
-      return SettingsSaveOutcome.invalid;
-    }
-    final intent = SettingsEditIntent(
-      baseline: _baseline!,
-      invariants: _invariantKeys,
-      desired: {
-        for (final field in _fields.where(_changed))
-          field.key: _values[field.key],
-      },
-    );
-    final generation = ++_generation;
-    var dispatched = false;
-    var dispatchActive = true;
-    _saving = true;
-    _error = null;
-    _emit();
+    final pending = _activeSave = Completer<SettingsSaveOutcome>();
+    var outcome = SettingsSaveOutcome.blocked;
     profile.server.retain();
     try {
-      final saved = await profile.saveSettings(
-        intent,
-        canDispatch: () => dispatchActive && _owns(generation),
-        onDispatched: () => dispatched = true,
-        expectedModel: expectedModel,
-      );
-      if (!_owns(generation)) {
-        return SettingsSaveOutcome.retired;
+      while (!_disposed) {
+        if (_loading || _uncertain || _conflicts.isNotEmpty) {
+          outcome = SettingsSaveOutcome.blocked;
+          break;
+        }
+        final dirtyFields = _fields.where(_changed).toList();
+        if (dirtyFields.isEmpty) {
+          outcome = SettingsSaveOutcome.confirmed;
+          break;
+        }
+        for (final field in dirtyFields) {
+          final problem =
+              _inputErrors[field.key] ?? field.validate(_values[field.key]);
+          if (problem != null) {
+            _inputErrors[field.key] = problem;
+          }
+        }
+        if (_inputErrors.isNotEmpty) {
+          _showValidation = true;
+          _emit();
+          outcome = SettingsSaveOutcome.invalid;
+          break;
+        }
+        final sentValues = {
+          for (final field in _fields) field.key: _values[field.key],
+        };
+        final sentTexts = {
+          for (final field in _fields) field.key: _texts[field.key],
+        };
+        final intent = SettingsEditIntent(
+          baseline: _baseline!,
+          invariants: _invariantKeys,
+          desired: {
+            for (final field in dirtyFields) field.key: _values[field.key],
+          },
+        );
+        final generation = ++_generation;
+        var dispatched = false;
+        var dispatchActive = true;
+        _resaveRequested = false;
+        if (!_saving) {
+          _saving = true;
+        }
+        _error = null;
+        _emit();
+        try {
+          final saved = await profile.saveSettings(
+            intent,
+            canDispatch: () => dispatchActive && _owns(generation),
+            onDispatched: () => dispatched = true,
+            expectedModel: expectedModel,
+          );
+          if (!_owns(generation)) {
+            outcome = SettingsSaveOutcome.retired;
+            break;
+          }
+          _baseline = settingsProjection(
+            saved,
+            _fields.map((field) => field.key),
+          );
+          for (final field in _fields) {
+            final key = field.key;
+            final unchangedDuringSave =
+                sameSetting(_values[key], sentValues[key]) &&
+                _texts[key] == sentTexts[key] &&
+                !_inputErrors.containsKey(key);
+            if (unchangedDuringSave) {
+              _values[key] = _baseline![key];
+              _texts[key] = field.format(_baseline![key]);
+            } else {
+              final problem = sameSetting(_values[key], _baseline![key])
+                  ? null
+                  : field.validate(_values[key]);
+              if (problem == null) {
+                _inputErrors.remove(key);
+              } else {
+                _inputErrors[key] = problem;
+              }
+            }
+          }
+          outcome = SettingsSaveOutcome.confirmed;
+          if (_resaveRequested && _fields.any(_changed)) {
+            continue;
+          }
+          break;
+        } catch (error) {
+          if (!_owns(generation)) {
+            outcome = SettingsSaveOutcome.retired;
+            break;
+          }
+          _autosaveTimer?.cancel();
+          _autosaveTimer = null;
+          if (error is SettingsEditConflict) {
+            _conflicts.addAll(error.values);
+          }
+          _uncertain = dispatched && error is! SettingsWriteRejected;
+          _error = _uncertain
+              ? 'Save not confirmed. Your edits are kept. Refresh and review before saving again.'
+              : _failure(error);
+          outcome = _uncertain
+              ? SettingsSaveOutcome.uncertain
+              : SettingsSaveOutcome.failed;
+          break;
+        } finally {
+          dispatchActive = false;
+        }
       }
-      _baseline = settingsProjection(saved, _fields.map((field) => field.key));
-      _values
-        ..clear()
-        ..addAll(_baseline!);
-      for (final field in _fields) {
-        _texts[field.key] = field.format(_values[field.key]);
-      }
-      return SettingsSaveOutcome.confirmed;
-    } catch (error) {
-      if (!_owns(generation)) {
-        return SettingsSaveOutcome.retired;
-      }
-      if (error is SettingsEditConflict) {
-        _conflicts.addAll(error.values);
-      }
-      _uncertain = dispatched && error is! SettingsWriteRejected;
-      _error = _uncertain
-          ? 'Save not confirmed. Your edits are kept. Refresh and review before saving again.'
-          : _failure(error);
-      return _uncertain
-          ? SettingsSaveOutcome.uncertain
-          : SettingsSaveOutcome.failed;
     } finally {
-      dispatchActive = false;
+      _activeSave = null;
+      _resaveRequested = false;
+      final wasSaving = _saving;
+      _saving = false;
       profile.server.release();
-      if (_owns(generation)) {
-        _saving = false;
+      if (!_disposed && wasSaving) {
         _emit();
       }
+      pending.complete(outcome);
     }
+    return outcome;
   }
 
   /// Explicit review reads fresh values but keeps the user's draft. Differences
@@ -399,6 +499,8 @@ class SettingsEditSession extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _autosaveTimer?.cancel();
+    _autosaveTimer = null;
     _generation++;
     profile.server.release();
     super.dispose();

@@ -26,6 +26,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/services/administration_health.dart';
 import 'package:wing/core/services/profile_identity_edit_session.dart';
 import 'package:wing/core/theme/profile_workspace_theme.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/voice_preferences_card.dart';
 import 'support/administration_design_fixture.dart';
 import 'support/voice_fixture.dart';
@@ -232,26 +233,21 @@ void main() {
           await snapshot(tester, '$mode-identity-partial');
         }
         if (family == 'compression') {
+          fixture.ignoreSave = true;
+          final gate = Completer<void>();
+          fixture.writeGate = gate;
           await tester.enterText(
             find.byKey(const ValueKey('setting:compression.threshold')),
             '82',
           );
-          await tester.pumpAndSettle();
-          fixture.ignoreSave = true;
-          final gate = Completer<void>();
-          fixture.writeGate = gate;
-          await tester.tap(find.byTooltip('Save changes'));
-          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pump(const Duration(milliseconds: 500));
+          await tester.pump(const Duration(milliseconds: 100));
           expect(
-            tester
-                .widget<IconButton>(
-                  find.ancestor(
-                    of: find.byTooltip('Save changes'),
-                    matching: find.byType(IconButton),
-                  ),
-                )
-                .onPressed,
-            isNull,
+            find.descendant(
+              of: find.byType(AppBar),
+              matching: find.byType(StudioLoading),
+            ),
+            findsOneWidget,
           );
           await snapshot(tester, '$mode-compression-pending');
           gate.complete();

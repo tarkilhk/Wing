@@ -24,7 +24,7 @@ never used. Manual chat compression is described in [Slash commands](SLASH_COMMA
 
 Long-press a profile pill to choose its color. This device preference also colors the profile in Chats; it does not change settings on Hermes.
 
-Settings and Identity show unsaved changes and offer Save and Close. If another client changed a field, compare **Current server value** with **Your value**, choose which to keep, then save. A failed or incomplete save keeps the form available for review. Refresh failures retain the last confirmed observation with its check time.
+Profile settings pages (**Live voice (GPT-Live)**, **Speech defaults**, **Execution**, **Approval policy**, **Compression**, **Reach and recovery**, **Reasoning and speed**, and **Memory settings**) save automatically (immediately for switches and choices, after a brief pause or on Back for typed inputs) while showing the header Wing during writes. Identity (`SOUL.md` and description) and Memory provider configuration show unsaved changes and offer Save and Close. If another client changed a field, compare **Current server value** with **Your value** and choose which to keep (resolving conflicts resumes saving on auto-save pages). A failed or incomplete save pauses auto-saving, keeps the form editable and offers inline Retry or Refresh and review. Refresh failures retain the last confirmed observation with its check time.
 
 An explicit server refusal keeps the draft editable and shows its explanation,
 including administrator restrictions when supplied. A timeout or failed readback

@@ -157,13 +157,12 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byType(TextFormField));
         await tester.pumpAndSettle();
-        await tester.enterText(find.byType(TextFormField), '2800');
-        await tester.pumpAndSettle();
-        expect(find.byTooltip('Save changes').hitTestable(), findsOneWidget);
         (fixture.configs['personal']!['memory'] as Map)['memory_char_limit'] =
             3200;
-        await tester.tap(find.byTooltip('Save changes'));
+        await tester.enterText(find.byType(TextFormField), '2800');
+        await tester.pump(const Duration(milliseconds: 600));
         await tester.pumpAndSettle();
+        expect(find.byTooltip('Save changes'), findsNothing);
         // Hide the native IME before navigating the comparison below the input.
         FocusManager.instance.primaryFocus?.unfocus();
         await tester.pumpAndSettle();
@@ -172,27 +171,23 @@ void main() {
         expect(find.text('Current server value: 3200'), findsOneWidget);
         await tester.tap(find.text('Keep my value'));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Save changes'));
-        await tester.pumpAndSettle();
         expect(
           (fixture.configs['personal']!['memory'] as Map)['memory_char_limit'],
           2800,
         );
-        await tester.tap(find.byTooltip('Cancel'));
+        await tester.pageBack();
         await tester.pumpAndSettle();
         await tester.tap(find.text('Edit memory'));
         await tester.pumpAndSettle();
         await tester.tap(find.byType(TextFormField));
         await tester.pumpAndSettle();
-        await tester.enterText(find.byType(TextFormField), '2900');
-        await tester.pump(const Duration(seconds: 1));
+        // Enter an invalid draft so Back asks to discard edits.
+        await tester.enterText(find.byType(TextFormField), '0');
+        await tester.pump(const Duration(milliseconds: 600));
         await tester.pumpAndSettle();
         FocusManager.instance.primaryFocus?.unfocus();
         await tester.pumpAndSettle();
-        await tester.pump(const Duration(milliseconds: 500));
-        expect(find.text('1 unsaved change'), findsOneWidget);
-        expect(find.byTooltip('Cancel').hitTestable(), findsOneWidget);
-        await tester.tap(find.byTooltip('Cancel'));
+        await tester.pageBack();
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pumpAndSettle();
         expect(find.text('Discard edits?'), findsOneWidget);

@@ -12,6 +12,7 @@ import 'package:wing/core/screens/administration/admin_tool_setup_page.dart';
 import 'package:wing/core/screens/administration/admin_skills_page.dart';
 import 'package:wing/core/services/profile_skills_session.dart';
 import 'package:wing/core/widgets/resource_filename.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:flutter/services.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/theme/profile_workspace_theme.dart';
@@ -80,11 +81,19 @@ void main() {
             await tester.pump();
           }
           expect(find.textContaining('Set 0 for unlimited.'), findsNWidgets(2));
+          expect(find.byTooltip('Save changes'), findsNothing);
+          expect(find.byType(AdminEditorActions), findsNothing);
           await tester.ensureVisible(find.text(fields.last.help));
-          await tester.pump();
-          await tester.tap(find.byTooltip('Save changes'));
+          await tester.pump(const Duration(milliseconds: 500));
           await tester.pump(const Duration(milliseconds: 100));
-          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          expect(
+            find.descendant(
+              of: find.byType(AppBar),
+              matching: find.byType(StudioLoading),
+            ),
+            findsOneWidget,
+          );
+          expect(find.byType(CircularProgressIndicator), findsNothing);
           await tester.pump(const Duration(milliseconds: 400));
           await captureFormFamily(
             tester,
@@ -102,7 +111,8 @@ void main() {
                 as Map)['max_iterations'],
             0,
           );
-          expect(find.byType(CircularProgressIndicator), findsNothing);
+          expect(find.byType(StudioLoading), findsNothing);
+          expect(find.byType(SnackBar), findsNothing);
           await captureFormFamily(
             tester,
             'unlimited-execution-saved-${brightness.name}-$scale',
@@ -158,10 +168,15 @@ void main() {
           );
           await tester.pumpAndSettle();
           await tester.enterText(find.byType(TextFormField), '2500');
-          await tester.pump();
-          await tester.tap(find.byTooltip('Save changes'));
+          await tester.pump(const Duration(milliseconds: 500));
           await tester.pump(const Duration(milliseconds: 100));
-          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          expect(
+            find.descendant(
+              of: find.byType(AppBar),
+              matching: find.byType(StudioLoading),
+            ),
+            findsOneWidget,
+          );
           await tester.pump(const Duration(milliseconds: 400));
           await captureFormFamily(
             tester,
@@ -171,57 +186,28 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text(refusal), findsOneWidget);
           expect(find.text('2500'), findsOneWidget);
-          final save = find.byTooltip('Save changes').hitTestable();
-          expect(save, findsOneWidget);
-          final rect = tester.getRect(save);
+          final retry = find.byTooltip('Retry').hitTestable();
+          expect(retry, findsOneWidget);
+          final rect = tester.getRect(retry);
           expect(rect.height, greaterThanOrEqualTo(48));
           expect(
             rect.bottom,
             lessThanOrEqualTo(tester.view.physicalSize.height - 200),
           );
-          // Long refusal text remains readable through the ordinary content
-          // scroll while the fixed recovery controls stay above the keyboard.
-          final errorText = find.text(refusal);
-          final footerTop = tester.getRect(find.text('1 unsaved change')).top;
-          for (
-            var attempt = 0;
-            attempt < 8 && tester.getRect(errorText).bottom > footerTop;
-            attempt++
-          ) {
-            final gap = tester.getRect(errorText).bottom - footerTop;
-            await tester.drag(
-              find.byType(SingleChildScrollView).first,
-              Offset(0, -(gap + 24).clamp(32.0, 80.0).toDouble()),
-            );
-            await tester.pumpAndSettle();
-          }
-          expect(
-            tester.getRect(errorText).bottom,
-            lessThanOrEqualTo(footerTop),
-          );
-          expect(tester.getRect(errorText).bottom, greaterThan(0));
           await captureFormFamily(
             tester,
             'managed-settings-refused-${brightness.name}-$scale',
           );
           fixture.override = null;
-          await tester.tap(save);
+          await tester.tap(retry);
           await tester.pumpAndSettle();
           expect(find.text(refusal), findsNothing);
           expect(fixture.settingsDispatches, 2);
-          expect(find.text('Settings saved.'), findsOneWidget);
-          expect(find.text('No unsaved changes'), findsOneWidget);
+          expect(find.byType(SnackBar), findsNothing);
+          expect(find.byType(AdminEditorActions), findsNothing);
           expect(
             fixture.configs['personal']!['memory']['memory_char_limit'],
             2500,
-          );
-          final acknowledgement = tester.getRect(find.byType(SnackBar));
-          final footer = tester.getRect(find.byType(AdminEditorActions));
-          expect(acknowledgement.top, greaterThanOrEqualTo(0));
-          expect(acknowledgement.bottom, lessThanOrEqualTo(footer.top));
-          expect(
-            footer.bottom,
-            lessThanOrEqualTo(tester.view.physicalSize.height - 200),
           );
           await captureFormFamily(
             tester,
@@ -503,7 +489,7 @@ void main() {
     expect(find.textContaining('could not be confirmed'), findsNothing);
   });
   testWidgets(
-    'save confirmation stays above editor actions with the keyboard open',
+    'settings auto-save cleanly with the keyboard open and no save footer',
     (tester) async {
       final fixture = AdministrationFixture();
       tester.view.physicalSize = const Size(390, 844);
@@ -522,14 +508,13 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '2500');
-      await tester.pump();
-      await tester.tap(find.byTooltip('Save changes'));
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
-      final footer = tester.getRect(find.byTooltip('Cancel'));
-      expect(footer.bottom, lessThanOrEqualTo(564));
+      expect(find.byType(AdminEditorActions), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
       expect(
-        tester.getRect(find.byType(SnackBar)).bottom,
-        lessThanOrEqualTo(footer.top),
+        (fixture.configs['personal']!['memory'] as Map)['memory_char_limit'],
+        2500,
       );
       expect(tester.takeException(), isNull);
     },
@@ -550,8 +535,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '2500');
       (f.configs['personal']!['memory'] as Map)['memory_char_limit'] = 4000;
-      await tester.pump();
-      await tester.tap(find.byTooltip('Save changes'));
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
       expect(find.textContaining('changed elsewhere'), findsOneWidget);
       expect(find.text('2500'), findsOneWidget);
@@ -587,13 +571,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(Switch));
       await tester.enterText(find.byType(TextFormField), '2500');
-      await tester.pump();
-      await tester.tap(find.byTooltip('Save changes'));
+      await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
       expect(find.textContaining('Save not confirmed'), findsOneWidget);
-      expect(find.text('Settings saved.'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
       expect(tester.widget<Switch>(find.byType(Switch)).value, false);
       expect(find.text('2500'), findsOneWidget);
     },
@@ -616,17 +598,19 @@ void main() {
       await tester.enterText(find.byType(TextFormField), '2500');
       await tester.pump();
       await show('work');
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
       expect(find.text('Server A / personal'), findsOneWidget);
-      await tester.tap(find.byTooltip('Save changes'));
-      await tester.pumpAndSettle();
       final write = f.requests.firstWhere((r) => r.$1 == 'PUT');
       expect(write.$3['profile'], 'personal');
       expect(f.configs['work']!['memory'], {
         'memory_enabled': false,
         'memory_char_limit': 3000,
       });
-      expect(find.text('Settings saved.'), findsOneWidget);
+      expect(
+        (f.configs['personal']!['memory'] as Map)['memory_char_limit'],
+        2500,
+      );
     },
   );
 
@@ -645,17 +629,16 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '2500');
-      await tester.pump();
-      await tester.tap(find.byTooltip('Save changes'));
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
       expect(find.text('2500'), findsOneWidget);
       expect(find.textContaining('Save not confirmed'), findsOneWidget);
-      expect(find.text('Settings saved.'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
     },
   );
 
   testWidgets(
-    'pending save prevents duplicate submission and keeps target visible',
+    'pending auto-save shows header Wing, keeps target visible and coalesces follow-up edits',
     (tester) async {
       final f = AdministrationFixture()..writeGate = Completer<void>();
       await tester.pumpWidget(
@@ -669,31 +652,86 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '2500');
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pump();
-      await tester.tap(find.byTooltip('Save changes'));
-      await tester.pump();
-      final save = find.byWidgetPredicate(
-        (widget) => widget is IconButton && widget.tooltip == 'Save changes',
+      final headerWing = find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byType(StudioLoading),
       );
-      final progress = find.descendant(
-        of: save,
-        matching: find.byType(CircularProgressIndicator),
-      );
-      expect(tester.widget<IconButton>(save).onPressed, isNull);
-      expect(progress, findsOneWidget);
+      expect(headerWing, findsOneWidget);
       expect(find.text('Server A / personal'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 2));
-      expect(progress, findsOneWidget);
-      await tester.tap(save);
+      expect(f.requests.where((r) => r.$1 == 'PUT'), hasLength(1));
+
+      // Field stays editable during save and newer input is preserved & drained.
+      await tester.enterText(find.byType(TextFormField), '2600');
       await tester.pump();
-      expect(f.requests.where((r) => r.$1 == 'PUT'), hasLength(1));
+      expect(find.text('2600'), findsOneWidget);
+
       f.writeGate!.complete();
+      f.writeGate = null;
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
-      expect(progress, findsNothing);
-      expect(f.requests.where((r) => r.$1 == 'PUT'), hasLength(1));
+      expect(headerWing, findsNothing);
       expect(
         (f.configs['personal']!['memory'] as Map)['memory_char_limit'],
-        2500,
+        2600,
+      );
+    },
+  );
+
+  testWidgets(
+    'back navigation flushes valid debounced edits and asks before discarding invalid drafts',
+    (tester) async {
+      final f = AdministrationFixture();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: FilledButton(
+                onPressed: () => adminPush(
+                  context,
+                  (_) => AdminSettingsPage(
+                    profile: f.server.profile('personal'),
+                    title: 'Memory settings',
+                    fields: _fields,
+                  ),
+                ),
+                child: const Text('Open settings'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open settings'));
+      await tester.pumpAndSettle();
+
+      // Valid edit flushed immediately on Back without discard dialog.
+      await tester.enterText(find.byType(TextFormField), '2750');
+      await tester.pump();
+      expect(f.requests.where((r) => r.$1 == 'PUT'), isEmpty);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Discard edits?'), findsNothing);
+      expect(find.text('Open settings'), findsOneWidget);
+      expect(
+        (f.configs['personal']!['memory'] as Map)['memory_char_limit'],
+        2750,
+      );
+
+      // Invalid edit asks before discarding on Back.
+      await tester.tap(find.text('Open settings'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), '0');
+      await tester.pump();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Discard edits?'), findsOneWidget);
+      await tester.tap(find.byTooltip('Discard'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open settings'), findsOneWidget);
+      expect(
+        (f.configs['personal']!['memory'] as Map)['memory_char_limit'],
+        2750,
       );
     },
   );
@@ -795,9 +833,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        final save = tester.getRect(find.byTooltip('Save changes'));
-        expect(save.bottom, lessThanOrEqualTo(520));
-        expect(save.left, greaterThanOrEqualTo(0));
+        expect(find.byTooltip('Save changes'), findsNothing);
+        final fieldRect = tester.getRect(find.byType(TextFormField));
+        expect(fieldRect.bottom, lessThanOrEqualTo(520));
+        expect(fieldRect.left, greaterThanOrEqualTo(0));
       },
     );
   }

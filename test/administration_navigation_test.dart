@@ -1470,7 +1470,8 @@ void main() {
     await tester.tap(find.byType(TextFormField).last);
     await tester.pumpAndSettle();
     await screenshot(tester, 'light-editor-keyboard');
-    expect(find.byTooltip('Save changes').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('Save changes'), findsNothing);
+    expect(find.byType(TextFormField).last.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

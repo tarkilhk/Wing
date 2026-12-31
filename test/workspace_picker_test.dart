@@ -1012,14 +1012,15 @@ void main() {
       await tester.enterText(find.byType(TextFormField), '3500');
       await tester.pump();
       await tester.tap(picker);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(
         find.byKey(const ValueKey('workspace-profile-personal')),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
       expect(find.text('3500'), findsOneWidget);
       expect(controller.current!.scope.profileName, 'work');
-      await tester.tap(find.byTooltip('Save changes'));
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
       expect(
         (administration.configs['work']!['memory'] as Map)['memory_char_limit'],

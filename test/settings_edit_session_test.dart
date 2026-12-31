@@ -469,4 +469,158 @@ void main() {
       session.dispose();
     },
   );
+
+  group('autoSave', () {
+    Future<SettingsEditSession> openAuto(
+      AdministrationFixture fixture, {
+      List<AdminField>? fields,
+      Duration delay = const Duration(milliseconds: 50),
+    }) async {
+      final session = SettingsEditSession(
+        fixture.server.profile('personal'),
+        fields: fields ?? [memoryFields.first, memoryFields[2]],
+        autoSave: true,
+        autoSaveDelay: delay,
+      );
+      await session.load();
+      return session;
+    }
+
+    test('toggle and immediate text save at once; typed text debounces', () async {
+      final fixture = stockFixture();
+      final session = await openAuto(fixture);
+      session.setValue(memoryFields.first.key, false);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(writes(fixture), 1);
+      expect(
+        setting(fixture.configs['personal']!, memoryFields.first.key),
+        false,
+      );
+
+      // Rapid typing coalesces into a single debounced write.
+      session.setText(memoryFields[2].key, '25');
+      session.setText(memoryFields[2].key, '250');
+      session.setText(memoryFields[2].key, '2500');
+      expect(writes(fixture), 1);
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      expect(writes(fixture), 2);
+      expect(
+        setting(fixture.configs['personal']!, memoryFields[2].key),
+        2500,
+      );
+      expect(session.state.dirtyCount, 0);
+      session.dispose();
+    });
+
+    test('edits during an in-flight save are preserved and drained', () async {
+      final fixture = stockFixture()..writeGate = Completer<void>();
+      final session = await openAuto(
+        fixture,
+        fields: [memoryFields[2]],
+        delay: const Duration(milliseconds: 20),
+      );
+      session.setText(memoryFields[2].key, '2500');
+      await fixture.writeStarted.future;
+      expect(session.state.saving, isTrue);
+
+      // Keep typing while the first PUT is in flight.
+      session.setText(memoryFields[2].key, '2600');
+      expect(session.state.fields.single.text, '2600');
+
+      // Release first PUT; newer text must survive and auto-save cleanly.
+      fixture.writeGate!.complete();
+      fixture.writeGate = null;
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(session.state.fields.single.text, '2600');
+      expect(session.state.dirtyCount, 0);
+      expect(
+        setting(fixture.configs['personal']!, memoryFields[2].key),
+        2600,
+      );
+      expect(writes(fixture), 2);
+      session.dispose();
+    });
+
+    test('flush on departure cancels debounce and saves pending draft immediately', () async {
+      final fixture = stockFixture();
+      final session = await openAuto(
+        fixture,
+        fields: [memoryFields[2]],
+        delay: const Duration(seconds: 5),
+      );
+      session.setText(memoryFields[2].key, '2700');
+      expect(writes(fixture), 0);
+      expect(await session.save(), SettingsSaveOutcome.confirmed);
+      expect(writes(fixture), 1);
+      expect(
+        setting(fixture.configs['personal']!, memoryFields[2].key),
+        2700,
+      );
+      session.dispose();
+    });
+
+    test('invalid input pauses auto-save and resumes once corrected', () async {
+      final fixture = stockFixture();
+      final session = await openAuto(
+        fixture,
+        fields: [memoryFields[2]],
+        delay: const Duration(milliseconds: 20),
+      );
+      session.setText(memoryFields[2].key, '-5');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(writes(fixture), 0);
+      expect(session.state.fields.single.error, isNotNull);
+
+      session.setText(memoryFields[2].key, '2800');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(writes(fixture), 1);
+      expect(session.state.fields.single.error, isNull);
+      expect(
+        setting(fixture.configs['personal']!, memoryFields[2].key),
+        2800,
+      );
+      session.dispose();
+    });
+
+    test('conflict pauses auto-save and resolving resumes remaining edits', () async {
+      final fixture = stockFixture();
+      final session = await openAuto(
+        fixture,
+        fields: [memoryFields[2]],
+        delay: const Duration(milliseconds: 20),
+      );
+      session.setText(memoryFields[2].key, '2500');
+      setSetting(fixture.configs['personal']!, memoryFields[2].key, 4000);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(writes(fixture), 0);
+      expect(session.state.fields.single.conflicted, isTrue);
+
+      session.resolve(memoryFields[2].key, useServer: false);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(writes(fixture), 1);
+      expect(
+        setting(fixture.configs['personal']!, memoryFields[2].key),
+        2500,
+      );
+      expect(session.state.dirtyCount, 0);
+      session.dispose();
+    });
+
+    test('disposal cancels pending debounced auto-save without writing', () async {
+      final fixture = stockFixture();
+      final session = await openAuto(
+        fixture,
+        fields: [memoryFields[2]],
+        delay: const Duration(milliseconds: 30),
+      );
+      session.setText(memoryFields[2].key, '2900');
+      session.dispose();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(writes(fixture), 0);
+      expect(
+        setting(fixture.configs['personal']!, memoryFields[2].key),
+        2000,
+      );
+    });
+  });
 }

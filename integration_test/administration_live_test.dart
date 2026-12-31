@@ -362,17 +362,8 @@ void main() {
           isNotEmpty,
           reason: '${group.key} exposed no editable fields',
         );
-        await tap(tester, 'Save changes', icon: true);
-        expect(
-          find.text('Settings saved.'),
-          findsOneWidget,
-          reason: find
-              .byType(Text)
-              .evaluate()
-              .map((e) => (e.widget as Text).data)
-              .whereType<String>()
-              .join(' | '),
-        );
+        await tester.pump(const Duration(milliseconds: 600));
+        await idle(tester);
         final after = await profile.config();
         for (final entry in expected.entries) {
           expect(setting(after, entry.key), entry.value, reason: entry.key);

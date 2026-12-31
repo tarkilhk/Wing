@@ -40,6 +40,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
     _profile,
     fields: widget.fields,
     expectedModel: widget.expectedModel,
+    autoSave: true,
   );
   SettingsEditState get state => session.state;
   List<SettingsFieldState> get _fields => state.fields;
@@ -48,7 +49,9 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   bool get _saving => state.saving;
   bool get _loading => state.loading;
   bool _leave = false;
+  bool _closing = false;
   bool _customLiveVoice = false;
+  String? _visibleError;
   final _anchors = <String, GlobalKey>{};
   bool _emphasizeField = false, _revealed = false;
   Timer? _emphasisTimer;
@@ -56,8 +59,14 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   bool get _dirty => _dirtyCount > 0;
 
   void _sessionChanged() {
-    if (!mounted ||
-        _loading ||
+    if (!mounted) {
+      return;
+    }
+    if (_error != null && _error != _visibleError && state.hasObservation) {
+      revealAdminNotice(context, _noticeAnchor);
+    }
+    _visibleError = _error;
+    if (_loading ||
         !state.hasObservation ||
         _revealed ||
         widget.initialField == null) {
@@ -76,6 +85,13 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
       final key = item.field.key;
       _anchors.putIfAbsent(key, GlobalKey.new);
       final input = _inputs.putIfAbsent(key, TextEditingController.new);
+      if (key == 'voice.gpt_live.voice' && _customLiveVoice) {
+        final lower = item.text.trim().toLowerCase();
+        if (gptLiveSubscriptionVoices.contains(lower) ||
+            gptLiveApiVoices.contains(lower)) {
+          continue;
+        }
+      }
       if (input.text != item.text) {
         input.text = item.text;
       }
@@ -126,43 +142,47 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   }
 
   Future<void> _close() async {
-    if (_saving) {
+    if (_closing) {
       return;
     }
-    if (_dirty &&
-        !await adminConfirm(
-          context,
-          'Discard edits?',
-          'Your unsaved changes to ${_profile.name} will be discarded.',
-          action: 'Discard',
-
-          actionIcon: Icons.delete_outline,
-          destructive: true,
-        )) {
-      return;
-    }
-    if (mounted) {
-      setState(() => _leave = true);
-      Navigator.pop(context);
+    _closing = true;
+    try {
+      FocusScope.of(context).unfocus();
+      if (_dirty || _saving) {
+        if (!state.uncertain && !_fields.any((item) => item.conflicted)) {
+          await session.save();
+        }
+        if (!mounted) {
+          return;
+        }
+        if (_dirty || _saving) {
+          if (_error != null) {
+            revealAdminNotice(context, _noticeAnchor);
+          }
+          if (!await adminConfirm(
+            context,
+            'Discard edits?',
+            'Your unsaved changes to ${_profile.name} will be discarded.',
+            action: 'Discard',
+            actionIcon: Icons.delete_outline,
+            destructive: true,
+          )) {
+            return;
+          }
+        }
+      }
+      if (mounted) {
+        setState(() => _leave = true);
+        Navigator.pop(context);
+      }
+    } finally {
+      _closing = false;
     }
   }
 
-  Future<void> _save() async {
-    if (_saving) {
-      return;
-    }
+  void _retrySave() {
     FocusScope.of(context).unfocus();
-    final result = await session.save();
-    if (!mounted) {
-      return;
-    }
-    if (result == SettingsSaveOutcome.confirmed) {
-      // Scope and the existing-chat caveat are already visible in the page.
-      // Keep completion feedback compact above the fixed keyboard-safe footer.
-      adminMessage(context, 'Settings saved.');
-    } else if (_error != null) {
-      revealAdminNotice(context, _noticeAnchor);
-    }
+    unawaited(session.save());
   }
 
   static const _customLiveVoiceValue = '__custom_live_voice__';
@@ -267,22 +287,20 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
           value: selected,
           menuHeight: 320,
           options: options,
-          onChanged: _saving
-              ? null
-              : (choice) {
-                  if (choice == null) return;
-                  if (choice == _customLiveVoiceValue) {
-                    setState(() => _customLiveVoice = true);
-                    if (inSub || inApi) {
-                      session.setText(item.field.key, '');
-                    }
-                    return;
-                  }
-                  if (_customLiveVoice) {
-                    setState(() => _customLiveVoice = false);
-                  }
-                  session.setText(item.field.key, choice);
-                },
+          onChanged: (choice) {
+            if (choice == null) return;
+            if (choice == _customLiveVoiceValue) {
+              setState(() => _customLiveVoice = true);
+              if (inSub || inApi) {
+                _inputs[item.field.key]?.clear();
+              }
+              return;
+            }
+            if (_customLiveVoice) {
+              setState(() => _customLiveVoice = false);
+            }
+            session.setText(item.field.key, choice, immediate: true);
+          },
         ),
         if (showCustomInput) ...[
           const SizedBox(height: WingSpacing.sm),
@@ -290,7 +308,6 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
             TextFormField(
               key: const ValueKey('setting:voice.gpt_live.voice:custom'),
               controller: _inputs[item.field.key],
-              enabled: !_saving,
               decoration: const InputDecoration(
                 labelText: 'Custom voice ID',
                 hintText: 'voice_…',
@@ -360,9 +377,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
           label: item.field.label,
           value: selected,
           options: options,
-          onChanged: _saving
-              ? null
-              : (v) => session.setValue(item.field.key, v),
+          onChanged: (v) => session.setValue(item.field.key, v),
         ),
         if (auth == 'auto')
           Padding(
@@ -400,9 +415,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                 for (final enabled in [true, false])
                   StudioButtonPress(
                     child: OutlinedButton(
-                      onPressed: _saving
-                          ? null
-                          : () => session.setValue(field.key, enabled),
+                      onPressed: () => session.setValue(field.key, enabled),
                       child: Text(enabled ? 'Enable' : 'Disable'),
                     ),
                   ),
@@ -416,7 +429,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
         title: Text(field.label),
         subtitle: field.help.isEmpty ? null : Text(field.help),
         value: value == true,
-        onChanged: _saving ? null : (v) => session.setValue(field.key, v),
+        onChanged: (v) => session.setValue(field.key, v),
       );
     }
     if (field.kind == AdminFieldKind.choice) {
@@ -446,16 +459,14 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                       : v,
                 ),
             ],
-            onChanged: _saving
-                ? null
-                : (v) {
-                    if (field.key == 'voice.gpt_live.auth' &&
-                        v == 'subscription' &&
-                        _customLiveVoice) {
-                      setState(() => _customLiveVoice = false);
-                    }
-                    session.setValue(field.key, v);
-                  },
+            onChanged: (v) {
+              if (field.key == 'voice.gpt_live.auth' &&
+                  v == 'subscription' &&
+                  _customLiveVoice) {
+                setState(() => _customLiveVoice = false);
+              }
+              session.setValue(field.key, v);
+            },
           ),
           if (item.choiceDescription != null)
             Padding(
@@ -485,7 +496,6 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
       TextFormField(
         key: ValueKey('setting:${field.key}'),
         controller: _inputs[field.key],
-        enabled: !_saving,
         decoration: InputDecoration(
           labelText: largeText ? null : field.label,
           suffixText: field.percentage ? '%' : null,
@@ -673,40 +683,46 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
         child: AdminPage(
           title: widget.title,
           scope: _profile.label,
-          bottomNavigationBar: _loading || !state.hasObservation
-              ? null
-              : AdminEditorActions(
-                  dirtyCount: _dirtyCount,
-                  saving: _saving,
-                  onClose: _close,
-                  onSave: state.canSave ? _save : null,
-                ),
-          child: _loading && !state.hasObservation
-              ? StudioPageLoading.waiting(label: 'Loading settings')
-              : !state.hasObservation
-              ? Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: AdminNotice.error(
-                    _error ?? 'Settings unavailable',
-                    retry: session.load,
-                  ),
-                )
-              : Form(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(WingSpacing.lg),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              const AdminScopeNote(
-                                'Saved for this profile. Existing chats may keep their current settings.',
-                              ),
-                              const SizedBox(height: WingSpacing.md),
-                              if (_fields.any((item) => item.field.percentage))
-                                _compressionDiagram(),
-                              if (widget.explanation != null)
-                                AdminNotice(widget.explanation!),
-                              if (_error != null)
-                                AdminNotice.error(_error!, key: _noticeAnchor),
+          child: StudioPageLoading(
+            active: _loading || _saving,
+            label: _saving ? 'Saving settings' : 'Loading settings',
+            child: _loading && !state.hasObservation
+                ? const SizedBox.shrink()
+                : !state.hasObservation
+                ? Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: AdminNotice.error(
+                      _error ?? 'Settings unavailable',
+                      retry: session.load,
+                    ),
+                  )
+                : Form(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(
+                        WingSpacing.lg,
+                        WingSpacing.lg,
+                        WingSpacing.lg,
+                        WingSpacing.lg + MediaQuery.paddingOf(context).bottom,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const AdminScopeNote(
+                            'Saved automatically for this profile. Existing chats may keep their current settings.',
+                          ),
+                          const SizedBox(height: WingSpacing.md),
+                          if (_fields.any((item) => item.field.percentage))
+                            _compressionDiagram(),
+                          if (widget.explanation != null)
+                            AdminNotice(widget.explanation!),
+                          if (_error != null)
+                            AdminNotice.error(
+                              _error!,
+                              key: _noticeAnchor,
+                              retry: !state.uncertain && state.canSave
+                                  ? _retrySave
+                                  : null,
+                            ),
                               if (state.uncertain)
                                 Align(
                                   alignment: AlignmentDirectional.centerStart,
@@ -758,10 +774,11 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                                       ),
                                   ],
                                 ),
-                            ],
-                          ),
-                        ),
+                        ],
                       ),
+                    ),
+                  ),
+          ),
         ),
       );
     },
