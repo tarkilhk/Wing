@@ -2098,8 +2098,8 @@ void main() {
         of: approval,
         matching: find.byWidgetPredicate(
           (widget) =>
-              widget is SelectableText &&
-              widget.data == 'echo isolated-roadmap-check',
+              widget is SourceCodeText &&
+              widget.text == 'echo isolated-roadmap-check',
         ),
       ),
       findsOneWidget,

@@ -490,15 +490,22 @@ def check_monitoring_taps(output):
 
 
 def wait_for_approval_choices():
-    labels = ('Approve once', 'Approve for session', 'Always approve', 'Reject')
+    primary = ('Approve once', 'More approval scopes', 'Reject')
+    secondary = ('Approve for session', 'Always approve')
     revealed = False
+    scope_menu = None
 
     def visible_choices():
-        nonlocal revealed
+        nonlocal revealed, scope_menu
         shown = nodes()
         if all(any(label in (node.get('text'), node.get('content-desc'))
                        and node.get('enabled') == 'true'
-                       for node in shown) for label in labels):
+                       for node in shown) for label in primary):
+            scope_menu = next(
+                node for node in shown
+                if 'More approval scopes' in (node.get('text'), node.get('content-desc'))
+                and node.get('enabled') == 'true'
+            )
             return True
         # Review opens at the command. At large text its actions can be below
         # the transcript viewport; use the same explicit jump as the reader.
@@ -511,6 +518,34 @@ def wait_for_approval_choices():
         return False
 
     until(visible_choices, 'Review did not expose all enabled approval choices')
+    tap_notification_node(scope_menu)
+
+    def visible_secondary():
+        shown = nodes()
+        return all(
+            any(
+                node.get('enabled') == 'true' and (
+                    label in (node.get('text') or '') or
+                    label in (node.get('content-desc') or '')
+                )
+                for node in shown
+            )
+            for label in secondary
+        )
+
+    until(visible_secondary, 'More approval scopes menu did not expose Session and Always choices')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+
+    def restored_primary():
+        shown = nodes()
+        return all(
+            any(label in (node.get('text'), node.get('content-desc'))
+                and node.get('enabled') == 'true'
+                for node in shown)
+            for label in primary
+        )
+
+    until(restored_primary, 'Closing scope menu did not return to the approval card')
 
 
 def run(output, tap_only=False):

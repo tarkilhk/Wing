@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:wing/core/services/administration_repository.dart';
 import 'package:wing/core/services/server_connection_status.dart';
+import 'package:wing/core/widgets/source_code_text.dart';
 import 'package:wing/core/screens/health_alert_settings_screen.dart';
 import 'package:wing/core/widgets/health_alerts/health_alerts_scope.dart';
 import 'support/host_resources_fixture.dart';
@@ -1313,7 +1314,14 @@ void main() {
             .toList();
         if (scenario == 'always' || scenario == 'changed') {
           expect(find.byType(AlertDialog), findsOneWidget);
-          expect(find.text(request['command'] as String), findsOneWidget);
+          expect(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is SourceCodeText &&
+                  widget.text == request['command'],
+            ),
+            findsOneWidget,
+          );
           expect(decisions, isEmpty);
           expect(finished, isEmpty);
           await tester.tap(find.byTooltip('Cancel approval decision'));
