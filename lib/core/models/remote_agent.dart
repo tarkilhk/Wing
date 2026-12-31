@@ -582,6 +582,7 @@ final class RemoteDelegation {
     this.pollState,
     this.lastCheckedAt,
     this.pollError,
+    this.remoteTaskId,
     this.canCheck = false,
   });
 
@@ -603,6 +604,7 @@ final class RemoteDelegation {
   final String? pollState;
   final DateTime? lastCheckedAt;
   final String? pollError;
+  final String? remoteTaskId;
   final bool canCheck;
 
   bool get isSuperseded => supersededBy != null && supersededBy!.trim().isNotEmpty;
@@ -718,6 +720,9 @@ final class RemoteDelegation {
       pollState: _nonEmptyString(json['poll_state']),
       lastCheckedAt: _parseDateTime(json['last_checked_at']),
       pollError: _nonEmptyString(json['poll_error']),
+      remoteTaskId:
+          _nonEmptyString(json['remote_task_id']) ??
+          _nonEmptyString(json['task_id']),
       canCheck: json['can_check'] is bool
           ? json['can_check'] as bool
           : (status == RemoteDelegationDeliveryStatus.accepted &&
@@ -746,6 +751,7 @@ final class RemoteDelegation {
       pollState == other.pollState &&
       lastCheckedAt == other.lastCheckedAt &&
       pollError == other.pollError &&
+      remoteTaskId == other.remoteTaskId &&
       canCheck == other.canCheck;
 
   @override
@@ -768,6 +774,7 @@ final class RemoteDelegation {
     pollState,
     lastCheckedAt,
     pollError,
+    remoteTaskId,
     canCheck,
   );
 }
@@ -780,6 +787,7 @@ final class RemoteDelegationSentEnvelope {
     required this.task,
     this.requestId,
     this.followUpTo,
+    this.retryOf,
     this.initialStatus,
     this.initialDeliveryMode,
     this.errorMessage,
@@ -790,6 +798,7 @@ final class RemoteDelegationSentEnvelope {
   final String task;
   final String? requestId;
   final String? followUpTo;
+  final String? retryOf;
   final String? initialStatus;
   final String? initialDeliveryMode;
   final String? errorMessage;
@@ -839,6 +848,7 @@ final class RemoteDelegationSentEnvelope {
       task: task.isNotEmpty ? task : 'Retried previous request',
       requestId: requestId,
       followUpTo: followUpTo,
+      retryOf: retryId,
       initialStatus: initialStatus,
       initialDeliveryMode: initialDeliveryMode,
       errorMessage: errorMessage,

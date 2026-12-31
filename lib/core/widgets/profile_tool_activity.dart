@@ -139,7 +139,7 @@ class ProfileToolActivitySection extends StatelessWidget {
         final envelope = RemoteDelegationSentEnvelope.tryParse(
           arguments: args,
           resultText: tool.rawResult.isNotEmpty ? tool.rawResult : tool.text,
-          timestamp: entry.message.timestamp,
+          timestamp: entry.timestamp ?? entry.message.timestamp,
         );
         if (envelope != null) {
           results.add(envelope);

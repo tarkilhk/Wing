@@ -321,11 +321,21 @@ class _RemoteDelegationRow extends StatelessWidget {
             label: 'Raw details',
             text: [
               'Request ID: ${delegation.id}',
+              if (delegation.remoteTaskId case final remoteId?
+                  when remoteId.isNotEmpty && remoteId != delegation.id)
+                'Remote task ID: $remoteId',
               'Origin profile: ${delegation.originProfile}',
               'Delivery status: ${delegation.deliveryStatus.name}',
               if (delegation.reportOutcome case final outcome?)
                 'Report outcome: ${outcome.wireValue}',
+              if (delegation.deliveryMode case final mode? when mode.isNotEmpty)
+                'Delivery mode: $mode',
+              if (delegation.pollState case final poll? when poll.isNotEmpty)
+                'Poll state: $poll',
+              'Created: ${delegation.createdAt.toIso8601String()}',
               'Updated: ${delegation.updatedAt.toIso8601String()}',
+              if (delegation.lastCheckedAt case final checked?)
+                'Last checked: ${checked.toIso8601String()}',
             ].join('\n'),
             format: ToolDetailFormat.source,
             secondary: true,

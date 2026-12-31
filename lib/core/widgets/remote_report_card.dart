@@ -977,6 +977,21 @@ class RemoteDelegationSentCard extends StatefulWidget {
       _RemoteDelegationSentCardState();
 }
 
+typedef _SentVisualState = ({
+  String label,
+  Color color,
+  bool livePulse,
+  bool paused,
+  bool active,
+  bool isError,
+  bool isWarning,
+  bool canCheck,
+  String? inlinePreview,
+  String? failureHeading,
+  String? failureDetail,
+  String? footerStatus,
+});
+
 class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
     with WidgetsBindingObserver {
   late bool _expanded = widget.initiallyExpanded;
@@ -1079,22 +1094,14 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
     }
   }
 
-  ({
-    String label,
-    Color color,
-    bool livePulse,
-    bool paused,
-    bool active,
-    bool canCheck,
-    String? inlinePreview,
-    String? footerStatus,
-  })
-  _resolveVisualState(WingTokens tokens) {
+  _SentVisualState _resolveVisualState(WingTokens tokens) {
     final d = widget.delegation;
     final sent = widget.sent;
 
     if (d != null) {
       if (d.deliveryStatus == RemoteDelegationDeliveryStatus.delivered) {
+        final failed = d.reportOutcome == RemoteReportOutcome.failed;
+        final failureDetail = failed ? (d.failureDetail ?? sent.errorMessage) : null;
         return (
           label: switch (d.reportOutcome) {
             RemoteReportOutcome.needsInput => 'Needs input',
@@ -1109,8 +1116,12 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
           livePulse: false,
           paused: false,
           active: false,
+          isError: failed,
+          isWarning: false,
           canCheck: false,
-          inlinePreview: null,
+          inlinePreview: failureDetail,
+          failureHeading: failed ? 'Failure details' : null,
+          failureDetail: failureDetail,
           footerStatus: null,
         );
       }
@@ -1121,32 +1132,49 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
           livePulse: false,
           paused: false,
           active: false,
+          isError: false,
+          isWarning: false,
           canCheck: false,
           inlinePreview: null,
+          failureHeading: null,
+          failureDetail: null,
           footerStatus: null,
         );
       }
       if (d.isFailed) {
+        final detail = d.failureDetail ?? sent.errorMessage;
         return (
           label: d.statusLabel,
           color: tokens.danger,
           livePulse: false,
           paused: false,
           active: false,
+          isError: true,
+          isWarning: false,
           canCheck: false,
-          inlinePreview: d.failureDetail ?? sent.errorMessage,
+          inlinePreview: detail,
+          failureHeading:
+              d.deliveryStatus == RemoteDelegationDeliveryStatus.rejected
+              ? 'Rejection reason'
+              : 'Failure details',
+          failureDetail: detail,
           footerStatus: null,
         );
       }
       if (d.isUnknownOutcome) {
+        final detail = d.pollError ?? sent.errorMessage;
         return (
           label: d.statusLabel,
           color: tokens.warning,
           livePulse: false,
           paused: false,
           active: false,
+          isError: false,
+          isWarning: true,
           canCheck: false,
-          inlinePreview: d.pollError ?? sent.errorMessage,
+          inlinePreview: detail,
+          failureHeading: 'Outcome unknown',
+          failureDetail: detail,
           footerStatus: null,
         );
       }
@@ -1166,8 +1194,12 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
           livePulse: false,
           paused: true,
           active: true,
+          isError: false,
+          isWarning: true,
           canCheck: d.canCheck && widget.onCheckNow != null,
           inlinePreview: detail,
+          failureHeading: 'Auto-check paused',
+          failureDetail: d.pollError?.isNotEmpty == true ? d.pollError : null,
           footerStatus: lastCheckedFooter,
         );
       }
@@ -1178,8 +1210,12 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
           livePulse: true,
           paused: false,
           active: true,
+          isError: false,
+          isWarning: false,
           canCheck: d.canCheck && widget.onCheckNow != null,
           inlinePreview: d.statusText,
+          failureHeading: null,
+          failureDetail: null,
           footerStatus: lastCheckedFooter,
         );
       }
@@ -1190,8 +1226,12 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
           livePulse: true,
           paused: false,
           active: true,
+          isError: false,
+          isWarning: false,
           canCheck: false,
           inlinePreview: d.statusText,
+          failureHeading: null,
+          failureDetail: null,
           footerStatus: 'No polling',
         );
       }
@@ -1201,8 +1241,12 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
         livePulse: d.isWorking,
         paused: false,
         active: d.isWorking,
+        isError: false,
+        isWarning: false,
         canCheck: d.canCheck && widget.onCheckNow != null,
         inlinePreview: d.statusText,
+        failureHeading: null,
+        failureDetail: null,
         footerStatus: lastCheckedFooter,
       );
     }
@@ -1215,8 +1259,12 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
         livePulse: false,
         paused: false,
         active: false,
+        isError: false,
+        isWarning: true,
         canCheck: false,
         inlinePreview: sent.errorMessage,
+        failureHeading: 'Outcome unknown',
+        failureDetail: sent.errorMessage,
         footerStatus: null,
       );
     }
@@ -1227,8 +1275,12 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
         livePulse: false,
         paused: false,
         active: false,
+        isError: true,
+        isWarning: false,
         canCheck: false,
         inlinePreview: sent.errorMessage,
+        failureHeading: 'Rejection reason',
+        failureDetail: sent.errorMessage,
         footerStatus: null,
       );
     }
@@ -1238,8 +1290,12 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
       livePulse: false,
       paused: false,
       active: false,
+      isError: false,
+      isWarning: false,
       canCheck: false,
       inlinePreview: null,
+      failureHeading: null,
+      failureDetail: null,
       footerStatus: switch (sent.initialDeliveryMode) {
         'push' => 'Push',
         'polling' => 'Polling',
@@ -1341,8 +1397,7 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
                       primaryText: primaryText,
                       mutedText: mutedText,
                       showCollapsedPreview: showCollapsedPreview,
-                      inlinePreview: state.inlinePreview,
-                      paused: state.paused,
+                      state: state,
                     )
                   else
                     AnimatedSize(
@@ -1358,8 +1413,7 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
                         primaryText: primaryText,
                         mutedText: mutedText,
                         showCollapsedPreview: showCollapsedPreview,
-                        inlinePreview: state.inlinePreview,
-                        paused: state.paused,
+                        state: state,
                       ),
                     ),
                   _buildFooter(
@@ -1445,19 +1499,9 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
     required Color primaryText,
     required Color mutedText,
     required Duration motionDuration,
-    required ({
-      String label,
-      Color color,
-      bool livePulse,
-      bool paused,
-      bool active,
-      bool canCheck,
-      String? inlinePreview,
-      String? footerStatus,
-    })
-    state,
+    required _SentVisualState state,
   }) {
-    final cueLabel = _expanded ? 'Hide' : 'Task';
+    final cueLabel = _expanded ? 'Hide' : (state.isError ? 'Info' : 'Task');
     final pillTint = state.color.withValues(alpha: 0.14);
     final pillText = readableForeground(
       state.color,
@@ -1470,7 +1514,7 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
       button: true,
       expanded: _expanded,
       label:
-          'Sent to ${widget.sent.agent}, ${state.label}, ${_expanded ? 'hide sent task' : 'expand sent task'}',
+          'Sent to ${widget.sent.agent}, ${state.label}, ${_expanded ? 'hide sent task' : (state.isError || state.isWarning ? 'expand failure details and sent task' : 'expand sent task')}',
       child: InkWell(
         key: ValueKey(('remote-sent-header', _cardId)),
         borderRadius: const BorderRadius.vertical(
@@ -1597,6 +1641,17 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
     );
   }
 
+  String _formatDateTime(BuildContext context, DateTime dt) {
+    final local = dt.toLocal();
+    final localizations = MaterialLocalizations.of(context);
+    final date = localizations.formatShortDate(local);
+    final time = localizations.formatTimeOfDay(
+      TimeOfDay.fromDateTime(local),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    return '$date · $time';
+  }
+
   Widget _buildBodyContent(
     BuildContext context, {
     required ThemeData theme,
@@ -1606,11 +1661,42 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
     required Color primaryText,
     required Color mutedText,
     required bool showCollapsedPreview,
-    required String? inlinePreview,
-    required bool paused,
+    required _SentVisualState state,
   }) {
     if (_expanded) {
       final d = widget.delegation;
+      final failureDetail = state.failureDetail?.trim();
+      final pollError = d?.pollError?.trim();
+      final statusText = d?.statusText?.trim();
+      final showFailureCallout =
+          state.isError ||
+          state.isWarning ||
+          (failureDetail != null && failureDetail.isNotEmpty) ||
+          (pollError != null && pollError.isNotEmpty);
+      final ts = d?.createdAt ?? widget.sent.timestamp;
+
+      final diagnosticLines = <String>[
+        if (d?.remoteTaskId case final remoteId?
+            when remoteId.isNotEmpty && remoteId != d?.id)
+          'Remote task ID: $remoteId',
+        if (state.isError || state.isWarning) ...[
+          if (d != null) ...[
+            'Delivery: ${[
+              d.deliveryStatus.name,
+              if (d.reportOutcome != null) d.reportOutcome!.wireValue,
+              if (d.deliveryMode != null && d.deliveryMode!.isNotEmpty) d.deliveryMode!,
+            ].join(' · ')}',
+            'Sent: ${_formatDateTime(context, d.createdAt)}',
+            if (d.updatedAt != d.createdAt)
+              'Updated: ${_formatDateTime(context, d.updatedAt)}',
+            if (d.lastCheckedAt != null)
+              'Last checked: ${_formatDateTime(context, d.lastCheckedAt!)}',
+          ] else if (ts != null) ...[
+            'Sent: ${_formatDateTime(context, ts)}',
+          ],
+        ],
+      ];
+
       return Padding(
         key: ValueKey(('remote-sent-body', _cardId)),
         padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
@@ -1618,12 +1704,68 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (widget.sent.followUpTo != null) ...[
+            if (showFailureCallout) ...[
+              _SentFailureCallout(
+                key: ValueKey(('remote-sent-failure-callout', _cardId)),
+                isError: state.isError,
+                heading:
+                    state.failureHeading ??
+                    (state.isError ? 'Failure details' : 'Status details'),
+                detail: (failureDetail != null && failureDetail.isNotEmpty)
+                    ? failureDetail
+                    : (pollError != null && pollError.isNotEmpty)
+                    ? pollError
+                    : state.isError
+                    ? 'No error detail was returned.'
+                    : state.inlinePreview ?? '',
+                pollError:
+                    pollError != null &&
+                        pollError.isNotEmpty &&
+                        pollError != failureDetail
+                    ? pollError
+                    : null,
+                lastStatus:
+                    statusText != null &&
+                        statusText.isNotEmpty &&
+                        statusText != failureDetail &&
+                        statusText != pollError
+                    ? statusText
+                    : null,
+                tokens: tokens,
+              ),
+              const SizedBox(height: WingSpacing.md),
               Text(
-                'Follow-up to ${widget.sent.followUpTo}',
-                style: tokens.typography.mono.copyWith(
-                  fontSize: 11,
+                'Sent task',
+                style: tokens.typography.label.copyWith(
                   color: mutedText,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: WingSpacing.xs),
+            ],
+            if (widget.sent.followUpTo != null) ...[
+              viewportSelection(
+                SelectableText(
+                  'Follow-up to: ${widget.sent.followUpTo}',
+                  style: tokens.typography.mono.copyWith(
+                    fontSize: 11,
+                    color: mutedText,
+                  ),
+                  selectionWidthStyle: .tight,
+                ),
+              ),
+              const SizedBox(height: WingSpacing.xs),
+            ],
+            if (widget.sent.retryOf != null &&
+                widget.sent.retryOf != widget.sent.requestId) ...[
+              viewportSelection(
+                SelectableText(
+                  'Retry of: ${widget.sent.retryOf}',
+                  style: tokens.typography.mono.copyWith(
+                    fontSize: 11,
+                    color: mutedText,
+                  ),
+                  selectionWidthStyle: .tight,
                 ),
               ),
               const SizedBox(height: WingSpacing.xs),
@@ -1636,20 +1778,6 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
                 deliverables: false,
               ),
             ),
-            if (d?.pollError != null && d!.pollError!.isNotEmpty) ...[
-              const SizedBox(height: WingSpacing.sm),
-              Text(
-                d.pollError!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: readableForeground(
-                    tokens.warning,
-                    [fill],
-                    tokens.brightness,
-                    minimum: 4.5,
-                  ),
-                ),
-              ),
-            ],
             if (widget.sent.requestId != null &&
                 widget.sent.requestId!.isNotEmpty) ...[
               const SizedBox(height: WingSpacing.sm),
@@ -1664,13 +1792,38 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
                 ),
               ),
             ],
+            if (diagnosticLines.isNotEmpty) ...[
+              const SizedBox(height: WingSpacing.xs),
+              viewportSelection(
+                SelectableText(
+                  diagnosticLines.join('\n'),
+                  style: tokens.typography.mono.copyWith(
+                    fontSize: 12,
+                    color: mutedText,
+                  ),
+                  selectionWidthStyle: .tight,
+                ),
+              ),
+            ],
           ],
         ),
       );
     }
 
+    final inlinePreview = state.inlinePreview;
     if (showCollapsedPreview && inlinePreview != null) {
-      final accent = paused ? tokens.warning : tokens.muted;
+      final accent = state.isError
+          ? tokens.danger
+          : (state.paused || state.isWarning)
+          ? tokens.warning
+          : tokens.muted;
+      final iconData = state.isError
+          ? Icons.error_outline
+          : state.paused
+          ? Icons.pause_circle_outline
+          : state.isWarning
+          ? Icons.warning_amber_rounded
+          : Icons.sync_outlined;
       final iconColor = readableForeground(
         accent,
         [fill],
@@ -1686,7 +1839,7 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
             Padding(
               padding: const EdgeInsets.only(top: 3),
               child: Icon(
-                paused ? Icons.pause_circle_outline : Icons.sync_outlined,
+                iconData,
                 size: 14,
                 color: iconColor,
               ),
@@ -1714,17 +1867,7 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
     required WingTokens tokens,
     required Color footerFill,
     required Color footerTextColor,
-    required ({
-      String label,
-      Color color,
-      bool livePulse,
-      bool paused,
-      bool active,
-      bool canCheck,
-      String? inlinePreview,
-      String? footerStatus,
-    })
-    state,
+    required _SentVisualState state,
   }) {
     final actionStyle = IconButton.styleFrom(
       minimumSize: const Size(48, 48),
@@ -1770,12 +1913,18 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
     ];
 
     final ts = widget.delegation?.createdAt ?? widget.sent.timestamp;
+    final localizations = MaterialLocalizations.of(context);
+    final always24h = MediaQuery.alwaysUse24HourFormatOf(context);
     final formattedTime = ts == null
         ? null
-        : MaterialLocalizations.of(context).formatTimeOfDay(
+        : localizations.formatTimeOfDay(
             TimeOfDay.fromDateTime(ts.toLocal()),
-            alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+            alwaysUse24HourFormat: always24h,
           );
+    final fullTimeTooltip = ts == null
+        ? null
+        : '${localizations.formatFullDate(ts.toLocal())}, '
+              '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(ts.toLocal()), alwaysUse24HourFormat: always24h)}';
     final metaParts = [
       ?formattedTime,
       if (state.footerStatus != null && state.footerStatus!.isNotEmpty)
@@ -1814,12 +1963,19 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
                 (enlarged ||
                     textWidth + 8 + controls.length * 48 > availableWidth);
 
-            final metaWidget = Text(
+            final rawMeta = Text(
               metaLabel,
               maxLines: stacked ? 2 : 1,
               overflow: TextOverflow.ellipsis,
               style: style,
             );
+            final metaWidget = fullTimeTooltip != null && metaLabel.isNotEmpty
+                ? Tooltip(
+                    message: fullTimeTooltip,
+                    excludeFromSemantics: true,
+                    child: rawMeta,
+                  )
+                : rawMeta;
 
             return Padding(
               padding: const EdgeInsetsDirectional.only(start: 12, end: 2),
@@ -1860,6 +2016,121 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+class _SentFailureCallout extends StatelessWidget {
+  const _SentFailureCallout({
+    super.key,
+    required this.isError,
+    required this.heading,
+    required this.detail,
+    this.pollError,
+    this.lastStatus,
+    required this.tokens,
+  });
+
+  final bool isError;
+  final String heading;
+  final String detail;
+  final String? pollError;
+  final String? lastStatus;
+  final WingTokens tokens;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = tokens.brightness == Brightness.dark;
+    final accent = isError ? tokens.danger : tokens.warning;
+    final background = isError ? tokens.dangerSurface : tokens.warningSurface;
+    final border = Color.lerp(tokens.border, accent, dark ? 0.55 : 0.45)!;
+    final headingColor = readableForeground(
+      accent,
+      [background],
+      tokens.brightness,
+      minimum: 4.5,
+    );
+    final bodyColor = readableForeground(
+      tokens.onSurface,
+      [background],
+      tokens.brightness,
+      minimum: 7,
+    );
+    final secondaryColor = readableForeground(
+      tokens.muted,
+      [background],
+      tokens.brightness,
+      minimum: 4.5,
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(WingSpacing.md),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: WingRadius.control,
+        border: Border.all(color: border),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isError ? Icons.error_outline : Icons.warning_amber_rounded,
+                size: 15,
+                color: headingColor,
+              ),
+              const SizedBox(width: WingSpacing.xs),
+              Expanded(
+                child: Text(
+                  heading,
+                  style: tokens.typography.label.copyWith(
+                    color: headingColor,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (detail.trim().isNotEmpty) ...[
+            const SizedBox(height: WingSpacing.xs),
+            viewportSelection(
+              SelectableText(
+                detail.trim(),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: bodyColor,
+                ),
+                selectionWidthStyle: .tight,
+              ),
+            ),
+          ],
+          if (pollError != null && pollError!.trim().isNotEmpty) ...[
+            const SizedBox(height: WingSpacing.xs),
+            viewportSelection(
+              SelectableText(
+                'Poll error: ${pollError!.trim()}',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: secondaryColor,
+                ),
+                selectionWidthStyle: .tight,
+              ),
+            ),
+          ],
+          if (lastStatus != null && lastStatus!.trim().isNotEmpty) ...[
+            const SizedBox(height: WingSpacing.xs),
+            viewportSelection(
+              SelectableText(
+                'Last status: ${lastStatus!.trim()}',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: secondaryColor,
+                ),
+                selectionWidthStyle: .tight,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

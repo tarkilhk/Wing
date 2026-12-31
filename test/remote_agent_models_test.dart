@@ -362,19 +362,42 @@ void main() {
         'task_preview': 'Check backups',
         'summary_preview': '',
         'poll_error': 'GetTask returned HTTP 503',
+        'remote_task_id': 'peer-task-88',
       });
       expect(failedWithPollError.failureDetail, 'GetTask returned HTTP 503');
+      expect(failedWithPollError.remoteTaskId, 'peer-task-88');
 
       final uncertainSent = RemoteDelegationSentEnvelope.tryParse(
-        arguments: const {'agent': 'researcher', 'task': 'Check backups'},
+        arguments: const {
+          'agent': 'researcher',
+          'task': 'Check backups',
+          'retry_id': 'req-u-1',
+        },
         resultText:
             '{"request_id":"req-u-1","status":"uncertain","error_detail":"Timed out waiting for remote agent after 300s (ReadTimeout)."}',
+        timestamp: DateTime.utc(2026, 12, 31, 17, 5),
       );
       expect(uncertainSent, isNotNull);
       expect(uncertainSent!.initialStatus, 'uncertain');
+      expect(uncertainSent.retryOf, 'req-u-1');
+      expect(uncertainSent.timestamp, DateTime.utc(2026, 12, 31, 17, 5));
       expect(
         uncertainSent.errorMessage,
         'Timed out waiting for remote agent after 300s (ReadTimeout).',
+      );
+
+      final toolMessage = TranscriptMessage.fromRow(const {
+        'id': 42,
+        'role': 'tool',
+        'tool_call_id': 'call-rej-1',
+        'tool_name': 'delegate_async',
+        'content': '{"error":"Cannot follow up: request req-1 was not found."}',
+        'timestamp': 1798736700,
+      });
+      expect(toolMessage.kind, TranscriptMessageKind.tool);
+      expect(
+        toolMessage.timestamp,
+        DateTime.fromMillisecondsSinceEpoch(1798736700 * 1000),
       );
 
       for (final (status, label) in [

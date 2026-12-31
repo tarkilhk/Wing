@@ -7,12 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:wing/core/models/remote_agent.dart';
+import 'package:wing/core/models/transcript_timeline.dart';
 import 'package:wing/core/services/attachment_image_preflight.dart';
 import 'package:wing/core/services/bot_avatar_io.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/remote_agents_repository.dart';
 import 'package:wing/core/services/remote_agents_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/profile_tool_activity.dart';
 import 'package:wing/core/widgets/remote_agent_avatar.dart';
 import 'package:wing/core/widgets/remote_delegations_panel.dart';
 import 'package:wing/core/widgets/remote_report_card.dart';
@@ -1119,5 +1121,188 @@ void main() {
       expect(find.text('Report'), findsOneWidget);
       expect(find.text('Request ID: req-rm-1'), findsNothing);
     });
+
+    testWidgets(
+      'Rejected and failed RemoteDelegationSentCard preserve tool timestamp and expand full failure details',
+      (tester) async {
+        final rejectedTime = DateTime(2027, 1, 1, 1, 5);
+        final rows = <Map<String, dynamic>>[
+          {
+            'id': 1,
+            'role': 'user',
+            'content': 'Follow up with pi-sre',
+            'timestamp': rejectedTime.millisecondsSinceEpoch / 1000 - 10,
+          },
+          {
+            'id': 2,
+            'role': 'tool',
+            'tool_call_id': 'call-rej-ts',
+            'tool_name': 'delegate_async',
+            'args': jsonEncode({
+              'agent': 'pi-sre',
+              'task': 'Confirm the new limit is active on Grafana.',
+              'follow_up_to': 'req-prev-99',
+            }),
+            'content': jsonEncode({
+              'error':
+                  "Cannot follow up on request req-prev-99 yet because its status is 'accepted' (wait for delivery, or start a new request).",
+            }),
+            'timestamp': rejectedTime.millisecondsSinceEpoch / 1000,
+          },
+          {
+            'id': 3,
+            'role': 'assistant',
+            'content': 'Sending a new request instead.',
+            'timestamp': rejectedTime.millisecondsSinceEpoch / 1000 + 5,
+          },
+        ];
+        final timeline = TranscriptTimeline.project(
+          rows,
+          presentationId: (row) => row['id']!,
+        );
+        final section = timeline.sections.firstWhere(
+          (s) => s.toolCount > 0,
+        );
+
+        for (final brightness in [Brightness.dark, Brightness.light]) {
+          for (final (width, scale) in [(390.0, 1.0), (320.0, 2.0)]) {
+            await tester.pumpWidget(
+              _harness(
+                brightness: brightness,
+                width: width,
+                textScale: scale,
+                child: ProfileToolActivitySection(
+                  key: ValueKey((brightness, width, scale)),
+                  section: section,
+                  expandedMessageId: null,
+                  focusedMessageKey: null,
+                  outcomes: const {},
+                  currentActivity: const [],
+                  tabs: const [],
+                  liveToolCount: 0,
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull);
+
+            // Collapsed rejected card shows timestamp in footer, error icon (not sync), Info cue, and inline preview.
+            final cardFinder = find.byType(RemoteDelegationSentCard);
+            expect(cardFinder, findsOneWidget);
+            expect(find.text('Rejected'), findsOneWidget);
+            expect(find.text('Info'), findsOneWidget);
+            expect(
+              find.descendant(
+                of: cardFinder,
+                matching: find.byIcon(Icons.error_outline),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(
+                of: cardFinder,
+                matching: find.byIcon(Icons.sync_outlined),
+              ),
+              findsNothing,
+            );
+            expect(
+              find.descendant(
+                of: cardFinder,
+                matching: find.textContaining('1:05'),
+              ),
+              findsOneWidget,
+            );
+
+            // Expand reveals full Rejection reason callout, Sent task, Follow-up ID, and Sent timestamp.
+            await tester.tap(
+              find.descendant(of: cardFinder, matching: find.text('Info')),
+            );
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull);
+            expect(find.text('Rejection reason'), findsOneWidget);
+            expect(
+              find.textContaining("status is 'accepted'"),
+              findsOneWidget,
+            );
+            expect(find.text('Sent task'), findsOneWidget);
+            expect(find.text('Follow-up to: req-prev-99'), findsOneWidget);
+            expect(find.textContaining('Sent: '), findsOneWidget);
+          }
+        }
+
+        // Delivered failed delegation also keeps error preview collapsed and full diagnostics expanded.
+        final createdAt = DateTime(2027, 1, 1, 1, 2);
+        final updatedAt = DateTime(2027, 1, 1, 1, 4);
+        final failedDelegation = RemoteDelegation(
+          id: 'req-fail-delivered',
+          originProfile: 'default',
+          agent: 'pi-sre',
+          sessionId: 'sess-1',
+          deliveryStatus: RemoteDelegationDeliveryStatus.delivered,
+          reportOutcome: RemoteReportOutcome.failed,
+          createdAt: createdAt,
+          updatedAt: updatedAt,
+          expiresAt: createdAt.add(const Duration(hours: 24)),
+          taskPreview: 'Verify live Grafana alert access',
+          summaryPreview: 'Grafana API returned HTTP 401: invalid bearer token',
+          statusText: 'Authenticating to Grafana',
+          deliveryMode: 'polling',
+          pollState: 'stopped',
+          lastCheckedAt: updatedAt,
+          pollError: 'GetTask returned HTTP 502 once before completion',
+          remoteTaskId: 'peer-job-55',
+        );
+        const failedSent = RemoteDelegationSentEnvelope(
+          agent: 'pi-sre',
+          task: 'Verify live Grafana alert access',
+          requestId: 'req-fail-delivered',
+          initialStatus: 'accepted',
+        );
+
+        await tester.pumpWidget(
+          _harness(
+            brightness: Brightness.dark,
+            width: 320,
+            textScale: 2.0,
+            child: RemoteDelegationSentCard(
+              sent: failedSent,
+              delegation: failedDelegation,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Failed'), findsOneWidget);
+        expect(find.byIcon(Icons.error_outline), findsOneWidget);
+        expect(
+          find.text('Grafana API returned HTTP 401: invalid bearer token'),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey(('remote-sent-header', 'req-fail-delivered'))),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Failure details'), findsOneWidget);
+        expect(
+          find.text('Grafana API returned HTTP 401: invalid bearer token'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Poll error: GetTask returned HTTP 502 once before completion'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Last status: Authenticating to Grafana'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Remote task ID: peer-job-55'), findsOneWidget);
+        expect(
+          find.textContaining('Delivery: delivered · failed · polling'),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }

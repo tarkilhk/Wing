@@ -299,6 +299,7 @@ final class TranscriptMessage {
         role: role,
         id: id,
         tool: TranscriptToolResult.fromRow(row),
+        timestamp: _timestamp(row['timestamp']),
       );
     }
     return TranscriptMessage._(
