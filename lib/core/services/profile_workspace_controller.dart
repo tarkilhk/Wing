@@ -23,6 +23,7 @@ import '../models/operational_error.dart';
 import 'transcript_resource_session.dart';
 import 'group_observations.dart';
 import '../models/server_reference.dart';
+import '../models/composer_citation.dart';
 import '../models/composer_reference.dart';
 import 'composer_reference_repository.dart';
 import 'composer_reference_preparation.dart';
@@ -5437,6 +5438,40 @@ class ProfileWorkspaceController extends ChangeNotifier {
   /// Clears any staged remote-agent follow-up context on [chat].
   Future<void> clearRemoteFollowUp(ProfileChat chat) =>
       setRemoteFollowUp(chat, null);
+
+  /// Adds a user-selected text citation to [chat]'s composer draft.
+  Future<bool> addCitation(ProfileChat chat, String rawText) async {
+    if (_closed || !_isOwnedChat(chat) || chat.readingInboxResult) {
+      return false;
+    }
+    final added = await chat.composer.addCitation(rawText);
+    if (added && !_closed && _isOwnedChat(chat)) {
+      _composerChanges.notifyListeners();
+    }
+    return added;
+  }
+
+  /// Removes a staged citation [id] from [chat]'s composer draft.
+  Future<void> removeCitation(ProfileChat chat, String id) async {
+    if (_closed || !_isOwnedChat(chat) || chat.readingInboxResult) return;
+    await chat.composer.removeCitation(id);
+    if (!_closed && _isOwnedChat(chat)) {
+      _composerChanges.notifyListeners();
+    }
+  }
+
+  /// Updates the optional note attached to staged citation [id] on [chat].
+  Future<void> updateCitationNote(
+    ProfileChat chat,
+    String id,
+    String? note,
+  ) async {
+    if (_closed || !_isOwnedChat(chat) || chat.readingInboxResult) return;
+    await chat.composer.updateCitationNote(id, note);
+    if (!_closed && _isOwnedChat(chat)) {
+      _composerChanges.notifyListeners();
+    }
+  }
 
   void _scheduleProviderAuthStatusRefresh(ProfileWorkspaceData resource) {
     if (_closed || resource._authStatusRequestedForConnection) return;
@@ -11307,16 +11342,18 @@ class ProfileWorkspaceController extends ChangeNotifier {
         switching) {
       return null;
     }
+    final hasCitations = chat.composer.observation.citations.isNotEmpty;
     final input = _composerInput(chat, chat.composer.observation.text);
     final catalog = _resources[chat.key.workspace]?._commandCatalog;
     final hasCatalog =
         catalog?.runtimeId == chat.runtime.runtimeId && catalog?.value != null;
-    if (input.isImmediateCommand ||
-        !hasCatalog &&
-            input.invocation != null &&
-            !chat.runtime.opening &&
-            !chat.runtime.offline &&
-            !resource._recovering) {
+    if (!hasCitations &&
+        (input.isImmediateCommand ||
+            !hasCatalog &&
+                input.invocation != null &&
+                !chat.runtime.opening &&
+                !chat.runtime.offline &&
+                !resource._recovering)) {
       if (chat.runtime.opening ||
           chat.runtime.offline ||
           resource._recovering) {
@@ -11328,6 +11365,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       return notification;
     }
     if (chat.composer.observation.text.trim().isEmpty &&
+        !hasCitations &&
         chat.composer.observation.attachments.isEmpty) {
       return null;
     }
@@ -12527,6 +12565,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         chat.runtime.changingAnswer ||
         chat._changingIntelligence ||
         ((prompt ?? work.text).trim().isEmpty &&
+            work.citations.isEmpty &&
             work.attachments.isEmpty &&
             queuedPrompt == null)) {
       return false;
@@ -12601,11 +12640,22 @@ class ProfileWorkspaceController extends ChangeNotifier {
         text,
         selected: ticket.references,
       );
+      final citedPreparedText = formatPromptWithCitations(
+        ticket.citations,
+        preparedText,
+      );
+      final citedBubbleText = formatPromptWithCitations(
+        ticket.citations,
+        text,
+      );
+      final citedDisplayText = displayText == null
+          ? null
+          : formatPromptWithCitations(ticket.citations, displayText);
       final followUpPreparedText = remoteFollowUp == null
-          ? preparedText
+          ? citedPreparedText
           : [
               remoteFollowUp.promptContextPrefix(),
-              if (preparedText.isNotEmpty) preparedText,
+              if (citedPreparedText.isNotEmpty) citedPreparedText,
             ].join('\n\n');
       final partitioned = _partitionUploadedAttachments(
         chat,
@@ -12686,8 +12736,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (!admittingQueue) {
         chat.reading.appendSubmittedPrompt(
           inputId: ticket.submissionId,
-          text: text,
-          displayText: displayText,
+          text: citedBubbleText,
+          displayText: citedDisplayText,
           displayMetadata: effectiveReplyTo != null
               ? {'reply_to': effectiveReplyTo.toJson()}
               : null,
@@ -12697,7 +12747,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         chat._runtime.acceptTurn();
       }
       if (chat._title == 'New chat') {
-        chat._title = displayText ?? (text.isEmpty ? 'Attachment' : text);
+        chat._title =
+            citedDisplayText ??
+            (citedBubbleText.isEmpty ? 'Attachment' : citedBubbleText);
       }
       final observedSequence = authority.sequence;
       submitted = true;
@@ -12873,6 +12925,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileChat chat,
     String text, {
     required Iterable<ComposerReference> selected,
+    List<ComposerCitation> citations = const [],
     bool includeStagedAttachments = false,
     RemoteFollowUpContext? remoteFollowUp,
   }) async {
@@ -12915,11 +12968,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
         expanded ?? text,
         selected: selected,
       );
+      final citedPrepared = formatPromptWithCitations(citations, prepared);
       final followUpPrepared = remoteFollowUp == null
-          ? prepared
+          ? citedPrepared
           : [
               remoteFollowUp.promptContextPrefix(),
-              if (prepared.isNotEmpty) prepared,
+              if (citedPrepared.isNotEmpty) citedPrepared,
             ].join('\n\n');
       final steerText = [
         plainFileRefs.join('\n'),
@@ -12960,7 +13014,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
           chat._stagedMediaByRef.remove(key);
         }
         settlement = ComposerDelivery.accepted;
-        _appendAcceptedSteer(chat, text, submissionId: submissionId);
+        _appendAcceptedSteer(
+          chat,
+          formatPromptWithCitations(citations, text),
+          submissionId: submissionId,
+        );
         _changed();
         return true;
       }
@@ -12996,6 +13054,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         chat,
         capture.text,
         selected: capture.references,
+        citations: capture.citations,
         includeStagedAttachments: capture.hasAttachments,
         remoteFollowUp: capture.remoteFollowUp,
       ),
@@ -13410,11 +13469,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final remoteFollowUp = editing == null
         ? null
         : chat.composer.queuedRemoteFollowUp(editing);
+    final citations = editing == null
+        ? const <ComposerCitation>[]
+        : chat.composer.observation.citations;
     final accepted = await chat.composer.steerEdit(
       (text, references) => _steerRuntime(
         chat,
         text,
         selected: references,
+        citations: citations,
         remoteFollowUp: remoteFollowUp,
       ),
     );
@@ -13429,12 +13492,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
       return _serverQueueControl(chat, id, 'prompt.steer_queued');
     }
     final remoteFollowUp = chat.composer.queuedRemoteFollowUp(id);
+    final citations = chat.composer.queuedCitations(id);
     final accepted = await chat.composer.steerQueued(
       id,
       (text, references) => _steerRuntime(
         chat,
         text,
         selected: references,
+        citations: citations,
         remoteFollowUp: remoteFollowUp,
       ),
     );

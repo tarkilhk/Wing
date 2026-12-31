@@ -1,5 +1,6 @@
 import 'studio_error.dart'
     show StudioErrorSeverity, dismissTransientError, showTransientError;
+import 'selection_cite_scope.dart';
 import 'selection_viewport.dart';
 import 'dart:async';
 import 'bot_mention_scope.dart';
@@ -13,6 +14,7 @@ import 'anchored_expansion_tile.dart';
 import 'package:flutter/services.dart';
 
 import '../models/chat_output.dart';
+import '../models/composer_citation.dart';
 import '../models/reading_snapshot_message.dart';
 import '../models/remote_agent.dart';
 import '../models/user_message_content.dart';
@@ -232,6 +234,99 @@ class ProfileMessage extends StatelessWidget {
     );
   }
 
+  Widget _userBubbleText(
+    BuildContext context,
+    String text,
+    ColorScheme colors,
+    ThemeData theme,
+  ) => viewportSelection(
+    SelectableText.rich(
+      BotMentionScope.of(context)?.text(text, colors.primary) ??
+          TextSpan(text: text),
+      style: theme.textTheme.bodyLarge?.copyWith(
+        height: 1.45,
+        color: colors.onPrimaryContainer,
+      ),
+      selectionWidthStyle: .tight,
+      contextMenuBuilder: buildCiteAwareContextMenu,
+    ),
+  );
+
+  Widget _userBubbleContent(
+    BuildContext context,
+    String content,
+    ColorScheme colors,
+    ThemeData theme,
+  ) {
+    final blocks = parseUserBubbleBlocks(content);
+    if (blocks.length == 1 && blocks.first is UserBubbleTextBlock) {
+      return _userBubbleText(context, content, colors, theme);
+    }
+    final quoteBg = Color.lerp(colors.surface, colors.primaryContainer, 0.38)!;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (index, block) in blocks.indexed) ...[
+          if (index > 0) const SizedBox(height: 8),
+          switch (block) {
+            UserBubbleQuoteBlock(:final text) => ClipRRect(
+              key: ValueKey('user-citation-quote-${message.id}-$index'),
+              borderRadius: WingRadius.control,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: quoteBg,
+                  border: BorderDirectional(
+                    start: BorderSide(color: colors.primary, width: 2.5),
+                  ),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(
+                        Icons.format_quote_outlined,
+                        size: 14,
+                        color: colors.onPrimaryContainer.withValues(
+                          alpha: 0.72,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: viewportSelection(
+                        SelectableText.rich(
+                          TextSpan(text: text),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onPrimaryContainer.withValues(
+                              alpha: 0.92,
+                            ),
+                            height: 1.35,
+                          ),
+                          selectionWidthStyle: .tight,
+                          contextMenuBuilder: buildCiteAwareContextMenu,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            UserBubbleTextBlock(:final text) => _userBubbleText(
+              context,
+              text,
+              colors,
+              theme,
+            ),
+          },
+        ],
+      ],
+    );
+  }
+
   Widget _userBubble(
     BuildContext context,
     String content,
@@ -285,18 +380,11 @@ class ProfileMessage extends StatelessWidget {
                             10,
                             message.attachments.isEmpty ? 10 : 4,
                           ),
-                          child: viewportSelection(
-                            SelectableText.rich(
-                              BotMentionScope.of(
-                                    context,
-                                  )?.text(content, colors.primary) ??
-                                  TextSpan(text: content),
-                              style: theme.textTheme.bodyLarge?.copyWith(
-                                height: 1.45,
-                                color: colors.onPrimaryContainer,
-                              ),
-                              selectionWidthStyle: .tight,
-                            ),
+                          child: _userBubbleContent(
+                            context,
+                            content,
+                            colors,
+                            theme,
                           ),
                         ),
                       if (message.attachments.isNotEmpty)
@@ -876,6 +964,7 @@ class ProfileMessage extends StatelessWidget {
                                   : null,
                             ),
                             selectionWidthStyle: .tight,
+                            contextMenuBuilder: buildCiteAwareContextMenu,
                           ),
                         )
                       : MarkdownMessageContent(
@@ -934,7 +1023,12 @@ class ProfileMessage extends StatelessWidget {
                   Text(' · ', style: style),
                   Flexible(
                     child: viewportSelection(
-                      SelectableText(message.text, style: style, selectionWidthStyle: .tight),
+                      SelectableText(
+                        message.text,
+                        style: style,
+                        selectionWidthStyle: .tight,
+                        contextMenuBuilder: buildCiteAwareContextMenu,
+                      ),
                     ),
                   ),
                 ],
@@ -959,6 +1053,7 @@ class ProfileMessage extends StatelessWidget {
                 color: theme.colorScheme.onSurfaceVariant,
               ),
               selectionWidthStyle: .tight,
+              contextMenuBuilder: buildCiteAwareContextMenu,
             ),
           ),
         ),

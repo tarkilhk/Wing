@@ -1,3 +1,4 @@
+import 'selection_cite_scope.dart';
 import 'selection_viewport.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -39,6 +40,8 @@ class WingFileDiff extends StatelessWidget {
               ),
           ],
         ),
+        selectionWidthStyle: .tight,
+        contextMenuBuilder: buildCiteAwareContextMenu,
       ),
     );
   }
@@ -299,31 +302,50 @@ class _SourceCodeTextState extends State<SourceCodeText> {
               required controller,
               required onDismiss,
               required onRefresh,
-            }) => AdaptiveTextSelectionToolbar(
-              anchors: anchors,
-              children: [
-                StudioButtonPress(
-                  child: IconButton(
-                    tooltip: 'Copy selection',
-                    icon: const Icon(Icons.copy_outlined),
-                    onPressed: () {
-                      controller.copy();
-                      onDismiss();
-                    },
+            }) {
+              final onCite =
+                  (mounted ? SelectionCiteScope.readOf(this.context) : null) ??
+                  SelectionCiteScope.readOf(context);
+              final selected = controller.selectedText;
+              return AdaptiveTextSelectionToolbar(
+                anchors: anchors,
+                children: [
+                  StudioButtonPress(
+                    child: IconButton(
+                      tooltip: 'Copy selection',
+                      icon: const Icon(Icons.copy_outlined),
+                      onPressed: () {
+                        controller.copy();
+                        onDismiss();
+                      },
+                    ),
                   ),
-                ),
-                StudioButtonPress(
-                  child: IconButton(
-                    tooltip: 'Select all',
-                    icon: const Icon(Icons.select_all),
-                    onPressed: () {
-                      controller.selectAll();
-                      onRefresh();
-                    },
+                  if (onCite != null && selected.trim().isNotEmpty)
+                    StudioButtonPress(
+                      child: IconButton(
+                        tooltip: 'Cite selection',
+                        icon: const Icon(Icons.format_quote_outlined),
+                        onPressed: () {
+                          final text = controller.selectedText;
+                          controller.cancelSelection();
+                          onDismiss();
+                          if (text.trim().isNotEmpty) onCite(text);
+                        },
+                      ),
+                    ),
+                  StudioButtonPress(
+                    child: IconButton(
+                      tooltip: 'Select all',
+                      icon: const Icon(Icons.select_all),
+                      onPressed: () {
+                        controller.selectAll();
+                        onRefresh();
+                      },
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              );
+            },
       ),
     );
   }

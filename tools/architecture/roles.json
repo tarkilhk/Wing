@@ -161,6 +161,11 @@
       "feature": "conversation",
       "library": "lib/core/models/composer_action.dart"
     },
+    "lib/core/models/composer_citation.dart": {
+      "role": "domain",
+      "feature": "chat-inputs",
+      "library": "lib/core/models/composer_citation.dart"
+    },
     "lib/core/models/composer_reference.dart": {
       "role": "domain",
       "feature": "composer-references",
@@ -2581,6 +2586,11 @@
       "feature": "attachments-and-sharing",
       "library": "lib/core/widgets/composer_attachment_tile.dart"
     },
+    "lib/core/widgets/composer_citation_strip.dart": {
+      "role": "view",
+      "feature": "chat-inputs",
+      "library": "lib/core/widgets/composer_citation_strip.dart"
+    },
     "lib/core/widgets/composer_icon_button.dart": {
       "role": "view",
       "feature": "conversation",
@@ -2985,6 +2995,11 @@
       "role": "view",
       "feature": "conversation",
       "library": "lib/core/widgets/scroll_capture_viewport.dart"
+    },
+    "lib/core/widgets/selection_cite_scope.dart": {
+      "role": "view",
+      "feature": "chat-inputs",
+      "library": "lib/core/widgets/selection_cite_scope.dart"
     },
     "lib/core/widgets/selection_viewport.dart": {
       "role": "view",

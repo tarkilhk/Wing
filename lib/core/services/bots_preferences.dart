@@ -5,6 +5,7 @@ import 'hermes_question_history.dart';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/composer_citation.dart';
 import '../models/composer_reference.dart';
 
 class _MessageDraftWrites {
@@ -111,6 +112,7 @@ class BotsPreferences {
   ({
     String text,
     List<ComposerReference> references,
+    List<ComposerCitation> citations,
     List<BotGroupAttachment> attachments,
     String? pendingEventId,
     String? pendingWireText,
@@ -130,6 +132,7 @@ class BotsPreferences {
     return (
       text: record['text'] as String,
       references: ComposerReference.decode(record['references']),
+      citations: ComposerCitation.decodeList(record['citations']),
       attachments: [
         for (final value in (record['attachments'] as List? ?? const []))
           BotGroupAttachment.fromJson(Map<String, dynamic>.from(value as Map)),
@@ -154,12 +157,14 @@ class BotsPreferences {
   ) async {
     final current = messageDraft(identity, roomId);
     if (current == null || current.pendingEventId != eventId) return;
-    final remainingText = current.text.trim() == text ? '' : current.text;
+    final matched = current.text.trim() == text;
+    final remainingText = matched ? '' : current.text;
     await writeMessageDraft(
       identity,
       roomId,
       remainingText,
       retainComposerReferences(remainingText, current.references),
+      citations: matched ? const [] : current.citations,
       attachments: current.attachments
           .where((item) => !attachmentIds.contains(item.id))
           .toList(),
@@ -177,6 +182,7 @@ class BotsPreferences {
     String roomId,
     String text,
     List<ComposerReference> references, {
+    List<ComposerCitation> citations = const [],
     List<BotGroupAttachment> attachments = const [],
     String? pendingEventId,
     String? pendingWireText,
@@ -186,6 +192,7 @@ class BotsPreferences {
     final key = _messageDraftKey(identity, roomId);
     final encoded =
         text.isEmpty &&
+            citations.isEmpty &&
             attachments.isEmpty &&
             pendingEventId == null &&
             reply == null
@@ -193,6 +200,8 @@ class BotsPreferences {
         : jsonEncode({
             'text': text,
             'references': references.map((ref) => ref.toJson()).toList(),
+            if (citations.isNotEmpty)
+              'citations': citations.map((c) => c.toJson()).toList(),
             'attachments': attachments.map((item) => item.toJson()).toList(),
             'pending_event_id': ?pendingEventId,
             'pending_wire_text': ?pendingWireText,

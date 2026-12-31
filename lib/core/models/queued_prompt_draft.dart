@@ -1,4 +1,5 @@
 import 'attachment_draft.dart';
+import 'composer_citation.dart';
 import 'composer_reference.dart';
 import 'reading_snapshot_message.dart';
 
@@ -8,6 +9,7 @@ class QueuedPromptDraft {
   final String text;
   final String? voiceContext;
   final List<ComposerReference> references;
+  final List<ComposerCitation> citations;
   final List<AttachmentDraft> attachments;
   final bool submissionUncertain;
   final String? submissionId;
@@ -18,18 +20,21 @@ class QueuedPromptDraft {
     required this.text,
     this.voiceContext,
     Iterable<ComposerReference> references = const [],
+    Iterable<ComposerCitation> citations = const [],
     Iterable<AttachmentDraft> attachments = const [],
     this.submissionUncertain = false,
     this.submissionId,
     this.submissionPayload,
     this.replyTo,
   }) : references = List.unmodifiable(references),
+       citations = List.unmodifiable(citations),
        attachments = List.unmodifiable(attachments);
 
   QueuedPromptDraft copyWith({
     String? text,
     Object? voiceContext = _sentinel,
     Iterable<ComposerReference>? references,
+    Iterable<ComposerCitation>? citations,
     Iterable<AttachmentDraft>? attachments,
     bool? submissionUncertain,
     Object? submissionId = _sentinel,
@@ -41,6 +46,7 @@ class QueuedPromptDraft {
         ? this.voiceContext
         : voiceContext as String?,
     references: references ?? this.references,
+    citations: citations ?? this.citations,
     attachments: attachments ?? this.attachments,
     submissionUncertain: submissionUncertain ?? this.submissionUncertain,
     submissionId: identical(submissionId, _sentinel)
@@ -61,6 +67,7 @@ class QueuedPromptDraft {
           text == other.text &&
           voiceContext == other.voiceContext &&
           _referencesEqual(references, other.references) &&
+          _listEqual(citations, other.citations) &&
           _listEqual(attachments, other.attachments) &&
           submissionUncertain == other.submissionUncertain &&
           submissionId == other.submissionId &&
@@ -74,6 +81,7 @@ class QueuedPromptDraft {
     Object.hashAll(
       references.map((r) => Object.hash(r.kind, r.token, r.target)),
     ),
+    Object.hashAll(citations),
     Object.hashAll(attachments),
     submissionUncertain,
     submissionId,

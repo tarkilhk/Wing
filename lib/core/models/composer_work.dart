@@ -1,3 +1,4 @@
+import 'composer_citation.dart';
 import 'composer_reference.dart';
 import 'attachment_draft.dart';
 import 'composer_action.dart';
@@ -36,17 +37,20 @@ final class ComposerQueueObservation {
     required this.id,
     required this.text,
     Iterable<ComposerReference> references = const [],
+    Iterable<ComposerCitation> citations = const [],
     required Iterable<ComposerAttachmentObservation> attachments,
     required this.submissionUncertain,
     this.serverOwned = false,
     this.unknownOutcome = false,
     this.pendingSteering = false,
   }) : references = List.unmodifiable(references),
+       citations = List.unmodifiable(citations),
        attachments = List.unmodifiable(attachments);
 
   final ComposerQueueId id;
   final String text;
   final List<ComposerReference> references;
+  final List<ComposerCitation> citations;
   final List<ComposerAttachmentObservation> attachments;
   final bool submissionUncertain;
   final bool serverOwned, unknownOutcome, pendingSteering;
@@ -155,6 +159,7 @@ final class ComposerObservation {
     this.textRevision = 0,
     required this.text,
     Iterable<ComposerReference> references = const [],
+    Iterable<ComposerCitation> citations = const [],
     required this.submissionUncertain,
     required Iterable<ComposerAttachmentObservation> attachments,
     required Iterable<ComposerQueueObservation> queue,
@@ -172,6 +177,7 @@ final class ComposerObservation {
     required this.restored,
     required this.error,
   }) : references = List.unmodifiable(references),
+       citations = List.unmodifiable(citations),
        attachments = List.unmodifiable(attachments),
        queue = List.unmodifiable(queue);
 
@@ -179,6 +185,7 @@ final class ComposerObservation {
   final int textRevision;
   final String text;
   final List<ComposerReference> references;
+  final List<ComposerCitation> citations;
   final bool submissionUncertain;
   final List<ComposerAttachmentObservation> attachments;
   final List<ComposerQueueObservation> queue;
@@ -209,14 +216,17 @@ final class ComposerSubmission {
     required this.text,
     this.voiceContext,
     Iterable<ComposerReference> references = const [],
+    Iterable<ComposerCitation> citations = const [],
     required Iterable<ComposerAttachmentObservation> attachments,
   }) : references = List.unmodifiable(references),
+       citations = List.unmodifiable(citations),
        attachments = List.unmodifiable(attachments);
 
   final String submissionId;
   final String text;
   final String? voiceContext;
   final List<ComposerReference> references;
+  final List<ComposerCitation> citations;
   final List<ComposerAttachmentObservation> attachments;
 }
 
@@ -228,14 +238,17 @@ final class ComposerSavedWork {
   ComposerSavedWork({
     required this.text,
     Iterable<ComposerReference> references = const [],
+    Iterable<ComposerCitation> citations = const [],
     required Iterable<ComposerAttachmentObservation> attachments,
     required Iterable<ComposerQueueObservation> queuedPrompts,
     required this.queuePaused,
   }) : references = List.unmodifiable(references),
+       citations = List.unmodifiable(citations),
        attachments = List.unmodifiable(attachments),
        queuedPrompts = List.unmodifiable(queuedPrompts);
   final String text;
   final List<ComposerReference> references;
+  final List<ComposerCitation> citations;
   final List<ComposerAttachmentObservation> attachments;
   final List<ComposerQueueObservation> queuedPrompts;
   final bool queuePaused;

@@ -1,5 +1,6 @@
 import 'package:uuid/uuid.dart';
 import '../models/canonical_session.dart';
+import '../models/composer_citation.dart';
 import '../models/composer_reference.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -70,14 +71,17 @@ final class ComposerSteerCapture {
     required this.revision,
     required this.text,
     Iterable<ComposerReference> references = const [],
+    Iterable<ComposerCitation> citations = const [],
     Iterable<ComposerAttachmentObservation> attachments = const [],
     this.remoteFollowUp,
   }) : references = List.unmodifiable(references),
+       citations = List.unmodifiable(citations),
        attachments = List.unmodifiable(attachments);
 
   final int revision;
   final String text;
   final List<ComposerReference> references;
+  final List<ComposerCitation> citations;
   final List<ComposerAttachmentObservation> attachments;
   final RemoteFollowUpContext? remoteFollowUp;
 
@@ -110,6 +114,7 @@ class ComposerSession {
   final void Function(ComposerChange) _onChanged;
   String _text = '', _editText = '';
   List<ComposerReference> _references = const [], _editReferences = const [];
+  List<ComposerCitation> _citations = const [], _editCitations = const [];
   RemoteFollowUpContext? _remoteFollowUp;
   bool _uncertain = false, _paused = false, _saving = false;
   bool _serverQueueHeld = false;
@@ -149,6 +154,7 @@ class ComposerSession {
     id: value.id,
     text: value.value.text,
     references: value.value.references,
+    citations: value.value.citations,
     attachments: value.value.attachments.map(_file),
     submissionUncertain: value.value.submissionUncertain,
     serverOwned: value.admission != null,
@@ -161,6 +167,7 @@ class ComposerSession {
     textRevision: _textRevision,
     text: _text,
     references: _editing == null ? _references : _editReferences,
+    citations: _editing == null ? _citations : _editCitations,
     submissionUncertain: _uncertain,
     // Persistence holds tentative files; publish their thumbnails only on success.
     attachments:
@@ -211,9 +218,95 @@ class ComposerSession {
   MessageReplyQuote? queuedReplyTo(ComposerQueueId id) =>
       _findEntry(id)?.value.replyTo;
 
+  /// Returns the citations bound to queued entry [id], if any.
+  List<ComposerCitation> queuedCitations(ComposerQueueId id) =>
+      _findEntry(id)?.value.citations ?? const [];
+
   /// Returns the immutable reply quote bound to active submission [ticket], if any.
   MessageReplyQuote? submissionReplyTo(ComposerSubmission ticket) =>
       _submissions[ticket]?.value.replyTo;
+
+  /// Stages a new text citation in the active composer (or queued edit).
+  Future<bool> addCitation(String rawText) {
+    _ensure();
+    final citation = ComposerCitation.create(rawText);
+    if (citation == null) return Future.value(false);
+    if (_editing != null) {
+      if (_saving ||
+          _editCitations.length >= ComposerCitation.maxCitationsPerDraft) {
+        return Future.value(false);
+      }
+      _editCitations = List.unmodifiable([..._editCitations, citation]);
+      _changed(ComposerChange.work);
+      return Future.value(true);
+    }
+    if (_citations.length >= ComposerCitation.maxCitationsPerDraft) {
+      return Future.value(false);
+    }
+    _citations = List.unmodifiable([..._citations, citation]);
+    _uncertain = false;
+    _revision++;
+    _changed(ComposerChange.work);
+    if (_saving) {
+      _draftChanged = true;
+      return Future.value(true);
+    }
+    return _persist().then((_) => true);
+  }
+
+  /// Removes a staged citation by [id].
+  Future<void> removeCitation(String id) {
+    _ensure();
+    if (_editing != null) {
+      if (_saving) return Future.value();
+      final next = _editCitations.where((c) => c.id != id).toList();
+      if (next.length == _editCitations.length) return Future.value();
+      _editCitations = List.unmodifiable(next);
+      _changed(ComposerChange.work);
+      return Future.value();
+    }
+    final next = _citations.where((c) => c.id != id).toList();
+    if (next.length == _citations.length) return Future.value();
+    _citations = List.unmodifiable(next);
+    _uncertain = false;
+    _revision++;
+    _changed(ComposerChange.work);
+    if (_saving) {
+      _draftChanged = true;
+      return Future.value();
+    }
+    return _persist();
+  }
+
+  /// Updates the optional note attached to staged citation [id].
+  Future<void> updateCitationNote(String id, String? note) {
+    _ensure();
+    if (_editing != null) {
+      if (_saving) return Future.value();
+      final index = _editCitations.indexWhere((c) => c.id == id);
+      if (index < 0) return Future.value();
+      final updated = _editCitations[index].withNote(note);
+      if (updated == _editCitations[index]) return Future.value();
+      final next = List<ComposerCitation>.of(_editCitations)..[index] = updated;
+      _editCitations = List.unmodifiable(next);
+      _changed(ComposerChange.work);
+      return Future.value();
+    }
+    final index = _citations.indexWhere((c) => c.id == id);
+    if (index < 0) return Future.value();
+    final updated = _citations[index].withNote(note);
+    if (updated == _citations[index]) return Future.value();
+    final next = List<ComposerCitation>.of(_citations)..[index] = updated;
+    _citations = List.unmodifiable(next);
+    _uncertain = false;
+    _revision++;
+    _changed(ComposerChange.work);
+    if (_saving) {
+      _draftChanged = true;
+      return Future.value();
+    }
+    return _persist();
+  }
 
   /// Active Wing-owned remote-agent follow-up context staged for this draft.
   RemoteFollowUpContext? get remoteFollowUp => _remoteFollowUp;
@@ -339,6 +432,7 @@ class ComposerSession {
 
   bool get _hasWork =>
       _text.isNotEmpty ||
+      _citations.isNotEmpty ||
       _files.isNotEmpty ||
       _queue.isNotEmpty ||
       _submissions.isNotEmpty ||
@@ -401,6 +495,7 @@ class ComposerSession {
         .firstOrNull;
     final text = _text;
     final references = _references;
+    final citations = _citations;
     final remoteFollowUp = _remoteFollowUp;
     final files = [
       for (final file in _files)
@@ -415,13 +510,14 @@ class ComposerSession {
         _paused || _editing != null || queue.any((v) => v.submissionUncertain);
     Future<void> save() {
       if (_acknowledgedDeletion()) return Future.value();
-      if (remoteFollowUp != null) {
+      if (remoteFollowUp != null || citations.isNotEmpty) {
         return _store.writeSnapshot(
           profileName: key.workspace.profileName,
           sessionId: key.sessionId,
           snapshot: ComposerDraftSnapshot(
             text: text,
             references: references,
+            citations: citations,
             attachments: files,
             queuedPrompts: queue,
             submissionUncertain: uncertain,
@@ -470,6 +566,7 @@ class ComposerSession {
     _textRevision++;
     _text = '';
     _references = const [];
+    _citations = const [];
     _remoteFollowUp = null;
     _uncertain = false;
     _files.clear();
@@ -563,12 +660,14 @@ class ComposerSession {
     return ComposerSavedWork(
       text: value.text,
       references: value.references,
+      citations: value.citations,
       attachments: value.attachments.map(file),
       queuedPrompts: value.queuedPrompts.map(
         (item) => ComposerQueueObservation(
           id: ComposerQueueId(),
           text: item.text,
           references: item.references,
+          citations: item.citations,
           attachments: item.attachments.map(file),
           submissionUncertain: item.submissionUncertain,
         ),
@@ -629,6 +728,9 @@ class ComposerSession {
     final unavailable = _queueEntryUnavailableReason(item);
     final text =
         (identical(_editing, item) ? _editText : item?.value.text ?? '').trim();
+    final citations = identical(_editing, item)
+        ? _editCitations
+        : item?.value.citations ?? const <ComposerCitation>[];
     final runtime = _runtime();
     final steerReason =
         unavailable ??
@@ -640,9 +742,9 @@ class ComposerSession {
             ? 'There is no active turn to steer. This message will wait in the queue.'
             : admission != null && text != item.value.text.trim()
             ? 'Save your changes before steering this queued message.'
-            : text.isEmpty
+            : text.isEmpty && citations.isEmpty
             ? 'Enter text before steering this message.'
-            : _isImmediateCommand(text)
+            : citations.isEmpty && _isImmediateCommand(text)
             ? 'Slash commands cannot be used to steer a turn.'
             : null);
     return ComposerQueueActions(
@@ -685,13 +787,16 @@ class ComposerSession {
         runtime.changingIntelligence ||
         _saving ||
         _editing != null;
-    final hasDraft = text.isNotEmpty || _files.isNotEmpty,
-        slash = _isImmediateCommand(text);
+    final hasDraft =
+            text.isNotEmpty || _files.isNotEmpty || _citations.isNotEmpty,
+        slash = _citations.isEmpty && _isImmediateCommand(text);
     final item = _editing?.value, editedText = _editText.trim();
     final validEdit =
         item != null &&
-        !_isImmediateCommand(editedText) &&
-        (editedText.isNotEmpty || item.attachments.isNotEmpty);
+        !(_editCitations.isEmpty && _isImmediateCommand(editedText)) &&
+        (editedText.isNotEmpty ||
+            _editCitations.isNotEmpty ||
+            item.attachments.isNotEmpty);
     final reasons = runtime.attachmentBlocked
         ? <ComposerAction, ComposerUnavailableReason?>{
             for (final action in ComposerAction.values)
@@ -750,6 +855,7 @@ class ComposerSession {
           runtime.connected &&
           runtime.working &&
           _text.isEmpty &&
+          _citations.isEmpty &&
           _files.isEmpty,
       prefersRunningAction:
           runtime.working &&
@@ -834,6 +940,7 @@ class ComposerSession {
       } else {
         destination._text = _text;
         destination._references = _references;
+        destination._citations = _citations;
         destination._textRevision = _textRevision;
         destination._uncertain = _uncertain;
         destination._remoteFollowUp = _remoteFollowUp;
@@ -843,6 +950,7 @@ class ComposerSession {
         destination._restored = _restored;
         destination._revision = _revision;
       }
+      _citations = const [];
       _remoteFollowUp = null;
       _files.clear();
       _queue.clear();
@@ -922,12 +1030,14 @@ class ComposerSession {
         _textRevision++;
         _text = '';
         _references = const [];
+        _citations = const [];
         _remoteFollowUp = null;
         _uncertain = false;
         _files.clear();
         _queue.clear();
         _editing = null;
         _editText = '';
+        _editCitations = const [];
         _paused = false;
         _revision++;
       }
@@ -938,6 +1048,7 @@ class ComposerSession {
         revision != _revision ||
         (preserveExisting &&
             (_text.isNotEmpty ||
+                _citations.isNotEmpty ||
                 _files.isNotEmpty ||
                 _uncertain ||
                 _remoteFollowUp != null));
@@ -946,6 +1057,7 @@ class ComposerSession {
       _queue.clear();
       _editing = null;
       _editText = '';
+      _editCitations = const [];
     }
     if (!preserveText) _files.clear();
     _install(value, preserveText: preserveText, preserveQueue: preserveQueue);
@@ -966,6 +1078,7 @@ class ComposerSession {
       _textRevision++;
       _text = value.text;
       _references = value.references;
+      _citations = value.citations;
       _remoteFollowUp = value.remoteFollowUp;
       _uncertain = value.submissionUncertain;
       _files.addAll(value.attachments);
@@ -1370,13 +1483,15 @@ class ComposerSession {
       throw StateError('Another queued message is still being saved.');
     }
     final text = rawText.trim();
-    if (_isImmediateCommand(text)) {
-      throw StateError('Queue a message or attachment, not a slash command.');
-    }
     final original = _text, uncertain = _uncertain;
     final originalReferences = _references;
+    final originalCitations = _citations;
     final originalRemoteFollowUp = _remoteFollowUp;
     final moved = consumeMatchingDraft && _text.trim() == text;
+    final itemCitations = moved ? originalCitations : const <ComposerCitation>[];
+    if (itemCitations.isEmpty && _isImmediateCommand(text)) {
+      throw StateError('Queue a message or attachment, not a slash command.');
+    }
     final itemRemoteFollowUp = moved ? originalRemoteFollowUp : null;
     final outgoing = _submissions.values
         .where((v) => v.queue == null)
@@ -1386,7 +1501,7 @@ class ComposerSession {
               .where((v) => outgoing?.value.attachments.contains(v) != true)
               .toList()
         : <AttachmentDraft>[];
-    if (text.isEmpty && files.isEmpty) {
+    if (text.isEmpty && itemCitations.isEmpty && files.isEmpty) {
       throw StateError('Queue a message or attachment, not a slash command.');
     }
     final freshSend =
@@ -1403,6 +1518,7 @@ class ComposerSession {
           rawText,
           consumeMatchingDraft ? originalReferences : const [],
         ),
+        citations: itemCitations,
         attachments: files,
         submissionUncertain: moved && uncertain,
         replyTo: replyTo,
@@ -1423,6 +1539,7 @@ class ComposerSession {
       _textRevision++;
       _text = '';
       _references = const [];
+      _citations = const [];
       _remoteFollowUp = null;
       _uncertain = false;
       _revision++;
@@ -1443,6 +1560,12 @@ class ComposerSession {
             ...originalReferences,
             ..._references,
           ]);
+          if (originalCitations.isNotEmpty) {
+            _citations = List.unmodifiable([
+              ...originalCitations,
+              ..._citations,
+            ]);
+          }
           _remoteFollowUp ??= originalRemoteFollowUp;
           _uncertain = uncertain;
         }
@@ -1481,6 +1604,7 @@ class ComposerSession {
     _editing = item;
     _editText = item.value.text;
     _editReferences = item.value.references;
+    _editCitations = item.value.citations;
     _changed();
     await _persist();
   }
@@ -1501,6 +1625,7 @@ class ComposerSession {
     if (_saving || _steering) return;
     _editing = null;
     _editText = '';
+    _editCitations = const [];
     _changed();
     await _persist();
   }
@@ -1523,8 +1648,13 @@ class ComposerSession {
       throw StateError('This queued message has changed. Reopen the queue.');
     }
     final item = _entry(id), text = rawText.trim(), original = _entry(id).value;
-    if (_isImmediateCommand(text) ||
-        (text.isEmpty && original.attachments.isEmpty)) {
+    final editedCitations = identical(_editing, item)
+        ? _editCitations
+        : original.citations;
+    if ((editedCitations.isEmpty && _isImmediateCommand(text)) ||
+        (text.isEmpty &&
+            editedCitations.isEmpty &&
+            original.attachments.isEmpty)) {
       throw StateError(
         'Enter a message or keep an attachment. Slash commands cannot be queued.',
       );
@@ -1543,9 +1673,12 @@ class ComposerSession {
         text,
         identical(_editing, item) ? _editReferences : original.references,
       ),
+      citations: editedCitations,
       attachments: original.attachments,
       submissionUncertain:
-          original.submissionUncertain && text == original.text.trim(),
+          original.submissionUncertain &&
+          text == original.text.trim() &&
+          editedCitations == original.citations,
       replyTo: replyTo ?? original.replyTo,
     );
     _changed();
@@ -1700,6 +1833,9 @@ class ComposerSession {
       text,
       item?.value.references ?? _references,
     );
+    final citations = item != null
+        ? item.value.citations
+        : (!preserveComposer ? _citations : const <ComposerCitation>[]);
     final effectiveReplyTo = replyTo ?? item?.value.replyTo;
     final effectiveRemoteFollowUp =
         item != null ? item.remoteFollowUp : (!preserveComposer ? _remoteFollowUp : null);
@@ -1709,6 +1845,7 @@ class ComposerSession {
       voiceContext: item?.value.voiceContext,
       text: text,
       references: references,
+      citations: citations,
       attachments: files.map(_file),
     );
     _submissions[ticket] = _SubmissionWork(
@@ -1717,6 +1854,7 @@ class ComposerSession {
         voiceContext: item?.value.voiceContext,
         text: text,
         references: references,
+        citations: citations,
         attachments: files,
         replyTo: effectiveReplyTo,
       ),
@@ -1731,6 +1869,7 @@ class ComposerSession {
       _textRevision++;
       _text = '';
       _references = const [];
+      _citations = const [];
       _remoteFollowUp = null;
       _uncertain = false;
       _revision++;
@@ -1849,6 +1988,7 @@ class ComposerSession {
           ? null
           : Map<String, dynamic>.from(jsonDecode(jsonEncode(payload)) as Map),
       references: work.value.references,
+      citations: work.value.citations,
       attachments: work.value.attachments,
       submissionUncertain: true,
       replyTo: work.value.replyTo,
@@ -1879,6 +2019,7 @@ class ComposerSession {
         submissionId: ticket.submissionId,
         submissionPayload: work.value.submissionPayload,
         references: work.value.references,
+        citations: work.value.citations,
         attachments: work.value.attachments,
         submissionUncertain: delivery == ComposerDelivery.uncertain,
         replyTo: work.value.replyTo,
@@ -1886,6 +2027,11 @@ class ComposerSession {
       if (!work.durableOutbox) {
         if (delivery == ComposerDelivery.uncertain) {
           _uncertain = true;
+        }
+        if (work.consume &&
+            work.value.citations.isNotEmpty &&
+            _citations.isEmpty) {
+          _citations = work.value.citations;
         }
         if (work.consume && work.remoteFollowUp != null && _remoteFollowUp == null) {
           _remoteFollowUp = work.remoteFollowUp;
@@ -1940,8 +2086,13 @@ class ComposerSession {
     final text = requestedText.trim();
     final capturedFiles = List<AttachmentDraft>.of(_files);
     final hasAttachments = capturedFiles.isNotEmpty;
-    if ((text.isEmpty && !hasAttachments) ||
-        _isImmediateCommand(text) ||
+    final consumesDraft = text == _text.trim();
+    final capturedCitations = consumesDraft
+        ? _citations
+        : const <ComposerCitation>[];
+    final hasCitations = capturedCitations.isNotEmpty;
+    if ((text.isEmpty && !hasAttachments && !hasCitations) ||
+        (!hasCitations && _isImmediateCommand(text)) ||
         _steering ||
         _saving ||
         _preparing != 0 ||
@@ -1952,13 +2103,13 @@ class ComposerSession {
     }
     final capturedRevision = _revision;
     final capturedTextRevision = _textRevision;
-    final consumesDraft = text == _text.trim();
     final capturedRemoteFollowUp = consumesDraft ? _remoteFollowUp : null;
     final capturedReferences = retainComposerReferences(text, _references);
     final capture = ComposerSteerCapture(
       revision: capturedRevision,
       text: text,
       references: capturedReferences,
+      citations: capturedCitations,
       attachments: capturedFiles.map(_file),
       remoteFollowUp: capturedRemoteFollowUp,
     );
@@ -1969,6 +2120,8 @@ class ComposerSession {
       if (accepted) {
         final shouldClearText =
             consumesDraft && capturedTextRevision == _textRevision;
+        final shouldClearCitations =
+            hasCitations && _citations == capturedCitations;
         final shouldClearFollowUp =
             capturedRemoteFollowUp != null &&
             _remoteFollowUp == capturedRemoteFollowUp;
@@ -1977,12 +2130,18 @@ class ComposerSession {
             if (_files.contains(file)) file,
         ];
         final shouldClearFiles = remainingFiles.isNotEmpty;
-        if (shouldClearText || shouldClearFiles || shouldClearFollowUp) {
+        if (shouldClearText ||
+            shouldClearCitations ||
+            shouldClearFiles ||
+            shouldClearFollowUp) {
           if (shouldClearText) {
             _textRevision++;
             _text = '';
             _references = const [];
             _uncertain = false;
+          }
+          if (shouldClearCitations) {
+            _citations = const [];
           }
           if (shouldClearFollowUp) {
             _remoteFollowUp = null;
@@ -2045,6 +2204,7 @@ class ComposerSession {
       text: text,
       voiceContext: original.voiceContext,
       references: retainComposerReferences(text, references),
+      citations: identical(_editing, item) ? _editCitations : original.citations,
       attachments: original.attachments,
       submissionUncertain: true,
       replyTo: original.replyTo,
@@ -2062,6 +2222,7 @@ class ComposerSession {
           _editing = null;
           _editText = '';
           _editReferences = const [];
+          _editCitations = const [];
         }
       } else {
         // False is the runtime's positive rejection, not a missing receipt.

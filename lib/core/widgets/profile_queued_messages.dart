@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../theme/wing_theme.dart';
 import '../theme/wing_icons.dart';
 
+import '../models/composer_citation.dart';
 import '../models/composer_work.dart';
 import 'studio_error.dart';
 import 'anchored_expansion_tile.dart';
@@ -252,7 +253,10 @@ class _ProfileQueuedMessagesState extends State<ProfileQueuedMessages> {
                                   if (prompt.unknownOutcome) 'Outcome unknown',
                                   if (prompt.submissionUncertain)
                                     'Delivery unconfirmed',
-                                  prompt.text,
+                                  formatPromptWithCitations(
+                                    prompt.citations,
+                                    prompt.text,
+                                  ),
                                   prompt.attachments
                                       .map((file) => file.name)
                                       .join(', '),

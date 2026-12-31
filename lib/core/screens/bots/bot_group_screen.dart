@@ -1012,6 +1012,15 @@ class _BotGroupScreenState extends State<BotGroupScreen>
           ),
           onRefreshHistory: _refreshGroup,
           messageBuilder: _message,
+          onCite: _session.canEditCitations && !_voiceInput.active
+              ? (selectedText) {
+                  unawaited(
+                    _session.addCitation(selectedText).then((added) {
+                      if (added && mounted) _focus.requestFocus();
+                    }),
+                  );
+                }
+              : null,
           onCaptureChanged: _captureChanged,
           onReadThrough: _acknowledgeReading,
           emptyContent: const Padding(
@@ -1115,6 +1124,13 @@ class _BotGroupScreenState extends State<BotGroupScreen>
       composer: ValueListenableBuilder<TextEditingValue>(
         valueListenable: _composer,
         builder: (context, _, _) => ConversationComposer(
+          citations: _session.citations,
+          onRemoveCitation: _session.canEditCitations && !_voiceInput.active
+              ? (id) => unawaited(_session.removeCitation(id))
+              : null,
+          onUpdateCitationNote: _session.canEditCitations && !_voiceInput.active
+              ? (id, note) => unawaited(_session.updateCitationNote(id, note))
+              : null,
           beforeField: [
             if (_session.reply case final reply?)
               Padding(
@@ -1254,6 +1270,7 @@ class _BotGroupScreenState extends State<BotGroupScreen>
                       _session.attachmentPreparation != null ||
                       (_session.pendingText == null &&
                           _composer.text.trim().isEmpty &&
+                          _session.citations.isEmpty &&
                           _session.attachments.isEmpty)
                 ? null
                 : _send,

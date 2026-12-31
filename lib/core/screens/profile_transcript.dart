@@ -1,4 +1,5 @@
 import '../widgets/profile_message.dart';
+import '../widgets/selection_cite_scope.dart';
 import '../widgets/conversation_activity.dart';
 import '../widgets/scroll_capture_viewport.dart';
 import '../widgets/conversation_page.dart';
@@ -91,6 +92,7 @@ class ProfileTranscript extends StatefulWidget {
   final int? timelineBusyRowId;
   final ValueChanged<MessageReplyQuote>? onReply;
   final ValueChanged<MessageReplyQuote>? onOpenReplyTarget;
+  final ValueChanged<String>? onCite;
   final ValueChanged<RemoteReportEnvelope>? onFollowUpRemoteReport;
   final ValueChanged<String>? onOpenRemoteAgent;
   final Uint8List? Function(String agent)? remoteAvatarBytesFor;
@@ -129,6 +131,7 @@ class ProfileTranscript extends StatefulWidget {
     this.timelineBusyRowId,
     this.onReply,
     this.onOpenReplyTarget,
+    this.onCite,
     this.onFollowUpRemoteReport,
     this.onOpenRemoteAgent,
     this.remoteAvatarBytesFor,
@@ -1238,14 +1241,17 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
   @override
   Widget build(BuildContext context) {
     if (widget.focusedMessageId != null && !widget.focusArchiveWindow) {
-      return _TranscriptReplyScope(
-        onReply: widget.onReply,
-        onOpenReplyTarget: widget.onOpenReplyTarget,
-        onFollowUpRemoteReport: widget.onFollowUpRemoteReport,
-        onOpenRemoteAgent: widget.onOpenRemoteAgent,
-        remoteAvatarBytesFor: widget.remoteAvatarBytesFor,
-        remoteAppearanceFor: widget.remoteAppearanceFor,
-        child: _nearbyMessages(context),
+      return SelectionCiteScope(
+        onCite: widget.onCite,
+        child: _TranscriptReplyScope(
+          onReply: widget.onReply,
+          onOpenReplyTarget: widget.onOpenReplyTarget,
+          onFollowUpRemoteReport: widget.onFollowUpRemoteReport,
+          onOpenRemoteAgent: widget.onOpenRemoteAgent,
+          remoteAvatarBytesFor: widget.remoteAvatarBytesFor,
+          remoteAppearanceFor: widget.remoteAppearanceFor,
+          child: _nearbyMessages(context),
+        ),
       );
     }
     final buildStarted = CompletionDiagnostics.enabled
@@ -1838,14 +1844,16 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
         },
       );
     }
-    return _TranscriptReplyScope(
-      onReply: widget.onReply,
-      onOpenReplyTarget: widget.onOpenReplyTarget,
-      onFollowUpRemoteReport: widget.onFollowUpRemoteReport,
-      onOpenRemoteAgent: widget.onOpenRemoteAgent,
-      remoteAvatarBytesFor: widget.remoteAvatarBytesFor,
-      remoteAppearanceFor: widget.remoteAppearanceFor,
-      child: StudioPageLoading(
+    return SelectionCiteScope(
+      onCite: widget.onCite,
+      child: _TranscriptReplyScope(
+        onReply: widget.onReply,
+        onOpenReplyTarget: widget.onOpenReplyTarget,
+        onFollowUpRemoteReport: widget.onFollowUpRemoteReport,
+        onOpenRemoteAgent: widget.onOpenRemoteAgent,
+        remoteAvatarBytesFor: widget.remoteAvatarBytesFor,
+        remoteAppearanceFor: widget.remoteAppearanceFor,
+        child: StudioPageLoading(
       active:
           _historyBlocksReading ||
           widget.timelineLoading ||
@@ -1976,6 +1984,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
         },
       ),
       ),
+    ),
     );
   }
 

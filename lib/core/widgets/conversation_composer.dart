@@ -4,10 +4,12 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../models/composer_citation.dart';
 import '../models/reading_snapshot_message.dart';
 import '../services/composer_attachment_picker.dart';
 import '../theme/wing_theme.dart';
 import 'adaptive_conversation_composer.dart';
+import 'composer_citation_strip.dart';
 import 'composer_scrub.dart';
 import 'conversation_reading_scope.dart';
 import 'adaptive_workspace_shell.dart' show isHardwareSendShortcut;
@@ -58,6 +60,9 @@ class ConversationComposer extends StatelessWidget {
     this.beforeField = const [],
     this.replyingTo,
     this.onClearReply,
+    this.citations = const [],
+    this.onRemoveCitation,
+    this.onUpdateCitationNote,
     this.dock,
     this.editing = false,
     this.onAttach,
@@ -72,6 +77,9 @@ class ConversationComposer extends StatelessWidget {
   final List<Widget> beforeField;
   final MessageReplyQuote? replyingTo;
   final VoidCallback? onClearReply;
+  final List<ComposerCitation> citations;
+  final ValueChanged<String>? onRemoveCitation;
+  final void Function(String id, String? note)? onUpdateCitationNote;
   final Widget? dock;
   final bool editing;
   final ComposerAttachCallback? onAttach;
@@ -105,6 +113,12 @@ class ConversationComposer extends StatelessWidget {
                 children: [
                   if (replyingTo case final reply?)
                     _ComposerReplyBar(reply: reply, onClear: onClearReply),
+                  if (citations.isNotEmpty)
+                    ComposerCitationStrip(
+                      citations: citations,
+                      onRemove: onRemoveCitation,
+                      onUpdateNote: onUpdateCitationNote,
+                    ),
                   ...beforeField,
                   AdaptiveConversationComposer(
                     field: field,

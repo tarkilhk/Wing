@@ -18,6 +18,7 @@ import 'bot_group_peer_access.dart';
 import 'bots_preferences.dart';
 import '../models/hermes_question.dart';
 import 'bot_group_read_state.dart';
+import '../models/composer_citation.dart';
 import '../models/composer_reference.dart';
 import '../models/recent_conversation.dart';
 import 'hermes_voice.dart';
@@ -95,6 +96,7 @@ class BotGroupSession extends ChangeNotifier {
         _draft = saved.text;
         _reply = saved.reply;
         _references = retainComposerReferences(_draft, saved.references);
+        _citations = List.of(saved.citations);
         _attachments = List.of(saved.attachments);
         if (saved.pendingEventId case final eventId?) {
           if (saved.pendingWireText == null || saved.pendingText == null) {
@@ -286,6 +288,46 @@ class BotGroupSession extends ChangeNotifier {
 
   BotGroupReply? _reply;
   BotGroupReply? get reply => _reply;
+  List<ComposerCitation> _citations = [];
+  List<ComposerCitation> get citations => List.unmodifiable(_citations);
+  bool get canEditCitations =>
+      !_closed && !_sending && !_acting && _pending == null;
+
+  Future<bool> addCitation(String rawText) async {
+    if (!canEditCitations) return false;
+    final citation = ComposerCitation.create(rawText);
+    if (citation == null) return false;
+    if (_citations.length >= ComposerCitation.maxCitationsPerDraft) {
+      return false;
+    }
+    _citations.add(citation);
+    _draftRevision++;
+    notifyListeners();
+    await _saveDraft();
+    return true;
+  }
+
+  Future<void> removeCitation(String id) async {
+    if (!canEditCitations) return;
+    final before = _citations.length;
+    _citations.removeWhere((c) => c.id == id);
+    if (_citations.length == before) return;
+    _draftRevision++;
+    notifyListeners();
+    await _saveDraft();
+  }
+
+  Future<void> updateCitationNote(String id, String? note) async {
+    if (!canEditCitations) return;
+    final index = _citations.indexWhere((c) => c.id == id);
+    if (index < 0) return;
+    final updated = _citations[index].withNote(note);
+    if (updated == _citations[index]) return;
+    _citations[index] = updated;
+    _draftRevision++;
+    notifyListeners();
+    await _saveDraft();
+  }
   bool get canChooseReply =>
       !_closed && !_sending && !_acting && _pending == null;
   bool canReplyTo(BotGroupEvent event) =>
@@ -584,6 +626,7 @@ class BotGroupSession extends ChangeNotifier {
         group.id,
         _draft,
         _references,
+        citations: _citations,
         attachments: _attachments,
         pendingEventId: _pending?.$1,
         pendingWireText: _pendingWireText,
@@ -1249,6 +1292,7 @@ class BotGroupSession extends ChangeNotifier {
           if (_draft.trim() == pending.$2) {
             _draft = '';
             _reply = null;
+            _citations = [];
             _draftRevision++;
             _references = const [];
           }
@@ -1325,7 +1369,7 @@ class BotGroupSession extends ChangeNotifier {
         _sending ||
         _acting ||
         _attachmentPreparation != null ||
-        (text.trim().isEmpty && _attachments.isEmpty)) {
+        (text.trim().isEmpty && _citations.isEmpty && _attachments.isEmpty)) {
       return false;
     }
     if (_pending != null && _pending!.$2 != text.trim()) {
@@ -1389,7 +1433,8 @@ class BotGroupSession extends ChangeNotifier {
             }
           }
         }
-        _pendingWireText = _canonicalText(attempt.$2, references);
+        final canonical = _canonicalText(attempt.$2, references);
+        _pendingWireText = formatPromptWithCitations(_citations, canonical);
         _pendingAttachments = List.unmodifiable(_attachments);
       }
       final draftSaved = await _saveDraft();
@@ -1440,6 +1485,7 @@ class BotGroupSession extends ChangeNotifier {
               _draftWriteRevision) {
         _draft = '';
         _reply = null;
+        _citations = [];
         _draftRevision++;
         _references = const [];
         if (!_closed) notifyListeners();

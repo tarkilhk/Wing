@@ -1,3 +1,4 @@
+import '../models/composer_citation.dart';
 import '../models/composer_reference.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -18,6 +19,7 @@ class _DraftWrites {
 class ComposerDraftSnapshot {
   final String text;
   final List<ComposerReference> references;
+  final List<ComposerCitation> citations;
   final List<AttachmentDraft> attachments;
   final bool submissionUncertain;
   final List<QueuedPromptDraft> queuedPrompts;
@@ -27,6 +29,7 @@ class ComposerDraftSnapshot {
   const ComposerDraftSnapshot({
     required this.text,
     this.references = const [],
+    this.citations = const [],
     required this.attachments,
     required this.submissionUncertain,
     this.queuedPrompts = const [],
@@ -133,6 +136,7 @@ class ComposerDraftStore {
     sessionId: sessionId,
     text: snapshot.text,
     references: snapshot.references,
+    citations: snapshot.citations,
     attachments: snapshot.attachments,
     submissionUncertain: snapshot.submissionUncertain,
     queuedPrompts: snapshot.queuedPrompts,
@@ -145,6 +149,7 @@ class ComposerDraftStore {
     required String sessionId,
     required String text,
     Iterable<ComposerReference> references = const [],
+    Iterable<ComposerCitation> citations = const [],
     required Iterable<AttachmentDraft> attachments,
     bool submissionUncertain = false,
     Iterable<QueuedPromptDraft> queuedPrompts = const [],
@@ -154,10 +159,12 @@ class ComposerDraftStore {
     final key = _recordKey(profileName, sessionId);
     final files = attachments.toList(growable: false);
     final queue = queuedPrompts.toList(growable: false);
+    final cited = citations.toList(growable: false);
     // Capture mutable attachment/queue state before waiting for an older write.
     // Typing in one conversation never reads or encodes another conversation.
     final encoded =
         text.isNotEmpty ||
+            cited.isNotEmpty ||
             files.isNotEmpty ||
             queue.isNotEmpty ||
             remoteFollowUp != null
@@ -167,6 +174,7 @@ class ComposerDraftStore {
               sessionId: sessionId,
               text: text,
               references: references.toList(growable: false),
+              citations: cited,
               attachments: files,
               submissionUncertain: submissionUncertain,
               queuedPrompts: queue,
@@ -210,6 +218,7 @@ class ComposerDraftStore {
               sessionId: toSessionId,
               text: snapshot.text,
               references: snapshot.references,
+              citations: snapshot.citations,
               attachments: snapshot.attachments,
               submissionUncertain: snapshot.submissionUncertain,
               queuedPrompts: snapshot.queuedPrompts,
@@ -300,6 +309,7 @@ class ComposerDraftStore {
     return ComposerDraftSnapshot(
       text: text,
       references: ComposerReference.decode(record['references']),
+      citations: ComposerCitation.decodeList(record['citations']),
       attachments: await _decodeAttachments(
         rawAttachments,
         forNewSession: forNewSession,
@@ -323,6 +333,7 @@ class ComposerDraftStore {
     required Iterable<AttachmentDraft> attachments,
     required bool submissionUncertain,
     required Iterable<ComposerReference> references,
+    Iterable<ComposerCitation> citations = const [],
     required Iterable<QueuedPromptDraft> queuedPrompts,
     required bool queuePaused,
     RemoteFollowUpContext? remoteFollowUp,
@@ -331,6 +342,8 @@ class ComposerDraftStore {
     'session': sessionId,
     'text': text,
     'references': references.map((r) => r.toJson()).toList(),
+    if (citations.isNotEmpty)
+      'citations': citations.map((c) => c.toJson()).toList(),
     'submission_uncertain': submissionUncertain,
     'queue': queuedPrompts.map(_encodeQueuedPrompt).toList(),
     'queue_paused': queuePaused,
@@ -382,6 +395,8 @@ class ComposerDraftStore {
       'submission_payload': prompt.submissionPayload,
     if (prompt.replyTo != null) 'reply_to': prompt.replyTo!.toJson(),
     'references': prompt.references.map((r) => r.toJson()).toList(),
+    if (prompt.citations.isNotEmpty)
+      'citations': prompt.citations.map((c) => c.toJson()).toList(),
     'attachments': prompt.attachments.map(_encodeAttachment).toList(),
     if (prompt.submissionUncertain) 'submission_uncertain': true,
   };
@@ -408,12 +423,16 @@ class ComposerDraftStore {
           rawAttachments,
           forNewSession: forNewSession,
         );
-        if (text.trim().isNotEmpty || attachments.isNotEmpty) {
+        final citations = ComposerCitation.decodeList(record['citations']);
+        if (text.trim().isNotEmpty ||
+            citations.isNotEmpty ||
+            attachments.isNotEmpty) {
           queued.add(
             QueuedPromptDraft(
               text: text,
               voiceContext: record['voice_context'] as String?,
               references: ComposerReference.decode(record['references']),
+              citations: citations,
               attachments: attachments,
               submissionUncertain: submissionUncertain == true,
               submissionId: record['submission_id'] as String?,

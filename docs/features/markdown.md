@@ -12,7 +12,7 @@ Feature ID: `markdown`.
 - Historical `wing-email-draft` fences open their exact saved versions from
   the originating conversation. New drafts arrive as native Hermes cards in
   [`conversation.email-draft`](conversation.md#structured-email-draft-verification).
-- `markdown.copy` — Select or copy exact code, Markdown blockquotes and output.
+- `markdown.copy` — Select or copy exact code, Markdown blockquotes and output; in writable conversations, selecting text in prose, tables, user bubbles or code blocks also offers **Cite** (**Cite selection** icon in code blocks) to stage the passage as a composer citation chip.
 - `markdown.reuse` — Retain current content through asynchronous rendering.
 
 ## How to get to it (user POV)
@@ -26,7 +26,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/markdown_inline_parser_test.dart test/markdown_segment_correctness_test.dart test/markdown_parse_worker_test.dart test/markdown_phone_content_test.dart test/phone_reading_test.dart test/profile_conversation_ui_test.dart test/web_preview_test.dart test/profile_markdown_style_test.dart test/growing_markdown_text_test.dart test/block_reusing_markdown_body_test.dart
+  flutter test --no-pub test/markdown_inline_parser_test.dart test/markdown_segment_correctness_test.dart test/markdown_parse_worker_test.dart test/markdown_phone_content_test.dart test/phone_reading_test.dart test/profile_conversation_ui_test.dart test/web_preview_test.dart test/profile_markdown_style_test.dart test/growing_markdown_text_test.dart test/block_reusing_markdown_body_test.dart test/composer_citation_test.dart
   ```
 
   The file-reference regression is also covered by:

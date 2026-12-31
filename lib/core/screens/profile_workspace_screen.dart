@@ -12,6 +12,7 @@ import 'administration/admin_health_alerts.dart';
 import 'administration/provider_recovery_routes.dart';
 import '../models/gateway_approval.dart' show GatewayApprovalChoice;
 import '../models/reading_snapshot_message.dart' show MessageReplyQuote;
+import '../models/composer_citation.dart';
 import '../models/composer_reference.dart';
 import '../models/remote_agent.dart';
 import '../services/remote_agents_repository.dart';
@@ -3994,6 +3995,19 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           },
           onOpenReplyTarget: (quote) =>
               unawaited(_openReplyTarget(chat, quote)),
+          onCite:
+              chat.readOnlyReason == null &&
+                  !chat.readingInboxResult &&
+                  !_voiceInput.active &&
+                  chat.composer.actions().canEditText
+              ? (selectedText) {
+                  unawaited(
+                    controller.addCitation(chat, selectedText).then((added) {
+                      if (added && mounted) _composerFocus.requestFocus();
+                    }),
+                  );
+                }
+              : null,
           onFollowUpRemoteReport: chat.readOnlyReason == null
               ? (report) => _stageRemoteFollowUp(
                   chat,
@@ -4804,6 +4818,14 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 dock: _showLiveWorkDock(chat) ? _composerWorkDock(chat) : null,
                 replyingTo: controller.replyingTo(chat),
                 onClearReply: () => controller.clearReplyingTo(chat),
+                citations: chat.composer.observation.citations,
+                onRemoveCitation: chat.composer.actions().canEditText
+                    ? (id) => unawaited(controller.removeCitation(chat, id))
+                    : null,
+                onUpdateCitationNote: chat.composer.actions().canEditText
+                    ? (id, note) =>
+                          unawaited(controller.updateCitationNote(chat, id, note))
+                    : null,
                 beforeField: [
                   if (chat.composer.observation.editingEntry == null &&
                       controller.remoteFollowUp(chat) != null)
@@ -5493,7 +5515,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 : prompt.serverOwned
                 ? 'Cancel delivery of this message to Hermes? It will be removed from the queue.'
                 : 'Remove this unsent message from the queue?',
-            prompt.text,
+            formatPromptWithCitations(prompt.citations, prompt.text),
             ...prompt.attachments.map((attachment) => attachment.name),
           ].where((part) => part.isNotEmpty).join('\n\n'),
         ),
@@ -5556,10 +5578,16 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
                           ),
-                          if (selected.text.isNotEmpty)
+                          if (formatPromptWithCitations(
+                            selected.citations,
+                            selected.text,
+                          ).isNotEmpty)
                             ToolDetailCopyButton(
                               label: 'Copy queued message',
-                              text: selected.text,
+                              text: formatPromptWithCitations(
+                                selected.citations,
+                                selected.text,
+                              ),
                             ),
                           StudioButtonPress(
                             child: IconButton(
@@ -5587,10 +5615,16 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                                 const Text(
                                   'Delivery is unconfirmed. Check conversation history before retrying.',
                                 ),
-                              if (selected.text.isNotEmpty)
+                              if (formatPromptWithCitations(
+                                selected.citations,
+                                selected.text,
+                              ).isNotEmpty)
                                 viewportSelection(
                                   SelectableText(
-                                    selected.text,
+                                    formatPromptWithCitations(
+                                      selected.citations,
+                                      selected.text,
+                                    ),
                                     selectionWidthStyle: .tight,
                                   ),
                                 ),

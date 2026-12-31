@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/bots.dart';
+import 'package:wing/core/models/composer_citation.dart';
 import 'package:wing/core/models/composer_reference.dart';
 import 'package:wing/core/models/transcript_message.dart';
 import 'package:wing/core/models/user_message_content.dart';
@@ -38,6 +39,7 @@ class _FailingDraftPreferences extends BotsPreferences {
     String roomId,
     String text,
     List<ComposerReference> references, {
+    List<ComposerCitation> citations = const [],
     List<BotGroupAttachment> attachments = const [],
     String? pendingEventId,
     String? pendingWireText,
@@ -50,6 +52,7 @@ class _FailingDraftPreferences extends BotsPreferences {
       roomId,
       text,
       references,
+      citations: citations,
       attachments: attachments,
       pendingEventId: pendingEventId,
       pendingWireText: pendingWireText,

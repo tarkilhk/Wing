@@ -5227,6 +5227,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/models/composer_citation.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/models/composer_reference.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -7652,6 +7657,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/widgets/composer_citation_strip.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/widgets/composer_icon_button.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -8055,6 +8065,11 @@
       "path": "lib/core/widgets/scroll_capture_viewport.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/widgets/selection_cite_scope.dart",
+      "area": "lib",
+      "provenance": "tracked"
     },
     {
       "path": "lib/core/widgets/selection_viewport.dart",
@@ -9108,6 +9123,11 @@
     },
     {
       "path": "test/composer_attachment_preparation_test.dart",
+      "area": "test",
+      "provenance": "tracked"
+    },
+    {
+      "path": "test/composer_citation_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -13161,6 +13181,7 @@
         "lib/core/widgets/composer_action_button.dart",
         "lib/core/widgets/composer_action_settings.dart",
         "lib/core/widgets/composer_attachment_tile.dart",
+        "lib/core/widgets/composer_citation_strip.dart",
         "lib/core/widgets/composer_scrub.dart",
         "lib/core/widgets/config_backup_actions.dart",
         "lib/core/widgets/config_backup_card.dart",
@@ -13670,6 +13691,7 @@
         "test/chat_profile_bar_test.dart",
         "test/command_feedback_test.dart",
         "test/composer_action_settings_test.dart",
+        "test/composer_citation_test.dart",
         "test/composer_draft_record_work_test.dart",
         "test/composer_draft_store_test.dart",
         "test/config_backup_service_test.dart",
@@ -14244,6 +14266,7 @@
         "test/completed_setup_view_guard_test.dart",
         "test/composer_action_button_test.dart",
         "test/composer_action_settings_test.dart",
+        "test/composer_citation_test.dart",
         "test/composer_draft_record_work_test.dart",
         "test/composer_draft_store_test.dart",
         "test/composer_references_test.dart",
