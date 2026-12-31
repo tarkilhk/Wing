@@ -78,7 +78,7 @@ Tap the quota indicator above your message to check the account you're using and
 
 Wing adapts to the window on foldables, tablets, Chromebooks, and Android desktops. Open a run beside its schedule, or preview a file without leaving the search results. With a keyboard, press **Ctrl+Enter** to send.
 
-[![Three-pane Routines workspace showing schedules, task details, and selected run](website/assets/screenshots/routines-wide.png)](https://tarkilhk.github.io/Wing/wing-2.html#desktop)
+[![Three-pane Routines workspace showing schedules, task details, and selected run](website/assets/screenshots/routines-wide.png)](https://tarkilhk.github.io/Wing/workspaces.html#desktop)
 
 ## Help and contribute
 
