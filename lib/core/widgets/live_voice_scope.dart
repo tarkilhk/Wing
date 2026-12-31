@@ -250,11 +250,12 @@ class _LiveVoiceDockState extends State<LiveVoiceDock> {
         icon: icon,
       ),
     );
-    final controls = Row(
-      mainAxisSize: MainAxisSize.min,
+    final controls = Wrap(
       spacing: 2,
+      runSpacing: 2,
+      alignment: WrapAlignment.end,
       children: [
-        if (voice.videoReady)
+        if (voice.videoReady) ...[
           action(
             voice.videoSource.isCamera ? 'Stop camera' : 'Share camera',
             Icon(
@@ -268,6 +269,22 @@ class _LiveVoiceDockState extends State<LiveVoiceDock> {
             selected: voice.videoSource.isCamera,
             toggled: voice.videoSource.isCamera,
           ),
+          action(
+            voice.videoSource.isScreen
+                ? 'Stop sharing screen'
+                : 'Share screen',
+            Icon(
+              voice.videoSource.isScreen
+                  ? Icons.stop_screen_share_outlined
+                  : Icons.screen_share_outlined,
+            ),
+            voice.busy || voice.videoChanging
+                ? null
+                : () => unawaited(voice.toggleScreenShare()),
+            selected: voice.videoSource.isScreen,
+            toggled: voice.videoSource.isScreen,
+          ),
+        ],
         action(
           voice.muted ? 'Unmute voice' : 'Mute voice',
           Icon(voice.muted ? Icons.mic_off_outlined : Icons.mic_none),
@@ -341,7 +358,7 @@ class _LiveVoiceDockState extends State<LiveVoiceDock> {
                   builder: (context, constraints) {
                     final large =
                         MediaQuery.textScalerOf(context).scale(14) >= 21;
-                    final minRowWidth = voice.videoReady ? 320.0 : 280.0;
+                    final minRowWidth = voice.videoReady ? 380.0 : 280.0;
                     return large || constraints.maxWidth < minRowWidth
                         ? Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -407,6 +424,40 @@ class _LiveVoiceDockState extends State<LiveVoiceDock> {
                         () => setState(() => _hidePreview = !_hidePreview),
                         selected: _hidePreview,
                         toggled: _hidePreview,
+                      ),
+                    ],
+                  ),
+                ],
+                if (voice.videoSource.isScreen) ...[
+                  const SizedBox(height: 6),
+                  Divider(height: 1, color: colors.outlineVariant),
+                  const SizedBox(height: 6),
+                  Row(
+                    key: const ValueKey('live-voice-screen-strip'),
+                    children: [
+                      Icon(
+                        Icons.screen_share_outlined,
+                        size: 18,
+                        color: colors.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Sharing screen',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: colors.primary,
+                          ),
+                        ),
+                      ),
+                      action(
+                        'Stop sharing screen',
+                        const Icon(Icons.stop_screen_share_outlined),
+                        voice.busy || voice.videoChanging
+                            ? null
+                            : () => unawaited(voice.stopVideo()),
+                        danger: true,
                       ),
                     ],
                   ),
@@ -556,7 +607,10 @@ class _LiveVoiceStatusState extends State<_LiveVoiceStatus> {
     final label = widget.opening
         ? 'Opening voice chat'
         : voice.videoChanging
-        ? 'Updating camera'
+        ? (voice.pendingVideoSource == LiveVideoSource.screen ||
+                  voice.videoSource.isScreen
+              ? 'Updating screen share'
+              : 'Updating camera')
         : voice.audioChanging
         ? 'Updating voice audio'
         : _semanticStatus(status, stats, voice.phase);
@@ -576,6 +630,8 @@ class _LiveVoiceStatusState extends State<_LiveVoiceStatus> {
               Icon(
                 voice.muted
                     ? Icons.mic_off_outlined
+                    : voice.videoSource.isScreen
+                    ? Icons.screen_share_outlined
                     : voice.videoSource.isCamera
                     ? Icons.videocam_outlined
                     : Icons.graphic_eq,
@@ -613,7 +669,9 @@ class _LiveVoiceStatusState extends State<_LiveVoiceStatus> {
   ) {
     final parts = <String>[muted ? 'Muted' : 'Voice', elapsed];
     if (stats != null) {
-      if (videoSource.isCamera) {
+      if (videoSource.isScreen) {
+        parts.add('Screen ${_formatMmSs(stats.videoSeconds)}');
+      } else if (videoSource.isCamera) {
         parts.add('Cam ${_formatMmSs(stats.videoSeconds)}');
       } else if (stats.videoSeconds > 0) {
         parts.add('Vid ${_formatMmSs(stats.videoSeconds)}');

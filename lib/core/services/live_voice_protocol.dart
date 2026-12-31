@@ -20,10 +20,12 @@ enum LiveVoiceLane { subscription, apiKey, nous, unknown }
 enum LiveVideoSource {
   none,
   cameraBack,
-  cameraFront;
+  cameraFront,
+  screen;
 
   bool get isCamera =>
       this == LiveVideoSource.cameraBack || this == LiveVideoSource.cameraFront;
+  bool get isScreen => this == LiveVideoSource.screen;
   bool get isActive => this != LiveVideoSource.none;
 }
 

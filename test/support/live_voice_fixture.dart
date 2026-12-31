@@ -141,7 +141,10 @@ class VoiceTransportFixture implements LiveVoiceTransport {
       videoPreviewNotifier;
 
   @override
-  Future<void> setVideoSource(LiveVideoSource source) async {
+  Future<void> setVideoSource(
+    LiveVideoSource source, {
+    Future<void> Function()? onScreenShareConsentGranted,
+  }) async {
     videoSources.add(source);
     final gate = videoGate;
     if (gate != null && source.isActive) {
@@ -151,7 +154,10 @@ class VoiceTransportFixture implements LiveVoiceTransport {
     if (err != null && source.isActive) {
       throw err;
     }
-    videoPreviewNotifier.value = source.isActive
+    if (source.isScreen) {
+      await onScreenShareConsentGranted?.call();
+    }
+    videoPreviewNotifier.value = source.isCamera
         ? LiveVoiceVideoPreview(
             source: source,
             mirror: source == LiveVideoSource.cameraFront,
@@ -249,6 +255,8 @@ class VoiceTransportFixture implements LiveVoiceTransport {
 
 class VoiceBackgroundFixture implements LiveVoiceBackground {
   bool running = false;
+  bool screenSharing = false;
+  final screenSharingHistory = <bool>[];
   late void Function(String) action;
   @override
   Future<void> start(
@@ -258,13 +266,21 @@ class VoiceBackgroundFixture implements LiveVoiceBackground {
   ) async {
     this.action = action;
     running = true;
+    screenSharing = false;
   }
 
   @override
   Future<void> muted(bool value) async {}
   @override
+  Future<void> setScreenSharing(bool active) async {
+    screenSharing = active;
+    screenSharingHistory.add(active);
+  }
+
+  @override
   Future<void> stop() async {
     running = false;
+    screenSharing = false;
   }
 }
 

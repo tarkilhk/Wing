@@ -210,7 +210,10 @@ class WebRtcLiveVoiceTransport implements LiveVoiceTransport {
   }
 
   @override
-  Future<void> setVideoSource(LiveVideoSource source) async {
+  Future<void> setVideoSource(
+    LiveVideoSource source, {
+    Future<void> Function()? onScreenShareConsentGranted,
+  }) async {
     final videoAttempt = ++_videoAttempt;
     bool current() => !_closed && videoAttempt == _videoAttempt;
 
@@ -221,6 +224,67 @@ class WebRtcLiveVoiceTransport implements LiveVoiceTransport {
     if (_closed || _videoTransceiver == null) {
       throw StateError('No negotiated video sender is available.');
     }
+
+    if (source.isScreen) {
+      // Stop any active camera before requesting fresh MediaProjection consent
+      // so cancellation or switching leaves no leaked hardware camera.
+      await _detachAndStopVideo();
+      if (!current() || _videoTransceiver == null) return;
+      final bool granted;
+      try {
+        granted = await Helper.requestCapturePermission();
+      } catch (_) {
+        throw const LiveVoiceVideoPermissionException(
+          'Allow screen sharing to show your screen during this voice call.',
+        );
+      }
+      if (!current()) return;
+      if (!granted) {
+        throw const LiveVoiceVideoPermissionException(
+          'Allow screen sharing to show your screen during this voice call.',
+        );
+      }
+      await onScreenShareConsentGranted?.call();
+      if (!current() || _videoTransceiver == null) return;
+
+      final stream = await navigator.mediaDevices.getDisplayMedia({
+        'audio': false,
+        'video': true,
+      });
+      if (!current() || _videoTransceiver == null) {
+        await _stopStream(stream);
+        return;
+      }
+      final track = stream.getVideoTracks().firstOrNull;
+      if (track == null) {
+        await _stopStream(stream);
+        throw StateError('Screen capture did not provide a video track.');
+      }
+      try {
+        await _videoTransceiver!.sender.replaceTrack(track);
+        await _configureVideoSender(screen: true);
+        if (!current()) {
+          await _detachTrackQuietly();
+          await _stopStream(stream);
+          return;
+        }
+        _videoStream = stream;
+        _activeVideoSource = source;
+        if (!_closed) _videoPreview.value = null;
+      } catch (_) {
+        await _detachTrackQuietly();
+        await _stopStream(stream);
+        rethrow;
+      }
+      return;
+    }
+
+    // Release any existing screen or camera stream before requesting camera
+    // permission so a denial never leaves an active screen track transmitting
+    // and front/rear camera switches never overlap on single-camera hardware.
+    await _detachAndStopVideo();
+    if (!current() || _videoTransceiver == null) return;
+
     final granted = await AndroidVoice.channel.invokeMethod<bool>(
       'requestCameraPermission',
     );
@@ -230,10 +294,6 @@ class WebRtcLiveVoiceTransport implements LiveVoiceTransport {
         'Allow camera access in Android app permissions to share live video.',
       );
     }
-    // Release any existing camera before opening the replacement camera:
-    // many Android devices cannot hold front and rear cameras concurrently.
-    await _detachAndStopVideo();
-    if (!current() || _videoTransceiver == null) return;
 
     final stream = await navigator.mediaDevices.getUserMedia({
       'audio': false,
@@ -257,6 +317,7 @@ class WebRtcLiveVoiceTransport implements LiveVoiceTransport {
     }
     try {
       await _videoTransceiver!.sender.replaceTrack(track);
+      await _configureVideoSender(screen: false);
       if (!current()) {
         await _detachTrackQuietly();
         await _stopStream(stream);
@@ -269,6 +330,23 @@ class WebRtcLiveVoiceTransport implements LiveVoiceTransport {
       await _detachTrackQuietly();
       await _stopStream(stream);
       rethrow;
+    }
+  }
+
+  Future<void> _configureVideoSender({required bool screen}) async {
+    final sender = _videoTransceiver?.sender;
+    if (sender == null) return;
+    try {
+      final params = sender.parameters;
+      final encodings = params.encodings;
+      if (encodings == null || encodings.isEmpty) return;
+      for (final encoding in encodings) {
+        encoding.maxFramerate = screen ? 10 : 15;
+        encoding.maxBitrate = 1500000;
+      }
+      await sender.setParameters(params);
+    } catch (_) {
+      // Keep default sender parameters if the platform rejects tuning.
     }
   }
 
@@ -470,6 +548,9 @@ class AndroidLiveVoiceBackground implements LiveVoiceBackground {
 
   @override
   Future<void> muted(bool value) => _channel.invokeMethod('muted', value);
+  @override
+  Future<void> setScreenSharing(bool active) =>
+      _channel.invokeMethod<void>('setScreenSharing', active);
   @override
   Future<void> stop() async {
     await _channel.invokeMethod<void>('stop');

@@ -358,9 +358,56 @@ void main() {
       // App backgrounding stops camera while keeping voice connected.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
       expect(voice.videoSource, LiveVideoSource.none);
       expect(voice.phase, LiveVoicePhase.listening);
       expect(find.byKey(const ValueKey('live-voice-camera-strip')), findsNothing);
+
+      // Share screen shows immediate pending feedback, compact strip without
+      // recursive preview, survives app backgrounding, and stops cleanly from
+      // the Android notification action.
+      expect(find.byTooltip('Share screen'), findsOneWidget);
+      final screenGate = Completer<void>();
+      transport.videoGate = screenGate;
+      await tester.tap(find.byTooltip('Share screen'));
+      await tester.pump();
+      expect(voice.videoChanging, isTrue);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.label == 'Updating screen share',
+        ),
+        findsOneWidget,
+      );
+      screenGate.complete();
+      await tester.pumpAndSettle();
+      transport.videoGate = null;
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('live-voice-screen-strip')), findsOneWidget);
+      expect(find.text('Sharing screen'), findsOneWidget);
+      expect(find.textContaining('Screen 00:00'), findsOneWidget);
+      expect(find.byKey(const ValueKey('live-voice-camera-preview')), findsNothing);
+
+      // Leaving Wing while screen sharing must keep screen share running.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(voice.videoSource, LiveVideoSource.screen);
+      expect(find.byKey(const ValueKey('live-voice-screen-strip')), findsOneWidget);
+
+      // Stopping from the screen strip clears sharing while keeping audio live.
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('live-voice-screen-strip')),
+          matching: find.byTooltip('Stop sharing screen'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(voice.videoSource, LiveVideoSource.none);
+      expect(voice.phase, LiveVoicePhase.listening);
+      expect(find.byKey(const ValueKey('live-voice-screen-strip')), findsNothing);
 
       await tester.pumpWidget(const SizedBox());
       await voice.end();

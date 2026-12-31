@@ -874,7 +874,7 @@ void main() {
       transport.videoError = null;
       await voice.end();
 
-      // Subscription / audio-only calls ignore camera toggles cleanly.
+      // Subscription / audio-only calls ignore camera and screen toggles cleanly.
       final subChat = VoiceChatFixture(protocol: 'frameless_bidi');
       addTearDown(subChat.dispose);
       final countBefore = transport.videoSources.length;
@@ -882,8 +882,206 @@ void main() {
       await settleVoice();
       expect(voice.videoReady, isFalse);
       await voice.toggleCamera();
+      await voice.toggleScreenShare();
       expect(transport.videoSources, hasLength(countBefore));
       await voice.end();
+    },
+  );
+
+  test(
+    'screen share promotes/demotes FGS, survives backgrounding, recovers OS/notification revocation, and signals video-off on next user speech',
+    () async {
+      const h264Answer =
+          'v=0\r\n'
+          'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'
+          'm=video 9 UDP/TLS/RTP/SAVPF 102\r\n'
+          'a=recvonly\r\n'
+          'a=rtpmap:102 H264/90000\r\n';
+      final apiChat = VoiceChatFixture(
+        protocol: 'live',
+        answerSdp: h264Answer,
+      );
+      addTearDown(apiChat.dispose);
+      await voice.start(apiChat);
+      await settleVoice();
+      expect(voice.videoReady, isTrue);
+
+      // Start camera first, then switch directly to screen share (mutual exclusion).
+      await voice.toggleCamera();
+      expect(voice.videoSource, LiveVideoSource.cameraBack);
+      expect(background.screenSharing, isFalse);
+
+      await voice.toggleScreenShare();
+      expect(voice.videoSource, LiveVideoSource.screen);
+      expect(voice.videoPreview.value, isNull);
+      expect(background.screenSharing, isTrue);
+
+      // App backgrounding must keep active screen sharing running.
+      await voice.pauseVideoForBackground();
+      expect(voice.videoSource, LiveVideoSource.screen);
+      expect(background.screenSharing, isTrue);
+
+      // OS revocation stops screen sharing, demotes FGS, keeps audio live,
+      // and holds the video-off note until user speech (no idle unprompted reply).
+      final sentBeforeRevoke = transport.sent.length;
+      background.action('screenShareRevoked');
+      await settleVoice();
+      expect(voice.videoSource, LiveVideoSource.none);
+      expect(voice.phase, LiveVoicePhase.listening);
+      expect(background.screenSharing, isFalse);
+      expect(transport.sent, hasLength(sentBeforeRevoke));
+
+      // Next user speech flushes the held video-off context note once.
+      transport.event({
+        'type': 'session.input_transcript.delta',
+        'delta': 'Can you still see my screen?',
+      });
+      await settleVoice();
+      expect(
+        transport.sent.any(
+          (event) =>
+              event['type'] == 'session.thinking.append' &&
+              (event['content'] as String).contains(
+                'stopped sharing their screen',
+              ),
+        ),
+        isTrue,
+      );
+
+      // Switching back from screen share to camera demotes FGS cleanly.
+      await voice.toggleScreenShare();
+      expect(voice.videoSource, LiveVideoSource.screen);
+      expect(background.screenSharing, isTrue);
+      await voice.toggleCamera();
+      expect(voice.videoSource, LiveVideoSource.cameraBack);
+      expect(background.screenSharing, isFalse);
+
+      // Stopping camera and resuming camera before user speaks clears stale off note.
+      await voice.toggleCamera();
+      expect(voice.videoSource, LiveVideoSource.none);
+      await voice.toggleCamera();
+      expect(voice.videoSource, LiveVideoSource.cameraBack);
+      final sentCount = transport.sent.length;
+      transport.event({
+        'type': 'session.input_transcript.delta',
+        'delta': 'Now look at this',
+      });
+      await settleVoice();
+      expect(
+        transport.sent.skip(sentCount).any(
+          (event) =>
+              event['type'] == 'session.thinking.append' &&
+              (event['content'] as String).contains('turned off their camera'),
+        ),
+        isFalse,
+      );
+
+      // Notification stopSharing stops active screen sharing and keeps audio live.
+      await voice.toggleScreenShare();
+      expect(voice.videoSource, LiveVideoSource.screen);
+      expect(background.screenSharing, isTrue);
+      background.action('stopSharing');
+      await settleVoice();
+      expect(voice.videoSource, LiveVideoSource.none);
+      expect(voice.phase, LiveVoicePhase.listening);
+      expect(background.screenSharing, isFalse);
+
+      // Pending screen-share consent is NOT cancelled by app backgrounding.
+      final gate = Completer<void>();
+      transport.videoGate = gate;
+      final pendingScreen = voice.toggleScreenShare();
+      expect(voice.videoChanging, isTrue);
+      expect(voice.pendingVideoSource, LiveVideoSource.screen);
+      await voice.pauseVideoForBackground();
+      gate.complete();
+      await pendingScreen;
+      transport.videoGate = null;
+      expect(voice.videoSource, LiveVideoSource.screen);
+      expect(background.screenSharing, isTrue);
+
+      // Stop and verify consent denial leaves FGS demoted and audio live.
+      await voice.stopVideo();
+      expect(background.screenSharing, isFalse);
+      transport.videoError = const LiveVoiceVideoPermissionException(
+        'Allow screen sharing to show your screen during this voice call.',
+      );
+      await voice.toggleScreenShare();
+      expect(voice.videoSource, LiveVideoSource.none);
+      expect(voice.phase, LiveVoicePhase.listening);
+      expect(background.screenSharing, isFalse);
+      expect(voice.error, contains('Allow screen sharing'));
+      transport.videoError = null;
+
+      // Switching screen -> camera when camera permission is denied MUST detach
+      // the outbound screen track so screen transmission cannot leak.
+      await voice.toggleScreenShare();
+      expect(voice.videoSource, LiveVideoSource.screen);
+      transport.videoError = const LiveVoiceVideoPermissionException(
+        'Allow camera access in Android app permissions to share live video.',
+      );
+      await voice.toggleCamera();
+      expect(voice.videoSource, LiveVideoSource.none);
+      expect(background.screenSharing, isFalse);
+      expect(transport.videoSources.last, LiveVideoSource.none);
+      transport.videoError = null;
+
+      // Switching screen -> camera must NOT be preempted by a revocation event
+      // emitted while tearing down the old screen virtual display.
+      await voice.toggleScreenShare();
+      expect(voice.videoSource, LiveVideoSource.screen);
+      final switchGate = Completer<void>();
+      transport.videoGate = switchGate;
+      final switchToCam = voice.toggleCamera();
+      background.action('screenShareRevoked');
+      switchGate.complete();
+      await switchToCam;
+      transport.videoGate = null;
+      expect(voice.videoSource, LiveVideoSource.cameraBack);
+      expect(background.screenSharing, isFalse);
+
+      // Switching camera -> screen must NOT be cancelled if the consent dialog
+      // triggers an app pause while camera was the previous source.
+      final consentGate = Completer<void>();
+      transport.videoGate = consentGate;
+      final switchToScreen = voice.toggleScreenShare();
+      await voice.pauseVideoForBackground();
+      consentGate.complete();
+      await switchToScreen;
+      transport.videoGate = null;
+      expect(voice.videoSource, LiveVideoSource.screen);
+      expect(background.screenSharing, isTrue);
+
+      await voice.end();
+    },
+  );
+
+  test(
+    'hang-up completes and stops foreground service even if a video consent future never settles',
+    () async {
+      const h264Answer =
+          'v=0\r\n'
+          'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'
+          'm=video 9 UDP/TLS/RTP/SAVPF 102\r\n'
+          'a=recvonly\r\n'
+          'a=rtpmap:102 H264/90000\r\n';
+      final apiChat = VoiceChatFixture(
+        protocol: 'live',
+        answerSdp: h264Answer,
+      );
+      addTearDown(apiChat.dispose);
+      await voice.start(apiChat);
+      await settleVoice();
+
+      final stuckConsent = Completer<void>();
+      transport.videoGate = stuckConsent;
+      unawaited(voice.toggleScreenShare());
+      await settleVoice();
+      expect(voice.videoChanging, isTrue);
+
+      await voice.end();
+      expect(voice.phase, LiveVoicePhase.idle);
+      expect(background.running, isFalse);
+      transport.videoGate = null;
     },
   );
 }

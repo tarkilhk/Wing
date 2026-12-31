@@ -53,7 +53,10 @@ abstract interface class LiveVoiceTransport {
   });
   bool get hasVideoSender;
   ValueListenable<LiveVoiceVideoPreview?> get videoPreview;
-  Future<void> setVideoSource(LiveVideoSource source);
+  Future<void> setVideoSource(
+    LiveVideoSource source, {
+    Future<void> Function()? onScreenShareConsentGranted,
+  });
   Future<void> answer(String sdp);
   Future<void> send(Map<String, dynamic> event);
   Future<void> mute(bool muted);
@@ -68,6 +71,7 @@ abstract interface class LiveVoiceBackground {
     void Function(String) action,
   );
   Future<void> muted(bool value);
+  Future<void> setScreenSharing(bool active);
   Future<void> stop();
 }
 
@@ -110,6 +114,8 @@ class LiveVoiceSession extends ChangeNotifier {
   bool get speaker => _speaker;
   bool get audioChanging => _audioChanging;
   LiveVideoSource get videoSource => _videoSource;
+  LiveVideoSource? get pendingVideoSource =>
+      _videoChanging ? _pendingVideoSource : null;
   bool get videoChanging => _videoChanging;
   ValueListenable<LiveVoiceVideoPreview?> get videoPreview => _videoPreview;
   String? get error => _error;
@@ -236,6 +242,7 @@ class LiveVoiceSession extends ChangeNotifier {
   bool _speaker = true;
   bool _audioChanging = false;
   LiveVideoSource _videoSource = LiveVideoSource.none;
+  LiveVideoSource _pendingVideoSource = LiveVideoSource.none;
   bool _videoChanging = false;
   int _videoGeneration = 0;
   final Stopwatch _videoWatch = Stopwatch();
@@ -260,6 +267,7 @@ class LiveVoiceSession extends ChangeNotifier {
   String _greeting = '';
   String? _releaseId;
   String? _heldWorkStatus;
+  String? _heldVideoStatus;
   bool _hasUserSpeech = false;
   int _generation = 0;
   bool _disposed = false;
@@ -320,6 +328,7 @@ class LiveVoiceSession extends ChangeNotifier {
       ..reset();
     _videoSecondsTotal = 0;
     _videoSource = LiveVideoSource.none;
+    _pendingVideoSource = LiveVideoSource.none;
     _videoChanging = false;
     ++_videoGeneration;
     _detachPreview();
@@ -331,6 +340,7 @@ class LiveVoiceSession extends ChangeNotifier {
     _input = _output = _recentSpeech = _greeting = '';
     _releaseId = null;
     _heldWorkStatus = null;
+    _heldVideoStatus = null;
     _hasUserSpeech = false;
     _pendingReplies.clear();
     _muted = false;
@@ -408,6 +418,14 @@ class LiveVoiceSession extends ChangeNotifier {
             );
           }
           if (action == 'mute') unawaited(toggleMute());
+          if (action == 'stopSharing' || action == 'screenShareRevoked') {
+            final stoppingScreen = _videoChanging
+                ? _pendingVideoSource.isScreen
+                : _videoSource.isScreen;
+            if (stoppingScreen) {
+              unawaited(_setVideoSource(LiveVideoSource.none, preempt: true));
+            }
+          }
         },
       );
       if (!current()) return;
@@ -537,6 +555,11 @@ class LiveVoiceSession extends ChangeNotifier {
           if (held != null) {
             _heldWorkStatus = null;
             unawaited(_send(_protocol.context(held)));
+          }
+          final heldVideo = _heldVideoStatus;
+          if (heldVideo != null) {
+            _heldVideoStatus = null;
+            unawaited(_send(_protocol.context(heldVideo)));
           }
         }
         var accumulated = parsed.user ? _input : _output;
@@ -760,6 +783,15 @@ class LiveVoiceSession extends ChangeNotifier {
     _videoSource.isCamera ? LiveVideoSource.none : LiveVideoSource.cameraBack,
   );
 
+  Future<void> toggleScreenShare() => _setVideoSource(
+    _videoSource.isScreen ? LiveVideoSource.none : LiveVideoSource.screen,
+  );
+
+  Future<void> stopVideo() {
+    if (!_videoSource.isActive && !_videoChanging) return Future.value();
+    return _setVideoSource(LiveVideoSource.none, preempt: true);
+  }
+
   Future<void> flipCamera() {
     if (!_videoSource.isCamera) return Future.value();
     return _setVideoSource(
@@ -770,13 +802,38 @@ class LiveVoiceSession extends ChangeNotifier {
   }
 
   /// Stops and disposes active or pending camera capture when Wing leaves the
-  /// foreground (Home, app switch, screen lock) while keeping live audio active.
+  /// foreground (Home, app switch, screen lock) while keeping live audio and
+  /// intentional screen sharing active.
   Future<void> pauseVideoForBackground() {
-    if (!active ||
-        (!_videoSource.isCamera && !_videoChanging)) {
+    if (!active) return Future.value();
+    final stoppingCamera = _videoChanging
+        ? _pendingVideoSource.isCamera
+        : _videoSource.isCamera;
+    if (!stoppingCamera) {
       return Future.value();
     }
     return _setVideoSource(LiveVideoSource.none, preempt: true);
+  }
+
+  void _announceVideoStopped(LiveVideoSource previous) {
+    if (!previous.isActive || _phase != LiveVoicePhase.listening) return;
+    final note = previous.isScreen
+        ? 'The user stopped sharing their screen. You can no longer see their screen until they share video again.'
+        : 'The user turned off their camera. You can no longer see their camera until they share video again.';
+    if (_protocol.isLiveApi) {
+      // Hold until the user speaks so Live API does not speak unprompted while idle.
+      _heldVideoStatus = note;
+    } else {
+      unawaited(_send(_protocol.context(note)));
+    }
+  }
+
+  Future<void> _demoteScreenSharingQuietly() async {
+    try {
+      await background.setScreenSharing(false);
+    } catch (_) {
+      /* Keep live audio running even if service demotion fails. */
+    }
   }
 
   Future<void> _setVideoSource(
@@ -793,6 +850,7 @@ class LiveVoiceSession extends ChangeNotifier {
     final generation = _generation;
     final videoGeneration = ++_videoGeneration;
     _pauseVideoClock();
+    _pendingVideoSource = target;
     _videoChanging = true;
     _changed();
     if (_disposed ||
@@ -819,9 +877,20 @@ class LiveVoiceSession extends ChangeNotifier {
         videoGeneration == _videoGeneration;
     if (!current()) return;
     final transport = _transport;
+    final previousSource = _videoSource;
+    var promotedScreenShare = false;
     try {
       if (transport == null) return;
-      await transport.setVideoSource(target);
+      await transport.setVideoSource(
+        target,
+        onScreenShareConsentGranted: target.isScreen
+            ? () async {
+                if (!current()) throw StateError('Video request superseded');
+                await background.setScreenSharing(true);
+                promotedScreenShare = true;
+              }
+            : null,
+      );
       if (!current()) {
         if (target.isActive && !_disposed && generation == _generation) {
           try {
@@ -830,21 +899,40 @@ class LiveVoiceSession extends ChangeNotifier {
             /* Best effort cleanup of superseded video acquisition. */
           }
         }
+        if (promotedScreenShare || previousSource.isScreen) {
+          await _demoteScreenSharingQuietly();
+        }
         return;
+      }
+      if (!target.isScreen && (promotedScreenShare || previousSource.isScreen)) {
+        await _demoteScreenSharingQuietly();
+        if (!current()) return;
       }
       _videoSource = target;
       if (target.isActive) {
+        _heldVideoStatus = null;
         _videoWatch
           ..reset()
           ..start();
+      } else if (previousSource.isActive) {
+        _announceVideoStopped(previousSource);
       }
     } on LiveVoiceVideoPermissionException catch (error) {
+      if (transport != null && previousSource.isActive) {
+        try {
+          await transport.setVideoSource(LiveVideoSource.none);
+        } catch (_) {
+          /* Never leave a prior outbound track live after a permission denial. */
+        }
+      }
+      if (promotedScreenShare || previousSource.isScreen) {
+        await _demoteScreenSharingQuietly();
+      }
       if (!current()) return;
       _videoSource = LiveVideoSource.none;
+      if (previousSource.isActive) _announceVideoStopped(previousSource);
       _error = error.message;
     } catch (_) {
-      if (!current()) return;
-      _videoSource = LiveVideoSource.none;
       if (transport != null) {
         try {
           await transport.setVideoSource(LiveVideoSource.none);
@@ -852,11 +940,20 @@ class LiveVoiceSession extends ChangeNotifier {
           /* Keep the audio call alive even if video cleanup fails. */
         }
       }
-      _error = target.isActive
+      if (promotedScreenShare || previousSource.isScreen) {
+        await _demoteScreenSharingQuietly();
+      }
+      if (!current()) return;
+      _videoSource = LiveVideoSource.none;
+      if (previousSource.isActive) _announceVideoStopped(previousSource);
+      _error = target.isScreen
+          ? 'Could not start screen sharing. The voice call is still connected.'
+          : target.isCamera
           ? 'Could not start the camera. The voice call is still connected.'
-          : 'Could not stop the camera cleanly.';
+          : 'Could not stop video sharing cleanly.';
     } finally {
       if (current()) {
+        _pendingVideoSource = LiveVideoSource.none;
         _videoChanging = false;
         _changed();
       }
@@ -888,6 +985,7 @@ class LiveVoiceSession extends ChangeNotifier {
     final releaseId = _releaseId;
     _releaseId = null;
     _heldWorkStatus = null;
+    _heldVideoStatus = null;
     conversation?.removeListener(_observeConversation);
     if (releaseId != null && conversation != null) {
       unawaited(conversation.releaseSession(releaseId));
@@ -900,7 +998,12 @@ class LiveVoiceSession extends ChangeNotifier {
     }
     await _starting;
     await _audioOperation;
-    await _videoOperation;
+    // Do not allow an abandoned platform consent dialog to stall hang-up or
+    // wake-lock release; late completions are fenced by _generation/_videoGeneration.
+    await _videoOperation?.timeout(
+      const Duration(seconds: 2),
+      onTimeout: () {},
+    );
     _audioOperation = null;
     _videoOperation = null;
     _transport = null;
@@ -915,6 +1018,7 @@ class LiveVoiceSession extends ChangeNotifier {
     _videoWatch.reset();
     _videoSecondsTotal = 0;
     _videoSource = LiveVideoSource.none;
+    _pendingVideoSource = LiveVideoSource.none;
     _videoChanging = false;
     _capabilities = null;
     _identity = null;
