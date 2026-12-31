@@ -265,11 +265,107 @@ void main() {
         if (!expectCost) {
           expect(find.textContaining('~\$'), findsNothing);
         }
+        expect(find.byTooltip('Share camera'), findsNothing);
         await tester.pumpWidget(const SizedBox());
         await voice.end();
         voice.dispose();
         chat.dispose();
       }
+    },
+  );
+
+  testWidgets(
+    'live voice dock shows icon-only camera controls, preview and background pause at 320dp 200 percent',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 720);
+      addTearDown(tester.view.reset);
+
+      const h264Answer =
+          'v=0\r\n'
+          'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'
+          'm=video 9 UDP/TLS/RTP/SAVPF 102\r\n'
+          'a=recvonly\r\n'
+          'a=rtpmap:102 H264/90000\r\n';
+      final chat = VoiceChatFixture(protocol: 'live', answerSdp: h264Answer);
+      final transport = VoiceTransportFixture();
+      final voice = LiveVoiceSession(
+        createTransport: () => transport,
+        background: VoiceBackgroundFixture(),
+      );
+      await voice.start(chat);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2.0)),
+            child: LiveVoiceScope(
+              session: voice,
+              openChat: (_) async {},
+              child: LiveVoiceLayout(child: child!),
+            ),
+          ),
+          home: const Scaffold(body: SizedBox.shrink()),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.byTooltip('Share camera'), findsOneWidget);
+      expect(find.byKey(const ValueKey('live-voice-camera-strip')), findsNothing);
+
+      // Hold camera open to verify immediate pending feedback.
+      final gate = Completer<void>();
+      transport.videoGate = gate;
+      await tester.tap(find.byTooltip('Share camera'));
+      await tester.pump();
+      expect(voice.videoChanging, isTrue);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.label == 'Updating camera',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      gate.complete();
+      await tester.pumpAndSettle();
+      transport.videoGate = null;
+
+      expect(tester.takeException(), isNull);
+      expect(find.byTooltip('Stop camera'), findsOneWidget);
+      expect(find.byKey(const ValueKey('live-voice-camera-strip')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('live-voice-camera-preview')),
+        findsOneWidget,
+      );
+      expect(find.text('Camera live · Back'), findsOneWidget);
+      expect(find.textContaining('Cam 00:00'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Switch camera'));
+      await tester.pumpAndSettle();
+      expect(find.text('Camera live · Front'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Hide camera preview'));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('live-voice-camera-preview')),
+        findsNothing,
+      );
+      expect(find.byTooltip('Show camera preview'), findsOneWidget);
+
+      // App backgrounding stops camera while keeping voice connected.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pumpAndSettle();
+      expect(voice.videoSource, LiveVideoSource.none);
+      expect(voice.phase, LiveVoicePhase.listening);
+      expect(find.byKey(const ValueKey('live-voice-camera-strip')), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      await voice.end();
+      voice.dispose();
+      chat.dispose();
     },
   );
 

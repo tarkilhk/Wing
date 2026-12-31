@@ -121,6 +121,10 @@ class VoiceTransportFixture implements LiveVoiceTransport {
   late void Function() disconnected;
   final sent = <Map<String, dynamic>>[];
   Completer<String>? opening;
+  Completer<void>? videoGate;
+  Object? videoError;
+  final videoSources = <LiveVideoSource>[];
+  final videoPreviewNotifier = ValueNotifier<LiveVoiceVideoPreview?>(null);
   bool opened = false, closed = false, isMuted = false;
   int openCount = 0;
   int reopenCount = 0;
@@ -131,6 +135,30 @@ class VoiceTransportFixture implements LiveVoiceTransport {
 
   @override
   bool get hasVideoSender => _hasVideoSender;
+
+  @override
+  ValueListenable<LiveVoiceVideoPreview?> get videoPreview =>
+      videoPreviewNotifier;
+
+  @override
+  Future<void> setVideoSource(LiveVideoSource source) async {
+    videoSources.add(source);
+    final gate = videoGate;
+    if (gate != null && source.isActive) {
+      await gate.future;
+    }
+    final err = videoError;
+    if (err != null && source.isActive) {
+      throw err;
+    }
+    videoPreviewNotifier.value = source.isActive
+        ? LiveVoiceVideoPreview(
+            source: source,
+            mirror: source == LiveVideoSource.cameraFront,
+            ready: false,
+          )
+        : null;
+  }
 
   @override
   Future<String> open({

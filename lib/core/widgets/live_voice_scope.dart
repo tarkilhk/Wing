@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/profile_session_key.dart';
@@ -29,11 +30,34 @@ class LiveVoiceLayout extends StatefulWidget {
   State<LiveVoiceLayout> createState() => _LiveVoiceLayoutState();
 }
 
-class _LiveVoiceLayoutState extends State<LiveVoiceLayout> {
+class _LiveVoiceLayoutState extends State<LiveVoiceLayout>
+    with WidgetsBindingObserver {
   final _location = ValueNotifier<RecentConversationKey?>(null);
+  LiveVoiceSession? _session;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _session = LiveVoiceScope.maybeOf(context)?.session;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      unawaited(_session?.pauseVideoForBackground());
+    }
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _location.dispose();
     super.dispose();
   }
@@ -133,6 +157,7 @@ class LiveVoiceDock extends StatefulWidget {
 
 class _LiveVoiceDockState extends State<LiveVoiceDock> {
   bool _captions = false;
+  bool _hidePreview = false;
   bool _opening = false;
   String? _openError;
   LiveVoiceConversation? _call;
@@ -149,12 +174,16 @@ class _LiveVoiceDockState extends State<LiveVoiceDock> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final call = LiveVoiceScope.maybeOf(context)?.session.conversation;
+    final session = LiveVoiceScope.maybeOf(context)?.session;
+    final call = session?.conversation;
     if (!identical(call, _call)) {
       _call = call;
       _opening = false;
       _captions = false;
+      _hidePreview = false;
       _openError = null;
+    } else if (session != null && !session.videoSource.isCamera && _hidePreview) {
+      _hidePreview = false;
     }
   }
 
@@ -225,6 +254,20 @@ class _LiveVoiceDockState extends State<LiveVoiceDock> {
       mainAxisSize: MainAxisSize.min,
       spacing: 2,
       children: [
+        if (voice.videoReady)
+          action(
+            voice.videoSource.isCamera ? 'Stop camera' : 'Share camera',
+            Icon(
+              voice.videoSource.isCamera
+                  ? Icons.videocam_outlined
+                  : Icons.videocam_off_outlined,
+            ),
+            voice.busy || voice.videoChanging
+                ? null
+                : () => unawaited(voice.toggleCamera()),
+            selected: voice.videoSource.isCamera,
+            toggled: voice.videoSource.isCamera,
+          ),
         action(
           voice.muted ? 'Unmute voice' : 'Mute voice',
           Icon(voice.muted ? Icons.mic_off_outlined : Icons.mic_none),
@@ -298,7 +341,8 @@ class _LiveVoiceDockState extends State<LiveVoiceDock> {
                   builder: (context, constraints) {
                     final large =
                         MediaQuery.textScalerOf(context).scale(14) >= 21;
-                    return large || constraints.maxWidth < 280
+                    final minRowWidth = voice.videoReady ? 320.0 : 280.0;
+                    return large || constraints.maxWidth < minRowWidth
                         ? Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -318,6 +362,55 @@ class _LiveVoiceDockState extends State<LiveVoiceDock> {
                           );
                   },
                 ),
+                if (voice.videoSource.isCamera) ...[
+                  const SizedBox(height: 6),
+                  Divider(height: 1, color: colors.outlineVariant),
+                  const SizedBox(height: 6),
+                  Row(
+                    key: const ValueKey('live-voice-camera-strip'),
+                    children: [
+                      if (!_hidePreview) ...[
+                        _LiveVoiceCameraPreview(
+                          previewListenable: voice.videoPreview,
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: Text(
+                          voice.videoSource == LiveVideoSource.cameraFront
+                              ? 'Camera live · Front'
+                              : 'Camera live · Back',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: colors.primary,
+                          ),
+                        ),
+                      ),
+                      action(
+                        'Switch camera',
+                        const Icon(Icons.cameraswitch_outlined),
+                        voice.busy || voice.videoChanging
+                            ? null
+                            : () => unawaited(voice.flipCamera()),
+                      ),
+                      const SizedBox(width: 2),
+                      action(
+                        _hidePreview
+                            ? 'Show camera preview'
+                            : 'Hide camera preview',
+                        Icon(
+                          _hidePreview
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
+                        () => setState(() => _hidePreview = !_hidePreview),
+                        selected: _hidePreview,
+                        toggled: _hidePreview,
+                      ),
+                    ],
+                  ),
+                ],
                 if (widget.away) ...[
                   const SizedBox(height: 5),
                   Divider(height: 1, color: colors.outlineVariant),
@@ -452,21 +545,24 @@ class _LiveVoiceStatusState extends State<_LiveVoiceStatus> {
         : since == null
         ? 0
         : DateTime.now().difference(since).inSeconds.clamp(0, 864000);
-    final elapsed =
-        '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
+    final elapsed = _formatMmSs(seconds);
     final status = switch (voice.phase) {
       LiveVoicePhase.connecting => 'Connecting voice…',
       LiveVoicePhase.ending => 'Ending voice…',
-      _ => _listeningStatus(voice.muted, elapsed, stats),
+      _ => _listeningStatus(voice.muted, voice.videoSource, elapsed, stats),
     };
-    final pending = voice.busy || voice.audioChanging || widget.opening;
+    final pending =
+        voice.busy || voice.audioChanging || voice.videoChanging || widget.opening;
     final label = widget.opening
         ? 'Opening voice chat'
+        : voice.videoChanging
+        ? 'Updating camera'
         : voice.audioChanging
         ? 'Updating voice audio'
         : _semanticStatus(status, stats, voice.phase);
     final color = Theme.of(context).colorScheme.primary;
     return Semantics(
+      container: true,
       label: label,
       child: ExcludeSemantics(
         child: Row(
@@ -478,7 +574,11 @@ class _LiveVoiceStatusState extends State<_LiveVoiceStatus> {
               )
             else
               Icon(
-                voice.muted ? Icons.mic_off_outlined : Icons.graphic_eq,
+                voice.muted
+                    ? Icons.mic_off_outlined
+                    : voice.videoSource.isCamera
+                    ? Icons.videocam_outlined
+                    : Icons.graphic_eq,
                 size: 14,
                 color: color,
               ),
@@ -500,13 +600,24 @@ class _LiveVoiceStatusState extends State<_LiveVoiceStatus> {
     );
   }
 
+  static String _formatMmSs(int seconds) {
+    final clamped = seconds.clamp(0, 864000);
+    return '${(clamped ~/ 60).toString().padLeft(2, '0')}:${(clamped % 60).toString().padLeft(2, '0')}';
+  }
+
   static String _listeningStatus(
     bool muted,
+    LiveVideoSource videoSource,
     String elapsed,
     LiveVoiceCallStats? stats,
   ) {
     final parts = <String>[muted ? 'Muted' : 'Voice', elapsed];
     if (stats != null) {
+      if (videoSource.isCamera) {
+        parts.add('Cam ${_formatMmSs(stats.videoSeconds)}');
+      } else if (stats.videoSeconds > 0) {
+        parts.add('Vid ${_formatMmSs(stats.videoSeconds)}');
+      }
       switch (stats.lane) {
         case LiveVoiceLane.apiKey:
           parts.add(stats.shortModelLabel ?? 'API');
@@ -539,9 +650,64 @@ class _LiveVoiceStatusState extends State<_LiveVoiceStatus> {
     final cost = stats.formattedEstimatedCost;
     return [
       visible.split(' · ').take(2).join(' · '),
+      if (stats.videoSeconds > 0) 'video ${_formatMmSs(stats.videoSeconds)}',
       ?laneText,
       if (cost != null) 'estimated $cost',
     ].join(' · ');
+  }
+}
+
+class _LiveVoiceCameraPreview extends StatelessWidget {
+  const _LiveVoiceCameraPreview({required this.previewListenable});
+  final ValueListenable<LiveVoiceVideoPreview?> previewListenable;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return ClipRRect(
+      key: const ValueKey('live-voice-camera-preview'),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        width: 88,
+        height: 58,
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: colors.outlineVariant),
+        ),
+        child: ValueListenableBuilder<LiveVoiceVideoPreview?>(
+          valueListenable: previewListenable,
+          builder: (context, preview, _) {
+            final textureId = preview?.textureId;
+            if (preview == null || !preview.ready || textureId == null) {
+              return Center(
+                child: Icon(
+                  Icons.videocam_outlined,
+                  size: 20,
+                  color: colors.primary,
+                ),
+              );
+            }
+            final ratio = preview.aspectRatio > 0 ? preview.aspectRatio : 16 / 9;
+            return FittedBox(
+              fit: BoxFit.cover,
+              clipBehavior: Clip.hardEdge,
+              child: SizedBox(
+                width: 58 * ratio,
+                height: 58,
+                child: Transform.flip(
+                  flipX: preview.mirror,
+                  child: Texture(
+                    textureId: textureId,
+                    filterQuality: FilterQuality.low,
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
   }
 }
 

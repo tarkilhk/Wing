@@ -16,6 +16,34 @@ enum LiveVoiceWireProtocol {
 /// Credential lane used for a GPT-Live voice call.
 enum LiveVoiceLane { subscription, apiKey, nous, unknown }
 
+/// Active outbound video source during a live voice call.
+enum LiveVideoSource {
+  none,
+  cameraBack,
+  cameraFront;
+
+  bool get isCamera =>
+      this == LiveVideoSource.cameraBack || this == LiveVideoSource.cameraFront;
+  bool get isActive => this != LiveVideoSource.none;
+}
+
+/// Platform-agnostic local video preview metadata emitted by the transport.
+class LiveVoiceVideoPreview {
+  const LiveVoiceVideoPreview({
+    required this.source,
+    this.textureId,
+    this.aspectRatio = 16 / 9,
+    this.mirror = false,
+    this.ready = false,
+  });
+
+  final LiveVideoSource source;
+  final int? textureId;
+  final double aspectRatio;
+  final bool mirror;
+  final bool ready;
+}
+
 /// Predicted capabilities from stock Hermes `GET /api/audio/voice-live/status`
 /// before creating a WebRTC offer.
 class LiveVoiceCapabilities {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
@@ -12,12 +13,22 @@ class WebRtcLiveVoiceTransport implements LiveVoiceTransport {
   RTCDataChannel? _channel;
   RTCRtpTransceiver? _videoTransceiver;
   MediaStream? _microphone;
+  MediaStream? _videoStream;
+  RTCVideoRenderer? _videoRenderer;
+  LiveVideoSource _activeVideoSource = LiveVideoSource.none;
+  final ValueNotifier<LiveVoiceVideoPreview?> _videoPreview = ValueNotifier(
+    null,
+  );
   bool _closed = false;
   int _attempt = 0;
+  int _videoAttempt = 0;
   Completer<void>? _ice;
 
   @override
   bool get hasVideoSender => _videoTransceiver != null;
+
+  @override
+  ValueListenable<LiveVoiceVideoPreview?> get videoPreview => _videoPreview;
 
   @override
   Future<String> open({
@@ -199,6 +210,162 @@ class WebRtcLiveVoiceTransport implements LiveVoiceTransport {
   }
 
   @override
+  Future<void> setVideoSource(LiveVideoSource source) async {
+    final videoAttempt = ++_videoAttempt;
+    bool current() => !_closed && videoAttempt == _videoAttempt;
+
+    if (!source.isActive) {
+      await _detachAndStopVideo();
+      return;
+    }
+    if (_closed || _videoTransceiver == null) {
+      throw StateError('No negotiated video sender is available.');
+    }
+    final granted = await AndroidVoice.channel.invokeMethod<bool>(
+      'requestCameraPermission',
+    );
+    if (!current()) return;
+    if (granted != true) {
+      throw const LiveVoiceVideoPermissionException(
+        'Allow camera access in Android app permissions to share live video.',
+      );
+    }
+    // Release any existing camera before opening the replacement camera:
+    // many Android devices cannot hold front and rear cameras concurrently.
+    await _detachAndStopVideo();
+    if (!current() || _videoTransceiver == null) return;
+
+    final stream = await navigator.mediaDevices.getUserMedia({
+      'audio': false,
+      'video': {
+        'facingMode': source == LiveVideoSource.cameraFront
+            ? 'user'
+            : 'environment',
+        'width': {'ideal': 1280, 'max': 1280},
+        'height': {'ideal': 720, 'max': 720},
+        'frameRate': {'ideal': 15, 'max': 15},
+      },
+    });
+    if (!current() || _videoTransceiver == null) {
+      await _stopStream(stream);
+      return;
+    }
+    final track = stream.getVideoTracks().firstOrNull;
+    if (track == null) {
+      await _stopStream(stream);
+      throw StateError('Camera did not provide a video track.');
+    }
+    try {
+      await _videoTransceiver!.sender.replaceTrack(track);
+      if (!current()) {
+        await _detachTrackQuietly();
+        await _stopStream(stream);
+        return;
+      }
+      _videoStream = stream;
+      _activeVideoSource = source;
+      await _bindPreview(stream, source);
+    } catch (_) {
+      await _detachTrackQuietly();
+      await _stopStream(stream);
+      rethrow;
+    }
+  }
+
+  Future<void> _bindPreview(MediaStream stream, LiveVideoSource source) async {
+    var renderer = _videoRenderer;
+    if (renderer == null) {
+      renderer = RTCVideoRenderer();
+      await renderer.initialize();
+      if (_closed || !identical(_videoStream, stream)) {
+        await renderer.dispose();
+        return;
+      }
+      renderer.addListener(_publishPreview);
+      _videoRenderer = renderer;
+    }
+    renderer.srcObject = stream;
+    _publishPreview();
+  }
+
+  void _publishPreview() {
+    if (_closed || !_activeVideoSource.isActive) {
+      if (!_closed) _videoPreview.value = null;
+      return;
+    }
+    final renderer = _videoRenderer;
+    final value = renderer?.value;
+    final ratio = value != null && value.aspectRatio > 0
+        ? value.aspectRatio
+        : 16 / 9;
+    _videoPreview.value = LiveVoiceVideoPreview(
+      source: _activeVideoSource,
+      textureId: renderer?.textureId,
+      aspectRatio: ratio,
+      mirror: _activeVideoSource == LiveVideoSource.cameraFront,
+      ready: renderer?.renderVideo == true && renderer?.textureId != null,
+    );
+  }
+
+  Future<void> _detachTrackQuietly() async {
+    try {
+      await _videoTransceiver?.sender.replaceTrack(null);
+    } catch (_) {
+      /* Ignore detach errors during teardown or source switch. */
+    }
+  }
+
+  Future<void> _stopStream(MediaStream? stream) async {
+    if (stream == null) return;
+    for (final track in stream.getTracks()) {
+      try {
+        await track.stop();
+      } catch (_) {
+        /* Continue stopping remaining tracks. */
+      }
+    }
+    try {
+      await stream.dispose();
+    } catch (_) {
+      /* Ignore already-disposed stream. */
+    }
+  }
+
+  Future<void> _detachAndStopVideo() async {
+    _activeVideoSource = LiveVideoSource.none;
+    if (!_closed) _videoPreview.value = null;
+    final renderer = _videoRenderer;
+    if (renderer != null) {
+      try {
+        renderer.srcObject = null;
+      } catch (_) {
+        /* Ignore already-disposed renderer. */
+      }
+    }
+    await _detachTrackQuietly();
+    final stream = _videoStream;
+    _videoStream = null;
+    await _stopStream(stream);
+  }
+
+  Future<void> _disposeVideoRenderer() async {
+    final renderer = _videoRenderer;
+    _videoRenderer = null;
+    if (renderer == null) return;
+    renderer.removeListener(_publishPreview);
+    try {
+      renderer.srcObject = null;
+    } catch (_) {
+      /* Ignore already-disposed renderer. */
+    }
+    try {
+      await renderer.dispose();
+    } catch (_) {
+      /* Continue teardown. */
+    }
+  }
+
+  @override
   Future<void> answer(String sdp) async {
     if (!_closed) {
       await _peer?.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
@@ -224,20 +391,25 @@ class WebRtcLiveVoiceTransport implements LiveVoiceTransport {
 
   Future<void> _disposePeerAttempt() async {
     ++_attempt;
+    ++_videoAttempt;
     final ice = _ice;
     _ice = null;
     if (ice != null && !ice.isCompleted) ice.complete();
     final channel = _channel, peer = _peer;
     _channel = null;
     _peer = null;
-    _videoTransceiver = null;
     try {
-      await channel?.close();
+      await _detachAndStopVideo();
     } finally {
+      _videoTransceiver = null;
       try {
-        await peer?.close();
+        await channel?.close();
       } finally {
-        await peer?.dispose();
+        try {
+          await peer?.close();
+        } finally {
+          await peer?.dispose();
+        }
       }
     }
   }
@@ -267,7 +439,12 @@ class WebRtcLiveVoiceTransport implements LiveVoiceTransport {
     try {
       await _disposePeerAttempt();
     } finally {
-      await _releaseMicrophone();
+      try {
+        await _disposeVideoRenderer();
+      } finally {
+        await _releaseMicrophone();
+        _videoPreview.dispose();
+      }
     }
   }
 }

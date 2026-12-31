@@ -9,11 +9,13 @@ import 'live_voice_protocol.dart';
 
 export 'live_voice_protocol.dart'
     show
+        LiveVideoSource,
         LiveVoiceCallIdentity,
         LiveVoiceCallStats,
         LiveVoiceCapabilities,
         LiveVoiceLane,
         LiveVoiceProviderUsage,
+        LiveVoiceVideoPreview,
         LiveVoiceWireProtocol;
 
 /// The canonical conversation owner supplies all work commands and observations.
@@ -50,6 +52,8 @@ abstract interface class LiveVoiceTransport {
     bool offerVideo = false,
   });
   bool get hasVideoSender;
+  ValueListenable<LiveVoiceVideoPreview?> get videoPreview;
+  Future<void> setVideoSource(LiveVideoSource source);
   Future<void> answer(String sdp);
   Future<void> send(Map<String, dynamic> event);
   Future<void> mute(bool muted);
@@ -68,6 +72,14 @@ abstract interface class LiveVoiceBackground {
 }
 
 enum LiveVoicePhase { idle, connecting, listening, ending, failed }
+
+/// Raised by a transport when camera permission was denied by the user.
+class LiveVoiceVideoPermissionException implements Exception {
+  const LiveVoiceVideoPermissionException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
 
 /// A safe, client-authored explanation from the voice connection adapter.
 class LiveVoiceStartException implements Exception {
@@ -97,6 +109,9 @@ class LiveVoiceSession extends ChangeNotifier {
   bool get muted => _muted;
   bool get speaker => _speaker;
   bool get audioChanging => _audioChanging;
+  LiveVideoSource get videoSource => _videoSource;
+  bool get videoChanging => _videoChanging;
+  ValueListenable<LiveVoiceVideoPreview?> get videoPreview => _videoPreview;
   String? get error => _error;
   String? get notice => _notice;
   String get caption => _caption;
@@ -107,11 +122,16 @@ class LiveVoiceSession extends ChangeNotifier {
   LiveVoiceCallStats? get stats {
     final identity = _identity;
     if (_connectedAt == null || identity == null) return null;
+    final elapsed = _callWatch.elapsed.inSeconds.clamp(0, 864000);
+    final video = (_videoSecondsTotal + _videoWatch.elapsed.inSeconds).clamp(
+      0,
+      elapsed,
+    );
     return LiveVoiceCallStats(
       lane: identity.lane,
       model: identity.model,
-      elapsedSeconds: _callWatch.elapsed.inSeconds.clamp(0, 864000),
-      videoSeconds: 0,
+      elapsedSeconds: elapsed,
+      videoSeconds: video,
       providerUsage: _providerUsage,
     );
   }
@@ -215,6 +235,16 @@ class LiveVoiceSession extends ChangeNotifier {
   bool _muted = false;
   bool _speaker = true;
   bool _audioChanging = false;
+  LiveVideoSource _videoSource = LiveVideoSource.none;
+  bool _videoChanging = false;
+  int _videoGeneration = 0;
+  final Stopwatch _videoWatch = Stopwatch();
+  int _videoSecondsTotal = 0;
+  final ValueNotifier<LiveVoiceVideoPreview?> _videoPreview = ValueNotifier(
+    null,
+  );
+  ValueListenable<LiveVoiceVideoPreview?>? _transportPreview;
+  Future<void>? _videoOperation;
   String? _error;
   String? _notice;
   String _caption = '';
@@ -285,6 +315,14 @@ class LiveVoiceSession extends ChangeNotifier {
     _callWatch
       ..stop()
       ..reset();
+    _videoWatch
+      ..stop()
+      ..reset();
+    _videoSecondsTotal = 0;
+    _videoSource = LiveVideoSource.none;
+    _videoChanging = false;
+    ++_videoGeneration;
+    _detachPreview();
     _capabilities = null;
     _identity = null;
     _videoReady = false;
@@ -330,6 +368,7 @@ class LiveVoiceSession extends ChangeNotifier {
       if (!current()) return;
       final transport = createTransport();
       _transport = transport;
+      _attachPreview(transport.videoPreview);
       failureMessage =
           'Could not open voice audio. Check microphone permission and the connected audio device.';
       var offeredVideo = capabilities.offerVideo;
@@ -691,9 +730,144 @@ class LiveVoiceSession extends ChangeNotifier {
     }
   }
 
+  void _attachPreview(ValueListenable<LiveVoiceVideoPreview?> source) {
+    _detachPreview();
+    _transportPreview = source;
+    source.addListener(_syncPreview);
+    _syncPreview();
+  }
+
+  void _syncPreview() {
+    if (_disposed) return;
+    _videoPreview.value = _transportPreview?.value;
+  }
+
+  void _detachPreview() {
+    _transportPreview?.removeListener(_syncPreview);
+    _transportPreview = null;
+    if (!_disposed) _videoPreview.value = null;
+  }
+
+  void _pauseVideoClock() {
+    if (_videoWatch.isRunning) {
+      _videoWatch.stop();
+      _videoSecondsTotal += _videoWatch.elapsed.inSeconds;
+      _videoWatch.reset();
+    }
+  }
+
+  Future<void> toggleCamera() => _setVideoSource(
+    _videoSource.isCamera ? LiveVideoSource.none : LiveVideoSource.cameraBack,
+  );
+
+  Future<void> flipCamera() {
+    if (!_videoSource.isCamera) return Future.value();
+    return _setVideoSource(
+      _videoSource == LiveVideoSource.cameraBack
+          ? LiveVideoSource.cameraFront
+          : LiveVideoSource.cameraBack,
+    );
+  }
+
+  /// Stops and disposes active or pending camera capture when Wing leaves the
+  /// foreground (Home, app switch, screen lock) while keeping live audio active.
+  Future<void> pauseVideoForBackground() {
+    if (!active ||
+        (!_videoSource.isCamera && !_videoChanging)) {
+      return Future.value();
+    }
+    return _setVideoSource(LiveVideoSource.none, preempt: true);
+  }
+
+  Future<void> _setVideoSource(
+    LiveVideoSource target, {
+    bool preempt = false,
+  }) {
+    if (!active || _phase != LiveVoicePhase.listening || _transport == null) {
+      return Future.value();
+    }
+    if (target.isActive && !_videoReady) return Future.value();
+    if (!preempt && _videoChanging) return Future.value();
+    if (!preempt && target == _videoSource) return Future.value();
+
+    final generation = _generation;
+    final videoGeneration = ++_videoGeneration;
+    _pauseVideoClock();
+    _videoChanging = true;
+    _changed();
+    if (_disposed ||
+        generation != _generation ||
+        videoGeneration != _videoGeneration) {
+      return Future.value();
+    }
+    final prior = _videoOperation ?? Future<void>.value();
+    final op = prior.catchError((_) {}).then(
+      (_) => _applyVideoSource(target, generation, videoGeneration),
+    );
+    _videoOperation = op;
+    return op;
+  }
+
+  Future<void> _applyVideoSource(
+    LiveVideoSource target,
+    int generation,
+    int videoGeneration,
+  ) async {
+    bool current() =>
+        !_disposed &&
+        generation == _generation &&
+        videoGeneration == _videoGeneration;
+    if (!current()) return;
+    final transport = _transport;
+    try {
+      if (transport == null) return;
+      await transport.setVideoSource(target);
+      if (!current()) {
+        if (target.isActive && !_disposed && generation == _generation) {
+          try {
+            await transport.setVideoSource(LiveVideoSource.none);
+          } catch (_) {
+            /* Best effort cleanup of superseded video acquisition. */
+          }
+        }
+        return;
+      }
+      _videoSource = target;
+      if (target.isActive) {
+        _videoWatch
+          ..reset()
+          ..start();
+      }
+    } on LiveVoiceVideoPermissionException catch (error) {
+      if (!current()) return;
+      _videoSource = LiveVideoSource.none;
+      _error = error.message;
+    } catch (_) {
+      if (!current()) return;
+      _videoSource = LiveVideoSource.none;
+      if (transport != null) {
+        try {
+          await transport.setVideoSource(LiveVideoSource.none);
+        } catch (_) {
+          /* Keep the audio call alive even if video cleanup fails. */
+        }
+      }
+      _error = target.isActive
+          ? 'Could not start the camera. The voice call is still connected.'
+          : 'Could not stop the camera cleanly.';
+    } finally {
+      if (current()) {
+        _videoChanging = false;
+        _changed();
+      }
+    }
+  }
+
   Future<void> end({String? failure}) {
     if (_ending != null) return _ending!;
     ++_generation;
+    ++_videoGeneration;
+    _pauseVideoClock();
     _finishSpeech();
     _connectTimeout?.cancel();
     _phase = LiveVoicePhase.ending;
@@ -706,8 +880,10 @@ class LiveVoiceSession extends ChangeNotifier {
   Future<void> _close(String? failure) async {
     // Revoke dispatch immediately, then release audio before waiting for I/O.
     _callWatch.stop();
+    _pauseVideoClock();
     final finalStats = stats;
     if (finalStats != null) _lastCallStats = finalStats;
+    _detachPreview();
     final conversation = _conversation;
     final releaseId = _releaseId;
     _releaseId = null;
@@ -724,7 +900,9 @@ class LiveVoiceSession extends ChangeNotifier {
     }
     await _starting;
     await _audioOperation;
+    await _videoOperation;
     _audioOperation = null;
+    _videoOperation = null;
     _transport = null;
     try {
       await background.stop();
@@ -734,6 +912,10 @@ class LiveVoiceSession extends ChangeNotifier {
     _conversation = null;
     _connectedAt = null;
     _callWatch.reset();
+    _videoWatch.reset();
+    _videoSecondsTotal = 0;
+    _videoSource = LiveVideoSource.none;
+    _videoChanging = false;
     _capabilities = null;
     _identity = null;
     _videoReady = false;
@@ -759,6 +941,8 @@ class LiveVoiceSession extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _detachPreview();
+    _videoPreview.dispose();
     unawaited(end());
     super.dispose();
   }

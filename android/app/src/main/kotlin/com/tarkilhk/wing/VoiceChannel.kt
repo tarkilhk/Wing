@@ -51,6 +51,10 @@ class VoiceChannel(private val activity: Activity, messenger: BinaryMessenger) {
                         activity.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
                     if (audio && bluetooth) result.success(true) else requestPermission(call, result)
                 }
+                "requestCameraPermission" -> {
+                    if (activity.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) result.success(true)
+                    else requestPermission(call, result)
+                }
                 "requestPermission" -> {
                     if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) result.success(true)
                     else requestPermission(call, result)
@@ -88,9 +92,12 @@ class VoiceChannel(private val activity: Activity, messenger: BinaryMessenger) {
     }
     private fun requestPermission(call: MethodCall, result: Reply) {
         permissions.begin(Permission(this, call, result))
-        val requested = if (call.method == "requestLivePermissions" && android.os.Build.VERSION.SDK_INT >= 31)
-            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT)
-            else arrayOf(Manifest.permission.RECORD_AUDIO)
+        val requested = when {
+            call.method == "requestCameraPermission" -> arrayOf(Manifest.permission.CAMERA)
+            call.method == "requestLivePermissions" && android.os.Build.VERSION.SDK_INT >= 31 ->
+                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT)
+            else -> arrayOf(Manifest.permission.RECORD_AUDIO)
+        }
         try { activity.requestPermissions(requested, PERMISSION_REQUEST) }
         catch (error: Exception) { permissions.finish(); throw error }
     }
@@ -112,7 +119,7 @@ class VoiceChannel(private val activity: Activity, messenger: BinaryMessenger) {
         val permission = permissions.finish()
         if (permission == null || permission.cancelled || closed) return true
         val request = permission.value ?: return true
-        if (request.call.method in listOf("requestPermission", "requestLivePermissions")) {
+        if (request.call.method in listOf("requestPermission", "requestLivePermissions", "requestCameraPermission")) {
             request.reply.success(grants.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         } else if (grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             try { start(request.call, request.reply) }

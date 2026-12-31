@@ -815,4 +815,75 @@ void main() {
       expect(voice.active, isFalse);
     },
   );
+
+  test(
+    'camera toggle, flip, background preemption and permission denial preserve live audio',
+    () async {
+      const h264Answer =
+          'v=0\r\n'
+          'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'
+          'm=video 9 UDP/TLS/RTP/SAVPF 102\r\n'
+          'a=recvonly\r\n'
+          'a=rtpmap:102 H264/90000\r\n';
+      final apiChat = VoiceChatFixture(
+        protocol: 'live',
+        answerSdp: h264Answer,
+      );
+      addTearDown(apiChat.dispose);
+      await voice.start(apiChat);
+      await settleVoice();
+      expect(voice.videoReady, isTrue);
+      expect(voice.videoSource, LiveVideoSource.none);
+
+      await voice.toggleCamera();
+      expect(voice.videoSource, LiveVideoSource.cameraBack);
+      expect(voice.videoPreview.value?.source, LiveVideoSource.cameraBack);
+      expect(voice.videoPreview.value?.mirror, isFalse);
+
+      await voice.flipCamera();
+      expect(voice.videoSource, LiveVideoSource.cameraFront);
+      expect(voice.videoPreview.value?.mirror, isTrue);
+
+      await voice.toggleCamera();
+      expect(voice.videoSource, LiveVideoSource.none);
+      expect(voice.videoPreview.value, isNull);
+
+      // Backgrounding while camera acquisition is in flight cancels it cleanly.
+      final gate = Completer<void>();
+      transport.videoGate = gate;
+      final pendingStart = voice.toggleCamera();
+      await settleVoice();
+      expect(voice.videoChanging, isTrue);
+      final bgPause = voice.pauseVideoForBackground();
+      gate.complete();
+      await Future.wait([pendingStart, bgPause]);
+      transport.videoGate = null;
+      expect(voice.videoSource, LiveVideoSource.none);
+      expect(voice.videoChanging, isFalse);
+      expect(voice.phase, LiveVoicePhase.listening);
+      expect(transport.videoSources.last, LiveVideoSource.none);
+
+      // Permission denial reports a safe error without dropping live audio.
+      transport.videoError = const LiveVoiceVideoPermissionException(
+        'Allow camera access in Android app permissions to share live video.',
+      );
+      await voice.toggleCamera();
+      expect(voice.videoSource, LiveVideoSource.none);
+      expect(voice.phase, LiveVoicePhase.listening);
+      expect(voice.error, contains('Allow camera access'));
+      transport.videoError = null;
+      await voice.end();
+
+      // Subscription / audio-only calls ignore camera toggles cleanly.
+      final subChat = VoiceChatFixture(protocol: 'frameless_bidi');
+      addTearDown(subChat.dispose);
+      final countBefore = transport.videoSources.length;
+      await voice.start(subChat);
+      await settleVoice();
+      expect(voice.videoReady, isFalse);
+      await voice.toggleCamera();
+      expect(transport.videoSources, hasLength(countBefore));
+      await voice.end();
+    },
+  );
 }
