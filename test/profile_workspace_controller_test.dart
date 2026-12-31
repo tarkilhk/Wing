@@ -1095,7 +1095,7 @@ void main() {
         'This Hermes server does not support native GPT-Live voice. Update Hermes to start live voice.',
       );
       expect(host.calls.where((c) => c.$2 == 'voice.negotiate'), isEmpty);
-      expect(transport.closed, isTrue);
+      expect(transport.opened, isFalse);
       session.dispose();
     },
   );
@@ -1215,6 +1215,33 @@ void main() {
       expect(reads.single.$1, 'audio/voice-live/status');
       expect(reads.single.$2, {'profile': chat.key.workspace.profileName});
       voice.release();
+    },
+  );
+
+  test(
+    'live voice preflight reads status once and resolves capabilities before negotiation',
+    () async {
+      host.liveVoiceAuth = 'api_key';
+      host.liveVoiceProtocol = 'live';
+      final chat = await controller.createChat(canDispatch: () => true);
+      final transport = VoiceTransportFixture();
+      final session = LiveVoiceSession(
+        createTransport: () => transport,
+        background: VoiceBackgroundFixture(),
+      );
+      await session.start(controller.liveVoiceConversation(chat));
+      await settleVoice();
+      expect(
+        host.reads.where((r) => r.$1 == 'audio/voice-live/status'),
+        hasLength(1),
+      );
+      expect(session.capabilities?.predictedLane, LiveVoiceLane.apiKey);
+      expect(session.capabilities?.model, 'gpt-live-1.1');
+      expect(session.capabilities?.offerVideo, isFalse);
+      expect(session.identity?.lane, LiveVoiceLane.apiKey);
+      expect(session.identity?.model, 'gpt-live-1.1');
+      await session.end();
+      session.dispose();
     },
   );
 

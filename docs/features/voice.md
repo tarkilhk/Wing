@@ -12,7 +12,7 @@ Feature ID: `voice`.
 - `voice.dictate` — Finish or cancel into the correct draft. Empty recordings or no recognized speech show a transient amber capsule beside the microphone without changing the draft. Permission and capture failures retain local recovery.
 - `voice.speak` — Start stop or interrupt reply playback.
 - `voice.recover` — Handle permission, capability and provider failure; distinguish an older Hermes server without native voice-live from missing credentials, rejected API keys (`api_key_rejected`), server authentication and provider access failures. Rejected provider updates remain visible without ending a connected call; closure messages describe the received reason without assuming account limits.
-- `voice.live-settings` — Configure profile-owned GPT-Live account/billing mode (`voice.gpt_live.auth`), voice, model, instructions and greeting in **Administration → Profile → Voice → Live voice (GPT-Live)**, reachable from **App settings → Voice**.
+- `voice.live-settings` — Configure profile-owned GPT-Live account/billing mode (`voice.gpt_live.auth`), voice (including ChatGPT subscription voices, OpenAI Live API / `gpt-live-1.2` regional voices, and custom voice IDs), model, instructions and greeting in **Administration → Profile → Voice → Live voice (GPT-Live)**, reachable from **App settings → Voice**.
 
 ## How to get to it (user POV)
 

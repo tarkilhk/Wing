@@ -279,4 +279,162 @@ User's preferred name is Alex.
       expect((items[2]['content'] as List).single['type'], 'output_text');
     },
   );
+
+  test(
+    'resolveLiveVoiceCapabilities derives model-driven video eligibility and excludes Nous',
+    () {
+      final sub11 = resolveLiveVoiceCapabilities({
+        'auth': 'subscription',
+        'source': 'ChatGPT subscription',
+        'model': 'gpt-live-1.1-codex',
+        'voice': 'cove',
+      });
+      expect(sub11.predictedLane, LiveVoiceLane.subscription);
+      expect(sub11.model, 'gpt-live-1.1-codex');
+      expect(sub11.offerVideo, isFalse);
+
+      // Future Codex upgrade to gpt-live-1.2-codex becomes eligible automatically.
+      final sub12 = resolveLiveVoiceCapabilities({
+        'auth': 'subscription',
+        'source': 'ChatGPT subscription',
+        'model': 'gpt-live-1.2-codex',
+        'voice': 'sol',
+      });
+      expect(sub12.predictedLane, LiveVoiceLane.subscription);
+      expect(sub12.offerVideo, isTrue);
+
+      final api11 = resolveLiveVoiceCapabilities({
+        'auth': 'api_key',
+        'source': 'OpenAI API key',
+        'model': 'gpt-live-1.1',
+        'voice': 'cedar',
+      });
+      expect(api11.predictedLane, LiveVoiceLane.apiKey);
+      expect(api11.offerVideo, isFalse);
+
+      final api12 = resolveLiveVoiceCapabilities({
+        'auth': 'api_key',
+        'source': 'voice.gpt_live.api_key',
+        'model': 'gpt-live-1.2',
+        'voice': 'aabha',
+      });
+      expect(api12.predictedLane, LiveVoiceLane.apiKey);
+      expect(api12.offerVideo, isTrue);
+
+      // Nous runs gpt-live-1.2 audio-only today; its gateway refuses video SDP.
+      final nous12 = resolveLiveVoiceCapabilities({
+        'auth': 'nous',
+        'source': 'Nous subscription',
+        'model': 'gpt-live-1.2',
+        'voice': 'cedar',
+      });
+      expect(nous12.predictedLane, LiveVoiceLane.nous);
+      expect(nous12.offerVideo, isFalse);
+
+      // Falls back cleanly to credentials order when source is absent.
+      final inferredAuto = resolveLiveVoiceCapabilities({
+        'auth': 'auto',
+        'credentials': {
+          'subscription': false,
+          'api_key': true,
+          'nous': true,
+        },
+        'model': 'gpt-live-1.2',
+      });
+      expect(inferredAuto.predictedLane, LiveVoiceLane.apiKey);
+      expect(inferredAuto.offerVideo, isTrue);
+    },
+  );
+
+  test(
+    'resolveLiveVoiceCallIdentity separates negotiated lane from preflight prediction',
+    () {
+      const subPreflight = LiveVoiceCapabilities(
+        auth: 'auto',
+        predictedLane: LiveVoiceLane.subscription,
+        model: 'gpt-live-1.1-codex',
+        offerVideo: false,
+      );
+      const apiPreflight = LiveVoiceCapabilities(
+        auth: 'api_key',
+        predictedLane: LiveVoiceLane.apiKey,
+        model: 'gpt-live-1.2',
+        offerVideo: true,
+      );
+
+      final subConnected = resolveLiveVoiceCallIdentity(
+        response: {'ok': true, 'protocol': 'frameless_bidi'},
+        preflight: subPreflight,
+      );
+      expect(subConnected.wire, LiveVoiceWireProtocol.framelessBidi);
+      expect(subConnected.lane, LiveVoiceLane.subscription);
+      expect(subConnected.model, 'gpt-live-1.1-codex');
+      expect(subConnected.authFallbackFrom, isNull);
+
+      final apiConnected = resolveLiveVoiceCallIdentity(
+        response: {'ok': true, 'protocol': 'live'},
+        preflight: apiPreflight,
+      );
+      expect(apiConnected.wire, LiveVoiceWireProtocol.live);
+      expect(apiConnected.lane, LiveVoiceLane.apiKey);
+      expect(apiConnected.model, 'gpt-live-1.2');
+
+      // Fallback from subscription to API key must not misattribute the Codex model.
+      final fallbackToApi = resolveLiveVoiceCallIdentity(
+        response: {
+          'ok': true,
+          'auth_fallback': {
+            'reason': 'quota',
+            'from': 'subscription',
+            'to': 'api_key',
+          },
+        },
+        preflight: subPreflight,
+      );
+      expect(fallbackToApi.lane, LiveVoiceLane.apiKey);
+      expect(fallbackToApi.authFallbackFrom, LiveVoiceLane.subscription);
+      expect(fallbackToApi.model, isNull);
+
+      // Fallback to Nous carries release_id and preserves unknown model when unspecified.
+      final fallbackToNous = resolveLiveVoiceCallIdentity(
+        response: {
+          'ok': true,
+          'release_id': 'olg_99',
+          'auth_fallback': {
+            'reason': 'refused',
+            'from': 'api_key',
+            'to': 'nous',
+          },
+        },
+        preflight: apiPreflight,
+      );
+      expect(fallbackToNous.lane, LiveVoiceLane.nous);
+      expect(fallbackToNous.authFallbackFrom, LiveVoiceLane.apiKey);
+      expect(fallbackToNous.model, isNull);
+
+      // Explicit response model is honored if Hermes includes it.
+      final explicitModel = resolveLiveVoiceCallIdentity(
+        response: {
+          'ok': true,
+          'model': 'gpt-live-1.2',
+          'auth_fallback': {
+            'reason': 'quota',
+            'from': 'subscription',
+            'to': 'api_key',
+          },
+        },
+        preflight: subPreflight,
+      );
+      expect(explicitModel.lane, LiveVoiceLane.apiKey);
+      expect(explicitModel.model, 'gpt-live-1.2');
+
+      // Unexplained live response after subscription preflight stays unknown.
+      final unexplained = resolveLiveVoiceCallIdentity(
+        response: {'ok': true, 'protocol': 'live'},
+        preflight: subPreflight,
+      );
+      expect(unexplained.lane, LiveVoiceLane.unknown);
+      expect(unexplained.model, isNull);
+    },
+  );
 }

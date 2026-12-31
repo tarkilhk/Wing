@@ -12,16 +12,19 @@ class VoiceChatFixture extends ChangeNotifier implements LiveVoiceConversation {
     this.greeting,
     this.releaseId,
     this.authFallback,
+    this.capabilities,
   });
   final String profile;
   final String? protocol;
   final String? greeting;
   final String? releaseId;
   final Map<String, dynamic>? authFallback;
+  final LiveVoiceCapabilities? capabilities;
   final calls = <String>[];
   final releasedSessions = <String>[];
   final replies = <String, String>{};
   bool released = false;
+  Completer<LiveVoiceCapabilities>? preflightGate;
   Completer<Map<String, dynamic>>? negotiation;
   Completer<String>? delegation;
   @override
@@ -41,6 +44,22 @@ class VoiceChatFixture extends ChangeNotifier implements LiveVoiceConversation {
   String get workStatus => 'Hermes is working.';
   @override
   bool get available => !released;
+  @override
+  Future<LiveVoiceCapabilities> preflight() =>
+      preflightGate?.future ??
+      Future.value(
+        capabilities ??
+            LiveVoiceCapabilities(
+              auth: protocol == 'frameless_bidi' ? 'subscription' : 'api_key',
+              predictedLane: protocol == 'frameless_bidi'
+                  ? LiveVoiceLane.subscription
+                  : LiveVoiceLane.apiKey,
+              model: protocol == 'frameless_bidi'
+                  ? 'gpt-live-1.1-codex'
+                  : 'gpt-live-1.2',
+              offerVideo: protocol != 'frameless_bidi',
+            ),
+      );
   @override
   Future<Map<String, dynamic>> negotiate(String offer) =>
       negotiation?.future ??
@@ -88,7 +107,7 @@ class VoiceTransportFixture implements LiveVoiceTransport {
   late void Function() disconnected;
   final sent = <Map<String, dynamic>>[];
   Completer<String>? opening;
-  bool closed = false, isMuted = false;
+  bool opened = false, closed = false, isMuted = false;
   int answers = 0;
   bool failSend = false;
   @override
@@ -97,6 +116,7 @@ class VoiceTransportFixture implements LiveVoiceTransport {
     required void Function() onReady,
     required void Function() onDisconnected,
   }) async {
+    opened = true;
     event = onEvent;
     ready = onReady;
     disconnected = onDisconnected;

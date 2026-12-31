@@ -13,6 +13,160 @@ enum LiveVoiceWireProtocol {
   live,
 }
 
+/// Credential lane used for a GPT-Live voice call.
+enum LiveVoiceLane { subscription, apiKey, nous, unknown }
+
+/// Predicted capabilities from stock Hermes `GET /api/audio/voice-live/status`
+/// before creating a WebRTC offer.
+class LiveVoiceCapabilities {
+  const LiveVoiceCapabilities({
+    this.auth = 'auto',
+    this.predictedLane = LiveVoiceLane.unknown,
+    this.model,
+    this.voice,
+    this.source,
+    this.offerVideo = false,
+  });
+
+  final String auth;
+  final LiveVoiceLane predictedLane;
+  final String? model;
+  final String? voice;
+  final String? source;
+
+  /// Whether the initial WebRTC SDP offer is eligible to include a send-only
+  /// video transceiver (model-driven `gpt-live-1.2*` and non-Nous).
+  final bool offerVideo;
+}
+
+/// Authoritative lane and identity resolved after `POST /api/audio/voice-live/session`.
+class LiveVoiceCallIdentity {
+  const LiveVoiceCallIdentity({
+    required this.wire,
+    required this.lane,
+    this.model,
+    this.authFallbackFrom,
+  });
+
+  final LiveVoiceWireProtocol wire;
+  final LiveVoiceLane lane;
+
+  /// Effective model when established without an ambiguous lane fallback;
+  /// `null` when Hermes switched lanes and did not report the active model.
+  final String? model;
+  final LiveVoiceLane? authFallbackFrom;
+}
+
+String? _nonEmptyString(Object? value) {
+  if (value is! String) return null;
+  final trimmed = value.trim();
+  return trimmed.isEmpty ? null : trimmed;
+}
+
+LiveVoiceLane? _parseFallbackLane(Object? raw) => switch (raw) {
+  'subscription' => LiveVoiceLane.subscription,
+  'api_key' => LiveVoiceLane.apiKey,
+  'nous' => LiveVoiceLane.nous,
+  _ => null,
+};
+
+LiveVoiceLane _predictLiveVoiceLane(Map<dynamic, dynamic> gptLive, String auth) {
+  final source = _nonEmptyString(gptLive['source']);
+  if (source != null) {
+    final normalized = source.toLowerCase();
+    if (normalized == 'chatgpt subscription') return LiveVoiceLane.subscription;
+    if (normalized == 'openai api key' ||
+        normalized == 'voice.gpt_live.api_key') {
+      return LiveVoiceLane.apiKey;
+    }
+    if (normalized == 'nous subscription') return LiveVoiceLane.nous;
+  }
+  if (auth == 'subscription') return LiveVoiceLane.subscription;
+  if (auth == 'api_key') return LiveVoiceLane.apiKey;
+  if (auth == 'nous') return LiveVoiceLane.nous;
+  final credentials = gptLive['credentials'];
+  if (credentials is Map) {
+    // Mirrors stock Hermes `_ORDER[AUTH_AUTO]`: subscription -> api_key -> nous.
+    if (credentials['subscription'] == true) return LiveVoiceLane.subscription;
+    if (credentials['api_key'] == true) return LiveVoiceLane.apiKey;
+    if (credentials['nous'] == true) return LiveVoiceLane.nous;
+  }
+  return LiveVoiceLane.unknown;
+}
+
+bool _isVideoCapableLiveModel(String? model) =>
+    model != null && model.toLowerCase().startsWith('gpt-live-1.2');
+
+/// Resolves predicted capabilities from stock Hermes `engines['gpt-live']`.
+LiveVoiceCapabilities resolveLiveVoiceCapabilities(
+  Map<dynamic, dynamic> gptLive,
+) {
+  final auth = _nonEmptyString(gptLive['auth']) ?? 'auto';
+  final model = _nonEmptyString(gptLive['model']);
+  final voice = _nonEmptyString(gptLive['voice']);
+  final source = _nonEmptyString(gptLive['source']);
+  final predictedLane = _predictLiveVoiceLane(gptLive, auth);
+  // Nous gateway currently refuses video SDP offers; otherwise eligibility is
+  // strictly model-driven so future `gpt-live-1.2-codex` lights up naturally.
+  final offerVideo =
+      _isVideoCapableLiveModel(model) &&
+      predictedLane != LiveVoiceLane.nous &&
+      predictedLane != LiveVoiceLane.unknown;
+  return LiveVoiceCapabilities(
+    auth: auth,
+    predictedLane: predictedLane,
+    model: model,
+    voice: voice,
+    source: source,
+    offerVideo: offerVideo,
+  );
+}
+
+/// Resolves authoritative call identity from the session answer and preflight.
+LiveVoiceCallIdentity resolveLiveVoiceCallIdentity({
+  required Map<String, dynamic> response,
+  required LiveVoiceCapabilities preflight,
+}) {
+  final wire = LiveVoiceProtocol.parseWireProtocol(response['protocol']);
+  final fallback = response['auth_fallback'];
+  final fallbackTo = fallback is Map ? _parseFallbackLane(fallback['to']) : null;
+  final fallbackFrom =
+      fallback is Map ? _parseFallbackLane(fallback['from']) : null;
+  final hasReleaseId = _nonEmptyString(response['release_id']) != null;
+
+  final LiveVoiceLane lane;
+  if (wire == LiveVoiceWireProtocol.framelessBidi) {
+    lane = LiveVoiceLane.subscription;
+  } else if (hasReleaseId) {
+    lane = LiveVoiceLane.nous;
+  } else if (fallbackTo != null) {
+    lane = fallbackTo;
+  } else if (preflight.predictedLane == LiveVoiceLane.apiKey) {
+    lane = LiveVoiceLane.apiKey;
+  } else {
+    lane = LiveVoiceLane.unknown;
+  }
+
+  final responseModel = _nonEmptyString(response['model']);
+  final String? model;
+  if (responseModel != null) {
+    model = responseModel;
+  } else if (fallbackTo == null &&
+      lane != LiveVoiceLane.unknown &&
+      lane == preflight.predictedLane) {
+    model = preflight.model;
+  } else {
+    model = null;
+  }
+
+  return LiveVoiceCallIdentity(
+    wire: wire,
+    lane: lane,
+    model: model,
+    authFallbackFrom: fallbackTo != null ? fallbackFrom : null,
+  );
+}
+
 sealed class VoiceProtocolEvent {}
 
 final class VoiceReady extends VoiceProtocolEvent {}

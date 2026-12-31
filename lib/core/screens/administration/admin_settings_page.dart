@@ -178,6 +178,12 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   static String _voiceTitle(String name) =>
       name.isEmpty ? name : '${name[0].toUpperCase()}${name.substring(1)}';
 
+  static String _apiVoiceLabel(String voice) {
+    final title = _voiceTitle(voice);
+    final region = gptLiveApiVoiceRegions[voice];
+    return region == null ? title : '$title ($region)';
+  }
+
   Widget _liveVoiceField(SettingsFieldState item) {
     final auth = _liveVoiceAuth;
     final raw = (item.value is String ? item.value as String : '').trim();
@@ -215,7 +221,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
       }
     } else if (auth == 'api_key' || auth == 'nous') {
       for (final voice in gptLiveApiVoices) {
-        options.add((value: voice, label: _voiceTitle(voice)));
+        options.add((value: voice, label: _apiVoiceLabel(voice)));
       }
       if (inSub) {
         options.add((
@@ -229,7 +235,10 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
         options.add((value: voice, label: '${_voiceTitle(voice)} · ChatGPT'));
       }
       for (final voice in gptLiveApiVoices) {
-        options.add((value: voice, label: '${_voiceTitle(voice)} · API / Nous'));
+        options.add((
+          value: voice,
+          label: '${_apiVoiceLabel(voice)} · API / Nous',
+        ));
       }
       options.add((value: _customLiveVoiceValue, label: 'Custom voice ID…'));
     }

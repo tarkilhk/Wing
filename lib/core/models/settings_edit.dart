@@ -286,7 +286,29 @@ const gptLiveApiVoices = <String>[
   'beacon',
   'delta',
   'cinder',
+  'aabha',
+  'bailin',
+  'tanyang',
+  'senda',
+  'lino',
+  'yaz',
+  'orkun',
+  'sandeul',
+  'yomna',
+  'nader',
 ];
+const gptLiveApiVoiceRegions = <String, String>{
+  'aabha': 'Indian English',
+  'bailin': 'Mandarin',
+  'tanyang': 'Mandarin',
+  'senda': 'Spanish',
+  'lino': 'Spanish',
+  'yaz': 'Turkish',
+  'orkun': 'Turkish',
+  'sandeul': 'Korean',
+  'yomna': 'Egyptian Arabic',
+  'nader': 'Egyptian Arabic',
+};
 const gptLiveModels = <String>['gpt-live-1.2', 'gpt-live-1.1', 'gpt-live-1'];
 
 final liveVoiceFields = List<AdminField>.unmodifiable([

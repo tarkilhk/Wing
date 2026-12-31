@@ -321,6 +321,7 @@ void main() {
       // Pick Marin from the Voice dropdown and gpt-live-1.2 from Model.
       await tester.tap(find.text('Cedar').first);
       await tester.pumpAndSettle();
+      expect(find.text('Aabha (Indian English)'), findsWidgets);
       await tester.tap(find.text('Marin').last);
       await tester.pumpAndSettle();
 
@@ -337,6 +338,50 @@ void main() {
         setting(f.configs['personal']!, 'voice.gpt_live.model'),
         'gpt-live-1.2',
       );
+    },
+  );
+
+  testWidgets(
+    'administration GPT-Live voice picker saves 1.2 regional API voices and keeps them out of ChatGPT catalog',
+    (tester) async {
+      final f = ProfileVoiceFixture();
+      setSetting(f.configs['personal']!, 'voice.gpt_live.auth', 'api_key');
+      setSetting(f.configs['personal']!, 'voice.gpt_live.voice', 'bailin');
+      setSetting(f.configs['personal']!, 'voice.gpt_live.model', 'gpt-live-1.2');
+      setSetting(f.configs['personal']!, 'voice.gpt_live.instructions', '');
+      setSetting(f.configs['personal']!, 'voice.greeting', true);
+      final device = VoiceDeviceFixture();
+      addTearDown(device.stream.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: profileVoicePage(f.server.profile('personal'), device: device),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Live voice (GPT-Live)'));
+      await tester.pumpAndSettle();
+
+      // Regional 1.2 voice is recognized as a catalog voice (no custom input).
+      expect(find.text('Bailin (Mandarin)'), findsWidgets);
+      expect(
+        find.byKey(const ValueKey('setting:voice.gpt_live.voice:custom')),
+        findsNothing,
+      );
+
+      // Switching to auto annotates the regional voice with API / Nous.
+      await tester.tap(find.text('OpenAI API key').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Auto').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Bailin (Mandarin) · API / Nous'), findsWidgets);
+
+      // Switching to subscription flags it as unused by ChatGPT instead of offering it.
+      await tester.tap(find.text('Auto').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ChatGPT subscription').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Bailin (not used by ChatGPT)'), findsWidgets);
     },
   );
 

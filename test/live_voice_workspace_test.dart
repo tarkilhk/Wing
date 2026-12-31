@@ -58,6 +58,15 @@ class _UiConversation implements LiveVoiceConversation {
   @override
   Map<String, String> get completedReplies => owner.completedReplies;
   @override
+  Future<LiveVoiceCapabilities> preflight() => Future.value(
+    const LiveVoiceCapabilities(
+      auth: 'subscription',
+      predictedLane: LiveVoiceLane.subscription,
+      model: 'gpt-live-1.1-codex',
+      offerVideo: false,
+    ),
+  );
+  @override
   Future<Map<String, dynamic>> negotiate(String offer) => handshake;
   @override
   Future<void> releaseSession(String releaseId) =>

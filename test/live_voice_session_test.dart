@@ -583,4 +583,78 @@ void main() {
       ]);
     },
   );
+
+  test(
+    'preflight failure stops before opening audio transport or background service',
+    () async {
+      chat.preflightGate = Completer<LiveVoiceCapabilities>();
+      final start = voice.start(chat);
+      await settleVoice();
+      chat.preflightGate!.completeError(
+        const LiveVoiceStartException(
+          'GPT-Live is set to OpenAI API key in this profile.',
+        ),
+      );
+      await start;
+      await settleVoice();
+      expect(voice.phase, LiveVoicePhase.failed);
+      expect(voice.error, contains('OpenAI API key'));
+      expect(transport.opened, isFalse);
+      expect(background.running, isFalse);
+      expect(voice.capabilities, isNull);
+      expect(voice.identity, isNull);
+    },
+  );
+
+  test(
+    'End during held preflight prevents transport open and negotiation',
+    () async {
+      chat.preflightGate = Completer<LiveVoiceCapabilities>();
+      final start = voice.start(chat);
+      await settleVoice();
+      final end = voice.end();
+      chat.preflightGate!.complete(
+        const LiveVoiceCapabilities(
+          auth: 'api_key',
+          predictedLane: LiveVoiceLane.apiKey,
+          model: 'gpt-live-1.2',
+          offerVideo: true,
+        ),
+      );
+      await Future.wait([start, end]);
+      expect(transport.opened, isFalse);
+      expect(background.running, isFalse);
+      expect(voice.active, isFalse);
+      expect(voice.capabilities, isNull);
+      expect(voice.identity, isNull);
+    },
+  );
+
+  test(
+    'session exposes preflight capabilities and resolved call identity until End',
+    () async {
+      final apiChat = VoiceChatFixture(
+        protocol: 'live',
+        capabilities: const LiveVoiceCapabilities(
+          auth: 'api_key',
+          predictedLane: LiveVoiceLane.apiKey,
+          model: 'gpt-live-1.2',
+          voice: 'aabha',
+          source: 'OpenAI API key',
+          offerVideo: true,
+        ),
+      );
+      addTearDown(apiChat.dispose);
+      await voice.start(apiChat);
+      await settleVoice();
+      expect(voice.capabilities?.model, 'gpt-live-1.2');
+      expect(voice.capabilities?.offerVideo, isTrue);
+      expect(voice.identity?.lane, LiveVoiceLane.apiKey);
+      expect(voice.identity?.model, 'gpt-live-1.2');
+      expect(voice.identity?.wire, LiveVoiceWireProtocol.live);
+      await voice.end();
+      expect(voice.capabilities, isNull);
+      expect(voice.identity, isNull);
+    },
+  );
 }

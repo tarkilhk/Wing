@@ -88,6 +88,7 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
   }
 
   bool _released = false;
+  LiveVoiceCapabilities? _preflight;
   @override
   final ProfileSessionKey key;
   @override
@@ -220,13 +221,40 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
     }
   }
 
+  static LiveVoiceStartException _mapHttpError(
+    DashboardHttpException error, {
+    required bool negotiating,
+  }) {
+    // Never display raw provider bodies: they may contain account or key details.
+    final detail = error.responseDetail;
+    final apiKeyRejected =
+        detail is Map && detail['kind'] == 'api_key_rejected';
+    final message = switch (error.statusCode) {
+      404 || 405 =>
+        'This Hermes server does not support native GPT-Live voice. Update Hermes to start live voice.',
+      400 || 413 =>
+        'The voice provider could not accept this chat’s startup context.',
+      401 || 403 when !negotiating =>
+        'Wing could not access live voice on Hermes. Reconnect this server in Connection settings.',
+      401 || 403 =>
+        'The voice provider did not authorize this session. Check this Hermes profile’s ChatGPT sign-in or OpenAI API key.',
+      429 =>
+        'Voice is limited right now. Check your ChatGPT voice allowance or OpenAI API quota before trying again.',
+      502 when apiKeyRejected =>
+        'OpenAI rejected this profile’s API key. Replace it in Profile → Providers.',
+      503 =>
+        'GPT-Live needs a ChatGPT sign-in, OpenAI API key, or paid Nous account in this Hermes profile.',
+      _ =>
+        'Hermes could not establish the voice connection. Check its logs and try again.',
+    };
+    return LiveVoiceStartException(message);
+  }
+
   @override
-  Future<Map<String, dynamic>> negotiate(String offer) async {
+  Future<LiveVoiceCapabilities> preflight() async {
     _requireAvailable();
-    const route = 'audio/voice-live';
-    var negotiating = false;
     try {
-      final status = await resource.gateway.read('$route/status');
+      final status = await resource.gateway.read('audio/voice-live/status');
       _requireAvailable();
       final engines = status['engines'];
       final gptLive = engines is Map ? engines['gpt-live'] : null;
@@ -238,6 +266,24 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
       if (gptLive['available'] != true) {
         throw LiveVoiceStartException(_unavailableMessage(gptLive));
       }
+      final capabilities = resolveLiveVoiceCapabilities(gptLive);
+      _preflight = capabilities;
+      return capabilities;
+    } on DashboardHttpException catch (error) {
+      throw _mapHttpError(error, negotiating: false);
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> negotiate(String offer) async {
+    _requireAvailable();
+    const route = 'audio/voice-live';
+    if (_preflight == null) {
+      await preflight();
+      _requireAvailable();
+    }
+    var negotiating = false;
+    try {
       String? prompt;
       String? soul;
       try {
@@ -280,29 +326,7 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
       _requireAvailable();
       return response;
     } on DashboardHttpException catch (error) {
-      // Never display raw provider bodies: they may contain account or key details.
-      final detail = error.responseDetail;
-      final apiKeyRejected =
-          detail is Map && detail['kind'] == 'api_key_rejected';
-      final message = switch (error.statusCode) {
-        404 || 405 =>
-          'This Hermes server does not support native GPT-Live voice. Update Hermes to start live voice.',
-        400 || 413 =>
-          'The voice provider could not accept this chat’s startup context.',
-        401 || 403 when !negotiating =>
-          'Wing could not access live voice on Hermes. Reconnect this server in Connection settings.',
-        401 || 403 =>
-          'The voice provider did not authorize this session. Check this Hermes profile’s ChatGPT sign-in or OpenAI API key.',
-        429 =>
-          'Voice is limited right now. Check your ChatGPT voice allowance or OpenAI API quota before trying again.',
-        502 when apiKeyRejected =>
-          'OpenAI rejected this profile’s API key. Replace it in Profile → Providers.',
-        503 =>
-          'GPT-Live needs a ChatGPT sign-in, OpenAI API key, or paid Nous account in this Hermes profile.',
-        _ =>
-          'Hermes could not establish the voice connection. Check its logs and try again.',
-      };
-      throw LiveVoiceStartException(message);
+      throw _mapHttpError(error, negotiating: negotiating);
     }
   }
 
@@ -407,6 +431,7 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
   void release() {
     if (_released) return;
     _released = true;
+    _preflight = null;
     final leases = owner._liveVoiceChats[chat];
     leases?.remove(this);
     if (leases?.isEmpty == true) owner._liveVoiceChats.remove(chat);

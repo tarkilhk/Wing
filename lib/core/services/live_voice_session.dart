@@ -7,6 +7,13 @@ import '../models/profile_session_key.dart';
 import '../models/live_voice_turn.dart';
 import 'live_voice_protocol.dart';
 
+export 'live_voice_protocol.dart'
+    show
+        LiveVoiceCallIdentity,
+        LiveVoiceCapabilities,
+        LiveVoiceLane,
+        LiveVoiceWireProtocol;
+
 /// The canonical conversation owner supplies all work commands and observations.
 /// A call never discovers or switches its target after start.
 abstract interface class LiveVoiceConversation implements Listenable {
@@ -15,6 +22,7 @@ abstract interface class LiveVoiceConversation implements Listenable {
   Map<String, String> get completedReplies;
   String get workStatus;
   bool get available;
+  Future<LiveVoiceCapabilities> preflight();
   Future<Map<String, dynamic>> negotiate(String offer);
   Future<void> releaseSession(String releaseId);
   Future<String> delegate(
@@ -76,6 +84,8 @@ class LiveVoiceSession extends ChangeNotifier {
   String? get notice => _notice;
   String get caption => _caption;
   DateTime? get connectedAt => _connectedAt;
+  LiveVoiceCapabilities? get capabilities => _capabilities;
+  LiveVoiceCallIdentity? get identity => _identity;
   final _transcripts = <ProfileSessionKey, List<LiveVoiceTurn>>{};
   final _pendingSpeech = <bool, int>{};
   int _speechSequence = 0;
@@ -178,6 +188,8 @@ class LiveVoiceSession extends ChangeNotifier {
   String? _notice;
   String _caption = '';
   DateTime? _connectedAt;
+  LiveVoiceCapabilities? _capabilities;
+  LiveVoiceCallIdentity? _identity;
   String _input = '', _output = '';
   String _recentSpeech = '';
   String _greeting = '';
@@ -235,6 +247,8 @@ class LiveVoiceSession extends ChangeNotifier {
     _notice = null;
     _caption = '';
     _connectedAt = null;
+    _capabilities = null;
+    _identity = null;
     _input = _output = _recentSpeech = _greeting = '';
     _releaseId = null;
     _heldWorkStatus = null;
@@ -266,6 +280,12 @@ class LiveVoiceSession extends ChangeNotifier {
     try {
       await prepare?.call();
       if (!current()) return;
+      failureMessage =
+          'Could not reach Hermes to start voice. Check the connection and try again.';
+      final capabilities = await conversation.preflight();
+      if (!current()) return;
+      _capabilities = capabilities;
+      _changed();
       final transport = createTransport();
       _transport = transport;
       failureMessage =
@@ -339,9 +359,12 @@ class LiveVoiceSession extends ChangeNotifier {
           ? (response['greeting'] as String).trim()
           : '';
       _notice = _formatAuthFallback(response['auth_fallback']);
-      _protocol = LiveVoiceProtocol(
-        LiveVoiceProtocol.parseWireProtocol(response['protocol']),
+      final identity = resolveLiveVoiceCallIdentity(
+        response: response,
+        preflight: capabilities,
       );
+      _identity = identity;
+      _protocol = LiveVoiceProtocol(identity.wire);
       _connectTimeout = Timer(const Duration(seconds: 25), () {
         if (current()) {
           unawaited(
@@ -637,6 +660,8 @@ class LiveVoiceSession extends ChangeNotifier {
       /* Audio has already closed. */
     }
     _conversation = null;
+    _capabilities = null;
+    _identity = null;
     _phase = failure == null ? LiveVoicePhase.idle : LiveVoicePhase.failed;
     _error = failure;
     if (failure != null) _notice = null;
