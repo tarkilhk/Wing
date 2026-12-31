@@ -20,10 +20,10 @@ for server versions. The plugin's version is separate from Wing's Android versio
    installation, or under **Installed** (**Custom** filter) if it is already
    installed in the selected profile.
 3. Choose the update channel for Hermes to track:
-   - **Official Hermes catalog** — curated catalog pin
+   - **Official Hermes catalog:** curated catalog pin
      (`plugin-catalog/wing.yaml`), updated when Hermes bumps the catalog.
-   - **GitHub main (tarkilhk)** — unpinned `tarkilhk/wing-hermes-plugin`,
-     tracked natively by Hermes Update and Auto-update.
+   - **GitHub main (tarkilhk):** unpinned `tarkilhk/wing-hermes-plugin`,
+     tracked directly by Hermes Update and Auto-update.
 4. To install, sync or remove Wing Companion across one or several profiles, tap
    the **Install / update** (or **Remove**) icon in the detail toolbar with the
    current profile preselected, or hold the same icon to preselect all eligible
@@ -71,8 +71,8 @@ Under **Chat cards**:
    checkboxes, sliders, date/time pickers, tabs, cards, modals and action
    buttons).
 
-In a new private chat, try “Let me choose a report cadence and the sections to
-include.” Select your preferences and tap the card's send icon to continue the
+In a new private chat, try "Let me choose a report cadence and the sections to
+include." Select your preferences and tap the card's send icon to continue the
 conversation. Asking for a fact or for Hermes's recommendation normally produces
 a text reply.
 
@@ -83,8 +83,8 @@ drafts toolset** (`wing_email`), and start a new private chat on the in-process
 Hermes gateway. To review grants from the command line, run
 `hermes plugins enable wing` interactively in that profile.
 
-For example, ask: “Draft an email to Alex at alex@example.com asking to move our
-meeting to Thursday afternoon.” When Hermes uses the draft tool, the in-process
+For example, ask: "Draft an email to Alex at alex@example.com asking to move our
+meeting to Thursday afternoon." When Hermes uses the draft tool, the in-process
 gateway posts a native Hermes card after the turn.
 
 Review the card's recipients, subject and body. Tap the envelope-arrow action
@@ -107,28 +107,24 @@ samples arrive.
 
 ## Connect remote A2A agents
 
-On Hermes 1.1.2+, Wing Companion (`0.7.2+` / `0.8.0+`) includes an opt-in
-**Remote agents** module (`wing_a2a` toolset and `async` skill) unified with
-Hermes's native `a2a_agents` config for delegating long-running tasks to
-external standard A2A v1.0 (or v0.3) agents:
+On Hermes 1.1.2+, Wing Companion `0.8.2+` adds an opt-in **Remote agents**
+module (`wing_a2a` toolset and `wing:async` skill) using Hermes's existing
+`a2a_agents` config to hand off long tasks to external A2A v1.0 and v0.3 agents:
 
-1. Add remote agents from **Bots → Remote** on Android (or **Settings → Plugins
-   → Wing Companion** in Hermes Desktop). Pre-save **Test connection** verifies
-   the peer's Agent Card and `GetTask` support at zero LLM cost and shows the
-   delivery mode (**Instant push**, **Auto-check (polling)**, or **Sync only**).
-   Optional bearer tokens are saved write-only in `default`'s `.env`
-   (unauthenticated/loopback peers need no token), and agents can be renamed
-   atomically inline.
-2. **Works out of the box with polling — optional instant push:** Delegations
-   complete automatically via bounded `GetTask` auto-check polling (with
-   in-chat **Message sent** cards, manual **Check now**, and **Cancel**). To
-   enable **Instant push** callbacks for push-capable peers, open **Hermes
-   administration → Agent plugins → Wing Companion** on `default` and enter the
-   optional host **Callback base URL** (routing `/a2a/notifications` to port
-   `8644` on `default`).
+1. Add remote agents in **Bots → Remote** on Android (or **Settings → Plugins →
+   Wing Companion** in Hermes Desktop). Run **Test connection** before saving
+   to fetch the Agent Card, check polling support, and see whether the peer
+   supports instant push, polling, or sync-only calls. Optional bearer tokens
+   stay in `default`'s `.env` (loopback or open peers need no token), and you
+   can rename saved agents in place.
+2. Polling works right away with no callback URL. Outgoing tasks sit on
+   **Message sent** cards with Check now and Cancel buttons. To turn on instant
+   push callbacks for peers that support them, open **Hermes administration →
+   Agent plugins → Wing Companion** on `default` and set a **Callback base
+   URL** routing `/a2a/notifications` to port `8644`.
 3. Any allowed profile with Wing Companion and `wing_a2a` enabled can call
-   `delegate_async`; completed reports route back through the `default` host
-   broker strictly to the originating profile and chat.
+   `delegate_async`. Finished reports return through the broker on `default` to
+   the exact profile and chat that sent the request.
 
 ## Update and recover
 

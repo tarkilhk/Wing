@@ -52,12 +52,13 @@ Connections screen with 139 official icons and paste-first API key setup.
   a quiet vertical rail above the active step and its live tool calls. Once the
   answer lands, the sequence folds into saved **Activity** tabs (or starts
   collapsed in Minimal mode).
-- **Command approvals and script audits.** Approval cards now open full screen
-  through the Eye button, show syntax-highlighted code with compact provenance
-  pills, and keep Reject, scope options, and Approve once pinned along the
-  bottom. Multi-line and long commands run an independent script audit in the
-  background to flag mismatches against what you asked while keeping approve
-  and reject ready. Short commands have an on-demand Audit button.
+- **Command approvals and script audits.** Tap any approval card to open the
+  full command sheet. Cards show syntax-highlighted code with compact
+  provenance pills and keep Reject, scope options, and Approve once pinned
+  along the bottom. Multi-line and long commands run an independent script
+  audit in the background to flag mismatches against what you asked while
+  keeping approve and reject ready. Short commands have an on-demand Audit
+  button.
 - **Pending-input chip and keyboard reveal.** If you scroll up while an
   approval, question, password, or secret prompt is waiting, a floating chip
   shows what needs you and jumps straight back to it. Sending a message snaps

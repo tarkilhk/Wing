@@ -14,7 +14,7 @@ Wing is a free, open-source Android app for [Hermes Agent](https://github.com/No
 
 1. Install Wing on **Android 10 or newer**. Choose the **arm64-v8a** APK for most phones.
 2. Tap **Connect your agent**. Sign in to Hermes Cloud or enter your [self-hosted Hermes gateway Webapp address](docs/SELF_HOSTING.md). Check the connection, name it, and choose a profile with a model provider.
-3. Ask “Plan five weeknight dinners and make a shopping list.” While Hermes works, type “Keep each meal under 20 minutes,” hold Send, and choose **Steer**.
+3. Ask "Plan five weeknight dinners and make a shopping list." While Hermes works, type "Keep each meal under 20 minutes," hold Send, and choose **Steer**.
 
 [Connection help](docs/GETTING_STARTED.md) · [Follow and steer a task](https://tarkilhk.github.io/Wing/live-work.html) · [Talk to Hermes](https://tarkilhk.github.io/Wing/voice.html)
 
@@ -42,7 +42,7 @@ With **Wing Companion**, add external A2A v1.0 or v0.3 agents in **Bots → Remo
 
 ## Wake up to a report you can question
 
-Schedule a weekday briefing in **Routines** and send it to **Hermes Inbox**. Open the result in **Recents** and ask “What changed since yesterday?” The original report is already in the conversation. Forgot who made the file? Search **Library** across recent chats and jump back to its source.
+Schedule a weekday briefing in **Routines** and send it to **Hermes Inbox**. Open the result in **Recents** and ask "What changed since yesterday?" The original report is already in the conversation. Forgot who made the file? Search **Library** across recent chats and jump back to its source.
 
 <p align="center">
   <a href="https://tarkilhk.github.io/Wing/scheduled-tasks.html"><img src="website/assets/screenshots/routines-dark.png" width="30%" alt="Cross-profile Routines schedule list"></a>
@@ -56,11 +56,11 @@ Schedule a weekday briefing in **Routines** and send it to **Hermes Inbox**. Ope
 - **Check the work behind an answer.** Watch live reasoning and tool calls unfold step by step, or open Activity afterward to read tool output and subagent chats. Highlight any snippet to drop a Cite chip into your draft, quote-reply, bump a queued message ahead, or inspect shell commands with a background script audit before approving.
 - **Talk and show Hermes what you see.** Start a [GPT Live](docs/VOICE.md) call in any chat or Bot Chat with GPT-Live 1.2 regional voices, live call stats, and camera or Android screen sharing on supported calls. Keep talking with the screen locked, or share your screen across apps. Calls use your profile's ChatGPT subscription, OpenAI API key, or paid Nous credits, with no plugin needed.
 - **Get a second opinion or delegate remotely.** Ask one bot to plan and another to poke holes in it in [hosted discussions with 2 to 6 bots](https://tarkilhk.github.io/Wing/bots.html) (cross-server groups need RoomLink and accept text only). With Wing Companion, hand off longer jobs to external [A2A remote agents](https://tarkilhk.github.io/Wing/bots.html#remote) and get their reports back in the same chat.
-- **Take over a bot’s desktop.** With [Hermes Bot Screen](https://tarkilhk.github.io/Wing/bots.html#screen) configured, finish a step yourself and hand back control with a note.
+- **Take over a bot's desktop.** With [Hermes Bot Screen](https://tarkilhk.github.io/Wing/bots.html#screen) configured, finish a step yourself and hand back control with a note.
 
 <p align="center">
   <a href="https://tarkilhk.github.io/Wing/live-work.html#activity"><img src="website/assets/screenshots/focus-stage-dark.png" width="30%" alt="Step-by-step live Focus Stage with completed phase rail and active Focus Card"></a>
-  <a href="https://tarkilhk.github.io/Wing/live-work.html#review"><img src="website/assets/screenshots/approval-audit-dark.png" width="30%" alt="Live command approval card with async Script Audit, Eye inspect button, and anchored actions"></a>
+  <a href="https://tarkilhk.github.io/Wing/live-work.html#review"><img src="website/assets/screenshots/approval-audit-dark.png" width="30%" alt="Live command approval card with async Script Audit and anchored actions"></a>
   <a href="https://tarkilhk.github.io/Wing/results.html#messages"><img src="website/assets/screenshots/cite-chips-dark.png" width="30%" alt="Inline Cite chips inside the composer and quote card in chat"></a>
 </p>
 
