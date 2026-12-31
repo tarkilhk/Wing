@@ -244,8 +244,7 @@ class _AdminSecretPageState extends State<AdminSecretPage> {
             widget.name,
           )),
           profile: widget.profile,
-          name: field.key,
-          isSet: field.isSet,
+          field: field,
         );
       }
       return AdminPage(
@@ -279,12 +278,10 @@ class _CredentialEditor extends StatefulWidget {
   const _CredentialEditor({
     super.key,
     required this.profile,
-    required this.name,
-    required this.isSet,
+    required this.field,
   });
   final ProfileAdministration profile;
-  final String name;
-  final bool isSet;
+  final ProviderEnvironmentField field;
   @override
   State<_CredentialEditor> createState() => _CredentialEditorState();
 }
@@ -293,10 +290,12 @@ class _CredentialEditorState extends State<_CredentialEditor> {
   final _input = TextEditingController();
   late final session = ProviderCredentialEditSession(
     widget.profile,
-    key: widget.name,
-    isSet: widget.isSet,
+    key: widget.field.key,
+    isSet: widget.field.isSet,
   );
+  late bool _obscure = widget.field.isPassword;
   bool _leave = false;
+
   @override
   void dispose() {
     _input.dispose();
@@ -314,7 +313,6 @@ class _CredentialEditorState extends State<_CredentialEditor> {
           'Discard key?',
           'The new credential has not been confirmed as saved.',
           action: 'Discard',
-
           actionIcon: Icons.delete_outline,
           destructive: true,
         )) {
@@ -326,34 +324,79 @@ class _CredentialEditorState extends State<_CredentialEditor> {
     }
   }
 
-  Future<void> _save({required bool remove}) async {
-    if (remove &&
-        !await adminConfirm(
-          context,
-          'Remove saved key?',
-          'This removes the saved key from ${session.profile.name}. Other credential sources may still be available. The key is not revoked at its provider.',
-          action: 'Remove',
-
-          actionIcon: Icons.delete_outline,
-          destructive: true,
-        )) {
-      return;
-    }
-    final outcome = await session.save(remove: remove);
+  Future<void> _save() async {
+    final outcome = await session.save(remove: false);
     if (!mounted) {
       return;
     }
-    if (outcome == ProviderCredentialOutcome.saved ||
-        outcome == ProviderCredentialOutcome.removed) {
+    if (outcome == ProviderCredentialOutcome.saved) {
       _input.clear();
       setState(() => _leave = true);
       adminMessage(
         context,
-        outcome == ProviderCredentialOutcome.removed
-            ? 'Credential removed from this owner.'
-            : 'Credential saved. Refresh provider readiness to check access.',
+        'Credential saved. Refresh provider readiness to check access.',
       );
       Navigator.pop(context);
+    }
+  }
+
+  Future<void> _remove() async {
+    if (!session.canRemove) {
+      return;
+    }
+    final outcome = await adminConfirmAction<ProviderCredentialOutcome>(
+      context,
+      'Remove saved key?',
+      'This removes the saved key from ${session.profile.name}. Other credential sources may still be available. The key is not revoked at its provider.',
+      action: 'Remove',
+      actionIcon: Icons.delete_outline,
+      destructive: true,
+      progressLabel: 'Removing credential',
+      onConfirm: () async {
+        final result = await session.save(remove: true);
+        if (result == ProviderCredentialOutcome.removed ||
+            result == ProviderCredentialOutcome.uncertain ||
+            session.reviewRequired) {
+          return AdminActionResult.completed(result);
+        }
+        return AdminActionResult.failed(
+          session.error ?? 'Could not remove this credential.',
+        );
+      },
+    );
+    if (!mounted) {
+      return;
+    }
+    if (outcome == ProviderCredentialOutcome.removed) {
+      _input.clear();
+      setState(() => _leave = true);
+      adminMessage(context, 'Credential removed from this owner.');
+      Navigator.pop(context);
+    }
+  }
+
+  Future<void> _testKey() async {
+    if (!session.canTest) {
+      return;
+    }
+    await session.testDraft();
+  }
+
+  Future<void> _openProviderUrl() async {
+    final url = widget.field.url;
+    if (url == null) {
+      return;
+    }
+    try {
+      await _launchProviderBrowser(url);
+    } catch (_) {
+      if (mounted) {
+        adminMessage(
+          context,
+          'Could not open the provider page.',
+          isError: true,
+        );
+      }
     }
   }
 
@@ -362,6 +405,38 @@ class _CredentialEditorState extends State<_CredentialEditor> {
     listenable: session,
     builder: (context, _) {
       final tokens = WingTokens.of(context);
+      final reducedMotion = MediaQuery.disableAnimationsOf(context);
+      final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+      final badgeColor = session.isSet ? tokens.success : tokens.accent;
+      final statusPill = AdminStatusPill(
+        label: session.isSet ? 'Stored' : 'Not set',
+        color: session.isSet ? tokens.success : tokens.muted,
+        filled: session.isSet,
+      );
+      final externalLink = widget.field.url == null
+          ? null
+          : StudioButtonPress(
+              child: IconButton(
+                key: const ValueKey('credential-provider-url'),
+                tooltip: 'Open provider key page',
+                onPressed: session.busy ? null : _openProviderUrl,
+                icon: Icon(Icons.open_in_new, size: 18, color: tokens.muted),
+              ),
+            );
+      final testButton = StudioButtonPress(
+        child: OutlinedButton(
+          key: const ValueKey('credential-test-button'),
+          onPressed: session.canTest ? _testKey : null,
+          child: StudioActionLabel('Test key', busy: session.testing),
+        ),
+      );
+      final formActions = StudioFormActions(
+        onCancel: session.busy ? null : _close,
+        onConfirm: session.canSave ? _save : null,
+        confirmLabel: 'Save credential',
+        busy: session.busy,
+        progressLabel: 'Saving credential',
+      );
       return PopScope(
         canPop: _leave || (!session.busy && !session.dirty),
         onPopInvokedWithResult: (didPop, _) {
@@ -370,134 +445,437 @@ class _CredentialEditorState extends State<_CredentialEditor> {
           }
         },
         child: AdminPage(
-          title: session.key,
+          title: widget.field.label,
           scope: session.profile.label,
-          bottomNavigationBar: DecoratedBox(
-            decoration: BoxDecoration(
-              color: tokens.raised,
-              border: Border(top: BorderSide(color: tokens.border)),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: WingSpacing.lg,
-                  vertical: WingSpacing.sm,
-                ),
-                child: StudioFormActions(
-                  onCancel: session.busy ? null : _close,
-                  onConfirm: session.canSave
-                      ? () => _save(remove: false)
-                      : null,
-                  confirmLabel: 'Save credential',
-                  busy: session.busy,
-                  progressLabel: 'Saving credential',
-                ),
-              ),
-            ),
-          ),
-          child: ListView(
-            padding: const EdgeInsets.all(WingSpacing.lg),
-            children: [
-              if (session.error case final error?) AdminNotice.error(error),
-              if (session.reviewRequired)
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: StudioButtonPress(
-                    child: TextButton(
-                      onPressed: session.busy ? null : session.review,
-                      child: const Text('Refresh and review'),
-                    ),
-                  ),
-                ),
-              AdminGroup(
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.all(WingSpacing.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.all(WingSpacing.md),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.key_outlined,
-                              size: 18,
-                              color: session.isSet
-                                  ? tokens.success
-                                  : tokens.muted,
-                            ),
-                            const SizedBox(width: WingSpacing.sm),
-                            Expanded(
-                              child: Text(
-                                session.isSet
-                                    ? 'Stored on server'
-                                    : 'Not stored yet',
-                                style: tokens.typography.section.copyWith(
-                                  fontSize: 14,
-                                ),
+                  Flexible(
+                    child: Card(
+                      key: const ValueKey('credential-editor-card'),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Flexible(
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.all(WingSpacing.md),
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (session.error case final error?) ...[
+                                    AdminNotice.error(error),
+                                    if (session.reviewRequired)
+                                      Align(
+                                        alignment:
+                                            AlignmentDirectional.centerStart,
+                                        child: StudioButtonPress(
+                                          child: TextButton(
+                                            onPressed: session.busy
+                                                ? null
+                                                : session.review,
+                                            child: const Text(
+                                              'Refresh and review',
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    const SizedBox(height: WingSpacing.sm),
+                                  ],
+                                  Row(
+                                    crossAxisAlignment: largeText
+                                        ? CrossAxisAlignment.start
+                                        : CrossAxisAlignment.center,
+                                    children: [
+                                      DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: badgeColor.withValues(
+                                            alpha: 0.14,
+                                          ),
+                                          borderRadius: WingRadius.control,
+                                        ),
+                                        child: SizedBox.square(
+                                          dimension: 34,
+                                          child: Center(
+                                            child: ExcludeSemantics(
+                                              child: Icon(
+                                                Icons.key_outlined,
+                                                size: 18,
+                                                color: badgeColor,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: WingSpacing.md),
+                                      Expanded(
+                                        child: Wrap(
+                                          alignment:
+                                              WrapAlignment.spaceBetween,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          spacing: WingSpacing.sm,
+                                          runSpacing: WingSpacing.xs,
+                                          children: [
+                                            Text(
+                                              session.key,
+                                              style: tokens.typography.mono
+                                                  .copyWith(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: tokens.onSurface,
+                                                  ),
+                                            ),
+                                            statusPill,
+                                            if (largeText &&
+                                                externalLink != null)
+                                              externalLink,
+                                          ],
+                                        ),
+                                      ),
+                                      if (!largeText && externalLink != null)
+                                        externalLink,
+                                    ],
+                                  ),
+                                  if (widget.field.description.isNotEmpty) ...[
+                                    const SizedBox(height: WingSpacing.sm),
+                                    Text(
+                                      widget.field.description,
+                                      style: tokens.typography.body.copyWith(
+                                        fontSize: 13,
+                                        height: 1.35,
+                                        color: tokens.muted,
+                                      ),
+                                    ),
+                                  ],
+                                  if (session.isSet) ...[
+                                    const SizedBox(height: WingSpacing.xs),
+                                    Text(
+                                      'Enter a new value to replace it. Existing secrets are never loaded into this form.',
+                                      style: tokens.typography.body.copyWith(
+                                        fontSize: 12.5,
+                                        height: 1.35,
+                                        color: tokens.muted,
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: WingSpacing.md),
+                                  viewportSelection(
+                                    TextField(
+                                      controller: _input,
+                                      obscureText: _obscure,
+                                      enabled: !session.busy,
+                                      autocorrect: false,
+                                      enableSuggestions: false,
+                                      textInputAction: TextInputAction.done,
+                                      autofillHints: widget.field.isPassword
+                                          ? const [AutofillHints.password]
+                                          : null,
+                                      style: !_obscure
+                                          ? tokens.typography.mono.copyWith(
+                                              fontSize: 14,
+                                              height: 1.35,
+                                              color: tokens.onSurface,
+                                            )
+                                          : null,
+                                      decoration: InputDecoration(
+                                        labelText: 'New credential',
+                                        hintText: widget.field.isPassword
+                                            ? 'Paste or enter key'
+                                            : 'Enter value',
+                                        suffixIcon: widget.field.isPassword
+                                            ? StudioButtonPress(
+                                                child: IconButton(
+                                                  key: const ValueKey(
+                                                    'credential-visibility-toggle',
+                                                  ),
+                                                  tooltip: _obscure
+                                                      ? 'Show credential'
+                                                      : 'Hide credential',
+                                                  onPressed: session.busy
+                                                      ? null
+                                                      : () => setState(
+                                                          () => _obscure =
+                                                              !_obscure,
+                                                        ),
+                                                  icon: Icon(
+                                                    _obscure
+                                                        ? Icons
+                                                              .visibility_outlined
+                                                        : Icons
+                                                              .visibility_off_outlined,
+                                                    size: 20,
+                                                  ),
+                                                ),
+                                              )
+                                            : null,
+                                      ),
+                                      onChanged: session.setDraft,
+                                      selectionWidthStyle: .tight,
+                                    ),
+                                  ),
+                                  AnimatedSize(
+                                    duration: reducedMotion
+                                        ? Duration.zero
+                                        : WingMotion.standard,
+                                    curve: WingMotion.curve,
+                                    alignment: Alignment.topCenter,
+                                    child: AnimatedSwitcher(
+                                      duration: reducedMotion
+                                          ? Duration.zero
+                                          : WingMotion.standard,
+                                      switchInCurve: WingMotion.curve,
+                                      switchOutCurve: WingMotion.curve,
+                                      child: session.verification == null
+                                          ? const SizedBox.shrink(
+                                              key: ValueKey('verification-none'),
+                                            )
+                                          : Padding(
+                                              key: ValueKey((
+                                                session.verification!.status,
+                                                session
+                                                    .verification!
+                                                    .checkedAt,
+                                              )),
+                                              padding: const EdgeInsets.only(
+                                                top: WingSpacing.sm,
+                                              ),
+                                              child: _VerificationStrip(
+                                                result: session.verification!,
+                                              ),
+                                            ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            AdminStatusPill(
-                              label: session.isSet ? 'Set' : 'Not set',
-                              color: session.isSet
-                                  ? tokens.success
-                                  : tokens.muted,
-                              filled: session.isSet,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: WingSpacing.xs),
-                        Text(
-                          'Enter a new credential. Existing secret values are never loaded into this form.',
-                          style: tokens.typography.body.copyWith(
-                            fontSize: 13,
-                            height: 1.35,
-                            color: tokens.muted,
                           ),
-                        ),
-                        const SizedBox(height: WingSpacing.md),
-                        viewportSelection(
-                          TextField(
-                            controller: _input,
-                            obscureText: true,
-                            enabled: !session.busy,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            autofillHints: const [AutofillHints.password],
-                            decoration: const InputDecoration(
-                              labelText: 'New credential',
+                          const Divider(height: 1),
+                          Padding(
+                            key: const ValueKey('credential-editor-footer'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: WingSpacing.md,
+                              vertical: WingSpacing.sm,
                             ),
-                            onChanged: session.setDraft,
-                            selectionWidthStyle: .tight,
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final stacked =
+                                    largeText || constraints.maxWidth < 290;
+                                if (stacked) {
+                                  return Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Align(
+                                        alignment:
+                                            AlignmentDirectional.centerStart,
+                                        child: testButton,
+                                      ),
+                                      const SizedBox(height: WingSpacing.sm),
+                                      formActions,
+                                    ],
+                                  );
+                                }
+                                return Row(
+                                  children: [
+                                    testButton,
+                                    const Spacer(),
+                                    formActions,
+                                  ],
+                                );
+                              },
+                            ),
                           ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (session.isSet) ...[
+                    const SizedBox(height: WingSpacing.md),
+                    AdminGroup(
+                      children: [
+                        AdminActionRow(
+                          title: 'Remove stored credential',
+                          icon: Icons.delete_outline,
+                          destructive: true,
+                          showChevron: false,
+                          onTap: session.canRemove ? _remove : null,
                         ),
                       ],
                     ),
-                  ),
+                  ],
                 ],
               ),
-              if (session.isSet) ...[
-                const SizedBox(height: WingSpacing.md),
-                AdminGroup(
-                  children: [
-                    AdminActionRow(
-                      title: 'Remove stored credential',
-                      icon: Icons.delete_outline,
-                      destructive: true,
-                      showChevron: false,
-                      onTap: session.canRemove
-                          ? () => _save(remove: true)
-                          : null,
-                    ),
-                  ],
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       );
     },
   );
+}
+
+/// Discreet inline verification capsule anchored directly beneath the key field.
+class _VerificationStrip extends StatelessWidget {
+  const _VerificationStrip({required this.result});
+
+  final ProviderCredentialVerification result;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final (
+      IconData icon,
+      Color iconColor,
+      Color fill,
+      Color border,
+      Color textColor,
+      String text,
+      bool bold,
+    ) = switch (result.status) {
+      ProviderCredentialVerificationStatus.valid => (
+        Icons.check_circle_outline,
+        tokens.success,
+        tokens.success.withValues(alpha: 0.10),
+        tokens.success.withValues(alpha: 0.30),
+        tokens.success,
+        'Key verified',
+        true,
+      ),
+      ProviderCredentialVerificationStatus.invalid => (
+        Icons.error_outline,
+        tokens.danger,
+        tokens.dangerSurface,
+        tokens.danger.withValues(alpha: 0.35),
+        tokens.onSurface,
+        result.message ??
+            'That API key was rejected. Double-check it and try again.',
+        false,
+      ),
+      ProviderCredentialVerificationStatus.unreachable => (
+        Icons.cloud_off_outlined,
+        tokens.warning,
+        tokens.warningSurface,
+        tokens.warning.withValues(alpha: 0.35),
+        tokens.onSurface,
+        result.message != null
+            ? '${result.message} You can still save.'
+            : 'Could not reach the provider to verify. You can still save.',
+        false,
+      ),
+      ProviderCredentialVerificationStatus.unsupported => (
+        Icons.info_outline,
+        tokens.muted,
+        tokens.surface,
+        tokens.border,
+        tokens.muted,
+        'Live check is not available for this key. You can still save.',
+        false,
+      ),
+      ProviderCredentialVerificationStatus.failed => (
+        Icons.warning_amber_outlined,
+        tokens.warning,
+        tokens.warningSurface,
+        tokens.warning.withValues(alpha: 0.35),
+        tokens.onSurface,
+        result.message != null
+            ? '${result.message} You can still save.'
+            : 'Could not verify this key right now. You can still save.',
+        false,
+      ),
+    };
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final checkedTime =
+        result.status == ProviderCredentialVerificationStatus.valid
+        ? formatCheckedTime(context, result.checkedAt)
+        : null;
+    final timeWidget = checkedTime == null
+        ? null
+        : Text(
+            checkedTime,
+            style: tokens.typography.label.copyWith(
+              fontSize: 11.5,
+              color: tokens.muted,
+              fontWeight: FontWeight.w400,
+              letterSpacing: 0,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          );
+    return Semantics(
+      key: const ValueKey('credential-verification-status'),
+      container: true,
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: WingSpacing.md,
+          vertical: WingSpacing.sm,
+        ),
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: WingRadius.control,
+          border: Border.all(color: border),
+        ),
+        child: Row(
+          crossAxisAlignment: checkedTime != null && !largeText
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: EdgeInsets.only(
+                top: checkedTime != null && !largeText ? 0 : 2,
+              ),
+              child: ExcludeSemantics(
+                child: Icon(icon, size: 16, color: iconColor),
+              ),
+            ),
+            const SizedBox(width: WingSpacing.sm),
+            Expanded(
+              child: largeText && timeWidget != null
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          text,
+                          style: tokens.typography.body.copyWith(
+                            fontSize: 12.5,
+                            height: 1.35,
+                            fontWeight: bold
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: textColor,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        timeWidget,
+                      ],
+                    )
+                  : Text(
+                      text,
+                      style: tokens.typography.body.copyWith(
+                        fontSize: 12.5,
+                        height: 1.35,
+                        fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
+                        color: textColor,
+                      ),
+                    ),
+            ),
+            if (!largeText && timeWidget != null) ...[
+              const SizedBox(width: WingSpacing.sm),
+              timeWidget,
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 Future<bool> _launchProviderBrowser(Uri url) => launchUrl(

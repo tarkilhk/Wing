@@ -68,6 +68,13 @@ class ProviderEditFixture extends AdministrationFixture {
     'status': 'approved',
     'account_email': 'owner@example.com',
   };
+  Future<Map<String, dynamic>> Function(
+    String method,
+    String path,
+    Map<String, String> query,
+    Map<String, dynamic>? body,
+  )?
+  validateOverride;
   Completer<void>? mutationGate,
       membershipGate,
       startGate,
@@ -97,6 +104,9 @@ class ProviderEditFixture extends AdministrationFixture {
     Map<String, String> query,
     Map<String, dynamic>? body,
   ) async {
+    if (path == 'providers/validate' && validateOverride != null) {
+      return validateOverride!(method, path, query, body);
+    }
     if (path == 'profiles' && membershipGate != null) {
       if (!membershipEntered.isCompleted) {
         membershipEntered.complete();

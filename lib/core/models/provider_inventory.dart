@@ -185,14 +185,31 @@ class ProviderEnvironmentField {
     required this.isSet,
     required this.managed,
     required this.category,
+    this.description = '',
+    this.url,
+    this.isPassword = true,
   });
-  final String key, label, category;
-  final bool isSet, managed;
+  final String key, label, category, description;
+  final Uri? url;
+  final bool isSet, managed, isPassword;
   bool get editable => !managed && category != 'custom';
   bool matches(String query, {required bool catalog}) =>
       editable &&
       (catalog || query.isNotEmpty || isSet) &&
       '$key $label'.toLowerCase().contains(query.toLowerCase());
+  static Uri? _parseUrl(Object? raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final parsed = Uri.tryParse(trimmed);
+    if (parsed == null ||
+        (parsed.scheme != 'https' && parsed.scheme != 'http') ||
+        parsed.host.isEmpty) {
+      return null;
+    }
+    return parsed;
+  }
+
   factory ProviderEnvironmentField.fromWire(String key, Object? value) {
     if (key.isEmpty ||
         value is! Map ||
@@ -203,12 +220,17 @@ class ProviderEnvironmentField {
       throw const FormatException('Invalid environment metadata');
     }
     final label = value['provider_label'] as String;
+    final rawDescription = value['description'];
+    final rawIsPassword = value['is_password'];
     return ProviderEnvironmentField(
       key: key,
       label: label.isEmpty ? key : label,
       isSet: value['is_set'] as bool,
       managed: value['channel_managed'] as bool,
       category: value['category'] as String,
+      description: rawDescription is String ? rawDescription.trim() : '',
+      url: _parseUrl(value['url']),
+      isPassword: rawIsPassword is bool ? rawIsPassword : true,
     );
   }
   static List<ProviderEnvironmentField> fromResponse(

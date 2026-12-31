@@ -7,7 +7,7 @@ Feature ID: `administration-providers`.
 ## Sub-features
 
 - `administration-providers.metadata` — Read the selected profile credential state.
-- `administration-providers.credentials` — Save or remove only an admitted key.
+- `administration-providers.credentials` — Save, reveal/hide draft input, run a read-only live key check (`POST /api/providers/validate`), or remove only an admitted key.
 - `administration-providers.signin` — Complete, cancel, or retire provider authorization across device-code, PKCE, and CLI-backed (`cli_login`) sign-in flows; inspect `cli_missing` guidance and manage pooled multi-account logins (`GET`/`DELETE /api/providers/oauth/{provider}/accounts`); initialize and refresh `provider.auth.status` on profile connect and reconnect, and receive live `provider.auth.changed` stale-login alerts in Connections, Health alerts, and active chats with one-tap `provider.auth.refresh` hot-swap recovery.
 
 ## How to get to it (user POV)
