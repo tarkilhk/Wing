@@ -13,11 +13,13 @@ class ChatWorkingBorder extends StatefulWidget {
     required this.working,
     required this.child,
     this.color,
+    this.borderRadius = WingRadius.control,
   });
 
   final bool working;
   final Widget child;
   final Color? color;
+  final BorderRadius borderRadius;
 
   @override
   State<ChatWorkingBorder> createState() => _ChatWorkingBorderState();
@@ -74,6 +76,7 @@ class _ChatWorkingBorderState extends State<ChatWorkingBorder>
                         (Theme.of(context).brightness == Brightness.dark
                             ? tokens.onSurface
                             : tokens.muted),
+                    widget.borderRadius,
                   ),
                 ),
               ),
@@ -85,10 +88,12 @@ class _ChatWorkingBorderState extends State<ChatWorkingBorder>
 }
 
 class _WorkingBorderPainter extends CustomPainter {
-  _WorkingBorderPainter(this.animation, this.color) : super(repaint: animation);
+  _WorkingBorderPainter(this.animation, this.color, this.borderRadius)
+    : super(repaint: animation);
 
   final Animation<double> animation;
   final Color color;
+  final BorderRadius borderRadius;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -129,11 +134,13 @@ class _WorkingBorderPainter extends CustomPainter {
         ],
         [0, .15, .20, .25, .35, .40, .55, .60, .65, .75, .80, .95, 1],
       );
-    final outer = WingRadius.control.toRRect(Offset.zero & size);
+    final outer = borderRadius.toRRect(Offset.zero & size);
     canvas.drawDRRect(outer, outer.deflate(1.25), paint);
   }
 
   @override
   bool shouldRepaint(_WorkingBorderPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.animation != animation;
+      oldDelegate.color != color ||
+      oldDelegate.animation != animation ||
+      oldDelegate.borderRadius != borderRadius;
 }

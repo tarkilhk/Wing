@@ -7,6 +7,7 @@ import '../models/remote_agent.dart';
 import '../theme/bot_bubble_colors.dart';
 import '../theme/oklch_color.dart';
 import '../theme/wing_theme.dart';
+import 'chat_working_border.dart';
 import 'markdown_message_content.dart';
 import 'remote_agent_avatar.dart';
 import 'selection_viewport.dart';
@@ -1298,45 +1299,34 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            Container(
-              key: ValueKey(('remote-sent-bubble', _cardId)),
-              decoration: BoxDecoration(
-                color: fill,
-                borderRadius: WingRadius.card,
-                border: Border.all(color: frame),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _buildHeader(
-                    context,
-                    theme: theme,
-                    tokens: tokens,
-                    primaryText: primaryText,
-                    mutedText: mutedText,
-                    motionDuration: motionDuration,
-                    state: state,
-                  ),
-                  if (reduceMotion)
-                    _buildBodyContent(
+            ChatWorkingBorder(
+              working: state.livePulse || _isChecking,
+              color: _isChecking && !state.livePulse
+                  ? tokens.running
+                  : state.color,
+              borderRadius: WingRadius.card,
+              child: Container(
+                key: ValueKey(('remote-sent-bubble', _cardId)),
+                decoration: BoxDecoration(
+                  color: fill,
+                  borderRadius: WingRadius.card,
+                  border: Border.all(color: frame),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildHeader(
                       context,
                       theme: theme,
                       tokens: tokens,
-                      fill: fill,
-                      palette: bubblePalette,
                       primaryText: primaryText,
                       mutedText: mutedText,
-                      showCollapsedPreview: showCollapsedPreview,
-                      inlinePreview: state.inlinePreview,
-                      paused: state.paused,
-                    )
-                  else
-                    AnimatedSize(
-                      duration: motionDuration,
-                      curve: WingMotion.curve,
-                      alignment: Alignment.topCenter,
-                      child: _buildBodyContent(
+                      motionDuration: motionDuration,
+                      state: state,
+                    ),
+                    if (reduceMotion)
+                      _buildBodyContent(
                         context,
                         theme: theme,
                         tokens: tokens,
@@ -1347,17 +1337,35 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
                         showCollapsedPreview: showCollapsedPreview,
                         inlinePreview: state.inlinePreview,
                         paused: state.paused,
+                      )
+                    else
+                      AnimatedSize(
+                        duration: motionDuration,
+                        curve: WingMotion.curve,
+                        alignment: Alignment.topCenter,
+                        child: _buildBodyContent(
+                          context,
+                          theme: theme,
+                          tokens: tokens,
+                          fill: fill,
+                          palette: bubblePalette,
+                          primaryText: primaryText,
+                          mutedText: mutedText,
+                          showCollapsedPreview: showCollapsedPreview,
+                          inlinePreview: state.inlinePreview,
+                          paused: state.paused,
+                        ),
                       ),
+                    _buildFooter(
+                      context,
+                      theme: theme,
+                      tokens: tokens,
+                      footerFill: footerFill,
+                      footerTextColor: footerTextColor,
+                      state: state,
                     ),
-                  _buildFooter(
-                    context,
-                    theme: theme,
-                    tokens: tokens,
-                    footerFill: footerFill,
-                    footerTextColor: footerTextColor,
-                    state: state,
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             PositionedDirectional(
@@ -1515,7 +1523,14 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             if (state.livePulse) ...[
-                              _LivePulseDot(color: pillText),
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: pillText,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
                               const SizedBox(width: 5),
                             ] else if (state.paused) ...[
                               Icon(
@@ -1833,66 +1848,6 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
               ),
             );
           },
-        ),
-      ),
-    );
-  }
-}
-
-/// Quiet breathing dot indicating active remote polling or push wait.
-/// Freezes solidly under [MediaQuery.disableAnimationsOf].
-class _LivePulseDot extends StatefulWidget {
-  const _LivePulseDot({required this.color});
-
-  final Color color;
-
-  @override
-  State<_LivePulseDot> createState() => _LivePulseDotState();
-}
-
-class _LivePulseDotState extends State<_LivePulseDot>
-    with SingleTickerProviderStateMixin {
-  AnimationController? _controller;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final disable = MediaQuery.disableAnimationsOf(context);
-    if (disable) {
-      _controller?.dispose();
-      _controller = null;
-    } else {
-      _controller ??= AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 1400),
-      )..repeat(reverse: true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = _controller;
-    if (controller == null) {
-      return Container(
-        width: 7,
-        height: 7,
-        decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle),
-      );
-    }
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (_, _) => Opacity(
-        opacity: 0.35 + (controller.value * 0.65),
-        child: Container(
-          width: 7,
-          height: 7,
-          decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle),
         ),
       ),
     );

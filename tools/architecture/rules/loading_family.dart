@@ -12,6 +12,7 @@ const desktopChatRows = 'lib/core/screens/profile_workspace_browser.dart';
 const workingBorderOwners = {
   desktopChatRows,
   'lib/core/widgets/gateway_approval_panel.dart',
+  'lib/core/widgets/remote_report_card.dart',
   'lib/core/widgets/chat_working_border.dart',
 };
 const workStatusOwners = {

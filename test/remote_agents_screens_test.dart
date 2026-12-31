@@ -24,6 +24,7 @@ import 'package:wing/core/services/profile_plugins_session.dart';
 import 'package:wing/core/services/remote_agents_repository.dart';
 import 'package:wing/core/services/remote_agents_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/chat_working_border.dart';
 import 'package:wing/core/widgets/remote_agent_avatar.dart';
 import 'package:wing/core/widgets/remote_report_card.dart';
 import 'package:wing/core/widgets/studio_form_actions.dart';
@@ -2460,6 +2461,7 @@ void main() {
         );
 
         var checkCalls = 0;
+        Completer<void>? pendingCheck;
         final fixedNow = DateTime(2026, 12, 31, 16, 21, 30);
         final pausedDelegation = RemoteDelegation(
           id: 'req-sent-1',
@@ -2486,7 +2488,11 @@ void main() {
                   sent: sent,
                   delegation: pausedDelegation,
                   clock: () => fixedNow,
-                  onCheckNow: () async => checkCalls++,
+                  onCheckNow: () {
+                    checkCalls++;
+                    pendingCheck = Completer<void>();
+                    return pendingCheck!.future;
+                  },
                   onCancel: () async {},
                 ),
               ),
@@ -2503,11 +2509,26 @@ void main() {
         expect(find.textContaining('Paused ·'), findsNothing);
         expect(find.byKey(const ValueKey(('remote-sent-body', 'req-sent-1'))), findsNothing);
         expect(find.byKey(const ValueKey(('remote-sent-preview', 'req-sent-1'))), findsOneWidget);
+        // Idle paused card does not animate ChatWorkingBorder.
+        expect(
+          tester.widget<ChatWorkingBorder>(find.byType(ChatWorkingBorder)).working,
+          isFalse,
+        );
 
-        // Tap manual Check now button.
+        // Tap manual Check now button: animates ChatWorkingBorder while held, then stops when settled.
         await tester.tap(find.byKey(const ValueKey(('remote-sent-check', 'req-sent-1'))));
-        await tester.pumpAndSettle();
+        await tester.pump();
         expect(checkCalls, 1);
+        expect(
+          tester.widget<ChatWorkingBorder>(find.byType(ChatWorkingBorder)).working,
+          isTrue,
+        );
+        pendingCheck!.complete();
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<ChatWorkingBorder>(find.byType(ChatWorkingBorder)).working,
+          isFalse,
+        );
 
         // Tap header to expand full sent task & Request ID.
         await tester.tap(find.byKey(const ValueKey(('remote-sent-header', 'req-sent-1'))));
@@ -2627,7 +2648,7 @@ void main() {
                 brightness: brightness,
                 size: Size(width, 844),
                 textScale: scale,
-                disableAnimations: true,
+                disableAnimations: false,
                 child: RepaintBoundary(
                   key: const ValueKey('capture-remote-agent-detail'),
                   child: Scaffold(
@@ -2647,8 +2668,16 @@ void main() {
             ),
           );
           await tester.pump();
+          await tester.pump(const Duration(milliseconds: 550));
           expect(tester.takeException(), isNull);
           await _captureBoundary(tester, label);
+
+          // Active polling card renders the shared travelling ChatWorkingBorder.
+          final border = tester.widget<ChatWorkingBorder>(
+            find.byType(ChatWorkingBorder),
+          );
+          expect(border.working, isTrue);
+          expect(border.borderRadius, WingRadius.card);
 
           // Pill says Polling (not Checking); footer says Last checked <1m ago without repeating Polling.
           final pill = find.byKey(
