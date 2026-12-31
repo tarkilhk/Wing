@@ -27,6 +27,7 @@ import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/source_code_text.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/widgets/wing_app_bar.dart';
 
 import 'profile_workspace_controller_test.dart' show Host;
 
@@ -1144,6 +1145,78 @@ void main() {
       );
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'on-demand Audit command morphs its icon into the top-right StudioLoadingSlot',
+    (tester) async {
+      final request = GatewayApprovalRequest.fromEventData({
+        'request_id': 'audit-morph-1',
+        'command': "python3 -c 'print(\"Wing 1-line approval test\")'",
+        'description': 'script execution via -e/-c flag',
+      });
+      var auditState = const ApprovalAuditState.idle();
+      var runs = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: StatefulBuilder(
+            builder: (context, setState) => StudioLoadingFrame(
+              child: Scaffold(
+                appBar: WingAppBar(
+                  context: context,
+                  title: const Text('Wing command card'),
+                ),
+                body: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: GatewayApprovalPanel(
+                      request: request,
+                      auditState: auditState,
+                      onRunAudit: () {
+                        runs++;
+                        setState(() {
+                          auditState = const ApprovalAuditState.loading();
+                        });
+                      },
+                      onRespond: (_, _) {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final trigger = find.byKey(const Key('approval-audit-trigger'));
+      expect(trigger, findsOneWidget);
+      expect(
+        find.descendant(
+          of: trigger,
+          matching: find.byIcon(Icons.manage_search_rounded),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(trigger);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+
+      expect(runs, 1);
+      expect(
+        find.byKey(const ValueKey('studio-refresh-morph-wing')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('approval-audit-loading')), findsOneWidget);
+
+      // Finish the flight so no pending tickers remain at teardown.
+      await tester.pump(const Duration(milliseconds: 1400));
       expect(tester.takeException(), isNull);
     },
   );

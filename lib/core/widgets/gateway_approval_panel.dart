@@ -776,16 +776,12 @@ class _ApprovalAuditCard extends StatelessWidget {
                 style: theme.textTheme.bodySmall?.copyWith(color: tokens.muted),
               ),
             ),
-            StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Audit command',
-                onPressed: onRunAudit,
-                icon: Icon(
-                  Icons.manage_search_rounded,
-                  size: 20,
-                  color: tokens.accent,
-                ),
-              ),
+            StudioRefreshMorphButton(
+              tooltip: 'Audit command',
+              icon: Icons.manage_search_rounded,
+              iconSize: 20,
+              color: tokens.accent,
+              onPressed: onRunAudit,
             ),
           ],
         ),
@@ -1553,18 +1549,16 @@ class _ApprovalPanelState extends State<GatewayApprovalPanel> {
                           ),
                         ),
                         if (showOnDemandAudit)
-                          StudioButtonPress(
-                            child: IconButton(
-                              key: const Key('approval-audit-trigger'),
-                              tooltip: 'Audit command',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: widget.onRunAudit,
-                              icon: Icon(
-                                Icons.manage_search_rounded,
-                                size: 20,
-                                color: tokens.accent,
-                              ),
-                            ),
+                          StudioRefreshMorphButton(
+                            key: const Key('approval-audit-trigger'),
+                            tooltip: 'Audit command',
+                            icon: Icons.manage_search_rounded,
+                            iconSize: 20,
+                            color: tokens.accent,
+                            visualDensity: VisualDensity.compact,
+                            onPressed: widget.auditState.isLoading
+                                ? null
+                                : widget.onRunAudit,
                           ),
                         if (isCommand) ...[
                           StudioButtonPress(
