@@ -229,6 +229,64 @@ void main() {
       expect(accepted.sessionId, 'sess-1');
       expect(accepted.expiresAt.isAfter(accepted.createdAt), isTrue);
 
+      final polling = RemoteDelegation.fromJson({
+        'id': '1ad57bb8-70d9-422c-bd76-a98c32e92aac',
+        'origin_profile': 'ops-bot',
+        'agent': 'researcher',
+        'session_id': 'sess-1',
+        'delivery_status': 'accepted',
+        'delivery_mode': 'polling',
+        'poll_state': 'active',
+        'created_at': 1767060000,
+        'updated_at': 1767060060,
+        'expires_at': 1767146400,
+      });
+      expect(polling.isPollingLive, isTrue);
+      expect(polling.statusLabel, 'Polling');
+
+      final paused = RemoteDelegation.fromJson({
+        'id': '1ad57bb8-70d9-422c-bd76-a98c32e92aac',
+        'origin_profile': 'ops-bot',
+        'agent': 'researcher',
+        'session_id': 'sess-1',
+        'delivery_status': 'accepted',
+        'delivery_mode': 'polling',
+        'poll_state': 'paused',
+        'created_at': 1767060000,
+        'updated_at': 1767060060,
+        'expires_at': 1767146400,
+      });
+      expect(paused.isPollPaused, isTrue);
+      expect(paused.statusLabel, 'Auto-check paused');
+
+      final push = RemoteDelegation.fromJson({
+        'id': '1ad57bb8-70d9-422c-bd76-a98c32e92aac',
+        'origin_profile': 'ops-bot',
+        'agent': 'researcher',
+        'session_id': 'sess-1',
+        'delivery_status': 'accepted',
+        'delivery_mode': 'push',
+        'created_at': 1767060000,
+        'updated_at': 1767060060,
+        'expires_at': 1767146400,
+      });
+      expect(push.isWaitingPush, isTrue);
+      expect(push.statusLabel, 'Waiting for push');
+
+      final sync = RemoteDelegation.fromJson({
+        'id': '1ad57bb8-70d9-422c-bd76-a98c32e92aac',
+        'origin_profile': 'ops-bot',
+        'agent': 'researcher',
+        'session_id': 'sess-1',
+        'delivery_status': 'accepted',
+        'delivery_mode': 'sync',
+        'created_at': 1767060000,
+        'updated_at': 1767060060,
+        'expires_at': 1767146400,
+      });
+      expect(sync.isWaitingSync, isTrue);
+      expect(sync.statusLabel, 'Waiting (sync)');
+
       final pending = make(deliveryStatus: 'pending', useFallbackKeys: true);
       expect(pending.isWorking, isTrue);
       expect(pending.statusLabel, 'Delivering');

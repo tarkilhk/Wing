@@ -654,7 +654,7 @@ final class RemoteDelegation {
         : isWaitingSync
         ? 'Waiting (sync)'
         : isPollingLive
-        ? 'Checking'
+        ? 'Polling'
         : 'Working',
     RemoteDelegationDeliveryStatus.pending => 'Delivering',
     RemoteDelegationDeliveryStatus.expired => 'Expired',

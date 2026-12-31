@@ -945,6 +945,7 @@ class RemoteDelegationSentCard extends StatefulWidget {
     this.onCancel,
     this.onOpenAgent,
     this.showCopyAction = true,
+    this.clock = DateTime.now,
   });
 
   final RemoteDelegationSentEnvelope sent;
@@ -957,22 +958,48 @@ class RemoteDelegationSentCard extends StatefulWidget {
   final Future<void> Function()? onCancel;
   final VoidCallback? onOpenAgent;
   final bool showCopyAction;
+  final DateTime Function() clock;
+
+  /// Human-friendly relative age for a remote delegation's last status check
+  /// (e.g. `<1m ago`, `5m ago`, `2h ago`, `1d ago`).
+  static String formatRelativeTime(DateTime checkedAt, {DateTime? now}) {
+    final current = (now ?? DateTime.now()).toLocal();
+    final diff = current.difference(checkedAt.toLocal());
+    if (diff.isNegative || diff.inSeconds < 60) return '<1m ago';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
 
   @override
   State<RemoteDelegationSentCard> createState() =>
       _RemoteDelegationSentCardState();
 }
 
-class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard> {
+class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard>
+    with WidgetsBindingObserver {
   late bool _expanded = widget.initiallyExpanded;
   bool _copied = false;
   bool _localChecking = false;
   Timer? _copyReset;
+  Timer? _relativeTimer;
 
   bool get _isChecking => widget.checking || _localChecking;
 
   String get _cardId =>
       widget.sent.requestId ?? '${widget.sent.agent}:${widget.sent.task.hashCode}';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncRelativeTimer();
+  }
 
   @override
   void didUpdateWidget(RemoteDelegationSentCard oldWidget) {
@@ -982,11 +1009,37 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard> {
       _copied = false;
       _copyReset?.cancel();
     }
+    _syncRelativeTimer();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncRelativeTimer();
+    if (mounted) setState(() {});
+  }
+
+  void _syncRelativeTimer() {
+    _relativeTimer?.cancel();
+    _relativeTimer = null;
+    final d = widget.delegation;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (d == null ||
+        d.lastCheckedAt == null ||
+        !d.isWorking ||
+        !TickerMode.valuesOf(context).enabled ||
+        (lifecycle != null && lifecycle != AppLifecycleState.resumed)) {
+      return;
+    }
+    _relativeTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
     _copyReset?.cancel();
+    _relativeTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -1057,9 +1110,7 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard> {
           active: false,
           canCheck: false,
           inlinePreview: null,
-          footerStatus: d.reportOutcome == RemoteReportOutcome.completed
-              ? 'Reply delivered'
-              : null,
+          footerStatus: null,
         );
       }
       if (d.deliveryStatus == RemoteDelegationDeliveryStatus.canceled) {
@@ -1071,7 +1122,7 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard> {
           active: false,
           canCheck: false,
           inlinePreview: null,
-          footerStatus: 'Canceled',
+          footerStatus: null,
         );
       }
       if (d.isFailed) {
@@ -1083,16 +1134,19 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard> {
           active: false,
           canCheck: false,
           inlinePreview: d.pollError ?? sent.errorMessage,
-          footerStatus: d.statusLabel,
+          footerStatus: null,
         );
       }
+      final checkedRel = _relativeTime(d.lastCheckedAt);
+      final lastCheckedFooter = _isChecking
+          ? 'Checking…'
+          : checkedRel != null
+          ? 'Last checked $checkedRel'
+          : null;
       if (d.isPollPaused) {
-        final checkedRel = _relativeTime(d.lastCheckedAt);
         final detail = d.pollError?.isNotEmpty == true
             ? d.pollError!
-            : checkedRel != null
-            ? 'Last checked $checkedRel · Tap check to pull latest status'
-            : 'Auto-check paused · Tap check to pull latest status';
+            : 'Tap check to pull latest status';
         return (
           label: 'Auto-check paused',
           color: tokens.warning,
@@ -1101,23 +1155,19 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard> {
           active: true,
           canCheck: d.canCheck && widget.onCheckNow != null,
           inlinePreview: detail,
-          footerStatus: _isChecking
-              ? 'Checking now…'
-              : checkedRel != null
-              ? 'Paused · checked $checkedRel'
-              : 'Auto-check paused',
+          footerStatus: lastCheckedFooter,
         );
       }
       if (d.isWaitingPush) {
         return (
-          label: _isChecking ? 'Checking' : 'Waiting for push',
+          label: 'Waiting for push',
           color: tokens.success,
           livePulse: true,
           paused: false,
           active: true,
           canCheck: d.canCheck && widget.onCheckNow != null,
           inlinePreview: d.statusText,
-          footerStatus: _isChecking ? 'Checking now…' : 'Instant push',
+          footerStatus: lastCheckedFooter,
         );
       }
       if (d.isWaitingSync) {
@@ -1129,23 +1179,18 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard> {
           active: true,
           canCheck: false,
           inlinePreview: d.statusText,
-          footerStatus: 'Sync only · no polling',
+          footerStatus: 'No polling',
         );
       }
-      final checkedRel = _relativeTime(d.lastCheckedAt);
       return (
-        label: _isChecking ? 'Checking' : d.statusLabel,
+        label: d.statusLabel,
         color: tokens.running,
         livePulse: d.isWorking,
         paused: false,
         active: d.isWorking,
         canCheck: d.canCheck && widget.onCheckNow != null,
         inlinePreview: d.statusText,
-        footerStatus: _isChecking
-            ? 'Checking now…'
-            : checkedRel != null
-            ? 'Polling · checked $checkedRel'
-            : 'Auto-checking',
+        footerStatus: lastCheckedFooter,
       );
     }
 
@@ -1159,7 +1204,7 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard> {
         active: false,
         canCheck: false,
         inlinePreview: sent.errorMessage,
-        footerStatus: 'Rejected',
+        footerStatus: null,
       );
     }
     if (sent.initialStatus == 'uncertain') {
@@ -1171,7 +1216,7 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard> {
         active: false,
         canCheck: false,
         inlinePreview: null,
-        footerStatus: 'Outcome unknown',
+        footerStatus: null,
       );
     }
     return (
@@ -1183,21 +1228,20 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard> {
       canCheck: false,
       inlinePreview: null,
       footerStatus: switch (sent.initialDeliveryMode) {
-        'push' => 'Instant push',
-        'polling' => 'Auto-check',
+        'push' => 'Push',
+        'polling' => 'Polling',
         'sync' => 'Sync only',
         _ => null,
       },
     );
   }
 
-  static String? _relativeTime(DateTime? dt) {
+  String? _relativeTime(DateTime? dt) {
     if (dt == null) return null;
-    final diff = DateTime.now().difference(dt.toLocal());
-    if (diff.inSeconds < 45) return 'just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    return '${diff.inDays}d ago';
+    return RemoteDelegationSentCard.formatRelativeTime(
+      dt,
+      now: widget.clock(),
+    );
   }
 
   @override
@@ -1720,31 +1764,75 @@ class _RemoteDelegationSentCardState extends State<RemoteDelegationSentCard> {
       child: Material(
         key: ValueKey(('remote-sent-footer', _cardId)),
         color: footerFill,
-        child: Padding(
-          padding: const EdgeInsetsDirectional.only(start: 12, end: 2),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Row(
-              children: [
-                Expanded(
-                  child: metaLabel.isEmpty
-                      ? const SizedBox.shrink()
-                      : Text(
-                          metaLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: tokens.typography.label.copyWith(
-                            color: footerTextColor,
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final enlarged = MediaQuery.textScalerOf(context).scale(12) > 18;
+            final style = tokens.typography.label.copyWith(
+              color: footerTextColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            );
+            var textWidth = 0.0;
+            if (metaLabel.isNotEmpty) {
+              final painter = TextPainter(
+                text: TextSpan(text: metaLabel, style: style),
+                textDirection: Directionality.of(context),
+                textScaler: MediaQuery.textScalerOf(context),
+              )..layout();
+              textWidth = painter.width;
+              painter.dispose();
+            }
+            final availableWidth = bounds.maxWidth - 14;
+            final stacked =
+                metaLabel.isNotEmpty &&
+                controls.isNotEmpty &&
+                (enlarged ||
+                    textWidth + 8 + controls.length * 48 > availableWidth);
+
+            final metaWidget = Text(
+              metaLabel,
+              maxLines: stacked ? 2 : 1,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            );
+
+            return Padding(
+              padding: const EdgeInsetsDirectional.only(start: 12, end: 2),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: stacked
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: WingSpacing.sm),
+                            child: metaWidget,
                           ),
-                        ),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: controls,
-                ),
-              ],
-            ),
-          ),
+                          Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: controls,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Row(
+                        children: [
+                          Expanded(
+                            child: metaLabel.isEmpty
+                                ? const SizedBox.shrink()
+                                : metaWidget,
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: controls,
+                          ),
+                        ],
+                      ),
+              ),
+            );
+          },
         ),
       ),
     );

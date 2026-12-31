@@ -2460,19 +2460,20 @@ void main() {
         );
 
         var checkCalls = 0;
+        final fixedNow = DateTime(2026, 12, 31, 16, 21, 30);
         final pausedDelegation = RemoteDelegation(
           id: 'req-sent-1',
           originProfile: 'default',
           agent: 'researcher',
           sessionId: 'sess-1',
           deliveryStatus: RemoteDelegationDeliveryStatus.accepted,
-          createdAt: DateTime.now().subtract(const Duration(minutes: 35)),
-          updatedAt: DateTime.now().subtract(const Duration(minutes: 5)),
-          expiresAt: DateTime.now().add(const Duration(hours: 20)),
+          createdAt: fixedNow.subtract(const Duration(minutes: 35)),
+          updatedAt: fixedNow.subtract(const Duration(minutes: 5)),
+          expiresAt: fixedNow.add(const Duration(hours: 20)),
           taskPreview: 'Inspect overnight backup logs',
           deliveryMode: 'polling',
           pollState: 'paused',
-          lastCheckedAt: DateTime.now().subtract(const Duration(minutes: 5)),
+          lastCheckedAt: fixedNow.subtract(const Duration(minutes: 5)),
           canCheck: true,
         );
 
@@ -2484,6 +2485,7 @@ void main() {
                 child: RemoteDelegationSentCard(
                   sent: sent,
                   delegation: pausedDelegation,
+                  clock: () => fixedNow,
                   onCheckNow: () async => checkCalls++,
                   onCancel: () async {},
                 ),
@@ -2493,9 +2495,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Collapsed by default: shows agent, Auto-check paused pill, and manual Check now button.
+        // Collapsed by default: shows agent, Auto-check paused pill, concise footer, and manual Check now button.
         expect(find.text('researcher'), findsOneWidget);
         expect(find.text('Auto-check paused'), findsOneWidget);
+        expect(find.text('Tap check to pull latest status'), findsOneWidget);
+        expect(find.textContaining('Last checked 5m ago'), findsOneWidget);
+        expect(find.textContaining('Paused ·'), findsNothing);
         expect(find.byKey(const ValueKey(('remote-sent-body', 'req-sent-1'))), findsNothing);
         expect(find.byKey(const ValueKey(('remote-sent-preview', 'req-sent-1'))), findsOneWidget);
 
@@ -2509,6 +2514,182 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey(('remote-sent-body', 'req-sent-1'))), findsOneWidget);
         expect(find.text('Request ID: req-sent-1'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'RemoteDelegationSentCard shows Polling pill with non-redundant Last checked footer and human-friendly relative ages',
+      (tester) async {
+        final now = DateTime(2026, 12, 31, 16, 21, 30);
+        // Exact relative-age boundaries (including clock skew and 45-59s without 0m ago).
+        expect(
+          RemoteDelegationSentCard.formatRelativeTime(
+            now.add(const Duration(seconds: 15)),
+            now: now,
+          ),
+          '<1m ago',
+        );
+        expect(
+          RemoteDelegationSentCard.formatRelativeTime(now, now: now),
+          '<1m ago',
+        );
+        expect(
+          RemoteDelegationSentCard.formatRelativeTime(
+            now.subtract(const Duration(seconds: 45)),
+            now: now,
+          ),
+          '<1m ago',
+        );
+        expect(
+          RemoteDelegationSentCard.formatRelativeTime(
+            now.subtract(const Duration(seconds: 59)),
+            now: now,
+          ),
+          '<1m ago',
+        );
+        expect(
+          RemoteDelegationSentCard.formatRelativeTime(
+            now.subtract(const Duration(seconds: 60)),
+            now: now,
+          ),
+          '1m ago',
+        );
+        expect(
+          RemoteDelegationSentCard.formatRelativeTime(
+            now.subtract(const Duration(minutes: 59)),
+            now: now,
+          ),
+          '59m ago',
+        );
+        expect(
+          RemoteDelegationSentCard.formatRelativeTime(
+            now.subtract(const Duration(hours: 1)),
+            now: now,
+          ),
+          '1h ago',
+        );
+        expect(
+          RemoteDelegationSentCard.formatRelativeTime(
+            now.subtract(const Duration(hours: 23)),
+            now: now,
+          ),
+          '23h ago',
+        );
+        expect(
+          RemoteDelegationSentCard.formatRelativeTime(
+            now.subtract(const Duration(hours: 24)),
+            now: now,
+          ),
+          '1d ago',
+        );
+
+        final sent = RemoteDelegationSentEnvelope.tryParse(
+          arguments: const {
+            'agent': 'pi-rse',
+            'task': 'Check cluster health on pi-rse.',
+          },
+          resultText:
+              '{"request_id":"req-poll-1","status":"accepted","delivery_mode":"polling"}',
+        )!;
+        final livePolling = RemoteDelegation(
+          id: 'req-poll-1',
+          originProfile: 'default',
+          agent: 'pi-rse',
+          sessionId: 'sess-1',
+          deliveryStatus: RemoteDelegationDeliveryStatus.accepted,
+          createdAt: DateTime(2026, 12, 31, 16, 21, 0),
+          updatedAt: now.subtract(const Duration(seconds: 12)),
+          expiresAt: now.add(const Duration(hours: 20)),
+          taskPreview: 'Check cluster health on pi-rse.',
+          deliveryMode: 'polling',
+          pollState: 'active',
+          lastCheckedAt: now.subtract(const Duration(seconds: 12)),
+          canCheck: true,
+        );
+
+        await _ensureCaptureFonts();
+
+        for (final (brightness, width, scale, label) in const [
+          (Brightness.dark, 390.0, 1.0, 'sent-polling-dark-normal'),
+          (Brightness.light, 390.0, 1.0, 'sent-polling-light-normal'),
+          (Brightness.dark, 320.0, 2.0, 'sent-polling-dark-large'),
+          (Brightness.light, 320.0, 2.0, 'sent-polling-light-large'),
+        ]) {
+          tester.view.physicalSize = Size(width, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          final checkCompleter = Completer<void>();
+          await tester.pumpWidget(
+            KeyedSubtree(
+              key: ValueKey((brightness, width, scale)),
+              child: _app(
+                brightness: brightness,
+                size: Size(width, 844),
+                textScale: scale,
+                disableAnimations: true,
+                child: RepaintBoundary(
+                  key: const ValueKey('capture-remote-agent-detail'),
+                  child: Scaffold(
+                    body: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: RemoteDelegationSentCard(
+                        sent: sent,
+                        delegation: livePolling,
+                        clock: () => now,
+                        onCheckNow: () => checkCompleter.future,
+                        onCancel: () async {},
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          expect(tester.takeException(), isNull);
+          await _captureBoundary(tester, label);
+
+          // Pill says Polling (not Checking); footer says Last checked <1m ago without repeating Polling.
+          final pill = find.byKey(
+            const ValueKey(('remote-sent-status-pill', 'req-poll-1')),
+          );
+          final footer = find.byKey(
+            const ValueKey(('remote-sent-footer', 'req-poll-1')),
+          );
+          expect(find.descendant(of: pill, matching: find.text('Polling')), findsOneWidget);
+          expect(find.descendant(of: pill, matching: find.text('Checking')), findsNothing);
+          expect(
+            find.descendant(of: footer, matching: find.textContaining('Last checked <1m ago')),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(of: footer, matching: find.textContaining('Polling')),
+            findsNothing,
+          );
+          expect(
+            find.descendant(of: footer, matching: find.textContaining('just now')),
+            findsNothing,
+          );
+
+          // Tapping manual Check now holds immediate feedback without duplicating Checking in the pill.
+          await tester.tap(
+            find.byKey(const ValueKey(('remote-sent-check', 'req-poll-1'))),
+          );
+          await tester.pump();
+          expect(find.descendant(of: pill, matching: find.text('Polling')), findsOneWidget);
+          expect(
+            find.descendant(of: footer, matching: find.textContaining('Checking…')),
+            findsOneWidget,
+          );
+
+          checkCompleter.complete();
+          await tester.pump();
+          expect(
+            find.descendant(of: footer, matching: find.textContaining('Last checked <1m ago')),
+            findsOneWidget,
+          );
+        }
       },
     );
 
