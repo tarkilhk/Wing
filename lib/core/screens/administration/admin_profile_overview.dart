@@ -413,137 +413,79 @@ class _ConnectionsHeroCard extends StatelessWidget {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
     final dark = tokens.brightness == Brightness.dark;
-    final baseSurface = Color.alphaBlend(
-      tokens.accent.withValues(alpha: dark ? 0.11 : 0.07),
-      tokens.raised,
-    );
-    final borderColor = Color.lerp(
-      tokens.border,
-      tokens.accent,
-      dark ? 0.50 : 0.36,
-    )!;
-    final subtitleColor = Color.lerp(tokens.muted, tokens.onSurface, 0.25);
     final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
 
     return Material(
-      color: baseSurface,
+      color: theme.colorScheme.surfaceContainerLow,
       shape: RoundedRectangleBorder(
         borderRadius: WingRadius.card,
-        side: BorderSide(color: borderColor),
+        side: BorderSide(color: theme.colorScheme.outlineVariant),
       ),
       clipBehavior: Clip.antiAlias,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              tokens.accent.withValues(alpha: dark ? 0.13 : 0.09),
-              tokens.accent.withValues(alpha: 0.0),
-            ],
-          ),
-        ),
-        child: StudioButtonPress(
-          child: InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      ExcludeSemantics(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: tokens.accent.withValues(
-                              alpha: dark ? 0.18 : 0.14,
-                            ),
-                            borderRadius: WingRadius.control,
-                            border: Border.all(
-                              color: tokens.accent.withValues(alpha: 0.32),
-                            ),
-                          ),
-                          child: SizedBox.square(
-                            dimension: 32,
-                            child: Icon(
-                              Icons.hub_outlined,
-                              size: 18,
-                              color: tokens.accent,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            'Connections',
-                            maxLines: 1,
-                            style: theme.textTheme.titleLarge?.copyWith(
-                              fontSize: 20,
-                              height: 1.2,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: -0.2,
-                              color: tokens.onSurface,
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (onTap != null) ...[
-                        const SizedBox(width: WingSpacing.sm),
-                        ExcludeSemantics(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: tokens.accent.withValues(
-                                alpha: dark ? 0.18 : 0.13,
-                              ),
-                              borderRadius: WingRadius.control,
-                            ),
-                            child: SizedBox.square(
-                              dimension: 28,
-                              child: Icon(
-                                Icons.chevron_right,
-                                size: 18,
-                                color: tokens.accent,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  _buildShowcaseDock(
-                    context,
-                    tokens: tokens,
-                    dark: dark,
-                    largeText: largeText,
-                  ),
-                  const SizedBox(height: 10),
-                  if (loading)
-                    StudioSkeletonLine(
-                      key: const ValueKey('overview-row-placeholder-access'),
-                      style: theme.textTheme.bodySmall,
-                      widthFactor: 0.72,
-                      semanticsLabel: subtitle,
-                    )
-                  else
-                    Text(
-                      subtitle,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: subtitleColor,
+      child: StudioButtonPress(
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    ExcludeSemantics(
+                      child: Icon(
+                        Icons.hub_outlined,
+                        size: 22,
+                        color: tokens.accent,
                       ),
                     ),
-                  if (attention case final warning?) ...[
-                    const SizedBox(height: 6),
-                    AdminAttention(warning),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'Connections',
+                          maxLines: 1,
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontSize: 20,
+                            height: 1.2,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.2,
+                            color: tokens.onSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (onTap != null) ...[
+                      const SizedBox(width: WingSpacing.sm),
+                      const Icon(Icons.chevron_right, size: 20),
+                    ],
                   ],
+                ),
+                const SizedBox(height: 12),
+                _buildShowcaseDock(
+                  context,
+                  tokens: tokens,
+                  dark: dark,
+                  largeText: largeText,
+                ),
+                const SizedBox(height: 10),
+                if (loading)
+                  StudioSkeletonLine(
+                    key: const ValueKey('overview-row-placeholder-access'),
+                    style: theme.textTheme.bodySmall,
+                    widthFactor: 0.72,
+                    semanticsLabel: subtitle,
+                  )
+                else
+                  Text(subtitle, style: theme.textTheme.bodySmall),
+                if (attention case final warning?) ...[
+                  const SizedBox(height: 6),
+                  AdminAttention(warning),
                 ],
-              ),
+              ],
             ),
           ),
         ),
