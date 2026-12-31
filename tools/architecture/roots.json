@@ -12646,6 +12646,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "website/assets/screenshots/approval-audit-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
       "path": "website/assets/screenshots/bot-appearance-dark.png",
       "area": "website",
       "provenance": "tracked"
@@ -12677,6 +12682,11 @@
     },
     {
       "path": "website/assets/screenshots/chat-actions-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/assets/screenshots/cite-chips-dark.png",
       "area": "website",
       "provenance": "tracked"
     },

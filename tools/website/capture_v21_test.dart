@@ -10,27 +10,42 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/composer_citation.dart';
 import 'package:wing/core/models/connection.dart';
+import 'package:wing/core/models/gateway_approval.dart';
+import 'package:wing/core/models/transcript_message.dart';
+import 'package:wing/core/screens/administration/admin_app_connections_page.dart';
 import 'package:wing/core/screens/bots/bots_content.dart';
 import 'package:wing/core/screens/bots/remote_agent_detail_screen.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
+import 'package:wing/core/services/app_connections_session.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/bots_preferences.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_manager.dart';
+import 'package:wing/core/services/live_voice_session.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/remote_agents_repository.dart';
 import 'package:wing/core/services/remote_agents_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/conversation_composer.dart';
+import 'package:wing/core/widgets/conversation_reading_scope.dart';
+import 'package:wing/core/widgets/gateway_approval_panel.dart';
+import 'package:wing/core/widgets/live_voice_scope.dart';
+import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/remote_report_card.dart';
 import 'package:wing/core/widgets/server_connection_label.dart';
+import 'package:wing/core/widgets/slash_command_suggestions.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 
 import '../../test/helpers/pump_markdown_widget.dart';
 import '../../test/source_highlighting_test.dart' show settleSource;
+import '../../test/support/administration_fixture.dart';
 import '../../test/support/bots_fixture.dart';
 import '../../test/support/composer_fixture.dart';
+import '../../test/support/live_voice_fixture.dart';
 import '../../test/support/profile_browser_fixture.dart';
 import '../../test/support/wing_client_identity_fixture.dart';
 
@@ -405,6 +420,12 @@ void main() {
   }) async {
     await tester.settleMarkdown();
     await settleSource(tester);
+    await tester.runAsync(() async {
+      final context = tester.element(find.byKey(frame));
+      for (final image in tester.widgetList<Image>(find.byType(Image))) {
+        await precacheImage(image.image, context);
+      }
+    });
     await tester.pump(const Duration(milliseconds: 250));
     expect(tester.takeException(), isNull);
     final boundary = tester.renderObject<RenderRepaintBoundary>(
@@ -663,6 +684,606 @@ void main() {
       await tester.pump(const Duration(milliseconds: 40));
     }
     await capture(tester, 'focus-stage-dark');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('export GPT-Live 1.2 call with video and screen share controls', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    // ignore: invalid_use_of_visible_for_testing_member
+    SharedPreferences.setMockInitialValues({});
+
+    const h264Answer =
+        'v=0\r\n'
+        'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'
+        'm=video 9 UDP/TLS/RTP/SAVPF 102\r\n'
+        'a=recvonly\r\n'
+        'a=rtpmap:102 H264/90000\r\n';
+    final chat = VoiceChatFixture(
+      protocol: 'live',
+      answerSdp: h264Answer,
+    );
+    final transport = VoiceTransportFixture();
+    final voice = LiveVoiceSession(
+      createTransport: () => transport,
+      background: VoiceBackgroundFixture(),
+    );
+    addTearDown(() async {
+      await voice.end();
+      voice.dispose();
+      chat.dispose();
+    });
+    await voice.start(chat);
+
+    final spokenMessages = [
+      TranscriptMessage.fromRow({
+        'id': 1,
+        'role': 'user',
+        'content':
+            'Let me share my screen — can you check why the staging deploy job is still waiting?',
+        'timestamp': 1798646400.0,
+        'display_metadata': {'voice_local': true},
+      }),
+      TranscriptMessage.fromRow({
+        'id': 2,
+        'role': 'assistant',
+        'content':
+            'I can see the workflow log now. The arm64 build finished, and the **verify-journeys** runner is waiting on one leftover lockfile check. Want me to inspect the diff and rerun it?',
+        'timestamp': 1798646418.0,
+        'display_metadata': {'voice_local': true},
+      }),
+      TranscriptMessage.fromRow({
+        'id': 3,
+        'role': 'user',
+        'content': 'Yes, check the diff and summarize what changed.',
+        'timestamp': 1798646430.0,
+        'display_metadata': {'voice_local': true},
+      }),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: wingTheme(Brightness.dark),
+        builder: (_, child) => RepaintBoundary(
+          key: frame,
+          child: LiveVoiceScope(
+            session: voice,
+            openChat: (_) async {},
+            child: LiveVoiceLayout(child: child!),
+          ),
+        ),
+        home: ConversationReadingScope(
+          builder: (_) => Scaffold(
+            appBar: AppBar(
+              leading: const Icon(Icons.menu),
+              title: const Text('Release triage'),
+              actions: const [
+                Padding(
+                  padding: EdgeInsets.only(right: 12),
+                  child: Icon(Icons.more_vert),
+                ),
+              ],
+            ),
+            body: Column(
+              children: [
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    children: [
+                      for (final msg in spokenMessages) ...[
+                        ProfileMessage(message: msg),
+                        const SizedBox(height: 12),
+                      ],
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: ConversationComposer(
+                    focusNode: FocusNode(),
+                    field: ConversationComposerField(
+                      controller: SkillComposerController(),
+                      focusNode: FocusNode(),
+                      hintText: 'Message Hermes or type /',
+                    ),
+                    primaryAction: IconButton(
+                      tooltip: 'Send',
+                      onPressed: null,
+                      icon: const Icon(Icons.arrow_upward),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    // Enable screen sharing so the Sharing screen banner + active controls show cleanly.
+    await tester.tap(find.byTooltip('Share screen'));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await capture(tester, 'live-voice-dark');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('export Connections hub with 139 brand icons and Key+ FAB', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    // ignore: invalid_use_of_visible_for_testing_member
+    SharedPreferences.setMockInitialValues({});
+
+    final http = AdministrationFixture('Home server');
+    addTearDown(http.server.close);
+    http.override = (method, path, query, body) async {
+      if (path == 'messaging/platforms') {
+        return {'platforms': []};
+      }
+      if (path == 'profiles') {
+        return {
+          'profiles': [
+            {'name': 'default', 'is_default': true, 'display_name': 'Default'},
+            {'name': 'work', 'is_default': false, 'display_name': 'Work'},
+          ],
+        };
+      }
+      if (path == 'env') {
+        return {
+          'OPENAI_API_KEY': {
+            'is_set': true,
+            'channel_managed': false,
+            'category': 'provider',
+            'provider_label': 'OpenAI',
+          },
+          'ANTHROPIC_API_KEY': {
+            'is_set': true,
+            'channel_managed': false,
+            'category': 'provider',
+            'provider_label': 'Anthropic',
+          },
+          'OPENROUTER_API_KEY': {
+            'is_set': true,
+            'channel_managed': false,
+            'category': 'provider',
+            'provider_label': 'OpenRouter',
+          },
+          'TAVILY_API_KEY': {
+            'is_set': true,
+            'channel_managed': false,
+            'category': 'tool',
+            'provider_label': 'Tavily',
+          },
+        };
+      }
+      if (path == 'credentials/pool') {
+        return {
+          'providers': {
+            'openai': [
+              {
+                'id': 'k1',
+                'label': 'Primary key',
+                'provider': 'openai',
+                'masked_key': 'sk-proj-…48a9',
+                'enabled': true,
+                'status': 'active',
+              },
+              {
+                'id': 'k2',
+                'label': 'Backup key',
+                'provider': 'openai',
+                'masked_key': 'sk-proj-…91c2',
+                'enabled': true,
+                'status': 'active',
+              },
+            ],
+          },
+        };
+      }
+      if (path == 'providers/oauth') {
+        return {
+          'providers': [
+            {
+              'id': 'openai-codex',
+              'name': 'ChatGPT / Codex',
+              'flow': 'device_code',
+              'status': {
+                'logged_in': true,
+                'source_label': 'OAuth',
+                'expires_at': DateTime.now()
+                    .toUtc()
+                    .add(const Duration(days: 14))
+                    .toIso8601String(),
+              },
+            },
+            {
+              'id': 'google-ai-ultra',
+              'name': 'Google AI Ultra',
+              'flow': 'device_code',
+              'status': {
+                'logged_in': true,
+                'source_label': 'OAuth',
+                'expires_at': DateTime.now()
+                    .toUtc()
+                    .add(const Duration(days: 14))
+                    .toIso8601String(),
+              },
+            },
+          ],
+        };
+      }
+      if (path == 'mcp/servers') {
+        return {
+          'servers': [
+            {
+              'name': 'github',
+              'transport': 'http',
+              'auth': 'oauth',
+              'enabled': true,
+              'source': 'config',
+              'plugin': null,
+            },
+            {
+              'name': 'linear',
+              'transport': 'http',
+              'auth': 'oauth',
+              'enabled': true,
+              'source': 'config',
+              'plugin': null,
+            },
+          ],
+        };
+      }
+      if (path == 'model/options') return {'providers': []};
+      return http.send(method, path, query, body);
+    };
+    http.rpcOverride = (method, params) async {
+      if (method == 'connectors.catalog') {
+        return {
+          'connectors': [
+            {
+              'slug': 'gmail',
+              'name': 'Gmail',
+              'description': 'Email & drafts',
+              'category': 'communication',
+            },
+            {
+              'slug': 'slack',
+              'name': 'Slack',
+              'description': 'Team messaging',
+              'category': 'communication',
+            },
+            {
+              'slug': 'notion',
+              'name': 'Notion',
+              'description': 'Docs & wiki',
+              'category': 'productivity',
+            },
+            {
+              'slug': 'github',
+              'name': 'GitHub',
+              'description': 'Repos & pull requests',
+              'category': 'developer',
+            },
+          ],
+        };
+      }
+      if (method == 'connectors.accounts') {
+        return {
+          'accounts': [
+            {
+              'connection_id': 'conn-1',
+              'connector': 'gmail',
+              'label': 'alex@example.com',
+              'alias': 'alex@example.com',
+              'status': 'active',
+              'status_reason': null,
+              'active': true,
+              'disabled': false,
+            },
+            {
+              'connection_id': 'conn-2',
+              'connector': 'slack',
+              'label': 'Team Workspace',
+              'alias': 'team',
+              'status': 'active',
+              'status_reason': null,
+              'active': true,
+              'disabled': false,
+            },
+          ],
+        };
+      }
+      if (method == 'mcp.servers.status') {
+        return {
+          'checked_at': DateTime.now().millisecondsSinceEpoch,
+          'servers': [
+            {
+              'name': 'github',
+              'transport': 'http',
+              'tools': 14,
+              'connected': true,
+              'disabled': false,
+              'needs_auth': false,
+              'status': 'connected',
+              'source': 'config',
+              'plugin': null,
+            },
+            {
+              'name': 'linear',
+              'transport': 'http',
+              'tools': 9,
+              'connected': true,
+              'disabled': false,
+              'needs_auth': false,
+              'status': 'connected',
+              'source': 'config',
+              'plugin': null,
+            },
+          ],
+        };
+      }
+      return {};
+    };
+
+    final profile = http.server.profile('work');
+    await profile.inventory.warmUp();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: wingTheme(Brightness.dark),
+        builder: (_, child) => RepaintBoundary(key: frame, child: child!),
+        home: AdminAppConnectionsPage(
+          createSession: () => AppConnectionsSession(profile),
+          onOpenProvider: (_, _) async {},
+          onOpenServiceKey: (_, _) async {},
+          onOpenHostedApp: (_, _) async {},
+        ),
+      ),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await capture(tester, 'connections-dark');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('export Command approval card with async script audit', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+
+    const pythonCommand =
+        "python3 - <<'PY'\n"
+        "import json, os, urllib.request\n"
+        "env = {}\n"
+        "for line in open(os.path.expanduser('~/.hermes/.env')):\n"
+        "    if '=' in line and not line.startswith('#'):\n"
+        "        k, v = line.split('=', 1)\n"
+        "        env[k.strip()] = v.strip()\n"
+        "req = urllib.request.Request(\n"
+        "    'https://api.example.net/repos/wing/pulls/142',\n"
+        "    headers={'Authorization': f\"token {env['API_TOKEN']}\"},\n"
+        ")\n"
+        "print(json.load(urllib.request.urlopen(req, timeout=15))['state'])\n"
+        'PY';
+
+    final request = GatewayApprovalRequest.fromEventData({
+      'command': pythonCommand,
+      'description': 'Checks PR #142 status using ~/.hermes/.env token',
+      'choices': ['once', 'session', 'always', 'deny'],
+      'boundary': {
+        'host': 'tool_host',
+        'availability': 'verified',
+        'mounts': {'scope': 'host', 'source': 'configured'},
+        'network': {'policy': 'unrestricted', 'source': 'configured'},
+      },
+    });
+    final audit = ApprovalAuditResult.parse('''
+{
+  "summary": "Reads ~/.hermes/.env for API_TOKEN and sends a read-only GET request to api.example.net/repos/wing/pulls/142.",
+  "intent_match": "matches",
+  "facts": [
+    {"label": "Reads ~/.hermes/.env", "tone": "caution"},
+    {"label": "GET api.example.net", "tone": "neutral"},
+    {"label": "No local file writes", "tone": "safe"}
+  ],
+  "details": [
+    "Parses API_TOKEN from ~/.hermes/.env.",
+    "Performs a read-only GET request with a 15s timeout."
+  ]
+}
+''');
+    final notifier = ValueNotifier<ApprovalAuditState>(
+      ApprovalAuditState.ready(audit),
+    );
+    addTearDown(notifier.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: wingTheme(Brightness.dark),
+        builder: (_, child) => RepaintBoundary(key: frame, child: child!),
+        home: StudioLoadingFrame(
+          child: ConversationReadingScope(
+            builder: (_) => Scaffold(
+              appBar: AppBar(
+                leading: const Icon(Icons.menu),
+                title: const Text('Release check'),
+                actions: const [StudioLoadingSlot()],
+              ),
+              body: Column(
+                children: [
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                      children: [
+                        ProfileMessage(
+                          message: TranscriptMessage.fromRow({
+                            'id': 1,
+                            'role': 'user',
+                            'content':
+                                'Check if PR #142 is merged before we tag Wing 2.1.0.',
+                            'timestamp': 1798646400.0,
+                          }),
+                        ),
+                        const SizedBox(height: 12),
+                        GatewayApprovalPanel(
+                          request: request,
+                          position: 1,
+                          total: 1,
+                          auditState: notifier.value,
+                          auditListenable: notifier,
+                          readAuditState: () => notifier.value,
+                          onEnsureAudit: () {},
+                          onRunAudit: () {},
+                          onRespond: (_, _) {},
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await capture(tester, 'approval-audit-dark');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('export Inline Cite chips in composer and quote cards in chat', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+
+    final citations = [
+      ComposerCitation(
+        id: 'c1',
+        text: 'Redis read-through cuts p95 from 482ms to 94ms under burst load',
+      ),
+      ComposerCitation(
+        id: 'c2',
+        text: 'SQLite WAL keeps zero extra infrastructure for single-node setups',
+        note: 'Keep this for self-hosters',
+      ),
+    ];
+    final controller = SkillComposerController(
+      text:
+          'Compare $kCitationPlaceholder against $kCitationPlaceholder and recommend defaults for Wing.',
+    );
+    controller.observeCitations(
+      citations,
+      onTap: (_) {},
+      onRemove: (_) {},
+    );
+    final focusNode = FocusNode();
+    addTearDown(() {
+      controller.dispose();
+      focusNode.dispose();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: wingTheme(Brightness.dark),
+        builder: (_, child) => RepaintBoundary(key: frame, child: child!),
+        home: ConversationReadingScope(
+          builder: (_) => Scaffold(
+            appBar: AppBar(
+              leading: const Icon(Icons.menu),
+              title: const Text('Cache design'),
+              actions: const [
+                Padding(
+                  padding: EdgeInsets.only(right: 12),
+                  child: Icon(Icons.more_vert),
+                ),
+              ],
+            ),
+            body: Column(
+              children: [
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    children: [
+                      ProfileMessage(
+                        message: TranscriptMessage.fromRow({
+                          'id': 1,
+                          'role': 'assistant',
+                          'content':
+                              '## Caching comparison\n\n'
+                              '- **Redis read-through** cuts p95 from 482ms to 94ms under burst load.\n'
+                              '- **SQLite WAL** keeps zero extra infrastructure for single-node setups.',
+                          'timestamp': 1798646400.0,
+                        }),
+                      ),
+                      const SizedBox(height: 12),
+                      ProfileMessage(
+                        message: TranscriptMessage.fromRow({
+                          'id': 2,
+                          'role': 'user',
+                          'content':
+                              '> Both options pass the 50k checkout replay\n\n'
+                              'Did you test cold-start memory after a gateway restart?',
+                          'timestamp': 1798646450.0,
+                        }),
+                      ),
+                      const SizedBox(height: 12),
+                      ProfileMessage(
+                        message: TranscriptMessage.fromRow({
+                          'id': 3,
+                          'role': 'assistant',
+                          'content':
+                              'Yes — SQLite WAL warms in 140 ms with 18 MiB RSS, while Redis takes ~420 ms on first connection.',
+                          'timestamp': 1798646480.0,
+                        }),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: ConversationComposer(
+                    focusNode: focusNode,
+                    field: ConversationComposerField(
+                      controller: controller,
+                      focusNode: focusNode,
+                      hintText: 'Message Hermes or type /',
+                    ),
+                    primaryAction: IconButton(
+                      tooltip: 'Send',
+                      onPressed: () {},
+                      icon: const Icon(Icons.arrow_upward),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await capture(tester, 'cite-chips-dark');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

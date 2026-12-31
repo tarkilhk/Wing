@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0c304a">
-<meta name="description" content="Talk to Hermes while your phone is locked. Choose a GPT Live account and voice, delegate work, and check what stays in your chat.">
-<meta property="og:title" content="GPT Live voice conversations · Wing">
-<meta property="og:description" content="Talk to Hermes while your phone is locked. Choose a GPT Live account and voice, delegate work, and check what stays in your chat.">
+<meta name="description" content="Talk to Hermes while your phone is locked, or share your camera or Android screen live on GPT-Live 1.2 calls. Choose a voice account, delegate work, and check what stays in your chat.">
+<meta property="og:title" content="GPT Live voice, camera, and screen sharing · Wing">
+<meta property="og:description" content="Talk to Hermes while your phone is locked, or share your camera or Android screen live on GPT-Live 1.2 calls. Choose a voice account, delegate work, and check what stays in your chat.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -69,6 +69,7 @@
 <a href="#conversation">Talk while Hermes works</a>
 <a href="#setup">Set up voice for your profile</a>
 <a href="#voices">Configure voice, model, and billing</a>
+<a href="#video">Share your camera or screen</a>
 <a href="#controls">Keep talking while you move</a>
 <a href="#history">Know what is saved and shared</a>
 <a href="#dictation">Dictation and read-aloud remain available</a>
@@ -80,7 +81,7 @@
 <p>Choose a ChatGPT subscription, an OpenAI API key, or paid Nous credits. <strong>Auto</strong> tries them in that order and can switch to a paid account. Wing tells you when it switches. Choose a specific account if you want to limit calls to that option.</p>
 <p>Start from an ordinary chat or a Bot Chat. Your call stays attached to that conversation when you navigate elsewhere. <strong>Group discussions do not offer live voice.</strong></p>
 <figure class="guide-shot guide-inline-shot"><div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/live-voice-dark.png" aria-label="Enlarge screenshot: Sample GPT Live conversation with its compact floating call card"><img src="assets/screenshots/live-voice-dark.png" width="780" height="1688" alt="Sample GPT Live conversation in Wing with spoken messages and the compact floating call card" loading="lazy"></a>
+<a class="screenshot-link" data-screenshot href="assets/screenshots/live-voice-dark.png" aria-label="Enlarge screenshot: GPT-Live 1.2 conversation with active screen sharing, camera toggle, live timer, spend estimate, and spoken dialogue"><img src="assets/screenshots/live-voice-dark.png" width="780" height="1688" alt="GPT-Live 1.2 conversation in Wing with spoken messages and floating call card showing active screen sharing and camera controls" loading="lazy"></a>
 </div></figure>
 </section>
 <section id="setup" aria-labelledby="setup-title">
@@ -96,6 +97,12 @@
 <section id="voices" aria-labelledby="voices-title">
 <h2 id="voices-title">Configure voice, model, and billing</h2>
 <p>The voice and model menus follow the account you choose, including OpenAI Live API and <strong>GPT-Live 1.2 regional voices</strong>. Switching auth lanes automatically resets an incompatible voice to that lane’s default. A ChatGPT subscription uses the Codex live model; with an OpenAI API key or Nous credits, you can also select a model or enter a custom voice ID, greeting, and instructions. These settings apply to the Hermes profile.</p>
+</section>
+<section id="video" aria-labelledby="video-title">
+<h2 id="video-title">Share your camera or screen</h2>
+<p>When a <code>gpt-live-1.2</code> non-Nous call negotiates H.264 video over WebRTC, the floating call card adds mutually exclusive icon-only <strong>Share camera</strong> and <strong>Share screen</strong> controls.</p>
+<p><strong>Share camera</strong> lets you switch between front and rear lenses and collapse the local camera preview; the camera pauses and releases automatically when you switch apps or lock your phone. <strong>Share screen</strong> prompts for Android 14+ fresh screen-capture consent, stays live across app switches with a compact <strong>Sharing screen</strong> banner, and adds a <strong>Stop sharing</strong> button right in the Android notification.</p>
+<p>Stopping camera or screen sharing queues a silent video-off context note on your next spoken turn so Hermes knows the visual stream ended. Active camera and screen-share time combine in the call stats alongside the blended API spend estimate on OpenAI API key calls.</p>
 </section>
 <section id="controls" aria-labelledby="controls-title">
 <h2 id="controls-title">Keep talking while you move</h2>

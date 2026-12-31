@@ -4,26 +4,28 @@ User-facing changes for Wing. Download published APKs from [GitHub Releases](htt
 
 ## Unreleased
 
-## [2.1.0] - 2026-12-31
+## [2.1.0] - 2027-01-01
 
-Wing 2.1 adds standard asynchronous A2A remote agents with Wing Companion,
-inline text-selection Cite chips, redesigned live command approval cards with
+Wing 2.1 adds GPT-Live 1.2 voice with live camera and Android screen sharing,
+standard asynchronous A2A remote agents with Wing Companion, inline
+text-selection Cite chips, redesigned live command approval cards with
 asynchronous script auditing, a chronological live Focus Stage while replies
 stream, redesigned Connections with 139 official brand vector icons and smart
-API key paste, GPT-Live 1.2 regional voices and call stats, single-file history
-restore, and expanded Hermes 1.1+ administration controls.
+API key paste, single-file history restore, and expanded Hermes 1.1+
+administration controls.
 
-[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2.html#shortcuts) · [Browse all 89 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
+[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2.html#shortcuts) · [Browse all 95 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ### Before you update
 
 - **Install the signed APK** for Android 10 or newer. Choose **arm64-v8a** for
   most phones.
 - **Update [Wing Companion](https://github.com/tarkilhk/wing-hermes-plugin) to
-  `0.8.0+`** on your Hermes server (Hermes 1.1.2+) for **Remote agents (Async
-  A2A)**, including zero-setup bounded polling, manual check, cancellation, and
-  inline renaming. Configuring a host **Callback base URL** on `default` is
-  optional and enables **Instant push** callbacks for push-capable peers.
+  `0.8.2+`** on your Hermes server (Hermes 1.1.2+) for **Remote agents (Async
+  A2A)**, including zero-setup bounded polling, manual check, cancellation,
+  inline renaming, richer failure diagnostics, and scoped A2A revision tracking.
+  Configuring a host **Callback base URL** on `default` is optional and enables
+  **Instant push** callbacks for push-capable peers.
 
 ### Remote agents (Async A2A)
 
@@ -45,15 +47,16 @@ restore, and expanded Hermes 1.1+ administration controls.
   a sibling profile auto-enables `wing_a2a` or links to **Deploy Wing**.
 - **In-chat mentions, Message sent cards, and reports.** Type `@` in a chat
   with `wing_a2a` enabled to mention allowed remote agents. Outgoing
-  delegations appear as collapsed-by-default **Message sent** cards with a
-  **Polling** pill, animated working border, concise **Last checked** footer,
-  and icon-only manual **Check now** and **Cancel** (`CancelTask`) controls.
-  Incoming reports render in floating-avatar bot bubbles—collapsed by default
-  for `Completed` and showing an inline preview for `Needs input` and
-  `Failed`—with icon-only **Copy** and **Follow-up** (`follow_up_to`) controls.
-  Active, uncertain, and `Needs input` delegations stay tracked in
-  **Background** and jump straight to the chat from cross-profile
-  **Delegations**.
+  delegations appear as collapsed-by-default **Message sent** cards with an
+  animated **Polling** pill, concise **Last checked** footer, and icon-only
+  manual **Check now** and **Cancel** (`CancelTask`) controls. Incoming reports
+  render in floating-avatar bot bubbles—collapsed by default for `Completed`
+  and showing an inline preview for `Needs input` and `Failed` (including
+  surfaced failure reasons and diagnostics)—with icon-only **Copy** and
+  **Follow-up** (`follow_up_to`) controls. Detail screens refresh config on
+  open and recover cleanly from 409 revision conflicts. Active, uncertain, and
+  `Needs input` delegations stay tracked in **Background** and jump straight to
+  the chat from cross-profile **Delegations**.
 
 ### Live Focus Stage, approvals, and Cite chips
 
@@ -102,11 +105,18 @@ restore, and expanded Hermes 1.1+ administration controls.
   editor. Also adds CLI-backed provider logins, pooled multi-account OAuth,
   live stale-login alerts with one-tap refresh, per-agent app availability
   toggles, and failed MCP sign-in recovery with explicit sign-out.
-- **GPT-Live 1.2 voices, call stats, and WebRTC transport.** Supports
+- **GPT-Live 1.2 voice, live camera, and Android screen sharing.** Supports
   **GPT-Live 1.2 regional voices** (auto-resetting an incompatible voice when
   switching auth lanes), preflight call identity, live elapsed duration with a
-  metered API-only spend estimate on OpenAI API key calls, and video-ready
-  WebRTC transport with graceful audio-only retry.
+  metered API-only spend estimate on OpenAI API key calls, and WebRTC transport
+  with graceful audio-only fallback. On `gpt-live-1.2` non-Nous calls
+  negotiating H.264 video, the call card adds mutually exclusive icon-only
+  **Share camera** (front/rear switch, collapsible local preview, automatic
+  pause on background or screen lock) and **Share screen** (Android 14+ fresh
+  `MediaProjection` consent, stays live across app switches, compact sharing
+  banner, notification **Stop sharing** action, and OS revocation recovery)
+  controls, queuing a silent video-off context note when video stops and
+  tracking combined video time with blended `$0.05`/`$0.07` API spend.
 - **Skills, plugins, and pending memory review.** Protected revoked skills with
   full notices, added **Skill Hub** security scanning before install, plugin
   capability consent, live hot-reload activation receipts, explicit force

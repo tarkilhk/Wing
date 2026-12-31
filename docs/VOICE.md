@@ -49,6 +49,15 @@ notification access; Bluetooth access enables headset routing. The persistent
 notification provides Mute and End voice. Incoming calls or loss of audio focus
 end voice; start a new call when ready.
 
+On **GPT-Live 1.2** models, the call card also offers live **Camera** (with
+front/rear lens switch) and Android **Screen sharing** (with the system consent
+prompt and a persistent foreground screen-share notification). Camera and screen
+sharing are mutually exclusive; camera turns off automatically if you background
+the app or lock the phone, while screen sharing continues across other apps
+until you stop it from the call card or notification. Wing shows a compact
+video timer and lets GPT-Live know when live video stops so it relies on visual
+memory rather than outdated assumptions.
+
 Voice requests use the original chat's queue and steering controls, preserving
 any typed draft. Review approvals and other required input in that chat. Talking
 over speech or ending the call leaves Hermes work running. Say
