@@ -6,11 +6,13 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/app_connections.dart';
 import '../../models/messaging_platforms.dart';
+import '../../models/operator_tools.dart';
 import '../../models/provider_device_sign_in.dart';
 import '../../models/provider_inventory.dart';
 import '../../services/app_connections_session.dart';
 import '../../services/messaging_platforms_session.dart';
 import '../../services/operator_tools_session.dart';
+import '../../services/provider_credential_edit_session.dart';
 import '../../services/provider_device_sign_in_session.dart';
 import '../../services/provider_inventory_session.dart';
 import '../../services/provider_recovery.dart';
@@ -24,6 +26,8 @@ import '../../widgets/studio_loading.dart';
 import 'admin_messaging_platform_page.dart';
 import 'admin_operator_panels.dart';
 import 'admin_widgets.dart';
+import 'connection_brand_mark.dart';
+import 'connection_smart_add_sheet.dart';
 import 'connection_suggestions.dart';
 import 'provider_recovery_routes.dart';
 
@@ -33,9 +37,9 @@ Future<bool> _launchCliLoginBrowser(Uri url) => launchUrl(
   browserConfiguration: const BrowserConfiguration(showTitle: true),
 );
 
-/// App-centric view over model providers, hosted app accounts, MCP servers,
-/// and messaging channels + DM pairing.
-/// Delegates all sign-in, OAuth, and configuration flows to existing routes.
+/// Unified Connections surface over AI providers (OAuth + API keys + backup
+/// rotation), hosted app accounts, messaging channels + DM pairing, MCP
+/// servers, and tool keys.
 class AdminAppConnectionsPage extends StatefulWidget {
   const AdminAppConnectionsPage({
     super.key,
@@ -43,6 +47,7 @@ class AdminAppConnectionsPage extends StatefulWidget {
     this.createPairingSession,
     this.createServiceKeysSession,
     this.createCredentialPoolSession,
+    this.createCredentialEditor,
     this.onOpenProvider,
     this.onOpenServiceKey,
     this.onOpenServiceKeyCatalog,
@@ -55,12 +60,15 @@ class AdminAppConnectionsPage extends StatefulWidget {
     this.onRefreshAuth,
     this.now = DateTime.now,
     this.openBrowser = _launchCliLoginBrowser,
+    this.readClipboard,
   });
 
   final AppConnectionsSession Function() createSession;
   final MessagingPairingSession Function()? createPairingSession;
   final ProviderInventorySession Function()? createServiceKeysSession;
   final CredentialPoolSession Function()? createCredentialPoolSession;
+  final ProviderCredentialEditSession Function(String key, bool isSet)?
+  createCredentialEditor;
   final Future<void> Function(BuildContext context, String providerId)?
   onOpenProvider;
   final Future<void> Function(BuildContext context, String keyName)?
@@ -86,6 +94,7 @@ class AdminAppConnectionsPage extends StatefulWidget {
   final DateTime Function() now;
   final Future<bool> Function(Uri url) openBrowser;
   final ValueChanged<String>? onOpenDraft;
+  final Future<String?> Function()? readClipboard;
 
   @override
   State<AdminAppConnectionsPage> createState() =>
@@ -99,6 +108,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   CredentialPoolSession? _poolSession;
   late final AppLifecycleListener _lifecycle;
   final _searchController = TextEditingController();
+  final _suggestionsKey = GlobalKey();
   late final ValueNotifier<DateTime> _clock = ValueNotifier(widget.now());
   Timer? _countdownTimer;
 
@@ -116,7 +126,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     );
     unawaited(_session.load());
     _loadPairingIfVisible();
-    _loadProviderExtrasIfVisible();
+    _initProviderExtras();
   }
 
   void _onSessionChanged() {
@@ -137,7 +147,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     }
   }
 
-  void _onServiceKeysChanged() {
+  void _onExtrasChanged() {
     if (mounted) setState(() {});
   }
 
@@ -150,18 +160,18 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     unawaited(_pairingSession?.refresh());
   }
 
-  void _loadProviderExtrasIfVisible() {
-    if (_session.state.filter != AppConnectionsFilter.providers) return;
+  void _initProviderExtras() {
     if (_serviceKeysSession == null &&
         widget.createServiceKeysSession != null) {
       final keys = widget.createServiceKeysSession!();
       keys.search(_session.state.query);
-      keys.addListener(_onServiceKeysChanged);
+      keys.addListener(_onExtrasChanged);
       _serviceKeysSession = keys;
       unawaited(keys.refresh());
     }
     if (_poolSession == null && widget.createCredentialPoolSession != null) {
       final pool = widget.createCredentialPoolSession!();
+      pool.addListener(_onExtrasChanged);
       _poolSession = pool;
       unawaited(pool.refresh());
     }
@@ -216,29 +226,39 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     _session.removeListener(_onSessionChanged);
     _searchController.dispose();
     _pairingSession?.dispose();
-    _serviceKeysSession?.removeListener(_onServiceKeysChanged);
+    _serviceKeysSession?.removeListener(_onExtrasChanged);
     _serviceKeysSession?.dispose();
+    _poolSession?.removeListener(_onExtrasChanged);
     _poolSession?.dispose();
     _session.dispose();
     super.dispose();
+  }
+
+  void _selectFilter(AppConnectionsFilter filter) {
+    _session.selectFilter(filter);
+    _loadPairingIfVisible();
   }
 
   Future<void> _openServiceKey(String keyName) async {
     final cb = widget.onOpenServiceKey;
     if (cb == null) return;
     await cb(context, keyName);
-    if (mounted) {
-      await _serviceKeysSession?.refresh();
-    }
+    if (!mounted) return;
+    await Future.wait([
+      ?_serviceKeysSession?.refresh(),
+      ?_poolSession?.refresh(),
+    ]);
   }
 
   Future<void> _openServiceKeyCatalog() async {
     final cb = widget.onOpenServiceKeyCatalog;
     if (cb == null) return;
     await cb(context);
-    if (mounted) {
-      await _serviceKeysSession?.refresh();
-    }
+    if (!mounted) return;
+    await Future.wait([
+      ?_serviceKeysSession?.refresh(),
+      ?_poolSession?.refresh(),
+    ]);
   }
 
   Future<void> _openMessagingPlatform(String platformId) async {
@@ -343,6 +363,57 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     }
   }
 
+  bool get _canShowFab =>
+      widget.createCredentialEditor != null ||
+      widget.onOpenServiceKey != null ||
+      widget.onOpenServiceKeyCatalog != null ||
+      widget.onOpenAllMcp != null;
+
+  Future<void> _openSmartAddSheet() async {
+    final fields =
+        _serviceKeysSession?.observation?.keys ??
+        const <ProviderEnvironmentField>[];
+    final result = await showModalBottomSheet<SmartAddSheetResult>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => ConnectionSmartAddSheet(
+        profileName: _session.profileName,
+        fields: fields,
+        providersFocus: _session.state.filter == AppConnectionsFilter.providers,
+        createCredentialEditor: widget.createCredentialEditor,
+        poolSession: _poolSession,
+        canOpenServiceKey: widget.onOpenServiceKey != null,
+        canOpenCatalog: widget.onOpenServiceKeyCatalog != null,
+        canOpenMcp: widget.onOpenAllMcp != null,
+        readClipboard: widget.readClipboard,
+      ),
+    );
+    if (!mounted || result == null) return;
+    switch (result) {
+      case SmartAddSavedKey(:final displayName, :final asBackup):
+        adminMessage(
+          context,
+          asBackup
+              ? '$displayName backup key added.'
+              : '$displayName key saved.',
+        );
+        await Future.wait([
+          ?_serviceKeysSession?.refresh(),
+          ?_poolSession?.refresh(),
+        ]);
+      case SmartAddOpenServiceKey(:final envKey):
+        await _openServiceKey(envKey);
+      case SmartAddSwitchFilter(:final filter):
+        _selectFilter(filter);
+      case SmartAddOpenCatalog():
+        await _openServiceKeyCatalog();
+      case SmartAddOpenAllMcp():
+        await _openRoute(AppConnectionKind.mcpServer, widget.onOpenAllMcp);
+    }
+  }
+
   bool _canOpen(AppConnectionItem item) => switch (item.kind) {
     AppConnectionKind.provider => widget.onOpenProvider != null,
     AppConnectionKind.hostedApp => widget.onOpenHostedApp != null,
@@ -350,33 +421,126 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     AppConnectionKind.messaging => true,
   };
 
+  _ConnectionCatalogView _projectCatalog(AppConnectionsState state) {
+    final allEnv =
+        _serviceKeysSession?.observation?.keys ??
+        const <ProviderEnvironmentField>[];
+    final poolEntries = _poolSession?.entries ?? const <CredentialPoolEntry>[];
+    final poolByProvider = <String, List<CredentialPoolEntry>>{};
+    for (final entry in poolEntries) {
+      if (entry.provider.isEmpty) continue;
+      (poolByProvider[entry.provider] ??= []).add(entry);
+    }
+
+    final modelFields = <ProviderEnvironmentField>[];
+    final toolFields = <ProviderEnvironmentField>[];
+    final seenProviderKeys = <String>{};
+    for (final field in allEnv) {
+      if (!field.editable || field.isMessagingOrSetting) continue;
+      if (field.isModelProvider) {
+        if (seenProviderKeys.add(field.key)) modelFields.add(field);
+      } else if (field.isToolKey) {
+        toolFields.add(field);
+      }
+    }
+
+    final setModelProviders = modelFields.where((f) => f.isSet).toList();
+    final unsetModelProviders = modelFields.where((f) => !f.isSet).toList();
+    final setToolKeys = toolFields.where((f) => f.isSet).toList();
+    final unsetToolKeys = toolFields.where((f) => !f.isSet).toList();
+
+    // Detect stale/incomplete pool entries (e.g., OPENAI_API_KEY listed in the
+    // pool with empty preview while OPENAI_API_KEY env var is not set).
+    final incompleteApiProviders = <ProviderEnvironmentField>[];
+    for (final field in unsetModelProviders) {
+      final slug = field.canonicalProviderSlug;
+      if (slug.isEmpty) continue;
+      final pooled = poolByProvider[slug];
+      if (pooled != null &&
+          pooled.isNotEmpty &&
+          pooled.every((e) => e.keyPreview.isEmpty)) {
+        incompleteApiProviders.add(field);
+      }
+    }
+    final incompleteKeys = {for (final f in incompleteApiProviders) f.key};
+
+    return _ConnectionCatalogView(
+      poolByProvider: poolByProvider,
+      setModelProviders: setModelProviders,
+      unsetModelProviders: unsetModelProviders
+          .where((f) => !incompleteKeys.contains(f.key))
+          .toList(),
+      incompleteApiProviders: incompleteApiProviders,
+      setToolKeys: setToolKeys,
+      unsetToolKeys: unsetToolKeys,
+      allModelProviders: modelFields,
+      allToolKeys: toolFields,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _session,
     builder: (context, _) {
       final state = _session.state;
-      final visible = state.visibleItems;
       final keysSession = _serviceKeysSession;
       final onProviders = state.filter == AppConnectionsFilter.providers;
-      final keysLoading = onProviders && (keysSession?.loading ?? false);
-      final hasMatchingKeys =
-          onProviders && (keysSession?.keys.isNotEmpty ?? false);
+      final keysLoading = keysSession?.loading ?? false;
+      final catalog = _projectCatalog(state);
+      final tokens = WingTokens.of(context);
+      final onAccent = Theme.of(context).colorScheme.onPrimary;
+      final query = state.query.trim();
+      final isSearching = query.isNotEmpty;
+
+      final attentionItems = state.items.where((i) => i.needsAttention).toList();
+      final totalAttentionCount =
+          attentionItems.length + catalog.incompleteApiProviders.length;
+      final providersAttention =
+          state.items.any(
+            (i) => i.kind == AppConnectionKind.provider && i.needsAttention,
+          ) ||
+          catalog.incompleteApiProviders.isNotEmpty;
+
       return AdminPage(
         title: 'Connections',
         scope: _session.scopeLabel,
+        floatingActionButton: _canShowFab
+            ? StudioButtonPress(
+                child: FloatingActionButton(
+                  key: const ValueKey('connections-fab'),
+                  tooltip: onProviders ? 'Add API key' : 'Add connection',
+                  backgroundColor: tokens.accent,
+                  foregroundColor: onAccent,
+                  onPressed: () => unawaited(_openSmartAddSheet()),
+                  child: AnimatedSwitcher(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : WingMotion.standard,
+                    child: onProviders
+                        ? KeyPlusIcon(
+                            key: const ValueKey('fab-icon-key-plus'),
+                            color: onAccent,
+                          )
+                        : Icon(
+                            Icons.add_rounded,
+                            key: const ValueKey('fab-icon-plus'),
+                            color: onAccent,
+                          ),
+                  ),
+                ),
+              )
+            : null,
         child: ReadRecovery(
           shouldRetry: () =>
-              _session.canRecover ||
-              (onProviders && (keysSession?.canRecover ?? false)),
+              _session.canRecover || (keysSession?.canRecover ?? false),
           retry: () async {
             await Future.wait([
               if (_session.canRecover) _session.refresh(),
-              if (onProviders && (keysSession?.canRecover ?? false))
-                keysSession!.refresh(),
+              if (keysSession?.canRecover ?? false) keysSession!.refresh(),
             ]);
           },
           child: StudioPageLoading(
-            active: _session.showProgress || keysLoading,
+            active: _session.showProgress || (onProviders && keysLoading),
             label: 'Refreshing connections',
             child: StudioRefresh(
               available: true,
@@ -388,13 +552,11 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                     when state.filter == AppConnectionsFilter.messaging) {
                   futures.add(pairing.refresh());
                 }
-                if (onProviders) {
-                  if (keysSession != null) {
-                    futures.add(keysSession.refresh());
-                  }
-                  if (_poolSession case final pool?) {
-                    futures.add(pool.refresh());
-                  }
+                if (keysSession != null) {
+                  futures.add(keysSession.refresh());
+                }
+                if (_poolSession case final pool?) {
+                  futures.add(pool.refresh());
                 }
                 for (final item in state.items) {
                   if (item.kind == AppConnectionKind.provider &&
@@ -408,297 +570,91 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
               },
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(WingSpacing.lg),
-              children: [
-                viewportSelection(
-                  TextField(
-                    controller: _searchController,
-                    decoration: InputDecoration(
-                      labelText:
-                          onProviders && widget.createServiceKeysSession != null
-                          ? 'Search providers and keys'
-                          : widget.onOpenDraft != null &&
-                                (state.filter == AppConnectionsFilter.all ||
-                                    state.filter ==
-                                        AppConnectionsFilter.hostedApps)
-                          ? 'Search connections and ideas'
-                          : 'Search connections',
-                      prefixIcon: const Icon(Icons.search),
-                      suffixIcon: state.query.isEmpty
-                          ? null
-                          : StudioButtonPress(
-                              child: IconButton(
-                                tooltip: 'Clear search',
-                                onPressed: () {
-                                  _searchController.clear();
-                                  _session.search('');
-                                  _serviceKeysSession?.search('');
-                                },
-                                icon: const Icon(Icons.close),
-                              ),
-                            ),
-                    ),
-                    onChanged: (value) {
-                      _session.search(value);
-                      _serviceKeysSession?.search(value);
-                    },
-                    selectionWidthStyle: .tight,
-                  ),
+                padding: EdgeInsets.fromLTRB(
+                  WingSpacing.lg,
+                  WingSpacing.lg,
+                  WingSpacing.lg,
+                  WingSpacing.lg + (_canShowFab ? 76 : 0),
                 ),
-                const SizedBox(height: WingSpacing.md),
-                Wrap(
-                  spacing: WingSpacing.sm,
-                  runSpacing: WingSpacing.xs,
-                  children: [
-                    for (final filter in AppConnectionsFilter.values)
-                      StudioButtonPress(
-                        child: ChoiceChip(
-                          showCheckmark: false,
-                          label: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              // Reserve two digits while the first count is unknown.
-                              Visibility(
-                                visible: false,
-                                maintainSize: true,
-                                maintainAnimation: true,
-                                maintainState: true,
-                                child: Text('${filter.label} (88)'),
-                              ),
-                              Text(
-                                '${filter.label} (${state.countLabel(filter)})',
-                              ),
-                            ],
-                          ),
-                          selected: state.filter == filter,
-                          onSelected: (_) {
-                            _session.selectFilter(filter);
-                            _loadPairingIfVisible();
-                            _loadProviderExtrasIfVisible();
-                          },
-                        ),
+                children: [
+                  _buildSearchBar(context, state, onProviders: onProviders),
+                  const SizedBox(height: WingSpacing.sm),
+                  _buildFilterStrip(
+                    context,
+                    state,
+                    totalAttentionCount: totalAttentionCount,
+                    providersAttention: providersAttention,
+                    catalog: catalog,
+                  ),
+                  if (state.sourceErrors.isNotEmpty) ...[
+                    const SizedBox(height: WingSpacing.sm),
+                    for (final failure in state.sourceErrors)
+                      AdminNotice.error(
+                        failure.message,
+                        retry: state.loading ? null : _session.refresh,
                       ),
                   ],
-                ),
-                if (state.sourceErrors.isNotEmpty) ...[
-                  const SizedBox(height: WingSpacing.sm),
-                  for (final failure in state.sourceErrors)
+                  if (keysSession?.error case final keyErr?
+                      when onProviders ||
+                          state.filter == AppConnectionsFilter.mcpServers) ...[
+                    const SizedBox(height: WingSpacing.sm),
                     AdminNotice.error(
-                      failure.message,
-                      retry: state.loading ? null : _session.refresh,
-                    ),
-                ],
-                if (_session.toggleError case final toggleError?) ...[
-                  const SizedBox(height: WingSpacing.sm),
-                  AdminNotice.error(toggleError),
-                ],
-                if (widget.authHealthStore case final authStore?
-                    when state.filter == AppConnectionsFilter.all ||
-                        state.filter == AppConnectionsFilter.providers)
-                  ListenableBuilder(
-                    listenable: authStore,
-                    builder: (context, _) {
-                      final stale = authStore.staleForProfile(
-                        _session.profileName,
-                      );
-                      if (stale.isEmpty) return const SizedBox.shrink();
-                      return Column(
-                        children: [
-                          for (final health in stale) ...[
-                            const SizedBox(height: WingSpacing.sm),
-                            ProviderAuthRecoveryBanner(
-                              health: health,
-                              onRefreshAuth:
-                                  (authStore.supportsRefresh ||
-                                      widget.onRefreshAuth != null)
-                                  ? () async {
-                                      final outcome =
-                                          await refreshLiveProviderAuth(
-                                            providerId: health.provider,
-                                            profileName: _session.profileName,
-                                            store: authStore,
-                                            refreshRpc: widget.onRefreshAuth,
-                                          );
-                                      if (outcome.isHealthy && mounted) {
-                                        unawaited(
-                                          _session.refreshSource(
-                                            AppConnectionKind.provider,
-                                          ),
-                                        );
-                                      }
-                                      return outcome;
-                                    }
-                                  : null,
-                              onSignIn: widget.onOpenProvider == null
-                                  ? null
-                                  : () async {
-                                      await widget.onOpenProvider!(
-                                        context,
-                                        health.provider,
-                                      );
-                                      if (mounted) {
-                                        await _session.refreshSource(
-                                          AppConnectionKind.provider,
-                                        );
-                                      }
-                                    },
-                            ),
-                          ],
-                        ],
-                      );
-                    },
-                  ),
-                const SizedBox(height: WingSpacing.md),
-                if (widget.onOpenDraft case final draft?
-                    when _session.suggestions.isNotEmpty)
-                  ConnectionSuggestions(
-                    session: _session,
-                    onOpen: _openItem,
-                    onDraft: draft,
-                  ),
-                if (state.filter != AppConnectionsFilter.messaging) ...[
-                  if (!state.loading &&
-                      state.knownSources.length ==
-                          AppConnectionKind.values.length &&
-                      state.items.isEmpty)
-                    const AdminNotice(
-                      'No connected apps, providers, MCP servers, or messaging channels found for this profile.',
-                    )
-                  else if (!state.loading &&
-                      !keysLoading &&
-                      state.items.isNotEmpty &&
-                      visible.isEmpty &&
-                      !hasMatchingKeys &&
-                      (widget.onOpenDraft == null ||
-                          _session.suggestions.isEmpty))
-                    AdminNotice(
-                      onProviders && widget.createServiceKeysSession != null
-                          ? 'No providers or keys match this search.'
-                          : 'No connections match this filter.',
-                    ),
-                ],
-                for (final item in visible) ...[
-                  _AppConnectionCard(
-                    item: item,
-                    profileName: _session.profileName,
-                    clock: _clock,
-                    toggling:
-                        item.kind == AppConnectionKind.hostedApp &&
-                        _session.isTogglingConnector(item.targetId),
-                    onToggleAgentAccess:
-                        item.kind == AppConnectionKind.hostedApp &&
-                            item.connected &&
-                            item.enabledForAgent != null
-                        ? (value) => unawaited(
-                            _session.setHostedConnectorEnabled(
-                              item.targetId,
-                              enabled: value,
-                            ),
-                          )
-                        : null,
-                    cliAccounts:
-                        item.kind == AppConnectionKind.provider &&
-                            item.cliLoginAccounts
-                        ? _session.cliLoginAccounts[item.targetId]
-                        : null,
-                    cliAccountsLoading:
-                        item.kind == AppConnectionKind.provider &&
-                        _session.isLoadingCliAccounts(item.targetId),
-                    cliAccountsError:
-                        item.kind == AppConnectionKind.provider
-                        ? _session.cliAccountsError(item.targetId)
-                        : null,
-                    onRetryCliAccounts:
-                        item.kind == AppConnectionKind.provider &&
-                            item.cliLoginAccounts
-                        ? () => unawaited(
-                            _session.loadCliLoginAccounts(
-                              item.targetId,
-                              force: true,
-                            ),
-                          )
-                        : null,
-                    onCliSignIn: item.cliLoginTarget != null
-                        ? (account) => unawaited(
-                            _openCliSignIn(
-                              item.cliLoginTarget!.withAccount(account),
-                            ),
-                          )
-                        : null,
-                    onRemoveCliAccount:
-                        item.kind == AppConnectionKind.provider &&
-                            item.cliLoginAccounts
-                        ? (account) =>
-                            unawaited(_removeCliAccount(item, account))
-                        : null,
-                    onTap: _canOpen(item) ? () => _openItem(item) : null,
-                  ),
-                  const SizedBox(height: WingSpacing.sm),
-                ],
-                if (onProviders &&
-                    (keysSession != null || _poolSession != null)) ...[
-                  if (keysSession != null) ...[
-                    const SizedBox(height: WingSpacing.lg),
-                    const Divider(height: 1),
-                    const SizedBox(height: WingSpacing.md),
-                    _ServiceKeysSection(
-                      session: keysSession,
-                      query: state.query,
-                      onAddKey: widget.onOpenServiceKeyCatalog == null
-                          ? null
-                          : _openServiceKeyCatalog,
-                      onOpenKey: widget.onOpenServiceKey == null
-                          ? null
-                          : _openServiceKey,
+                      keyErr,
+                      retry: keysSession!.loading ? null : keysSession.refresh,
                     ),
                   ],
-                  if (_poolSession case final pool?) ...[
-                    const SizedBox(height: WingSpacing.lg),
-                    AdminCredentialPoolSection(session: pool),
+                  if (_session.toggleError case final toggleError?) ...[
+                    const SizedBox(height: WingSpacing.sm),
+                    AdminNotice.error(toggleError),
                   ],
-                ],
-                if (state.filter == AppConnectionsFilter.messaging) ...[
-                  if (state.knownSources.contains(AppConnectionKind.messaging))
-                    _MessagingCatalogSection(
-                      query: state.query,
-                      hasActiveChannels: visible.isNotEmpty,
-                      available: _session.availableMessagingPlatforms,
-                      onSelectPlatform: _openMessagingPlatform,
-                    ),
-                  if (_pairingSession case final pairing?) ...[
-                    const SizedBox(height: WingSpacing.lg),
-                    const Divider(height: 1),
-                    const SizedBox(height: WingSpacing.md),
-                    AdminMessagingPairingSection(session: pairing),
-                  ],
-                ],
-                if ((state.filter == AppConnectionsFilter.all ||
-                        state.filter == AppConnectionsFilter.mcpServers) &&
-                    widget.onOpenAllMcp != null) ...[
-                  const SizedBox(height: WingSpacing.lg),
-                  const Divider(height: 1),
+                  if (widget.authHealthStore case final authStore?
+                      when state.filter == AppConnectionsFilter.all ||
+                          state.filter == AppConnectionsFilter.providers ||
+                          state.filter == AppConnectionsFilter.needsAttention)
+                    _buildAuthHealthBanners(authStore),
                   const SizedBox(height: WingSpacing.md),
-                  Text(
-                    'Advanced',
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                  const SizedBox(height: WingSpacing.sm),
-                  AdminGroup(
-                    children: [
-                      AdminRow(
-                        title: 'MCP connectors',
-                        subtitle:
-                            'Add servers, configure tool access, and reconnect MCP tools',
-                        icon: Icons.hub_outlined,
-                        onTap: () => _openRoute(
-                          AppConnectionKind.mcpServer,
-                          widget.onOpenAllMcp,
-                        ),
+                  if (isSearching)
+                    ..._buildSearchResults(
+                      context,
+                      state,
+                      catalog: catalog,
+                      keysLoading: keysLoading,
+                    )
+                  else
+                    ...switch (state.filter) {
+                      AppConnectionsFilter.all => _buildAllOverview(
+                        context,
+                        state,
+                        catalog: catalog,
+                        attentionItems: attentionItems,
                       ),
-                    ],
-                  ),
+                      AppConnectionsFilter.needsAttention =>
+                        _buildNeedsAttentionView(
+                          context,
+                          state,
+                          catalog: catalog,
+                          attentionItems: attentionItems,
+                        ),
+                      AppConnectionsFilter.providers => _buildProvidersView(
+                        context,
+                        state,
+                        catalog: catalog,
+                      ),
+                      AppConnectionsFilter.hostedApps => _buildAppsView(
+                        context,
+                        state,
+                      ),
+                      AppConnectionsFilter.messaging => _buildMessagingView(
+                        context,
+                        state,
+                      ),
+                      AppConnectionsFilter.mcpServers => _buildMcpAndToolsView(
+                        context,
+                        state,
+                        catalog: catalog,
+                      ),
+                    },
                 ],
-              ],
               ),
             ),
           ),
@@ -706,6 +662,1669 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
       );
     },
   );
+
+  Widget _buildSearchBar(
+    BuildContext context,
+    AppConnectionsState state, {
+    required bool onProviders,
+  }) => viewportSelection(
+    TextField(
+      controller: _searchController,
+      decoration: InputDecoration(
+        labelText: onProviders && widget.createServiceKeysSession != null
+            ? 'Search providers and keys'
+            : widget.onOpenDraft != null &&
+                  (state.filter == AppConnectionsFilter.all ||
+                      state.filter == AppConnectionsFilter.hostedApps)
+            ? 'Search connections and ideas'
+            : 'Search connections',
+        prefixIcon: const Icon(Icons.search),
+        suffixIcon: state.query.isEmpty
+            ? null
+            : StudioButtonPress(
+                child: IconButton(
+                  tooltip: 'Clear search',
+                  onPressed: () {
+                    _searchController.clear();
+                    _session.search('');
+                    _serviceKeysSession?.search('');
+                  },
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+      ),
+      onChanged: (value) {
+        _session.search(value);
+        _serviceKeysSession?.search(value);
+      },
+      selectionWidthStyle: .tight,
+    ),
+  );
+
+  Widget _buildFilterStrip(
+    BuildContext context,
+    AppConnectionsState state, {
+    required int totalAttentionCount,
+    required bool providersAttention,
+    required _ConnectionCatalogView catalog,
+  }) {
+    final tokens = WingTokens.of(context);
+    final orderedFilters = <AppConnectionsFilter>[
+      AppConnectionsFilter.all,
+      AppConnectionsFilter.providers,
+      AppConnectionsFilter.hostedApps,
+      AppConnectionsFilter.messaging,
+      AppConnectionsFilter.mcpServers,
+      if (totalAttentionCount > 0 ||
+          state.filter == AppConnectionsFilter.needsAttention)
+        AppConnectionsFilter.needsAttention,
+    ];
+
+    Widget chipLabel(AppConnectionsFilter filter) {
+      final hasToolKeys = catalog.allToolKeys.isNotEmpty;
+      final label = switch (filter) {
+        AppConnectionsFilter.mcpServers when hasToolKeys => 'MCP & Tools',
+        AppConnectionsFilter.needsAttention when totalAttentionCount > 0 =>
+          'Needs attention ($totalAttentionCount)',
+        _ => filter.label,
+      };
+      final showDot =
+          (filter == AppConnectionsFilter.providers && providersAttention) ||
+          (filter == AppConnectionsFilter.needsAttention &&
+              totalAttentionCount > 0);
+      if (!showDot) return Text(label);
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label),
+          const SizedBox(width: 6),
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: tokens.warning,
+              shape: BoxShape.circle,
+            ),
+          ),
+        ],
+      );
+    }
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (var i = 0; i < orderedFilters.length; i++) ...[
+            if (i > 0) const SizedBox(width: WingSpacing.sm),
+            StudioButtonPress(
+              child: ChoiceChip(
+                key: ValueKey('connections-filter-${orderedFilters[i].name}'),
+                showCheckmark: false,
+                label: chipLabel(orderedFilters[i]),
+                selected: state.filter == orderedFilters[i],
+                onSelected: (_) => _selectFilter(orderedFilters[i]),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAuthHealthBanners(ProviderAuthHealthStore authStore) =>
+      ListenableBuilder(
+        listenable: authStore,
+        builder: (context, _) {
+          final stale = authStore.staleForProfile(_session.profileName);
+          if (stale.isEmpty) return const SizedBox.shrink();
+          return Column(
+            children: [
+              for (final health in stale) ...[
+                const SizedBox(height: WingSpacing.sm),
+                ProviderAuthRecoveryBanner(
+                  health: health,
+                  onRefreshAuth:
+                      (authStore.supportsRefresh ||
+                          widget.onRefreshAuth != null)
+                      ? () async {
+                          final outcome = await refreshLiveProviderAuth(
+                            providerId: health.provider,
+                            profileName: _session.profileName,
+                            store: authStore,
+                            refreshRpc: widget.onRefreshAuth,
+                          );
+                          if (outcome.isHealthy && mounted) {
+                            unawaited(
+                              _session.refreshSource(
+                                AppConnectionKind.provider,
+                              ),
+                            );
+                          }
+                          return outcome;
+                        }
+                      : null,
+                  onSignIn: widget.onOpenProvider == null
+                      ? null
+                      : () async {
+                          await widget.onOpenProvider!(
+                            context,
+                            health.provider,
+                          );
+                          if (mounted) {
+                            await _session.refreshSource(
+                              AppConnectionKind.provider,
+                            );
+                          }
+                        },
+                ),
+              ],
+            ],
+          );
+        },
+      );
+
+  List<Widget> _buildAllOverview(
+    BuildContext context,
+    AppConnectionsState state, {
+    required _ConnectionCatalogView catalog,
+    required List<AppConnectionItem> attentionItems,
+  }) {
+    final oauthProviders = state.items
+        .where((i) => i.kind == AppConnectionKind.provider && !i.needsAttention)
+        .toList();
+    final connectedOAuthProviders = oauthProviders
+        .where((i) => i.connected)
+        .toList();
+    final displayedOAuthProviders = connectedOAuthProviders.isNotEmpty
+        ? connectedOAuthProviders
+        : oauthProviders;
+
+    final hostedApps = state.items
+        .where(
+          (i) => i.kind == AppConnectionKind.hostedApp && !i.needsAttention,
+        )
+        .toList();
+    final connectedApps = hostedApps.where((i) => i.connected).toList();
+    final availableApps = hostedApps.where((i) => !i.connected).toList();
+
+    final messagingItems = state.items
+        .where(
+          (i) => i.kind == AppConnectionKind.messaging && !i.needsAttention,
+        )
+        .toList();
+    final mcpItems = state.items
+        .where(
+          (i) => i.kind == AppConnectionKind.mcpServer && !i.needsAttention,
+        )
+        .toList();
+
+    final allLoadedEmpty =
+        !state.loading &&
+        state.knownSources.length == AppConnectionKind.values.length &&
+        state.items.isEmpty &&
+        catalog.setModelProviders.isEmpty &&
+        catalog.incompleteApiProviders.isEmpty &&
+        catalog.setToolKeys.isEmpty;
+
+    final widgets = <Widget>[];
+
+    // 1. Needs attention (actionable issues first, warm amber surface).
+    if (catalog.incompleteApiProviders.isNotEmpty ||
+        attentionItems.isNotEmpty) {
+      widgets.add(
+        _SectionHeading(
+          title: 'Needs attention',
+          accentColor: WingTokens.of(context).warning,
+        ),
+      );
+      for (final field in catalog.incompleteApiProviders) {
+        widgets.add(
+          _ApiKeyAttentionCard(
+            field: field,
+            onTap: widget.onOpenServiceKey == null
+                ? null
+                : () => unawaited(_openServiceKey(field.key)),
+          ),
+        );
+        widgets.add(const SizedBox(height: WingSpacing.sm));
+      }
+      for (final item in attentionItems) {
+        widgets.add(_buildConnectionCard(item, highlightAttention: true));
+        widgets.add(const SizedBox(height: WingSpacing.sm));
+      }
+      widgets.add(const SizedBox(height: WingSpacing.xs));
+    }
+
+    // 2. Illustrated Ready to try carousel (Wing's signature artwork!).
+    if (widget.onOpenDraft case final draft?
+        when _session.suggestions.isNotEmpty) {
+      widgets.add(
+        ConnectionSuggestions(
+          key: _suggestionsKey,
+          session: _session,
+          onOpen: _openItem,
+          onDraft: draft,
+        ),
+      );
+      widgets.add(const SizedBox(height: WingSpacing.xs));
+    }
+
+    if (allLoadedEmpty) {
+      widgets.add(
+        const AdminNotice(
+          'No connected apps, providers, MCP servers, or messaging channels found for this profile.',
+        ),
+      );
+      return widgets;
+    }
+
+    // 3. AI providers (OAuth plans with quota bars + configured API-key providers).
+    final hasProvidersSection =
+        displayedOAuthProviders.isNotEmpty ||
+        catalog.setModelProviders.isNotEmpty ||
+        catalog.unsetModelProviders.isNotEmpty;
+    if (hasProvidersSection) {
+      widgets.add(
+        _SectionHeading(
+          title: 'AI providers',
+          actionLabel: 'Manage',
+          onAction: () => _selectFilter(AppConnectionsFilter.providers),
+        ),
+      );
+      for (final item in displayedOAuthProviders) {
+        widgets.add(_buildConnectionCard(item));
+        widgets.add(const SizedBox(height: WingSpacing.sm));
+      }
+      for (final field in catalog.setModelProviders) {
+        widgets.add(_buildApiKeyCard(field, catalog: catalog));
+        widgets.add(const SizedBox(height: WingSpacing.sm));
+      }
+      if (displayedOAuthProviders.isEmpty &&
+          catalog.setModelProviders.isEmpty &&
+          _canShowFab) {
+        widgets.add(
+          _EmptySectionCtaCard(
+            icon: Icons.auto_awesome_outlined,
+            title: 'Add an AI provider',
+            subtitle: 'Paste an OpenAI, Anthropic, or OpenRouter API key',
+            onTap: () => unawaited(_openSmartAddSheet()),
+          ),
+        );
+        widgets.add(const SizedBox(height: WingSpacing.sm));
+      }
+    }
+
+    // 4. Hosted Apps (connected apps with inline switch + compact logo rail for more).
+    if (connectedApps.isNotEmpty || availableApps.isNotEmpty) {
+      widgets.add(
+        _SectionHeading(
+          title: 'Apps',
+          subtitle: _session.profileName,
+          actionLabel: 'All apps',
+          onAction: () => _selectFilter(AppConnectionsFilter.hostedApps),
+        ),
+      );
+      for (final item in connectedApps) {
+        widgets.add(_buildConnectionCard(item));
+        widgets.add(const SizedBox(height: WingSpacing.sm));
+      }
+      if (availableApps.isNotEmpty) {
+        widgets.add(
+          _ConnectMoreAppsRail(
+            apps: availableApps,
+            onTapApp: (app) => unawaited(_openItem(app)),
+            onShowAll: () => _selectFilter(AppConnectionsFilter.hostedApps),
+          ),
+        );
+        widgets.add(const SizedBox(height: WingSpacing.sm));
+      }
+    }
+
+    // 5. Messaging (vibrant 2-col tiles with real Telegram/Discord marks).
+    if (messagingItems.isNotEmpty) {
+      widgets.add(
+        _SectionHeading(
+          title: 'Messaging',
+          actionLabel: 'Manage',
+          onAction: () => _selectFilter(AppConnectionsFilter.messaging),
+        ),
+      );
+      widgets.add(
+        _MessagingTileGrid(
+          items: messagingItems,
+          onTap: (item) => unawaited(_openItem(item)),
+        ),
+      );
+      widgets.add(const SizedBox(height: WingSpacing.sm));
+    }
+
+    // 6. MCP & Tool keys (MCP servers + stored tool keys like Fal.ai, Firecrawl).
+    if (mcpItems.isNotEmpty ||
+        catalog.setToolKeys.isNotEmpty ||
+        widget.onOpenAllMcp != null) {
+      widgets.add(
+        _SectionHeading(
+          title: catalog.setToolKeys.isNotEmpty
+              ? 'MCP & Tool keys'
+              : 'MCP servers',
+          actionLabel: 'All',
+          onAction: () => _selectFilter(AppConnectionsFilter.mcpServers),
+        ),
+      );
+      for (final item in mcpItems) {
+        widgets.add(_buildConnectionCard(item));
+        widgets.add(const SizedBox(height: WingSpacing.sm));
+      }
+      for (final field in catalog.setToolKeys) {
+        widgets.add(_buildToolKeyCard(field));
+        widgets.add(const SizedBox(height: WingSpacing.sm));
+      }
+      if (widget.onOpenAllMcp != null) {
+        widgets.add(_buildMcpConnectorsRow());
+      }
+    }
+
+    return widgets;
+  }
+
+  List<Widget> _buildNeedsAttentionView(
+    BuildContext context,
+    AppConnectionsState state, {
+    required _ConnectionCatalogView catalog,
+    required List<AppConnectionItem> attentionItems,
+  }) {
+    if (!state.loading &&
+        attentionItems.isEmpty &&
+        catalog.incompleteApiProviders.isEmpty) {
+      return const [AdminNotice('All configured connections look healthy.')];
+    }
+    return [
+      for (final field in catalog.incompleteApiProviders) ...[
+        _ApiKeyAttentionCard(
+          field: field,
+          onTap: widget.onOpenServiceKey == null
+              ? null
+              : () => unawaited(_openServiceKey(field.key)),
+        ),
+        const SizedBox(height: WingSpacing.sm),
+      ],
+      for (final item in attentionItems) ...[
+        _buildConnectionCard(item, highlightAttention: true),
+        const SizedBox(height: WingSpacing.sm),
+      ],
+    ];
+  }
+
+  List<Widget> _buildProvidersView(
+    BuildContext context,
+    AppConnectionsState state, {
+    required _ConnectionCatalogView catalog,
+  }) {
+    final oauthItems = state.visibleItems;
+    final widgets = <Widget>[];
+
+    for (final field in catalog.incompleteApiProviders) {
+      widgets.add(
+        _ApiKeyAttentionCard(
+          field: field,
+          onTap: widget.onOpenServiceKey == null
+              ? null
+              : () => unawaited(_openServiceKey(field.key)),
+        ),
+      );
+      widgets.add(const SizedBox(height: WingSpacing.sm));
+    }
+
+    for (final item in oauthItems) {
+      widgets.add(
+        _buildConnectionCard(item, highlightAttention: item.needsAttention),
+      );
+      widgets.add(const SizedBox(height: WingSpacing.sm));
+    }
+
+    for (final field in catalog.setModelProviders) {
+      widgets.add(_buildApiKeyCard(field, catalog: catalog));
+      widgets.add(const SizedBox(height: WingSpacing.sm));
+    }
+
+    if (catalog.unsetModelProviders.isNotEmpty) {
+      widgets.add(
+        const _SectionHeading(
+          title: 'Add an AI provider',
+          subtitle: 'Tap a provider or paste a key with the + button',
+        ),
+      );
+      widgets.add(
+        _AddProviderGrid(
+          fields: catalog.unsetModelProviders,
+          onTap: widget.onOpenServiceKey == null
+              ? null
+              : (field) => unawaited(_openServiceKey(field.key)),
+        ),
+      );
+      widgets.add(const SizedBox(height: WingSpacing.md));
+    }
+
+    if (!state.loading &&
+        !(_serviceKeysSession?.loading ?? false) &&
+        oauthItems.isEmpty &&
+        catalog.setModelProviders.isEmpty &&
+        catalog.unsetModelProviders.isEmpty &&
+        catalog.incompleteApiProviders.isEmpty) {
+      widgets.add(
+        const AdminNotice('No AI providers found for this profile.'),
+      );
+    }
+
+    if (widget.onOpenServiceKeyCatalog != null) {
+      widgets.add(const SizedBox(height: WingSpacing.sm));
+      widgets.add(
+        AdminGroup(
+          children: [
+            AdminActionRow(
+              key: const ValueKey('connections-all-keys-row'),
+              title: 'All service keys & variables',
+              subtitle: 'Browse every supported provider and tool key',
+              icon: Icons.key_outlined,
+              onTap: () => unawaited(_openServiceKeyCatalog()),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return widgets;
+  }
+
+  List<Widget> _buildAppsView(
+    BuildContext context,
+    AppConnectionsState state,
+  ) {
+    final apps = state.visibleItems;
+    final connected = apps
+        .where((i) => i.connected || i.needsAttention)
+        .toList();
+    final available = apps
+        .where((i) => !i.connected && !i.needsAttention)
+        .toList();
+    final widgets = <Widget>[];
+
+    if (widget.onOpenDraft case final draft?
+        when _session.suggestions.isNotEmpty) {
+      widgets.add(
+        ConnectionSuggestions(
+          key: _suggestionsKey,
+          session: _session,
+          onOpen: _openItem,
+          onDraft: draft,
+        ),
+      );
+      widgets.add(const SizedBox(height: WingSpacing.xs));
+    }
+
+    if (connected.isNotEmpty) {
+      widgets.add(
+        _SectionHeading(title: 'Connected apps', subtitle: _session.profileName),
+      );
+      for (final item in connected) {
+        widgets.add(
+          _buildConnectionCard(item, highlightAttention: item.needsAttention),
+        );
+        widgets.add(const SizedBox(height: WingSpacing.sm));
+      }
+    }
+
+    if (available.isNotEmpty) {
+      widgets.add(
+        _SectionHeading(
+          title: 'Available apps',
+          subtitle: '${available.length} ready to connect',
+        ),
+      );
+      widgets.add(
+        _AvailableAppsGrid(
+          apps: available,
+          onTap: (item) => unawaited(_openItem(item)),
+        ),
+      );
+    }
+
+    if (!state.loading && connected.isEmpty && available.isEmpty) {
+      widgets.add(const AdminNotice('No hosted apps found for this profile.'));
+    }
+
+    return widgets;
+  }
+
+  List<Widget> _buildMessagingView(
+    BuildContext context,
+    AppConnectionsState state,
+  ) {
+    final visible = state.visibleItems;
+    return [
+      for (final item in visible) ...[
+        _buildConnectionCard(item, highlightAttention: item.needsAttention),
+        const SizedBox(height: WingSpacing.sm),
+      ],
+      if (state.knownSources.contains(AppConnectionKind.messaging))
+        _MessagingCatalogSection(
+          query: state.query,
+          hasActiveChannels: visible.isNotEmpty,
+          available: _session.availableMessagingPlatforms,
+          onSelectPlatform: _openMessagingPlatform,
+        ),
+      if (_pairingSession case final pairing?) ...[
+        const SizedBox(height: WingSpacing.lg),
+        const Divider(height: 1),
+        const SizedBox(height: WingSpacing.md),
+        AdminMessagingPairingSection(session: pairing),
+      ],
+    ];
+  }
+
+  List<Widget> _buildMcpAndToolsView(
+    BuildContext context,
+    AppConnectionsState state, {
+    required _ConnectionCatalogView catalog,
+  }) {
+    final mcpItems = state.visibleItems;
+    final widgets = <Widget>[];
+
+    if (mcpItems.isNotEmpty) {
+      widgets.add(const _SectionHeading(title: 'MCP servers'));
+      for (final item in mcpItems) {
+        widgets.add(
+          _buildConnectionCard(item, highlightAttention: item.needsAttention),
+        );
+        widgets.add(const SizedBox(height: WingSpacing.sm));
+      }
+    }
+
+    if (widget.onOpenAllMcp != null) {
+      widgets.add(_buildMcpConnectorsRow());
+      widgets.add(const SizedBox(height: WingSpacing.md));
+    }
+
+    if (catalog.setToolKeys.isNotEmpty || catalog.unsetToolKeys.isNotEmpty) {
+      widgets.add(
+        const _SectionHeading(
+          title: 'Tool & search keys',
+          subtitle: 'Web search, scraping, media and utility keys',
+        ),
+      );
+      for (final field in catalog.setToolKeys) {
+        widgets.add(_buildToolKeyCard(field));
+        widgets.add(const SizedBox(height: WingSpacing.sm));
+      }
+      if (catalog.unsetToolKeys.isNotEmpty) {
+        widgets.add(
+          _UnsetToolKeysDisclosure(
+            fields: catalog.unsetToolKeys,
+            onTap: widget.onOpenServiceKey == null
+                ? null
+                : (field) => unawaited(_openServiceKey(field.key)),
+          ),
+        );
+      }
+    }
+
+    if (!state.loading &&
+        mcpItems.isEmpty &&
+        catalog.setToolKeys.isEmpty &&
+        catalog.unsetToolKeys.isEmpty &&
+        widget.onOpenAllMcp == null) {
+      widgets.add(
+        const AdminNotice('No MCP servers or tool keys found for this profile.'),
+      );
+    }
+
+    return widgets;
+  }
+
+  List<Widget> _buildSearchResults(
+    BuildContext context,
+    AppConnectionsState state, {
+    required _ConnectionCatalogView catalog,
+    required bool keysLoading,
+  }) {
+    final normalized = state.query.trim().toLowerCase();
+    final visible = state.visibleItems;
+
+    final includeProviders =
+        state.filter == AppConnectionsFilter.all ||
+        state.filter == AppConnectionsFilter.providers;
+    final includeTools =
+        state.filter == AppConnectionsFilter.all ||
+        state.filter == AppConnectionsFilter.providers ||
+        state.filter == AppConnectionsFilter.mcpServers;
+
+    final matchingModelFields = includeProviders
+        ? catalog.allModelProviders
+              .where((f) => f.matches(normalized, catalog: true))
+              .toList()
+        : const <ProviderEnvironmentField>[];
+    final matchingToolFields = includeTools
+        ? catalog.allToolKeys
+              .where((f) => f.matches(normalized, catalog: true))
+              .toList()
+        : const <ProviderEnvironmentField>[];
+    final matchingAvailableMessaging =
+        (state.filter == AppConnectionsFilter.all ||
+            state.filter == AppConnectionsFilter.messaging)
+        ? _session.availableMessagingPlatforms
+              .where(
+                (p) => '${p.name} ${p.id} ${p.description}'
+                    .toLowerCase()
+                    .contains(normalized),
+              )
+              .toList()
+        : const <MessagingPlatform>[];
+
+    final hasIdeas =
+        widget.onOpenDraft != null && _session.suggestions.isNotEmpty;
+    final hasAny =
+        visible.isNotEmpty ||
+        matchingModelFields.isNotEmpty ||
+        matchingToolFields.isNotEmpty ||
+        matchingAvailableMessaging.isNotEmpty ||
+        hasIdeas;
+
+    final widgets = <Widget>[];
+    if (hasIdeas) {
+      widgets.add(
+        ConnectionSuggestions(
+          key: _suggestionsKey,
+          session: _session,
+          onOpen: _openItem,
+          onDraft: widget.onOpenDraft!,
+        ),
+      );
+    }
+    if (!state.loading && !keysLoading && !hasAny) {
+      widgets.add(
+        AdminNotice(
+          state.filter == AppConnectionsFilter.providers &&
+                  widget.createServiceKeysSession != null
+              ? 'No providers or keys match this search.'
+              : 'No connections match this search.',
+        ),
+      );
+      return widgets;
+    }
+
+    for (final item in visible) {
+      widgets.add(
+        _buildConnectionCard(item, highlightAttention: item.needsAttention),
+      );
+      widgets.add(const SizedBox(height: WingSpacing.sm));
+    }
+    for (final field in matchingModelFields) {
+      widgets.add(_buildApiKeyCard(field, catalog: catalog));
+      widgets.add(const SizedBox(height: WingSpacing.sm));
+    }
+    for (final field in matchingToolFields) {
+      widgets.add(_buildToolKeyCard(field));
+      widgets.add(const SizedBox(height: WingSpacing.sm));
+    }
+    if (matchingAvailableMessaging.isNotEmpty) {
+      widgets.add(
+        _MessagingCatalogSection(
+          query: state.query,
+          hasActiveChannels: visible.any(
+            (i) => i.kind == AppConnectionKind.messaging,
+          ),
+          available: matchingAvailableMessaging,
+          onSelectPlatform: _openMessagingPlatform,
+        ),
+      );
+    }
+    return widgets;
+  }
+
+  Widget _buildConnectionCard(
+    AppConnectionItem item, {
+    bool highlightAttention = false,
+  }) => _AppConnectionCard(
+    item: item,
+    profileName: _session.profileName,
+    clock: _clock,
+    highlightAttention: highlightAttention,
+    toggling:
+        item.kind == AppConnectionKind.hostedApp &&
+        _session.isTogglingConnector(item.targetId),
+    onToggleAgentAccess:
+        item.kind == AppConnectionKind.hostedApp &&
+            item.connected &&
+            item.enabledForAgent != null
+        ? (value) => unawaited(
+            _session.setHostedConnectorEnabled(item.targetId, enabled: value),
+          )
+        : null,
+    cliAccounts:
+        item.kind == AppConnectionKind.provider && item.cliLoginAccounts
+        ? _session.cliLoginAccounts[item.targetId]
+        : null,
+    cliAccountsLoading:
+        item.kind == AppConnectionKind.provider &&
+        _session.isLoadingCliAccounts(item.targetId),
+    cliAccountsError: item.kind == AppConnectionKind.provider
+        ? _session.cliAccountsError(item.targetId)
+        : null,
+    onRetryCliAccounts:
+        item.kind == AppConnectionKind.provider && item.cliLoginAccounts
+        ? () => unawaited(
+            _session.loadCliLoginAccounts(item.targetId, force: true),
+          )
+        : null,
+    onCliSignIn: item.cliLoginTarget != null
+        ? (account) =>
+              unawaited(_openCliSignIn(item.cliLoginTarget!.withAccount(account)))
+        : null,
+    onRemoveCliAccount:
+        item.kind == AppConnectionKind.provider && item.cliLoginAccounts
+        ? (account) => unawaited(_removeCliAccount(item, account))
+        : null,
+    onTap: _canOpen(item) ? () => _openItem(item) : null,
+  );
+
+  Widget _buildApiKeyCard(
+    ProviderEnvironmentField field, {
+    required _ConnectionCatalogView catalog,
+  }) {
+    final slug = field.canonicalProviderSlug;
+    final pooled = slug.isEmpty
+        ? const <CredentialPoolEntry>[]
+        : (catalog.poolByProvider[slug] ?? const <CredentialPoolEntry>[])
+              .where((e) => !e.isOAuth)
+              .toList();
+    final primaryPreview =
+        pooled
+            .where((e) => e.isEnvPrimary && e.keyPreview.isNotEmpty)
+            .map((e) => e.keyPreview)
+            .firstOrNull ??
+        pooled
+            .where((e) => e.keyPreview.isNotEmpty)
+            .map((e) => e.keyPreview)
+            .firstOrNull;
+    final extraBackups = pooled.where((e) => e.isManualBackup).length;
+    return _ApiKeyProviderCard(
+      field: field,
+      keyPreview: primaryPreview,
+      backupCount: extraBackups,
+      onTap: widget.onOpenServiceKey == null
+          ? null
+          : () => unawaited(_openServiceKey(field.key)),
+    );
+  }
+
+  Widget _buildToolKeyCard(ProviderEnvironmentField field) => _ToolKeyCard(
+    field: field,
+    onTap: widget.onOpenServiceKey == null
+        ? null
+        : () => unawaited(_openServiceKey(field.key)),
+  );
+
+  Widget _buildMcpConnectorsRow() => AdminGroup(
+    children: [
+      AdminRow(
+        title: 'MCP connectors',
+        subtitle: 'Add servers, configure tool access, and reconnect MCP tools',
+        icon: Icons.hub_outlined,
+        onTap: () =>
+            _openRoute(AppConnectionKind.mcpServer, widget.onOpenAllMcp),
+      ),
+    ],
+  );
+}
+
+final class _ConnectionCatalogView {
+  const _ConnectionCatalogView({
+    required this.poolByProvider,
+    required this.setModelProviders,
+    required this.unsetModelProviders,
+    required this.incompleteApiProviders,
+    required this.setToolKeys,
+    required this.unsetToolKeys,
+    required this.allModelProviders,
+    required this.allToolKeys,
+  });
+
+  final Map<String, List<CredentialPoolEntry>> poolByProvider;
+  final List<ProviderEnvironmentField> setModelProviders;
+  final List<ProviderEnvironmentField> unsetModelProviders;
+  final List<ProviderEnvironmentField> incompleteApiProviders;
+  final List<ProviderEnvironmentField> setToolKeys;
+  final List<ProviderEnvironmentField> unsetToolKeys;
+  final List<ProviderEnvironmentField> allModelProviders;
+  final List<ProviderEnvironmentField> allToolKeys;
+}
+
+class _SectionHeading extends StatelessWidget {
+  const _SectionHeading({
+    required this.title,
+    this.subtitle,
+    this.actionLabel,
+    this.onAction,
+    this.accentColor,
+  });
+
+  final String title;
+  final String? subtitle;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  final Color? accentColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: WingSpacing.sm, bottom: WingSpacing.sm),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          if (accentColor != null) ...[
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: accentColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: WingSpacing.xs),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    style: tokens.typography.section.copyWith(
+                      fontSize: 14.5,
+                      color: accentColor ?? tokens.onSurface,
+                    ),
+                  ),
+                ),
+                if (subtitle != null && subtitle!.isNotEmpty)
+                  Text(
+                    subtitle!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: tokens.muted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (actionLabel != null && onAction != null)
+            StudioButtonPress(
+              child: InkWell(
+                borderRadius: WingRadius.control,
+                onTap: onAction,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: WingSpacing.xs,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        actionLabel!,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: tokens.accent,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right,
+                        size: 16,
+                        color: tokens.accent,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ApiKeyAttentionCard extends StatelessWidget {
+  const _ApiKeyAttentionCard({required this.field, required this.onTap});
+
+  final ProviderEnvironmentField field;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    return Card(
+      key: ValueKey('attention-api-key-${field.key}'),
+      margin: EdgeInsets.zero,
+      color: tokens.warningSurface,
+      shape: RoundedRectangleBorder(
+        borderRadius: WingRadius.card,
+        side: BorderSide(color: tokens.warning.withValues(alpha: 0.4)),
+      ),
+      child: StudioButtonPress(
+        child: InkWell(
+          borderRadius: WingRadius.card,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(WingSpacing.md),
+            child: Row(
+              children: [
+                ConnectionBrandMark(
+                  id: field.canonicalProviderSlug.isNotEmpty
+                      ? field.canonicalProviderSlug
+                      : field.key,
+                  kind: AppConnectionKind.provider,
+                  size: 38,
+                ),
+                const SizedBox(width: WingSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: WingSpacing.sm,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            field.displayName,
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          AdminStatusPill(
+                            label: 'Key needed',
+                            color: tokens.warning,
+                            filled: true,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Paste your ${field.displayName} key to finish setup',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (onTap != null)
+                  Icon(Icons.chevron_right, size: 20, color: tokens.warning),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ApiKeyProviderCard extends StatelessWidget {
+  const _ApiKeyProviderCard({
+    required this.field,
+    required this.keyPreview,
+    required this.backupCount,
+    required this.onTap,
+  });
+
+  final ProviderEnvironmentField field;
+  final String? keyPreview;
+  final int backupCount;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    return Card(
+      key: ValueKey('service-key-${field.key}'),
+      margin: EdgeInsets.zero,
+      child: StudioButtonPress(
+        child: InkWell(
+          borderRadius: WingRadius.card,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(WingSpacing.md),
+            child: Row(
+              children: [
+                ConnectionBrandMark(
+                  id: field.canonicalProviderSlug.isNotEmpty
+                      ? field.canonicalProviderSlug
+                      : field.key,
+                  kind: AppConnectionKind.provider,
+                  size: 38,
+                ),
+                const SizedBox(width: WingSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: WingSpacing.sm,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            field.displayName,
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          if (field.isSet)
+                            AdminStatusPill(
+                              label: 'Key saved',
+                              color: tokens.success,
+                              filled: true,
+                            )
+                          else
+                            AdminStatusPill(
+                              label: 'Not set',
+                              color: tokens.muted,
+                              filled: false,
+                            ),
+                          if (backupCount > 0)
+                            AdminStatusPill(
+                              label: '+$backupCount backup',
+                              color: tokens.accent,
+                              filled: false,
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      if (keyPreview != null && keyPreview!.isNotEmpty)
+                        Text(
+                          'API key · $keyPreview',
+                          style: tokens.typography.mono.copyWith(
+                            fontSize: 12,
+                            color: tokens.muted,
+                          ),
+                        )
+                      else
+                        Text(
+                          field.description.isNotEmpty
+                              ? field.description
+                              : field.key,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: tokens.muted,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (onTap != null)
+                  Icon(Icons.chevron_right, size: 20, color: tokens.muted),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolKeyCard extends StatelessWidget {
+  const _ToolKeyCard({required this.field, required this.onTap});
+
+  final ProviderEnvironmentField field;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    return Card(
+      key: ValueKey('service-key-${field.key}'),
+      margin: EdgeInsets.zero,
+      child: StudioButtonPress(
+        child: InkWell(
+          borderRadius: WingRadius.card,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: WingSpacing.md,
+              vertical: WingSpacing.sm + 2,
+            ),
+            child: Row(
+              children: [
+                ConnectionBrandMark(id: field.key, size: 34),
+                const SizedBox(width: WingSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: WingSpacing.sm,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            field.displayName,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (field.isSet)
+                            AdminStatusPill(
+                              label: field.isPassword ? 'Key saved' : 'Saved',
+                              color: tokens.success,
+                            )
+                          else
+                            AdminStatusPill(
+                              label: 'Not set',
+                              color: tokens.muted,
+                              filled: false,
+                            ),
+                        ],
+                      ),
+                      Text(
+                        field.description.isNotEmpty
+                            ? field.description
+                            : field.key,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (onTap != null)
+                  Icon(Icons.chevron_right, size: 20, color: tokens.muted),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AddProviderGrid extends StatelessWidget {
+  const _AddProviderGrid({required this.fields, required this.onTap});
+
+  final List<ProviderEnvironmentField> fields;
+  final void Function(ProviderEnvironmentField field)? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cols = largeText || constraints.maxWidth < 340 ? 1 : 2;
+        const gap = WingSpacing.sm;
+        final width = (constraints.maxWidth - gap * (cols - 1)) / cols;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final field in fields)
+              SizedBox(
+                width: width,
+                child: Card(
+                  key: ValueKey('service-key-${field.key}'),
+                  margin: EdgeInsets.zero,
+                  child: StudioButtonPress(
+                    child: InkWell(
+                      borderRadius: WingRadius.card,
+                      onTap: onTap == null ? null : () => onTap!(field),
+                      child: Padding(
+                        padding: const EdgeInsets.all(WingSpacing.md),
+                        child: Row(
+                          children: [
+                            ConnectionBrandMark(
+                              id: field.canonicalProviderSlug.isNotEmpty
+                                  ? field.canonicalProviderSlug
+                                  : field.key,
+                              kind: AppConnectionKind.provider,
+                              size: 34,
+                            ),
+                            const SizedBox(width: WingSpacing.sm),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    field.displayName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Add API key',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: tokens.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              Icons.add_rounded,
+                              size: 18,
+                              color: tokens.accent,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _ConnectMoreAppsRail extends StatelessWidget {
+  const _ConnectMoreAppsRail({
+    required this.apps,
+    required this.onTapApp,
+    required this.onShowAll,
+  });
+
+  final List<AppConnectionItem> apps;
+  final ValueChanged<AppConnectionItem> onTapApp;
+  final VoidCallback onShowAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final preview = apps.take(8).toList();
+    final remaining = apps.length - preview.length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: WingSpacing.xs),
+          child: Text(
+            'Connect more apps',
+            style: theme.textTheme.labelMedium?.copyWith(color: tokens.muted),
+          ),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final app in preview) ...[
+                Card(
+                  key: ValueKey('connection-${app.id}'),
+                  margin: EdgeInsets.zero,
+                  child: StudioButtonPress(
+                    child: InkWell(
+                      borderRadius: WingRadius.card,
+                      onTap: () => onTapApp(app),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: WingSpacing.sm + 2,
+                          vertical: WingSpacing.sm,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ConnectionBrandMark.fromItem(app, size: 34),
+                            const SizedBox(height: 6),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 74),
+                              child: Text(
+                                app.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: WingSpacing.sm),
+              ],
+              if (remaining > 0)
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: StudioButtonPress(
+                    child: InkWell(
+                      borderRadius: WingRadius.card,
+                      onTap: onShowAll,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: WingSpacing.md,
+                          vertical: WingSpacing.sm,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 34,
+                              height: 34,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: tokens.accent.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                '+$remaining',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: tokens.accent,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'More',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: tokens.accent,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AvailableAppsGrid extends StatelessWidget {
+  const _AvailableAppsGrid({required this.apps, required this.onTap});
+
+  final List<AppConnectionItem> apps;
+  final ValueChanged<AppConnectionItem> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cols = largeText || constraints.maxWidth < 340 ? 1 : 2;
+        const gap = WingSpacing.sm;
+        final width = (constraints.maxWidth - gap * (cols - 1)) / cols;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final app in apps)
+              SizedBox(
+                width: width,
+                child: Card(
+                  key: ValueKey('connection-${app.id}'),
+                  margin: EdgeInsets.zero,
+                  child: StudioButtonPress(
+                    child: InkWell(
+                      borderRadius: WingRadius.card,
+                      onTap: () => onTap(app),
+                      child: Padding(
+                        padding: const EdgeInsets.all(WingSpacing.md),
+                        child: Row(
+                          children: [
+                            ConnectionBrandMark.fromItem(app, size: 34),
+                            const SizedBox(width: WingSpacing.sm),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    app.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    app.description ?? 'Connect account',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: tokens.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _MessagingTileGrid extends StatelessWidget {
+  const _MessagingTileGrid({required this.items, required this.onTap});
+
+  final List<AppConnectionItem> items;
+  final ValueChanged<AppConnectionItem> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cols =
+            items.length == 1 || largeText || constraints.maxWidth < 340
+            ? 1
+            : 2;
+        const gap = WingSpacing.sm;
+        final width = (constraints.maxWidth - gap * (cols - 1)) / cols;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final item in items)
+              SizedBox(
+                width: width,
+                child: Card(
+                  key: ValueKey('connection-${item.id}'),
+                  margin: EdgeInsets.zero,
+                  child: StudioButtonPress(
+                    child: InkWell(
+                      borderRadius: WingRadius.card,
+                      onTap: () => onTap(item),
+                      child: Padding(
+                        padding: const EdgeInsets.all(WingSpacing.md),
+                        child: Row(
+                          children: [
+                            ConnectionBrandMark.fromItem(item, size: 36),
+                            const SizedBox(width: WingSpacing.sm),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          item.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.titleSmall
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: BoxDecoration(
+                                          color: item.connected
+                                              ? tokens.success
+                                              : tokens.muted,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    item.statusLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: tokens.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _UnsetToolKeysDisclosure extends StatelessWidget {
+  const _UnsetToolKeysDisclosure({required this.fields, required this.onTap});
+
+  final List<ProviderEnvironmentField> fields;
+  final void Function(ProviderEnvironmentField field)? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return AdminDisclosureCard(
+      title: 'Add tool key (${fields.length})',
+      subtitle: 'Brave Search, Tavily, Firecrawl, Fal.ai and more',
+      children: [
+        for (var i = 0; i < fields.length; i++) ...[
+          if (i > 0) const Divider(height: 1),
+          StudioButtonPress(
+            child: ListTile(
+              key: ValueKey('service-key-${fields[i].key}'),
+              contentPadding: EdgeInsets.zero,
+              leading: ConnectionBrandMark(id: fields[i].key, size: 32),
+              title: Text(fields[i].displayName),
+              subtitle: Text(
+                fields[i].description.isNotEmpty
+                    ? fields[i].description
+                    : fields[i].key,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: tokens.muted,
+              ),
+              onTap: onTap == null ? null : () => onTap!(fields[i]),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _EmptySectionCtaCard extends StatelessWidget {
+  const _EmptySectionCtaCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: StudioButtonPress(
+        child: InkWell(
+          borderRadius: WingRadius.card,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(WingSpacing.md),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: tokens.accent.withValues(alpha: 0.14),
+                    borderRadius: WingRadius.control,
+                  ),
+                  child: Icon(icon, size: 20, color: tokens.accent),
+                ),
+                const SizedBox(width: WingSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: theme.textTheme.titleMedium),
+                      Text(
+                        subtitle,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.add_rounded, size: 20, color: tokens.accent),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _AppConnectionCard extends StatelessWidget {
@@ -714,6 +2333,7 @@ class _AppConnectionCard extends StatelessWidget {
     required this.profileName,
     required this.clock,
     required this.onTap,
+    this.highlightAttention = false,
     this.toggling = false,
     this.onToggleAgentAccess,
     this.cliAccounts,
@@ -728,6 +2348,7 @@ class _AppConnectionCard extends StatelessWidget {
   final String profileName;
   final ValueListenable<DateTime> clock;
   final VoidCallback? onTap;
+  final bool highlightAttention;
   final bool toggling;
   final ValueChanged<bool>? onToggleAgentAccess;
   final List<ProviderCliAccount>? cliAccounts;
@@ -736,13 +2357,6 @@ class _AppConnectionCard extends StatelessWidget {
   final VoidCallback? onRetryCliAccounts;
   final ValueChanged<String>? onCliSignIn;
   final ValueChanged<ProviderCliAccount>? onRemoveCliAccount;
-
-  IconData _kindIcon(AppConnectionItem item) => switch (item.kind) {
-    AppConnectionKind.hostedApp => Icons.apps_outlined,
-    AppConnectionKind.provider => Icons.auto_awesome_outlined,
-    AppConnectionKind.mcpServer => Icons.extension_outlined,
-    AppConnectionKind.messaging => messagingPlatformIcon(item.targetId),
-  };
 
   Color _statusColor(BuildContext context, AppConnectionStatusTone tone) {
     final tokens = WingTokens.of(context);
@@ -759,9 +2373,28 @@ class _AppConnectionCard extends StatelessWidget {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
     final statusColor = _statusColor(context, item.statusTone);
+    final surfaceColor = !highlightAttention
+        ? null
+        : item.statusTone == AppConnectionStatusTone.error
+        ? tokens.dangerSurface
+        : tokens.warningSurface;
+    final borderSide = !highlightAttention
+        ? null
+        : BorderSide(color: statusColor.withValues(alpha: 0.38));
+
+    final showCompactSwitch =
+        onToggleAgentAccess != null && item.enabledForAgent != null;
+
     return Card(
       key: ValueKey('connection-${item.id}'),
       margin: EdgeInsets.zero,
+      color: surfaceColor,
+      shape: borderSide == null
+          ? null
+          : RoundedRectangleBorder(
+              borderRadius: WingRadius.card,
+              side: borderSide,
+            ),
       child: StudioButtonPress(
         child: InkWell(
           borderRadius: WingRadius.card,
@@ -772,52 +2405,92 @@ class _AppConnectionCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: item.kind == AppConnectionKind.hostedApp
-                          ? ConnectionMark(item)
-                          : Icon(
-                              _kindIcon(item),
-                              size: 20,
+                    ConnectionBrandMark.fromItem(item, size: 38),
+                    const SizedBox(width: WingSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: WingSpacing.sm,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                item.name,
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              if (!item.connected ||
+                                  item.needsAttention ||
+                                  item.enabledForAgent == false ||
+                                  item.kind == AppConnectionKind.mcpServer)
+                                AdminStatusPill(
+                                  label: item.statusLabel,
+                                  color: statusColor,
+                                  filled:
+                                      item.needsAttention ||
+                                      item.statusTone ==
+                                          AppConnectionStatusTone.ready,
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            item.accountSummary,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
                               color: tokens.muted,
                             ),
-                    ),
-                    const SizedBox(width: WingSpacing.sm),
-                    Expanded(
-                      child: Wrap(
-                        spacing: WingSpacing.sm,
-                        runSpacing: WingSpacing.xs,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(item.name, style: theme.textTheme.titleMedium),
-                          AdminStatusPill(
-                            label: item.kind.label,
-                            color: tokens.muted,
-                            filled: false,
-                          ),
-                          AdminStatusPill(
-                            label: item.statusLabel,
-                            color: statusColor,
-                            filled: true,
                           ),
                         ],
                       ),
                     ),
-                    if (onTap != null)
+                    if (showCompactSwitch) ...[
+                      const SizedBox(width: WingSpacing.sm),
+                      CompactSwitch(
+                        key: ValueKey('hosted-toggle-${item.targetId}'),
+                        semanticLabel: 'Enable ${item.name} for $profileName',
+                        value: item.enabledForAgent!,
+                        onChanged: toggling ? null : onToggleAgentAccess,
+                      ),
+                    ] else if (onTap != null)
                       Icon(Icons.chevron_right, size: 20, color: tokens.muted),
                   ],
                 ),
-                const SizedBox(height: WingSpacing.sm),
-                _FactRow(label: 'Account', value: item.accountSummary),
-                const SizedBox(height: WingSpacing.xs),
-                _FactRow(label: 'Agent access', value: item.agentAccessSummary),
-                if (item.quotaWindow case final quota?) ...[
+                if (showCompactSwitch) ...[
                   const SizedBox(height: WingSpacing.xs),
+                  Text(
+                    item.enabledForAgent!
+                        ? 'Enabled for this agent'
+                        : 'Disabled for this agent',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: tokens.onSurface,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  Text(
+                    'Only affects $profileName',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: tokens.muted,
+                    ),
+                  ),
+                ] else if (item.needsAttention) ...[
+                  const SizedBox(height: WingSpacing.xs),
+                  Text(
+                    item.agentAccessSummary,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: tokens.muted,
+                    ),
+                  ),
+                ],
+                if (item.quotaWindow case final quota?) ...[
+                  const SizedBox(height: WingSpacing.sm),
                   ValueListenableBuilder<DateTime>(
                     valueListenable: clock,
-                    builder: (context, now, _) => _QuotaRow(
+                    builder: (context, now, _) => _QuotaMeterRow(
                       key: ValueKey('connection-quota-${item.id}'),
                       quota: quota,
                       now: now,
@@ -846,42 +2519,6 @@ class _AppConnectionCard extends StatelessWidget {
                             color: tokens.muted,
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
-                if (onToggleAgentAccess != null &&
-                    item.enabledForAgent != null) ...[
-                  const SizedBox(height: WingSpacing.sm),
-                  const Divider(height: 1),
-                  const SizedBox(height: WingSpacing.xs),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item.enabledForAgent!
-                                  ? 'Enabled for this agent'
-                                  : 'Disabled for this agent',
-                              style: theme.textTheme.labelMedium,
-                            ),
-                            Text(
-                              'Only affects $profileName',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: tokens.muted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      CompactSwitch(
-                        key: ValueKey('hosted-toggle-${item.targetId}'),
-                        semanticLabel:
-                            'Enable ${item.name} for $profileName',
-                        value: item.enabledForAgent!,
-                        onChanged: toggling ? null : onToggleAgentAccess,
                       ),
                     ],
                   ),
@@ -1000,6 +2637,62 @@ class _AppConnectionCard extends StatelessWidget {
   }
 }
 
+/// Sleek inline quota progress bar + tabular summary label for subscription
+/// OAuth providers.
+class _QuotaMeterRow extends StatelessWidget {
+  const _QuotaMeterRow({super.key, required this.quota, required this.now});
+
+  final AppConnectionQuotaWindow quota;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final active = quota.isActiveAt(now);
+    final hot =
+        !quota.isUnavailable &&
+        active &&
+        (quota.isExhausted || quota.isAheadOfPaceAt(now));
+    final barColor = quota.isUnavailable
+        ? tokens.muted
+        : quota.isExhausted
+        ? tokens.danger
+        : hot
+        ? tokens.warning
+        : tokens.accent;
+    final fraction = quota.isUnavailable || quota.usedPercent == null
+        ? null
+        : (quota.usedPercent! / 100.0).clamp(0.0, 1.0);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (fraction != null) ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: fraction,
+              minHeight: 5,
+              backgroundColor: tokens.border.withValues(alpha: 0.6),
+              valueColor: AlwaysStoppedAnimation<Color>(barColor),
+            ),
+          ),
+          const SizedBox(height: 5),
+        ],
+        Text(
+          quota.summaryLabel(now),
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: hot ? barColor : tokens.muted,
+            fontWeight: hot ? FontWeight.w600 : FontWeight.w500,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _CliProviderSignInDialog extends StatefulWidget {
   const _CliProviderSignInDialog({
     required this.createSession,
@@ -1110,9 +2803,9 @@ class _CliProviderSignInDialogState extends State<_CliProviderSignInDialog> {
                 const SizedBox(height: WingSpacing.sm),
                 Text(
                   message,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: tokens.muted,
-                  ),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: tokens.muted),
                 ),
               ],
               if (_session.error case final error?) ...[
@@ -1173,7 +2866,10 @@ class _CliProviderSignInDialogState extends State<_CliProviderSignInDialog> {
               confirmIcon: _session.pending
                   ? Icons.check_rounded
                   : Icons.refresh,
-              busy: _session.starting || _session.submitting || _session.cancelling,
+              busy:
+                  _session.starting ||
+                  _session.submitting ||
+                  _session.cancelling,
               progressLabel: _session.cancelling
                   ? 'Cancelling sign-in'
                   : _session.submitting
@@ -1185,79 +2881,6 @@ class _CliProviderSignInDialogState extends State<_CliProviderSignInDialog> {
       );
     },
   );
-}
-
-class _QuotaRow extends StatelessWidget {
-  const _QuotaRow({super.key, required this.quota, required this.now});
-
-  final AppConnectionQuotaWindow quota;
-  final DateTime now;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final tokens = WingTokens.of(context);
-    final active = quota.isActiveAt(now);
-    final hot =
-        !quota.isUnavailable &&
-        active &&
-        (quota.isExhausted || quota.isAheadOfPaceAt(now));
-    final color = quota.isUnavailable
-        ? tokens.muted
-        : hot
-        ? tokens.warning
-        : active
-        ? tokens.muted
-        : tokens.success;
-    return Wrap(
-      spacing: WingSpacing.sm,
-      runSpacing: WingSpacing.xs,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Text(
-          'Plan quota',
-          style: theme.textTheme.labelMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-        AdminStatusPill(
-          label: quota.summaryLabel(now),
-          color: color,
-          filled: !quota.isUnavailable && (!active || hot),
-        ),
-      ],
-    );
-  }
-}
-
-class _FactRow extends StatelessWidget {
-  const _FactRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Wrap(
-      spacing: WingSpacing.sm,
-      runSpacing: 2,
-      children: [
-        Text(
-          label,
-          style: theme.textTheme.labelMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-        Text(
-          value,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurface,
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 class _MessagingCatalogSection extends StatelessWidget {
@@ -1307,7 +2930,11 @@ class _MessagingCatalogSection extends StatelessWidget {
             StudioButtonPress(
               child: ListTile(
                 key: ValueKey('messaging-available-${filtered[i].id}'),
-                leading: Icon(messagingPlatformIcon(filtered[i].id), size: 20),
+                leading: ConnectionBrandMark(
+                  id: filtered[i].id,
+                  kind: AppConnectionKind.messaging,
+                  size: 32,
+                ),
                 title: Text(filtered[i].name),
                 subtitle: filtered[i].description.isEmpty
                     ? null
@@ -1323,91 +2950,6 @@ class _MessagingCatalogSection extends StatelessWidget {
           ],
         ],
       ),
-    );
-  }
-}
-
-class _ServiceKeysSection extends StatelessWidget {
-  const _ServiceKeysSection({
-    required this.session,
-    required this.query,
-    required this.onAddKey,
-    required this.onOpenKey,
-  });
-
-  final ProviderInventorySession session;
-  final String query;
-  final Future<void> Function()? onAddKey;
-  final Future<void> Function(String keyName)? onOpenKey;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final keys = session.keys;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text('Service keys', style: theme.textTheme.titleMedium),
-            ),
-            if (onAddKey != null)
-              StudioButtonPress(
-                child: IconButton.filled(
-                  tooltip: 'Add service key',
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size.square(48),
-                    fixedSize: const Size.square(48),
-                    shape: const RoundedRectangleBorder(
-                      borderRadius: WingRadius.control,
-                    ),
-                  ),
-                  onPressed: () => unawaited(onAddKey!()),
-                  icon: const Icon(Icons.add, size: 20),
-                ),
-              ),
-          ],
-        ),
-        if (session.error case final error?) ...[
-          const SizedBox(height: WingSpacing.sm),
-          AdminNotice.error(
-            error,
-            retry: session.loading ? null : session.refresh,
-          ),
-        ],
-        if (session.observation != null) ...[
-          const SizedBox(height: WingSpacing.sm),
-          if (keys.isNotEmpty)
-            AdminGroup(
-              children: [
-                for (final field in keys)
-                  StudioButtonPress(
-                    child: ListTile(
-                      key: ValueKey('service-key-${field.key}'),
-                      title: Text(field.key),
-                      subtitle: Text(
-                        field.isSet
-                            ? 'Stored for this profile'
-                            : field.label == field.key
-                            ? 'Not stored here'
-                            : '${field.label} · Not stored here',
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: onOpenKey == null
-                          ? null
-                          : () => unawaited(onOpenKey!(field.key)),
-                    ),
-                  ),
-              ],
-            )
-          else if (query.trim().isEmpty && session.error == null)
-            Text(
-              'No service keys stored for this profile.',
-              style: theme.textTheme.bodySmall,
-            ),
-        ],
-      ],
     );
   }
 }

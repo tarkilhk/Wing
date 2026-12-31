@@ -193,7 +193,9 @@ void main() {
 
         expect(fixture.http.requests.where((r) => r.$2 == 'pairing'), isEmpty);
         // Switch to Messaging filter: shows active Telegram, expandable Slack catalog, and contextualised DM Pairing.
-        await tester.tap(find.text('Messaging (1)'));
+        await tester.tap(
+          find.byKey(const ValueKey('connections-filter-messaging')),
+        );
         await tester.pumpAndSettle();
 
         expect(fixture.http.requests.where((r) => r.$2 == 'pairing'), hasLength(1));

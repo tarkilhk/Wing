@@ -246,8 +246,8 @@ final class AppConnectionItem {
   }
 
   int get _sortPriority {
-    if (needsAttention) return 1;
-    return connected ? 0 : 2;
+    if (needsAttention) return 0;
+    return connected ? 1 : 2;
   }
 
   int get _kindOrder => switch (kind) {

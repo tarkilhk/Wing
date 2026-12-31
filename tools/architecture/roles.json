@@ -1041,10 +1041,20 @@
       "feature": "administration",
       "library": "lib/core/screens/administration/administration_content.dart"
     },
+    "lib/core/screens/administration/connection_brand_mark.dart": {
+      "role": "view",
+      "feature": "administration-connectors",
+      "library": "lib/core/screens/administration/connection_brand_mark.dart"
+    },
     "lib/core/screens/administration/connection_scheduled_tasks_page.dart": {
       "role": "view",
       "feature": "scheduled-tasks",
       "library": "lib/core/screens/administration/connection_scheduled_tasks_page.dart"
+    },
+    "lib/core/screens/administration/connection_smart_add_sheet.dart": {
+      "role": "view",
+      "feature": "administration-providers",
+      "library": "lib/core/screens/administration/connection_smart_add_sheet.dart"
     },
     "lib/core/screens/administration/connection_suggestions.dart": {
       "role": "view",

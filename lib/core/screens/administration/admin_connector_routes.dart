@@ -5,6 +5,7 @@ import '../../services/administration_repository.dart';
 import '../../services/app_connections_session.dart';
 import '../../services/operator_tools_session.dart';
 import '../../services/profile_connectors_session.dart';
+import '../../services/provider_credential_edit_session.dart';
 import '../../services/provider_inventory_session.dart';
 import '../../services/provider_recovery.dart';
 import 'admin_app_connections_page.dart';
@@ -64,6 +65,8 @@ Widget profileConnectionsPage(
       scope: ProviderInventoryScope.serviceKeys,
     ),
     createCredentialPoolSession: () => CredentialPoolSession(profile),
+    createCredentialEditor: (key, isSet) =>
+        ProviderCredentialEditSession(profile, key: key, isSet: isSet),
     onOpenProvider: (context, providerId) => navigate(
       'providers',
       () => adminPushProfile(

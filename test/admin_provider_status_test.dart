@@ -80,14 +80,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Providers (4)'), findsOneWidget);
+      expect(find.byKey(const ValueKey('connections-filter-providers')), findsOneWidget);
       expect(find.text('Needs attention (1)'), findsOneWidget);
       double rowTop(String id) => tester
           .getTopLeft(find.byKey(ValueKey('connection-provider:$id')))
           .dy;
+      expect(rowTop('expired'), lessThan(rowTop('alpha')));
       expect(rowTop('alpha'), lessThan(rowTop('beta')));
-      expect(rowTop('beta'), lessThan(rowTop('expired')));
-      expect(rowTop('expired'), lessThan(rowTop('unused')));
+      expect(rowTop('beta'), lessThan(rowTop('unused')));
       await tester.tap(find.text('alpha'));
       await tester.pumpAndSettle();
       expect(find.text('Server A / default'), findsOneWidget);
@@ -109,7 +109,7 @@ void main() {
       );
       fail = true;
       await pullToRefresh(tester, settle: true);
-      expect(find.text('Providers (4)'), findsOneWidget);
+      expect(find.byKey(const ValueKey('connections-filter-providers')), findsOneWidget);
       expect(find.byType(StudioError), findsWidgets);
       expect(fixture.requests.every((r) => r.$1 == 'GET'), isTrue);
       expect(tester.takeException(), isNull);

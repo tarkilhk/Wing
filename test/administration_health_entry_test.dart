@@ -366,12 +366,7 @@ void main({
     expect(
       tester
           .widget<ChoiceChip>(
-            find
-                .ancestor(
-                  of: find.textContaining('Providers ('),
-                  matching: find.byType(ChoiceChip),
-                )
-                .first,
+            find.byKey(const ValueKey('connections-filter-providers')),
           )
           .selected,
       isTrue,

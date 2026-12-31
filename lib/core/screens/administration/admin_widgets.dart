@@ -18,6 +18,7 @@ class AdminPage extends StatelessWidget {
   final Widget child;
   final List<Widget> actions;
   final Widget? bottomNavigationBar;
+  final Widget? floatingActionButton;
   const AdminPage({
     super.key,
     required this.title,
@@ -26,6 +27,7 @@ class AdminPage extends StatelessWidget {
     required this.child,
     this.actions = const [],
     this.bottomNavigationBar,
+    this.floatingActionButton,
   });
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -52,6 +54,7 @@ class AdminPage extends StatelessWidget {
             ),
             child: bottomNavigationBar,
           ),
+    floatingActionButton: floatingActionButton,
     body: child,
   );
 }

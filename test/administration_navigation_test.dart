@@ -1178,7 +1178,9 @@ void main() {
       await tester.tap(find.text('Connections'));
       await tester.pumpAndSettle();
       if (!fromBot) {
-        await tester.tap(find.text('Providers (2)'));
+        await tester.tap(
+          find.byKey(const ValueKey('connections-filter-providers')),
+        );
         await tester.pumpAndSettle();
       }
       await tester.ensureVisible(find.text('Google AI Ultra plan'));
@@ -1220,7 +1222,9 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.text('Google AI Ultra plan').hitTestable(), findsOneWidget);
-      final providers = find.widgetWithText(ChoiceChip, 'Providers (2)');
+      final providers = find.byKey(
+        const ValueKey('connections-filter-providers'),
+      );
       await tester.scrollUntilVisible(
         providers,
         -200,
@@ -1262,22 +1266,19 @@ void main() {
     expect(find.text('Profile access'), findsNothing);
     expect(find.text('Provider access'), findsNothing);
     expect(find.text('Server A / personal'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Service keys'),
-      180,
-      scrollable: find.byWidgetPredicate(
-        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-      ).first,
+    expect(
+      tester
+          .widget<ChoiceChip>(
+            find.byKey(const ValueKey('connections-filter-providers')),
+          )
+          .selected,
+      isTrue,
     );
-    expect(find.text('Service keys'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Credential key pool'),
-      180,
-      scrollable: find.byWidgetPredicate(
-        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-      ).first,
+    expect(find.byKey(const ValueKey('connections-fab')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('connections-all-keys-row')),
+      findsOneWidget,
     );
-    expect(find.text('Credential key pool'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.enterText(

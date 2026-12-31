@@ -345,6 +345,18 @@ class CredentialPoolEntry {
   }
 
   String get identityKey => '$provider:$index';
+
+  /// True when this pool entry was auto-seeded from a primary `.env` variable
+  /// (`env:<VAR>`). Removing it via the pool endpoint would also clear `.env`.
+  bool get isEnvPrimary => (source ?? '').toLowerCase().startsWith('env:');
+
+  /// True when this pool entry represents an OAuth / subscription token rather
+  /// than a static API key.
+  bool get isOAuth => (authType ?? '').toLowerCase() == 'oauth';
+
+  /// True when this pool entry is an additional manually-added API key for
+  /// rotation/fallback rather than the primary `.env` key or an OAuth login.
+  bool get isManualBackup => !isEnvPrimary && !isOAuth;
 }
 
 /// Flattened snapshot of all pooled credentials from `GET /api/credentials/pool`.

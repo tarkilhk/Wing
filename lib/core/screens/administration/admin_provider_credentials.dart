@@ -1,22 +1,28 @@
 import 'dart:async';
 
-import '../../widgets/selection_viewport.dart';
-import '../../widgets/studio_form_actions.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
-import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
-import '../../models/provider_inventory.dart';
+
+import '../../models/app_connections.dart';
 import '../../models/provider_device_sign_in.dart';
+import '../../models/provider_inventory.dart';
 import '../../services/administration_repository.dart';
 import '../../services/oauth_loopback.dart';
-import '../../services/provider_inventory_session.dart';
+import '../../services/operator_tools_session.dart';
 import '../../services/provider_credential_edit_session.dart';
 import '../../services/provider_device_sign_in_session.dart';
+import '../../services/provider_inventory_session.dart';
 import '../../widgets/read_recovery.dart';
+import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_error.dart';
+import '../../widgets/studio_form_actions.dart';
+import 'admin_operator_panels.dart';
 import 'admin_widgets.dart';
+import 'connection_brand_mark.dart';
 
 class AdminServiceKeyCatalog extends StatefulWidget {
   const AdminServiceKeyCatalog({super.key, required this.profile});
@@ -92,10 +98,14 @@ class _AdminServiceKeyCatalogState extends State<AdminServiceKeyCatalog> {
                         ),
                         minTileHeight: 56,
                         minVerticalPadding: WingSpacing.sm,
-                        leading: Icon(
-                          Icons.key_outlined,
-                          size: 20,
-                          color: field.isSet ? tokens.success : tokens.muted,
+                        leading: ConnectionBrandMark(
+                          id: field.canonicalProviderSlug.isNotEmpty
+                              ? field.canonicalProviderSlug
+                              : field.key,
+                          kind: field.isModelProvider
+                              ? AppConnectionKind.provider
+                              : null,
+                          size: 32,
                         ),
                         title: Wrap(
                           spacing: WingSpacing.sm,
@@ -293,14 +303,40 @@ class _CredentialEditorState extends State<_CredentialEditor> {
     key: widget.field.key,
     isSet: widget.field.isSet,
   );
+  CredentialPoolSession? _poolSession;
   late bool _obscure = widget.field.isPassword;
   bool _leave = false;
+
+  String get _providerSlug => widget.field.canonicalProviderSlug;
+  bool get _supportsBackupPool =>
+      widget.field.isModelProvider && _providerSlug.isNotEmpty;
+
+  CredentialPoolSession _ensurePoolSession() {
+    return _poolSession ??= CredentialPoolSession(widget.profile);
+  }
 
   @override
   void dispose() {
     _input.dispose();
+    _poolSession?.dispose();
     session.dispose();
     super.dispose();
+  }
+
+  Future<void> _pasteFromClipboard() async {
+    if (session.busy) return;
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+    final text = data?.text?.trim() ?? '';
+    if (text.isEmpty) {
+      adminMessage(context, 'Clipboard is empty.');
+      return;
+    }
+    _input.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    session.setDraft(text);
   }
 
   Future<void> _close() async {
@@ -407,7 +443,7 @@ class _CredentialEditorState extends State<_CredentialEditor> {
       final tokens = WingTokens.of(context);
       final reducedMotion = MediaQuery.disableAnimationsOf(context);
       final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
-      final badgeColor = session.isSet ? tokens.success : tokens.accent;
+      final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
       final statusPill = AdminStatusPill(
         label: session.isSet ? 'Stored' : 'Not set',
         color: session.isSet ? tokens.success : tokens.muted,
@@ -495,25 +531,14 @@ class _CredentialEditorState extends State<_CredentialEditor> {
                                         ? CrossAxisAlignment.start
                                         : CrossAxisAlignment.center,
                                     children: [
-                                      DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          color: badgeColor.withValues(
-                                            alpha: 0.14,
-                                          ),
-                                          borderRadius: WingRadius.control,
-                                        ),
-                                        child: SizedBox.square(
-                                          dimension: 34,
-                                          child: Center(
-                                            child: ExcludeSemantics(
-                                              child: Icon(
-                                                Icons.key_outlined,
-                                                size: 18,
-                                                color: badgeColor,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
+                                      ConnectionBrandMark(
+                                        id: _providerSlug.isNotEmpty
+                                            ? _providerSlug
+                                            : session.key,
+                                        kind: widget.field.isModelProvider
+                                            ? AppConnectionKind.provider
+                                            : null,
+                                        size: 38,
                                       ),
                                       const SizedBox(width: WingSpacing.md),
                                       Expanded(
@@ -591,8 +616,26 @@ class _CredentialEditorState extends State<_CredentialEditor> {
                                         hintText: widget.field.isPassword
                                             ? 'Paste or enter key'
                                             : 'Enter value',
-                                        suffixIcon: widget.field.isPassword
-                                            ? StudioButtonPress(
+                                        suffixIcon: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            StudioButtonPress(
+                                              child: IconButton(
+                                                key: const ValueKey(
+                                                  'credential-paste-button',
+                                                ),
+                                                tooltip: 'Paste from clipboard',
+                                                onPressed: session.busy
+                                                    ? null
+                                                    : _pasteFromClipboard,
+                                                icon: const Icon(
+                                                  Icons.content_paste_rounded,
+                                                  size: 19,
+                                                ),
+                                              ),
+                                            ),
+                                            if (widget.field.isPassword)
+                                              StudioButtonPress(
                                                 child: IconButton(
                                                   key: const ValueKey(
                                                     'credential-visibility-toggle',
@@ -615,8 +658,9 @@ class _CredentialEditorState extends State<_CredentialEditor> {
                                                     size: 20,
                                                   ),
                                                 ),
-                                              )
-                                            : null,
+                                              ),
+                                          ],
+                                        ),
                                       ),
                                       onChanged: session.setDraft,
                                       selectionWidthStyle: .tight,
@@ -699,7 +743,26 @@ class _CredentialEditorState extends State<_CredentialEditor> {
                       ),
                     ),
                   ),
-                  if (session.isSet) ...[
+                  if (!keyboardOpen && _supportsBackupPool) ...[
+                    const SizedBox(height: WingSpacing.md),
+                    AdminCredentialPoolSection(
+                      key: ValueKey('provider-backup-keys-$_providerSlug'),
+                      session: _ensurePoolSession(),
+                      initiallyExpanded: false,
+                      providerFilter: _providerSlug,
+                      manualBackupsOnly: true,
+                      title: 'Backup keys',
+                      emptyLabel:
+                          'Add extra API keys here for automatic fallback if your primary key hits rate limits.',
+                      onExpand: () {
+                        final pool = _ensurePoolSession();
+                        if (!pool.hasObservation && !pool.loading) {
+                          unawaited(pool.refresh());
+                        }
+                      },
+                    ),
+                  ],
+                  if (!keyboardOpen && session.isSet) ...[
                     const SizedBox(height: WingSpacing.md),
                     AdminGroup(
                       children: [

@@ -12,8 +12,10 @@ import 'package:wing/core/models/profile_connectors.dart';
 import 'package:wing/core/models/provider_access.dart';
 import 'package:wing/core/models/provider_inventory.dart';
 import 'package:wing/core/screens/administration/admin_app_connections_page.dart';
+import 'package:wing/core/screens/administration/connection_brand_mark.dart';
 import 'package:wing/core/services/app_connections_session.dart';
 import 'package:wing/core/services/operator_tools_session.dart';
+import 'package:wing/core/services/provider_credential_edit_session.dart';
 import 'package:wing/core/services/provider_inventory_session.dart';
 import 'package:wing/core/services/provider_recovery.dart';
 import 'package:wing/core/theme/wing_theme.dart';
@@ -261,12 +263,12 @@ void main() {
           ),
         ),
       );
-      expect(find.text('All (7)'), findsOneWidget);
-      expect(find.text('Apps (2)'), findsOneWidget);
-      expect(find.text('Providers (2)'), findsOneWidget);
-      expect(find.text('MCP (3)'), findsOneWidget);
-      expect(find.text('Messaging (0)'), findsOneWidget);
-      expect(find.text('Gmail').hitTestable(), findsOneWidget);
+      expect(find.byKey(const ValueKey('connections-filter-all')), findsOneWidget);
+      expect(find.byKey(const ValueKey('connections-filter-hostedApps')), findsOneWidget);
+      expect(find.byKey(const ValueKey('connections-filter-providers')), findsOneWidget);
+      expect(find.byKey(const ValueKey('connections-filter-mcpServers')), findsOneWidget);
+      expect(find.byKey(const ValueKey('connections-filter-messaging')), findsOneWidget);
+      expect(find.text('Claude Code').hitTestable(), findsOneWidget);
       expect(f.http.requests, hasLength(http));
       expect(f.http.rpcRequests, hasLength(rpc));
       await tester.pumpWidget(const SizedBox());
@@ -434,7 +436,9 @@ void main() {
           ),
         );
         if (providersOnly) {
-          await tester.tap(find.text('Providers (…)'));
+          await tester.tap(
+            find.byKey(const ValueKey('connections-filter-providers')),
+          );
           await tester.pump();
         }
         int? firstProvider, firstIdea;
@@ -488,18 +492,18 @@ void main() {
     );
   }
 
-  test('Connections sorts connected, attention, then remaining items', () async {
+  test('Connections sorts attention, connected, then remaining items', () async {
     final fixture = _ConnectionsFixture();
     final session = AppConnectionsSession(fixture.http.server.profile('work'));
     addTearDown(session.dispose);
     await session.refresh();
     expect(session.state.items.map((item) => item.targetId), [
-      'gmail',
-      'openai-codex',
-      'github',
       'slack',
       'claude-code',
       'docs',
+      'gmail',
+      'openai-codex',
+      'github',
       'linear',
     ]);
   });
@@ -677,17 +681,11 @@ void main() {
         expect(chip.showCheckmark, isFalse);
       }
 
-      // Separate Account & Agent access facts render.
-      expect(find.text('Account'), findsWidgets);
-      expect(find.text('Agent access'), findsWidgets);
-      // Service keys and credential key pool stay unloaded on All until Providers opens.
-      expect(
-        fixture.http.requests.where(
-          (r) => r.$2 == 'env' || r.$2 == 'credentials/pool',
-        ),
-        isEmpty,
-      );
+      // Configured API-key providers surface right on All, and floating FAB is present.
+      expect(find.byKey(const ValueKey('connections-fab')), findsOneWidget);
       expect(find.text('Provider access'), findsNothing);
+      expect(find.text('Service keys'), findsNothing);
+      expect(find.text('Credential key pool'), findsNothing);
 
       final listScrollable = find
           .descendant(
@@ -708,9 +706,21 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      Future<void> tapFilter(AppConnectionsFilter filter) async {
+        final chip = find.byKey(ValueKey('connections-filter-${filter.name}'));
+        await tester.scrollUntilVisible(
+          find.byType(TextField),
+          -200,
+          scrollable: listScrollable,
+        );
+        await tester.ensureVisible(chip);
+        await tester.pumpAndSettle();
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+      }
+
       // Filter by Needs attention (Claude Code expired, Slack pending, docs needs_auth = 3).
-      await tester.tap(find.text('Needs attention (3)'));
-      await tester.pumpAndSettle();
+      await tapFilter(AppConnectionsFilter.needsAttention);
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('connection-provider:claude-code')),
         200,
@@ -726,7 +736,7 @@ void main() {
       expect(opened, contains('provider:claude-code'));
 
       // Switch to Apps filter and open Gmail (verifying distinct email account summary).
-      await scrollAndTap(find.text('Apps (2)'), delta: -200);
+      await tapFilter(AppConnectionsFilter.hostedApps);
       await tester.scrollUntilVisible(
         find.text('tarkil@gmail.com'),
         200,
@@ -737,7 +747,7 @@ void main() {
       expect(opened, contains('hosted:gmail'));
 
       // Switch to MCP filter and open docs (plugin-owned).
-      await scrollAndTap(find.text('MCP (3)'), delta: -200);
+      await tapFilter(AppConnectionsFilter.mcpServers);
       await scrollAndTap(
         find.byKey(const ValueKey('connection-mcp:knowledge:docs')),
       );
@@ -748,30 +758,27 @@ void main() {
       await scrollAndTap(find.text('MCP connectors'));
       expect(opened, contains('all-mcp'));
 
-      // Switch to Providers filter: Service keys and Credential key pool appear
-      // in one place without MCP connectors or duplicate Provider access.
-      await scrollAndTap(find.text('Providers (2)'), delta: -200);
+      // Switch to Providers filter: unified AI providers (OAuth + API keys)
+      // without separate top-level Service keys or Credential key pool dumps.
+      await tapFilter(AppConnectionsFilter.providers);
       expect(find.text('MCP connectors'), findsNothing);
       expect(find.text('Provider access'), findsNothing);
+      expect(find.byKey(const ValueKey('fab-icon-key-plus')), findsOneWidget);
 
       await tester.scrollUntilVisible(
-        find.text('OPENROUTER_API_KEY'),
+        find.byKey(const ValueKey('service-key-OPENROUTER_API_KEY')),
         200,
         scrollable: listScrollable,
       );
-      expect(find.text('Service keys'), findsOneWidget);
-      await scrollAndTap(find.byKey(const ValueKey('service-key-OPENROUTER_API_KEY')));
+      await scrollAndTap(
+        find.byKey(const ValueKey('service-key-OPENROUTER_API_KEY')),
+      );
       expect(opened, contains('key:OPENROUTER_API_KEY'));
 
-      await scrollAndTap(find.byTooltip('Add service key'), delta: -200);
-      expect(opened, contains('key-catalog'));
-
-      await tester.scrollUntilVisible(
-        find.text('Credential key pool'),
-        200,
-        scrollable: listScrollable,
+      await scrollAndTap(
+        find.byKey(const ValueKey('connections-all-keys-row')),
       );
-      expect(find.text('Credential key pool'), findsOneWidget);
+      expect(opened, contains('key-catalog'));
 
       // Searching for an unset key name on Providers surfaces it without a false empty notice.
       await tester.scrollUntilVisible(
@@ -1511,6 +1518,420 @@ void main() {
         findsNothing,
       );
 
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test('BrandVectorPaths all parse into clean non-empty 24x24 paths', () {
+    final paths = <String, String>{
+      'openai': BrandVectorPaths.openai,
+      'openrouter': BrandVectorPaths.openrouter,
+      'anthropic': BrandVectorPaths.anthropic,
+      'gemini': BrandVectorPaths.gemini,
+      'telegram': BrandVectorPaths.telegram,
+      'discord': BrandVectorPaths.discord,
+      'homeAssistant': BrandVectorPaths.homeAssistant,
+      'github': BrandVectorPaths.github,
+    };
+    for (final entry in paths.entries) {
+      final parsed = parseSvgPathData(entry.value);
+      final metrics = parsed.computeMetrics().toList();
+      expect(metrics, isNotEmpty, reason: '${entry.key} has no contours');
+      for (final metric in metrics) {
+        expect(metric.length, greaterThan(0), reason: entry.key);
+        for (var i = 0; i <= 10; i++) {
+          final pos = metric.getTangentForOffset(metric.length * i / 10)!.position;
+          expect(pos.dx, inInclusiveRange(-0.5, 24.5), reason: entry.key);
+          expect(pos.dy, inInclusiveRange(-0.5, 24.5), reason: entry.key);
+        }
+      }
+    }
+  });
+
+  test('ApiKeyPrefixDetection distinguishes exact, ambiguous sk-, and unknown keys', () {
+    expect(ApiKeyPrefixDetection.detect('   ').kind, ApiKeyDetectionKind.empty);
+
+    final openai = ApiKeyPrefixDetection.detect('sk-proj-abc123456');
+    expect(openai.kind, ApiKeyDetectionKind.exact);
+    expect(openai.match?.envKey, 'OPENAI_API_KEY');
+    expect(openai.match?.providerSlug, 'openai-api');
+
+    final openrouter = ApiKeyPrefixDetection.detect('sk-or-v1-abc123');
+    expect(openrouter.kind, ApiKeyDetectionKind.exact);
+    expect(openrouter.match?.envKey, 'OPENROUTER_API_KEY');
+
+    final anthropic = ApiKeyPrefixDetection.detect('sk-ant-api03-xyz');
+    expect(anthropic.kind, ApiKeyDetectionKind.exact);
+    expect(anthropic.match?.envKey, 'ANTHROPIC_API_KEY');
+
+    final gemini = ApiKeyPrefixDetection.detect('AIzaSyTestKey12345');
+    expect(gemini.kind, ApiKeyDetectionKind.exact);
+    expect(gemini.match?.envKey, 'GEMINI_API_KEY');
+
+    final brave = ApiKeyPrefixDetection.detect('BSATestToken12345');
+    expect(brave.kind, ApiKeyDetectionKind.exact);
+    expect(brave.match?.envKey, 'BRAVE_SEARCH_API_KEY');
+
+    // Stock OpenRouter uses advanced: true and remains a model provider;
+    // non-secret base URLs (is_password: false) are excluded from model providers.
+    final openrouterField = ProviderEnvironmentField.fromWire(
+      'OPENROUTER_API_KEY',
+      {
+        'is_set': true,
+        'channel_managed': false,
+        'category': 'provider',
+        'provider': 'openrouter',
+        'provider_label': 'OpenRouter',
+        'is_password': true,
+        'advanced': true,
+      },
+    );
+    expect(openrouterField.isModelProvider, isTrue);
+
+    final baseUrlField = ProviderEnvironmentField.fromWire(
+      'DEEPSEEK_BASE_URL',
+      {
+        'is_set': false,
+        'channel_managed': false,
+        'category': 'provider',
+        'provider': 'deepseek',
+        'provider_label': 'DeepSeek Base URL',
+        'is_password': false,
+        'advanced': false,
+      },
+    );
+    expect(baseUrlField.isModelProvider, isFalse);
+
+    // Ambiguous bare sk- must NOT silently guess OpenAI.
+    final ambiguous = ApiKeyPrefixDetection.detect('sk-legacy1234567890');
+    expect(ambiguous.kind, ApiKeyDetectionKind.ambiguous);
+    expect(ambiguous.match, isNull);
+    expect(
+      ambiguous.candidates.map((c) => c.envKey),
+      containsAll(['OPENAI_API_KEY', 'DEEPSEEK_API_KEY']),
+    );
+
+    final unknown = ApiKeyPrefixDetection.detect('custom-token-999');
+    expect(unknown.kind, ApiKeyDetectionKind.unknown);
+    expect(unknown.match, isNull);
+  });
+
+  testWidgets(
+    'Smart Add FAB auto-detects keys, guards ambiguous sk-, supports backup pool mode, and surfaces incomplete pool entries',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final f = _ConnectionsFixture();
+      final baseSend = f.http.override!;
+      var openaiSet = false;
+      final putGate = Completer<void>();
+      var holdPut = false;
+      final savedEnvWrites = <(String, String)>[];
+      final addedPoolKeys = <Map<String, dynamic>>[];
+
+      f.http.override = (method, path, query, body) async {
+        if (path == 'profiles/active') {
+          return {'current': 'work', 'active': 'work'};
+        }
+        if (path == 'env' && method == 'GET') {
+          return {
+            'OPENAI_API_KEY': {
+              'is_set': openaiSet,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'openai-api',
+              'provider_label': 'OpenAI API',
+              'description': 'Use OpenAI GPT, voice, and image models.',
+              'url': 'https://platform.openai.com/api-keys',
+            },
+            'OPENROUTER_API_KEY': {
+              'is_set': true,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'openrouter',
+              'provider_label': 'OpenRouter',
+              'is_password': true,
+              'advanced': true,
+            },
+            'DEEPSEEK_API_KEY': {
+              'is_set': false,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'deepseek',
+              'provider_label': 'DeepSeek',
+              'is_password': true,
+            },
+            'DEEPSEEK_BASE_URL': {
+              'is_set': false,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'deepseek',
+              'provider_label': 'DeepSeek Base URL',
+              'is_password': false,
+            },
+            'DISCORD_HOME_CHANNEL': {
+              'is_set': true,
+              'channel_managed': false,
+              'category': 'messaging',
+              'provider_label': 'Discord',
+            },
+            'FAL_KEY': {
+              'is_set': true,
+              'channel_managed': false,
+              'category': 'tool',
+              'provider_label': 'Fal.ai',
+              'is_password': true,
+            },
+            'SEARXNG_URL': {
+              'is_set': true,
+              'channel_managed': false,
+              'category': 'tool',
+              'provider_label': 'SearXNG',
+              'is_password': false,
+            },
+          };
+        }
+        if (path == 'env' && method == 'PUT') {
+          if (holdPut) {
+            holdPut = false;
+            await putGate.future;
+          }
+          final key = body!['key'] as String;
+          final value = body['value'] as String;
+          savedEnvWrites.add((key, value));
+          if (key == 'OPENAI_API_KEY') openaiSet = true;
+          return {'ok': true, 'key': key};
+        }
+        if (path == 'credentials/pool' && method == 'GET') {
+          return {
+            'providers': [
+              {
+                'provider': 'openai-api',
+                'entries': [
+                  {
+                    'index': 1,
+                    'label': 'OPENAI_API_KEY',
+                    'key_preview': openaiSet ? 'sk-p…6789' : '',
+                    'request_count': 0,
+                  },
+                ],
+              },
+              {
+                'provider': 'openrouter',
+                'entries': [
+                  {
+                    'index': 1,
+                    'label': 'OPENROUTER_API_KEY',
+                    'key_preview': 'sk-o…1dd4',
+                    'source': 'env:OPENROUTER_API_KEY',
+                    'auth_type': 'api_key',
+                    'request_count': 120,
+                  },
+                ],
+              },
+            ],
+          };
+        }
+        if (path == 'credentials/pool' && method == 'POST') {
+          addedPoolKeys.add(Map<String, dynamic>.of(body!));
+          return {'ok': true};
+        }
+        return baseSend(method, path, query, body);
+      };
+
+      final profile = f.http.server.profile('work');
+      addTearDown(f.http.server.close);
+      String? clipboardValue = 'sk-proj-testkey6789';
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: AdminAppConnectionsPage(
+            createSession: () => AppConnectionsSession(profile),
+            createServiceKeysSession: () => ProviderInventorySession(
+              profile,
+              scope: ProviderInventoryScope.serviceKeys,
+            ),
+            createCredentialPoolSession: () => CredentialPoolSession(profile),
+            createCredentialEditor: (key, isSet) =>
+                ProviderCredentialEditSession(profile, key: key, isSet: isSet),
+            onOpenProvider: (_, _) async {},
+            onOpenServiceKey: (_, _) async {},
+            onOpenServiceKeyCatalog: (_) async {},
+            onOpenHostedApp: (_, _) async {},
+            onOpenAllMcp: (_) async {},
+            readClipboard: () async => clipboardValue,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Incomplete OpenAI API pool entry surfaces in Needs attention with Key needed.
+      expect(
+        find.byKey(const ValueKey('attention-api-key-OPENAI_API_KEY')),
+        findsOneWidget,
+      );
+      expect(find.text('Key needed'), findsOneWidget);
+      // Channel home var must NOT appear as an AI provider or tool key.
+      expect(
+        find.byKey(const ValueKey('service-key-DISCORD_HOME_CHANNEL')),
+        findsNothing,
+      );
+      // On All, FAB shows '+' icon.
+      expect(find.byKey(const ValueKey('fab-icon-plus')), findsOneWidget);
+
+      // Switch to Providers: FAB morphs to Key+.
+      await tester.tap(
+        find.byKey(const ValueKey('connections-filter-providers')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('fab-icon-key-plus')), findsOneWidget);
+
+      // Open Smart Add sheet via floating FAB.
+      await tester.tap(find.byKey(const ValueKey('connections-fab')));
+      await tester.pumpAndSettle();
+
+      // 1) Ambiguous sk- requires explicit provider selection before confirm enables.
+      await tester.enterText(
+        find.byKey(const ValueKey('smart-add-key-input')),
+        'sk-ambiguous-test',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('smart-add-ambiguous-banner')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<IconButton>(
+              find.ancestor(
+                of: find.byTooltip('Save API key'),
+                matching: find.byType(IconButton),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      // 2) Tap 1-tap Paste button -> pastes sk-proj-... -> auto-detects OpenAI API.
+      await tester.tap(find.byKey(const ValueKey('smart-add-paste-button')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('smart-add-detected-OPENAI_API_KEY')),
+        findsOneWidget,
+      );
+      expect(find.text('Detected OpenAI API'), findsOneWidget);
+
+      // Replacing an exact sk-proj- key with bare sk- must clear the stale OpenAI destination!
+      await tester.enterText(
+        find.byKey(const ValueKey('smart-add-key-input')),
+        'sk-ambiguous-again',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('smart-add-detected-OPENAI_API_KEY')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('smart-add-ambiguous-banner')),
+        findsOneWidget,
+      );
+
+      // Pasting an already-set tool key (FAL_KEY) stays in primary mode with Save enabled.
+      await tester.enterText(
+        find.byKey(const ValueKey('smart-add-key-input')),
+        'fal_replacement_token',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('smart-add-detected-FAL_KEY')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('smart-add-mode-backup')), findsNothing);
+      expect(
+        tester
+            .widget<IconButton>(
+              find.ancestor(
+                of: find.byTooltip('Save API key'),
+                matching: find.byType(IconButton),
+              ),
+            )
+            .onPressed,
+        isNotNull,
+      );
+
+      // Re-paste OpenAI project key and save.
+      await tester.tap(find.byKey(const ValueKey('smart-add-paste-button')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('smart-add-detected-OPENAI_API_KEY')),
+        findsOneWidget,
+      );
+
+      // Save stays open & busy while PUT /api/env is held, then closes on success.
+      holdPut = true;
+      await tester.tap(find.byTooltip('Save API key'));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('smart-add-key-input')), findsOneWidget);
+      putGate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('smart-add-key-input')), findsNothing);
+      expect(savedEnvWrites, [('OPENAI_API_KEY', 'sk-proj-testkey6789')]);
+      // Attention banner clears after save + refresh!
+      expect(
+        find.byKey(const ValueKey('attention-api-key-OPENAI_API_KEY')),
+        findsNothing,
+      );
+
+      // 3) Reopen FAB: unknown key opens target picker excluding non-secret URL settings.
+      await tester.tap(find.byKey(const ValueKey('connections-fab')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('smart-add-key-input')),
+        'custom-unrecognized-token',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('smart-add-pick-OPENROUTER_API_KEY')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('smart-add-pick-DEEPSEEK_BASE_URL')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('smart-add-pick-SEARXNG_URL')),
+        findsNothing,
+      );
+
+      // 4) Paste an OpenRouter key -> defaults to Add as backup key; toggling Replace primary persists on edit.
+      clipboardValue = 'sk-or-v1-backupkey999';
+      await tester.tap(find.byKey(const ValueKey('smart-add-paste-button')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('smart-add-mode-backup')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('smart-add-mode-primary')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('smart-add-key-input')),
+        'sk-or-v1-backupkey999x',
+      );
+      await tester.pumpAndSettle();
+      // Still on Replace primary after editing the same OpenRouter key.
+      expect(find.byTooltip('Save API key'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('smart-add-mode-backup')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Add backup key'));
+      await tester.pumpAndSettle();
+      expect(addedPoolKeys, hasLength(1));
+      expect(addedPoolKeys.single['provider'], 'openrouter');
+      expect(addedPoolKeys.single['api_key'], 'sk-or-v1-backupkey999x');
+
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

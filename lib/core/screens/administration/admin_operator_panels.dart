@@ -896,16 +896,28 @@ class _PairingApproveCodeDialogState extends State<_PairingApproveCodeDialog> {
   );
 }
 
-/// Compact collapsible credential key pool section for `AdminAppConnectionsPage`.
+/// Compact collapsible credential key pool section.
+/// When [providerFilter] is provided, scopes both the displayed list and the
+/// add dialog strictly to that canonical provider slug (e.g. `openai-api`).
 class AdminCredentialPoolSection extends StatefulWidget {
   const AdminCredentialPoolSection({
     super.key,
     required this.session,
     this.initiallyExpanded = true,
+    this.providerFilter,
+    this.manualBackupsOnly = false,
+    this.title = 'Credential key pool',
+    this.emptyLabel = 'No pooled API keys configured.',
+    this.onExpand,
   });
 
   final CredentialPoolSession session;
   final bool initiallyExpanded;
+  final String? providerFilter;
+  final bool manualBackupsOnly;
+  final String title;
+  final String emptyLabel;
+  final VoidCallback? onExpand;
 
   @override
   State<AdminCredentialPoolSection> createState() =>
@@ -919,7 +931,10 @@ class _AdminCredentialPoolSectionState
   Future<void> _openAddKeyDialog() async {
     await showDialog<bool>(
       context: context,
-      builder: (_) => _AddCredentialPoolKeyDialog(session: widget.session),
+      builder: (_) => _AddCredentialPoolKeyDialog(
+        session: widget.session,
+        fixedProvider: widget.providerFilter,
+      ),
     );
   }
 
@@ -942,18 +957,33 @@ class _AdminCredentialPoolSectionState
     builder: (context, _) {
       final session = widget.session;
       final tokens = WingTokens.of(context);
-      final entries = session.entries;
+      final normalizedFilter = widget.providerFilter?.trim().toLowerCase();
+      final entries = session.entries.where((e) {
+        if (normalizedFilter != null &&
+            normalizedFilter.isNotEmpty &&
+            e.provider != normalizedFilter) {
+          return false;
+        }
+        if (widget.manualBackupsOnly && !e.isManualBackup) {
+          return false;
+        }
+        return true;
+      }).toList();
       final large = _isLargeText(context);
 
       final countSummary = session.loading && !session.hasObservation
           ? 'Checking pooled keys'
+          : widget.manualBackupsOnly
+          ? '${entries.length} backup ${entries.length == 1 ? 'key' : 'keys'} for automatic rotation'
+          : normalizedFilter != null && normalizedFilter.isNotEmpty
+          ? '${entries.length} pooled ${entries.length == 1 ? 'key' : 'keys'} for automatic rotation'
           : '${entries.length} pooled ${entries.length == 1 ? 'key' : 'keys'}';
 
       final headerCopy = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Credential key pool',
+            widget.title,
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 2),
@@ -986,7 +1016,11 @@ class _AdminCredentialPoolSectionState
             tooltip: _expanded
                 ? 'Collapse credential pool'
                 : 'Expand credential pool',
-            onPressed: () => setState(() => _expanded = !_expanded),
+            onPressed: () {
+              final next = !_expanded;
+              setState(() => _expanded = next);
+              if (next) widget.onExpand?.call();
+            },
           ),
         ],
       );
@@ -1049,7 +1083,7 @@ class _AdminCredentialPoolSectionState
                 child: Align(
                   alignment: AlignmentDirectional.centerStart,
                   child: Text(
-                    'No pooled API keys configured.',
+                    widget.emptyLabel,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
@@ -1114,9 +1148,13 @@ class _CredentialPoolEntryRow extends StatelessWidget {
 }
 
 class _AddCredentialPoolKeyDialog extends StatefulWidget {
-  const _AddCredentialPoolKeyDialog({required this.session});
+  const _AddCredentialPoolKeyDialog({
+    required this.session,
+    this.fixedProvider,
+  });
 
   final CredentialPoolSession session;
+  final String? fixedProvider;
 
   @override
   State<_AddCredentialPoolKeyDialog> createState() =>
@@ -1125,12 +1163,17 @@ class _AddCredentialPoolKeyDialog extends StatefulWidget {
 
 class _AddCredentialPoolKeyDialogState
     extends State<_AddCredentialPoolKeyDialog> {
-  final _provider = TextEditingController();
+  late final _provider = TextEditingController(
+    text: widget.fixedProvider ?? '',
+  );
   final _apiKey = TextEditingController();
   final _label = TextEditingController();
   bool _obscureKey = true;
   bool _submitting = false;
   String? _validationError;
+
+  bool get _hasFixedProvider =>
+      widget.fixedProvider != null && widget.fixedProvider!.trim().isNotEmpty;
 
   @override
   void dispose() {
@@ -1143,12 +1186,16 @@ class _AddCredentialPoolKeyDialogState
 
   Future<void> _submit() async {
     if (_submitting) return;
-    final provider = _provider.text.trim();
+    final provider = _hasFixedProvider
+        ? widget.fixedProvider!.trim()
+        : _provider.text.trim();
     final apiKey = _apiKey.text.trim();
     final label = _label.text.trim();
     if (provider.isEmpty || apiKey.isEmpty) {
       setState(() {
-        _validationError = 'Enter both a provider and an API key.';
+        _validationError = _hasFixedProvider
+            ? 'Enter an API key.'
+            : 'Enter both a provider and an API key.';
       });
       return;
     }
@@ -1179,27 +1226,31 @@ class _AddCredentialPoolKeyDialogState
         canPop: !busy,
         child: StudioDialog(
           scrollable: true,
-          title: const Text('Add pooled API key'),
+          title: Text(
+            _hasFixedProvider ? 'Add backup API key' : 'Add pooled API key',
+          ),
           content: SizedBox(
             width: 360,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                viewportSelection(
-                  TextFormField(
-                    key: const ValueKey('credential-pool-provider-field'),
-                    controller: _provider,
-                    enabled: !busy,
-                    autocorrect: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Provider',
-                      hintText: 'openai, anthropic, openrouter…',
+                if (!_hasFixedProvider) ...[
+                  viewportSelection(
+                    TextFormField(
+                      key: const ValueKey('credential-pool-provider-field'),
+                      controller: _provider,
+                      enabled: !busy,
+                      autocorrect: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Provider',
+                        hintText: 'openai-api, anthropic, openrouter…',
+                      ),
+                      selectionWidthStyle: .tight,
                     ),
-                    selectionWidthStyle: .tight,
                   ),
-                ),
-                const SizedBox(height: WingSpacing.md),
+                  const SizedBox(height: WingSpacing.md),
+                ],
                 viewportSelection(
                   TextFormField(
                     key: const ValueKey('credential-pool-key-field'),

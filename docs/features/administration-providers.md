@@ -12,9 +12,11 @@ Feature ID: `administration-providers`.
 
 ## How to get to it (user POV)
 
-Open **Connections** from Hermes administration or Bot settings for the intended profile, or jump directly to **Providers** from Health, Model defaults, or Administration search (**Providers & keys**). Tap a provider such as **Google AI Ultra plan** to see its status and sign-in actions directly. Back returns to the same list. Select **Providers** in **Connections** to manage OAuth accounts, **Service keys** and the **Credential key pool** together in one view.
+Open **Connections** from Hermes administration or Bot settings for the intended profile, or jump directly to **Providers** from Health, Model defaults, or Administration search (**Providers & keys**). Tap any OAuth provider such as **Google AI Ultra plan** to open its account and sign-in actions directly, or tap any API-key provider (configured or unconfigured) to paste, verify, replace, or remove its key and manage per-provider **Backup keys** rotation inside the same editor.
 
-The list shows connected providers first, then providers that need attention, then the remaining providers.
+Use the floating bottom-right **`+` / `Key+`** button on **Connections** to open the paste-first **Add API key / Add connection** sheet: paste from the clipboard to auto-detect common key prefixes (`sk-proj-`, `sk-or-`, `sk-ant-`, `AIza`, etc.; ambiguous `sk-` prompts for an explicit choice), choose **Add as backup key** or **Replace primary key** when a provider already has a key, or pick a popular provider directly.
+
+Items that need attention (expired tokens, stale OAuth health, or incomplete API-key pool entries) appear first, followed by connected providers and available providers.
 
 Inspect credentials, manage a key, or start the supported device-code or PKCE browser sign-in/renewal flow (including Google AI Ultra and any PKCE-capable provider plugin). For PKCE providers, Wing binds a temporary phone loopback listener when the authorization URL uses a loopback callback, opens the system browser, relays the captured callback to Hermes, and keeps a manual callback URL paste fallback available.
 

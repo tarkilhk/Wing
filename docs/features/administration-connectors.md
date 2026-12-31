@@ -65,32 +65,35 @@ an empty allowlist. Save checks the target and its current filter. If either has
 changed, review the latest settings with your draft still in place. Use
 **Reconnect MCP tools** to apply a saved policy to existing chats.
 
-Open **Connections** directly below search in Administration. Select **All**,
-**Needs attention**, **Apps**, **Providers**, **MCP** or **Messaging**.
-Connected items appear first, followed by items that need attention and then
-everything else. An app with both active and expired accounts appears under
-**Needs attention**.
+Open **Connections** directly below search in Administration. **All** organizes
+your profile into scannable sections: **Needs attention** first (expired OAuth,
+incomplete API keys, failing MCP, or pending apps), the illustrated **Ready to
+try** carousel, **AI providers** (OAuth plans with inline quota bars alongside
+configured API-key providers), **Apps** (connected apps with per-agent switches
+plus a compact **Connect more apps** logo rail), **Messaging** (active channel
+tiles), and **MCP & Tool keys** (configured MCP servers and stored tool keys).
+Use the single-row filter strip (**All**, **Providers**, **Apps**, **Messaging**,
+**MCP & Tools**, and **Needs attention** when active) to focus any category, or
+use live search to find configured and available providers, apps, channels,
+tools, and ideas from one field. Use the always-floating bottom-right **`+` /
+`Key+`** button to paste an API key with prefix detection or jump to any
+connection type.
 Wing prepares connection counts for the active profile after the workspace
 appears. Reopening within 30 minutes uses the latest results from that server
-and profile. An ellipsis means the first count is pending, a plus after a count
-means some sources are still missing, and a dash means no count was available.
-Older results stay visible while Wing checks for changes. Pull-to-refresh
-checks immediately. You can open a provider or an available app while other
-sources are loading.
-Tap a provider in **All** or **Providers** to open its account directly.
-Back returns to the same Connections view. Select **Providers** for OAuth
-providers, **Service keys** and the **Credential key pool** together.
-Quota details and channels appear as they arrive (with compact one-line quota
-and pace summaries in Connections, and full single-provider windows/credits on
-Provider detail). DM pairing loads when you
-open **Messaging**, and service keys plus the credential key pool load when you
-open **Providers**. Returning from an editor updates the affected list.
-Hosted app accounts live under **Apps** (and **Manage capabilities** in Skills
-and tools), model providers plus **Service keys** and **Credential key pool**
-under **Providers**, MCP servers under **MCP** (with **MCP connectors** at the
-bottom for adding and configuring servers), and live chat-platform channels
-(Telegram, Discord, Slack, WhatsApp, Signal, etc.) plus embedded **DM pairing &
-access** under **Messaging**.
+and profile. Older results stay visible while Wing checks for changes.
+Pull-to-refresh checks immediately. You can open a provider or an available app
+while other sources are loading.
+Tap a provider in **All** or **Providers** to open its account or API-key editor
+directly (including collapsible per-provider **Backup keys** rotation inside
+each model provider's key editor). Back returns to the same Connections view.
+DM pairing loads when you open **Messaging**. Returning from an editor updates
+the affected list.
+Hosted app accounts live under **Apps** (connected apps + compact 2-column
+available catalog, and **Manage capabilities** in Skills and tools), OAuth and
+API-key providers under **Providers**, MCP servers and tool keys under **MCP &
+Tools** (with **MCP connectors** for adding and configuring servers), and live
+chat-platform channels plus embedded **DM pairing & access** under
+**Messaging**.
 Tapping a messaging channel opens its configuration page with live status, home
 channel, enable toggle, one-tap connection test, and environment variables.
 

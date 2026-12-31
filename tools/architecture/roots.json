@@ -6107,9 +6107,19 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/screens/administration/connection_brand_mark.dart",
+      "area": "lib",
+      "provenance": "task-authored"
+    },
+    {
       "path": "lib/core/screens/administration/connection_scheduled_tasks_page.dart",
       "area": "lib",
       "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/screens/administration/connection_smart_add_sheet.dart",
+      "area": "lib",
+      "provenance": "task-authored"
     },
     {
       "path": "lib/core/screens/administration/connection_suggestions.dart",

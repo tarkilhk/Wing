@@ -162,7 +162,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.byTooltip('Add service key'),
+        find.byKey(const ValueKey('connections-all-keys-row')),
         200,
         scrollable: find
             .descendant(
@@ -171,9 +171,11 @@ void main() {
             )
             .first,
       );
-      await tester.ensureVisible(find.byTooltip('Add service key'));
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('connections-all-keys-row')),
+      );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Add service key'));
+      await tester.tap(find.byKey(const ValueKey('connections-all-keys-row')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Search service'));
       await tester.pumpAndSettle();
