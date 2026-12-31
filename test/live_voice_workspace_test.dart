@@ -500,6 +500,13 @@ void main() {
                   final live = tester.getRect(
                     find.byTooltip('Start voice conversation'),
                   );
+                  expect(
+                    find.descendant(
+                      of: find.byTooltip('Start voice conversation'),
+                      matching: find.byIcon(Icons.call_outlined),
+                    ),
+                    findsOneWidget,
+                  );
                   expect(live.center.dy, closeTo(microphone.center.dy, 1));
                   expect(live.left - microphone.right, inInclusiveRange(0, 12));
                   expect(
@@ -579,6 +586,13 @@ void main() {
               await tester.pump();
               await tester.pump(const Duration(milliseconds: 100));
               expect(session.phase, LiveVoicePhase.listening);
+              expect(
+                find.descendant(
+                  of: find.byKey(const ValueKey('live-voice-card')),
+                  matching: find.byIcon(Icons.graphic_eq),
+                ),
+                findsOneWidget,
+              );
               transport.audioGate = Completer<void>();
               await tester.tap(find.byTooltip('Mute voice'));
               await tester.pump();

@@ -25,7 +25,7 @@ or resends automatically; see the [refused-turn recipe](conversation.md#gotchas)
 
 ## How to get to it (user POV)
 
-Write in the chat composer and Send. The GPT-Live waveform sits beside the dictation microphone; the + attachment action stays in the toolbar. Hold the action button for steer or queue choices. Expand the queued count, then tap or long-press a message to open the same detail/action sheet and choose Edit; use message actions to edit (even while an assistant turn is ongoing, including on the current in-flight prompt) or Restore saved checkpoints, and saved-answer actions to regenerate or fork.
+Write in the chat composer and Send. The GPT-Live phone icon sits beside the dictation microphone; the + attachment action stays in the toolbar. Hold the action button for steer or queue choices. Expand the queued count, then tap or long-press a message to open the same detail/action sheet and choose Edit; use message actions to edit (even while an assistant turn is ongoing, including on the current in-flight prompt) or Restore saved checkpoints, and saved-answer actions to regenerate or fork.
 
 Paths such as `/tmp/report.md` are ordinary prompt text and can be queued,
 edited or steered. Catalog-listed skills produce prompts and use those same
@@ -98,7 +98,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   python3 scripts/test_nightly_native.py queue-editing --output build/feature-verification/chat-inputs
   ```
 
-The waveform action starts live voice using the active profile’s native Hermes GPT-Live settings. New queued voice work carries Hermes’s native voice surface and recent spoken context through the durable outbox. Voice work is independently queued or steered without consuming the typed draft; dictation is unavailable during a call. See [voice](voice.md).
+The phone action starts live voice using the active profile’s native Hermes GPT-Live settings. New queued voice work carries Hermes’s native voice surface and recent spoken context through the durable outbox. Voice work is independently queued or steered without consuming the typed draft; dictation is unavailable during a call. See [voice](voice.md).
 
 Secure-input replies are covered by
 `flutter test --no-pub test/profile_prompt_reply_transport_test.dart test/sensitive_server_request_test.dart test/profile_sensitive_prompt_delivery_test.dart test/profile_vault_server_request_test.dart test/gateway_sensitive_prompt_panel_test.dart`.

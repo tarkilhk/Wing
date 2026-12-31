@@ -30,7 +30,7 @@ earlier credential cannot take the call; Wing surfaces a dismissible notice when
 call falls back to another billing lane. Configure the account mode, voice, model,
 instructions and greeting on the profile.
 
-Open a connected chat and tap **Start voice conversation** (the waveform icon beside the microphone in the message field).
+Open a connected chat and tap **Start voice conversation** (the phone icon beside the microphone in the message field).
 The floating call card stays above the app while you navigate. Its compact row
 shows the original chat title, voice duration, mute, audio routing and End voice.
 Headsets are preferred when connected; the speaker control can select the phone

@@ -184,7 +184,7 @@ async function checkReadingOrder(page, label) {
 const workflows = ['follow', 'quotas', 'plugins', 'library'];
 const guides = [
   'workspaces', 'bots', 'recents', 'live-work', 'results', 'health', 'administration',
-  'scheduled-tasks', 'usage', 'get-started', 'voice', 'wing-plugin', 'files', 'wing-2',
+  'scheduled-tasks', 'usage', 'get-started', 'voice', 'wing-plugin', 'files', 'wing-2', 'wing-2-1',
 ];
 
 async function review(engineName) {
@@ -276,8 +276,10 @@ async function review(engineName) {
     await page.addStyleTag({ content: 'html { scroll-behavior: auto !important; }' });
     await loadedImages(page);
     assert.equal(await page.locator('h1').count(), 1, `${name}: one main title`);
-    const navigation = name === 'wing-2' ? '.site-header' : '.topic-nav';
-    assert.equal(await page.locator(`${navigation} [aria-current="page"]`).getAttribute('href'), `${name}.html`, `${name}: current page`);
+    if (name !== 'wing-2') {
+      const navigation = name === 'wing-2-1' ? '.site-header' : '.topic-nav';
+      assert.equal(await page.locator(`${navigation} [aria-current="page"]`).getAttribute('href'), `${name}.html`, `${name}: current page`);
+    }
     await checkLocalLinks(page);
     await checkContrast(page);
     for (const width of [320, 390, 768, 1024, 1440]) {

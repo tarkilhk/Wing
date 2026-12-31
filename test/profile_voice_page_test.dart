@@ -277,6 +277,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Profile voice'), findsNothing);
     expect(find.text('Live voice (GPT-Live)'), findsOneWidget);
+    expect(find.byIcon(Icons.call_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.graphic_eq), findsNothing);
     await tester.tap(find.text('Speech synthesis provider'));
     await tester.pumpAndSettle();
     expect(find.byType(AdminSpeechSynthesisPage), findsOneWidget);

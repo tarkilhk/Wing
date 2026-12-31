@@ -4758,7 +4758,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           StudioButtonPress(
             child: IconButton(
               tooltip: 'Start voice conversation',
-              icon: const Icon(Icons.graphic_eq),
+              icon: const Icon(Icons.call_outlined),
               onPressed:
                   scope.session.active ||
                       chat.runtime.offline ||

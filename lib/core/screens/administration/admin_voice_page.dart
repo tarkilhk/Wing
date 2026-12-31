@@ -70,7 +70,7 @@ class _AdminVoicePageState extends State<AdminVoicePage> {
                           title: 'Live voice (GPT-Live)',
                           subtitle:
                               'Account billing mode, voice, model and greeting',
-                          icon: Icons.graphic_eq,
+                          icon: Icons.call_outlined,
                           onTap: () => widget.onLiveVoice(context),
                         ),
                         AdminRow(

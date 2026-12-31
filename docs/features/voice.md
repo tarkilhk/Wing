@@ -16,7 +16,7 @@ Feature ID: `voice`.
 
 ## How to get to it (user POV)
 
-Configure GPT-Live account mode and voice in **Administration → Profile → Voice → Live voice (GPT-Live)** (also linked from **App settings → Voice**), then tap the waveform icon beside the microphone in a connected chat’s message field. Live calls use Hermes's native `/api/audio/voice-live/*` routes with the profile's configured ChatGPT sign-in, OpenAI API key, or paid Nous account — no plugin is required. The app-wide floating call card and persistent Android notification expose call controls.
+Configure GPT-Live account mode and voice in **Administration → Profile → Voice → Live voice (GPT-Live)** (also linked from **App settings → Voice**), then tap the phone icon beside the microphone in a connected chat’s message field. Live calls use Hermes's native `/api/audio/voice-live/*` routes with the profile's configured ChatGPT sign-in, OpenAI API key, or paid Nous account — no plugin is required. The app-wide floating call card and persistent Android notification expose call controls.
 
 For dictation/read-aloud, in App settings choose device or Hermes input/output. Tap the chat or group microphone to dictate into an editable draft, and use a reply playback action to hear it. Stop or cancel explicitly.
 
