@@ -505,7 +505,32 @@ void main() {
               expect(find.byTooltip(label).hitTestable(), findsOneWidget);
               expect(find.text(label), findsNothing);
             }
-            // Secondary scopes are revealed via the split scope menu.
+            // Secondary scopes are revealed via the split scope menu, which
+            // must expose its own enabled semantic button node for TalkBack /
+            // Android accessibility.
+            final semanticsHandle = tester.ensureSemantics();
+            try {
+              final scopeSemantics = tester.getSemantics(
+                find.byKey(const Key('approval-scope-menu')),
+              );
+              expect(
+                scopeSemantics,
+                matchesSemantics(
+                  label: 'More approval scopes',
+                  tooltip: 'More approval scopes',
+                  isButton: true,
+                  hasEnabledState: true,
+                  isEnabled: true,
+                  isFocusable: true,
+                  hasFocusAction: true,
+                  hasTapAction: true,
+                  hasExpandedState: true,
+                  isExpanded: false,
+                ),
+              );
+            } finally {
+              semanticsHandle.dispose();
+            }
             await tester.tap(find.byKey(const Key('approval-scope-menu')));
             await tester.pumpAndSettle();
             expect(find.text('Approve for session'), findsOneWidget);

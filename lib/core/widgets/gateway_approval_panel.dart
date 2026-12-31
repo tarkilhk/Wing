@@ -1825,64 +1825,70 @@ class _ApprovalActionFooter extends StatelessWidget {
                 ),
               ),
             if (secondaryAllows.isNotEmpty)
-              StudioButtonPress(
-                child: PopupMenuButton<GatewayApprovalChoice>(
-                  key: const Key('approval-scope-menu'),
-                  tooltip: 'More approval scopes',
-                  enabled: allowEnabled,
-                  position: PopupMenuPosition.over,
-                  onSelected: onAllow,
-                  itemBuilder: (menuContext) => [
-                    for (final choice in secondaryAllows)
-                      StudioPopupMenuItem<GatewayApprovalChoice>(
-                        value: choice,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.only(top: 2),
-                              child: Icon(
-                                choice == GatewayApprovalChoice.always
-                                    ? Icons.done_all
-                                    : Icons.playlist_add_check,
-                                size: 18,
-                                color: choice == GatewayApprovalChoice.always
-                                    ? tokens.warning
-                                    : tokens.accent,
+              Semantics(
+                container: true,
+                button: true,
+                enabled: allowEnabled,
+                label: 'More approval scopes',
+                child: StudioButtonPress(
+                  child: PopupMenuButton<GatewayApprovalChoice>(
+                    key: const Key('approval-scope-menu'),
+                    tooltip: 'More approval scopes',
+                    enabled: allowEnabled,
+                    position: PopupMenuPosition.over,
+                    onSelected: onAllow,
+                    itemBuilder: (menuContext) => [
+                      for (final choice in secondaryAllows)
+                        StudioPopupMenuItem<GatewayApprovalChoice>(
+                          value: choice,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Icon(
+                                  choice == GatewayApprovalChoice.always
+                                      ? Icons.done_all
+                                      : Icons.playlist_add_check,
+                                  size: 18,
+                                  color: choice == GatewayApprovalChoice.always
+                                      ? tokens.warning
+                                      : tokens.accent,
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    request.choiceLabel(choice),
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      request.choiceLabel(choice),
+                                      style: theme.textTheme.bodyMedium?.copyWith(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    request.choiceScope(choice),
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: tokens.muted,
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      request.choiceScope(choice),
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        color: tokens.muted,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                  ],
-                  child: IgnorePointer(
-                    child: ExcludeSemantics(
-                      child: IconButton.outlined(
-                        onPressed: allowEnabled ? () {} : null,
-                        icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                    ],
+                    child: IgnorePointer(
+                      child: ExcludeSemantics(
+                        child: IconButton.outlined(
+                          onPressed: allowEnabled ? () {} : null,
+                          icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                        ),
                       ),
                     ),
                   ),

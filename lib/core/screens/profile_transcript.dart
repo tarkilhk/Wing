@@ -986,7 +986,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     });
   }
 
-  bool _isTailVisible() {
+  bool _isTailBottomVisible() {
     final tailContext = _tail.currentContext;
     final viewportContext = _viewport.currentContext;
     if (tailContext == null || viewportContext == null) return false;
@@ -1004,9 +1004,8 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     final viewportBottom = viewportTop + viewportBox.size.height;
     final tailTop = tailBox.localToGlobal(Offset.zero).dy;
     final tailBottom = tailTop + tailBox.size.height;
-    final visibleTop = math.max(viewportTop, tailTop);
-    final visibleBottom = math.min(viewportBottom, tailBottom);
-    return visibleBottom - visibleTop >= 48;
+    return tailBottom <= viewportBottom + 8 &&
+        tailBottom - math.max(viewportTop, tailTop) >= 48;
   }
 
   void _updateJump() {
@@ -1032,8 +1031,8 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     }
     final attention = widget.presentation.needsInput;
     // Never replace a visible approval/input card's bottom action buttons with
-    // the separate "Input needed" jump bar while the card itself is on screen.
-    if (attention && _isTailVisible()) {
+    // the separate "Input needed" jump bar when the tail's bottom is on screen.
+    if (attention && _isTailBottomVisible()) {
       _jumpLabel.value = null;
       return;
     }
