@@ -20,33 +20,35 @@ import run_notification_gate as gate
 
 class NotificationCaptureTest(unittest.TestCase):
     def test_long_review_reveals_actions_through_input_needed_without_deciding(self):
-        cue = ET.Element('node', {'content-desc': 'Input needed', 'enabled': 'true',
-                                  'bounds': '[100,600][150,650]'})
-        scope_menu = ET.Element('node', {'content-desc': 'More approval scopes',
-                                         'enabled': 'true',
-                                         'bounds': '[200,600][250,650]'})
-        choices = [
-            ET.Element('node', {'content-desc': 'Approve once', 'enabled': 'true'}),
-            scope_menu,
-            ET.Element('node', {'content-desc': 'Reject', 'enabled': 'true'}),
-        ]
-        secondary = [
-            ET.Element('node', {
-                'content-desc': 'Approve for session\nAllow this command for the rest of this chat',
-                'enabled': 'true',
-            }),
-            ET.Element('node', {
-                'content-desc': 'Always approve\nSave a permanent rule for this command',
-                'enabled': 'true',
-            }),
-        ]
-        with patch.object(driver, 'nodes', side_effect=[[cue], choices, secondary, choices]), \
-             patch.object(driver, 'tap_notification_node') as tap, \
-             patch.object(driver, 'adb') as adb, \
-             patch.object(driver.time, 'sleep'):
-            driver.wait_for_approval_choices()
-        self.assertEqual(tap.call_args_list, [((cue,),), ((scope_menu,),)])
-        adb.assert_called_once_with('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        for label in ('Approval waiting', '2 approvals waiting'):
+            with self.subTest(label=label):
+                cue = ET.Element('node', {'content-desc': label, 'enabled': 'true',
+                                          'bounds': '[100,600][150,650]'})
+                scope_menu = ET.Element('node', {'content-desc': 'More approval scopes',
+                                                 'enabled': 'true',
+                                                 'bounds': '[200,600][250,650]'})
+                choices = [
+                    ET.Element('node', {'content-desc': 'Approve once', 'enabled': 'true'}),
+                    scope_menu,
+                    ET.Element('node', {'content-desc': 'Reject', 'enabled': 'true'}),
+                ]
+                secondary = [
+                    ET.Element('node', {
+                        'content-desc': 'Approve for session\nAllow this command for the rest of this chat',
+                        'enabled': 'true',
+                    }),
+                    ET.Element('node', {
+                        'content-desc': 'Always approve\nSave a permanent rule for this command',
+                        'enabled': 'true',
+                    }),
+                ]
+                with patch.object(driver, 'nodes', side_effect=[[cue], choices, secondary, choices]), \
+                     patch.object(driver, 'tap_notification_node') as tap, \
+                     patch.object(driver, 'adb') as adb, \
+                     patch.object(driver.time, 'sleep'):
+                    driver.wait_for_approval_choices()
+                self.assertEqual(tap.call_args_list, [((cue,),), ((scope_menu,),)])
+                adb.assert_called_once_with('shell', 'input', 'keyevent', 'KEYCODE_BACK')
 
     def test_failed_dump_cannot_reuse_a_previous_successful_capture(self):
         with patch.object(driver, 'adb', side_effect=[

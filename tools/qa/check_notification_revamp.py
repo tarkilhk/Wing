@@ -509,9 +509,18 @@ def wait_for_approval_choices():
             return True
         # Review opens at the command. At large text its actions can be below
         # the transcript viewport; use the same explicit jump as the reader.
-        cue = next((node for node in shown if
-                    'Input needed' in (node.get('text'), node.get('content-desc'))
-                    and node.get('enabled') == 'true'), None)
+        def is_approval_jump(node):
+            if node.get('enabled') != 'true':
+                return False
+            for value in (node.get('text'), node.get('content-desc')):
+                if value in ('Approval waiting', 'Input needed') or (
+                    isinstance(value, str)
+                    and value.endswith(' approvals waiting')
+                ):
+                    return True
+            return False
+
+        cue = next((node for node in shown if is_approval_jump(node)), None)
         if cue is not None and not revealed:
             tap_notification_node(cue)
             revealed = True
