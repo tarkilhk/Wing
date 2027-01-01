@@ -6,6 +6,7 @@ import '../../models/model_choice.dart';
 import '../../theme/wing_theme.dart';
 import '../../services/administration_repository.dart';
 import '../../services/delegation_model_session.dart';
+import '../../widgets/dirty_editor_guard.dart';
 import '../../widgets/model_chooser.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_loading.dart';
@@ -21,7 +22,7 @@ class AdminDelegationModelPage extends StatefulWidget {
 
 class _AdminDelegationModelPageState extends State<AdminDelegationModelPage> {
   late final _session = DelegationModelSession(widget.profile);
-  bool _leaving = false;
+  final _guardKey = GlobalKey<DirtyEditorGuardState>();
   @override
   void initState() {
     super.initState();
@@ -34,23 +35,17 @@ class _AdminDelegationModelPageState extends State<AdminDelegationModelPage> {
     super.dispose();
   }
 
+  Future<bool> _confirmDiscard() => adminConfirm(
+    context,
+    'Discard subagent model changes?',
+    'Your unsaved route will be discarded.',
+    action: 'Discard',
+    actionIcon: Icons.delete_outline,
+    destructive: true,
+  );
+
   Future<void> _close() async {
-    if (_session.edit.saving) return;
-    if (_session.edit.dirtyCount > 0 &&
-        !await adminConfirm(
-          context,
-          'Discard subagent model changes?',
-          'Your unsaved route will be discarded.',
-          action: 'Discard',
-          actionIcon: Icons.delete_outline,
-          destructive: true,
-        )) {
-      return;
-    }
-    if (mounted) {
-      setState(() => _leaving = true);
-      Navigator.pop(context);
-    }
+    await _guardKey.currentState?.requestClose();
   }
 
   @override
@@ -60,11 +55,11 @@ class _AdminDelegationModelPageState extends State<AdminDelegationModelPage> {
       final tokens = WingTokens.of(context);
       final state = _session.edit;
       final conflicted = state.fields.any((field) => field.conflicted);
-      return PopScope(
-        canPop: _leaving || (!state.saving && state.dirtyCount == 0),
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) _close();
-        },
+      return DirtyEditorGuard(
+        key: _guardKey,
+        dirty: state.dirtyCount > 0,
+        busy: state.saving,
+        confirmDiscard: _confirmDiscard,
         child: AdminPage(
           title: 'Subagent model',
           scope: widget.profile.label,

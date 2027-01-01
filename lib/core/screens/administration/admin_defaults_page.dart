@@ -3,6 +3,7 @@ import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/app_connections.dart';
+import '../../models/model_choice.dart';
 import '../../models/profile_model_defaults.dart';
 import '../../models/settings_edit.dart';
 import '../../models/provider_access.dart';
@@ -140,21 +141,23 @@ class _AdminDefaultsPageState extends State<AdminDefaultsPage> {
     ProviderAccessState.unknown => 'Status unavailable',
   };
 
+  static List<AdminField> _reasoningFieldsFor(ModelDefaultsObservation data) => [
+    for (final setting in data.settings)
+      AdminField(
+        setting.key,
+        switch (setting.kind) {
+          ModelDefaultSettingKind.reasoning => 'Reasoning effort',
+          ModelDefaultSettingKind.serviceTier => 'Service tier',
+        },
+        AdminFieldKind.choice,
+        choices: setting.choices,
+        modelCapability: setting.modelCapability,
+      ),
+  ];
+
   Widget _content(BuildContext context, ModelDefaultsObservation data) {
     final tokens = WingTokens.of(context);
-    final fields = [
-      for (final setting in data.settings)
-        AdminField(
-          setting.key,
-          switch (setting.kind) {
-            ModelDefaultSettingKind.reasoning => 'Reasoning effort',
-            ModelDefaultSettingKind.serviceTier => 'Service tier',
-          },
-          AdminFieldKind.choice,
-          choices: setting.choices,
-          modelCapability: setting.modelCapability,
-        ),
-    ];
+    final fields = _reasoningFieldsFor(data);
     final access = _edit.access;
     final routing = _edit.routingSummary;
     final accessIconColor = switch (access?.state) {
@@ -216,12 +219,14 @@ class _AdminDefaultsPageState extends State<AdminDefaultsPage> {
                       await adminPushProfile(
                         context,
                         _profile,
-                        (context, profile) => AdminSettingsPage(
-                          profile: profile,
-                          title: 'Reasoning and speed',
-                          fields: fields,
-                          expectedModel: data.model,
-                        ),
+                        (context, profile) => profile.name == _profile.name
+                            ? AdminSettingsPage(
+                                profile: profile,
+                                title: 'Reasoning and speed',
+                                fields: fields,
+                                expectedModel: data.model,
+                              )
+                            : _ProfileReasoningAndSpeedPage(profile: profile),
                       );
                       if (mounted) await _edit.refreshRoutingSummary();
                     },
@@ -408,4 +413,119 @@ class _AdminDefaultsPageState extends State<AdminDefaultsPage> {
       ),
     ),
   );
+}
+
+/// Resolves the replacement profile's own default model and supported
+/// reasoning/speed fields when the user switches profiles while viewing
+/// Reasoning and speed.
+class _ProfileReasoningAndSpeedPage extends StatefulWidget {
+  const _ProfileReasoningAndSpeedPage({required this.profile});
+
+  final ProfileAdministration profile;
+
+  @override
+  State<_ProfileReasoningAndSpeedPage> createState() =>
+      _ProfileReasoningAndSpeedPageState();
+}
+
+class _ProfileReasoningAndSpeedPageState
+    extends State<_ProfileReasoningAndSpeedPage> {
+  ConfiguredModel? _model;
+  List<AdminField>? _fields;
+  bool _loading = true;
+  bool _canRecover = false;
+  String? _error;
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final generation = ++_generation;
+    setState(() {
+      _loading = true;
+      _error = null;
+      _canRecover = false;
+    });
+    try {
+      final resolved = await ProfileModelDefaultsSession.loadReasoningAndSpeed(
+        widget.profile,
+      );
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _model = resolved.model;
+        _fields = [
+          for (final setting in resolved.settings)
+            AdminField(
+              setting.key,
+              switch (setting.kind) {
+                ModelDefaultSettingKind.reasoning => 'Reasoning effort',
+                ModelDefaultSettingKind.serviceTier => 'Service tier',
+              },
+              AdminFieldKind.choice,
+              choices: setting.choices,
+              modelCapability: setting.modelCapability,
+            ),
+        ];
+        _loading = false;
+      });
+    } catch (failure) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _loading = false;
+        _error = administrationError(failure);
+        _canRecover = true;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fields = _fields;
+    final model = _model;
+    if (fields != null && model != null) {
+      if (fields.isNotEmpty) {
+        return AdminSettingsPage(
+          profile: widget.profile,
+          title: 'Reasoning and speed',
+          fields: fields,
+          expectedModel: model,
+        );
+      }
+      return AdminPage(
+        title: 'Reasoning and speed',
+        scope: widget.profile.label,
+        child: const Padding(
+          padding: EdgeInsets.all(WingSpacing.lg),
+          child: AdminNotice(
+            'Reasoning and speed capabilities were not reported for this model.',
+          ),
+        ),
+      );
+    }
+    return AdminPage(
+      title: 'Reasoning and speed',
+      scope: widget.profile.label,
+      child: ReadRecovery(
+        shouldRetry: () => _canRecover,
+        retry: _load,
+        child: StudioPageLoading(
+          active: _loading,
+          label: 'Loading reasoning and speed',
+          child: _loading
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.all(WingSpacing.lg),
+                  child: AdminNotice.error(
+                    _error ?? 'Reasoning and speed unavailable.',
+                    retry: _load,
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
 }

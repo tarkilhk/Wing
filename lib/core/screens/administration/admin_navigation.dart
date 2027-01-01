@@ -3,9 +3,59 @@ import '../../services/administration_repository.dart';
 import '../../widgets/server_connection_label.dart';
 import '../../widgets/workspace_picker.dart';
 
+/// Declares how a pushed administration route relates to profile selection.
+enum AdminRouteScope {
+  /// Connection-wide route (Server operations, Health, Logs, Manage profiles).
+  connection,
+
+  /// Profile route that rebuilds with a fresh immutable owner on explicit
+  /// profile selection.
+  followingProfile,
+
+  /// Profile route permanently bound to its captured owner (operation receipts,
+  /// borrowed editor leases, bot/chat handoffs).
+  capturedProfile,
+}
+
+/// Exposes the resolved [AdminRouteScope] to [AdminPage] and [TaskPage] so
+/// header picker capabilities come from typed route scope rather than label
+/// string comparison.
+class AdminRouteScopeProvider extends InheritedWidget {
+  const AdminRouteScopeProvider({
+    super.key,
+    required this.scope,
+    required super.child,
+  });
+
+  final AdminRouteScope scope;
+
+  static AdminRouteScope? of(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<AdminRouteScopeProvider>()
+      ?.scope;
+
+  @override
+  bool updateShouldNotify(AdminRouteScopeProvider oldWidget) =>
+      scope != oldWidget.scope;
+}
+
 /// Push connection-owned content without changing its captured owner.
 Future<T?> adminPush<T>(BuildContext context, WidgetBuilder builder) =>
-    _pushAdminRoute(context, (context, _) => builder(context));
+    _pushAdminRoute(
+      context,
+      (context, _) => builder(context),
+      routeScope: AdminRouteScope.connection,
+    );
+
+/// Push a profile route that remains permanently bound to its captured owner
+/// and does not offer profile replacement in its header picker.
+Future<T?> adminPushCapturedProfile<T>(
+  BuildContext context,
+  WidgetBuilder builder,
+) => _pushAdminRoute(
+  context,
+  (context, _) => builder(context),
+  routeScope: AdminRouteScope.capturedProfile,
+);
 
 /// Keep a profile page at its current place in the stack. Each explicit picker
 /// selection builds a fresh page with a new immutable owner, so old asynchronous
@@ -18,7 +68,7 @@ Future<T?> adminPushProfile<T>(
   context,
   (context, name) =>
       builder(context, name == null ? profile : profile.server.profile(name)),
-  followsProfile: true,
+  routeScope: AdminRouteScope.followingProfile,
 );
 
 /// Keep a profile page at its current place in the stack without requiring the
@@ -31,13 +81,13 @@ Future<T?> adminPushFollowingProfile<T>(
 ) => _pushAdminRoute(
   context,
   (context, name) => builder(context, name ?? initialProfileName),
-  followsProfile: true,
+  routeScope: AdminRouteScope.followingProfile,
 );
 
 Future<T?> _pushAdminRoute<T>(
   BuildContext context,
   Widget Function(BuildContext, String?) builder, {
-  bool followsProfile = false,
+  required AdminRouteScope routeScope,
 }) {
   final scope = ServerConnectionScope.scopeOf(context);
   return Navigator.of(context).push<T>(
@@ -45,7 +95,7 @@ Future<T?> _pushAdminRoute<T>(
       builder: (_) => _AdminRoute(
         scope: scope,
         builder: builder,
-        followsProfile: followsProfile,
+        routeScope: routeScope,
       ),
     ),
   );
@@ -55,11 +105,12 @@ class _AdminRoute extends StatefulWidget {
   const _AdminRoute({
     required this.scope,
     required this.builder,
-    required this.followsProfile,
+    required this.routeScope,
   });
   final ServerConnectionScope? scope;
   final Widget Function(BuildContext, String?) builder;
-  final bool followsProfile;
+  final AdminRouteScope routeScope;
+  bool get followsProfile => routeScope == AdminRouteScope.followingProfile;
   @override
   State<_AdminRoute> createState() => _AdminRouteState();
 }
@@ -106,14 +157,17 @@ class _AdminRouteState extends State<_AdminRoute> {
   Widget build(BuildContext context) {
     final scope = widget.scope;
     final switching = scope?.profileNavigation?.switching ?? false;
-    final page = PopScope(
-      canPop: !switching,
-      child: AbsorbPointer(
-        absorbing: switching,
-        child: KeyedSubtree(
-          key: ValueKey(_profileName),
-          child: Builder(
-            builder: (context) => widget.builder(context, _profileName),
+    final page = AdminRouteScopeProvider(
+      scope: widget.routeScope,
+      child: PopScope(
+        canPop: !switching,
+        child: AbsorbPointer(
+          absorbing: switching,
+          child: KeyedSubtree(
+            key: ValueKey(_profileName),
+            child: Builder(
+              builder: (context) => widget.builder(context, _profileName),
+            ),
           ),
         ),
       ),

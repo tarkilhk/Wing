@@ -9,6 +9,7 @@ import '../../models/scheduled_task.dart';
 import '../../models/scheduled_task_edit.dart';
 import '../../services/scheduled_tasks_controller.dart';
 import '../../services/scheduled_task_edit_session.dart';
+import '../../widgets/dirty_editor_guard.dart';
 import '../../widgets/model_chooser.dart';
 import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_select.dart';
@@ -153,26 +154,17 @@ class _AdminScheduledTaskEditorPageState
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: session,
-    builder: (context, _) => PopScope(
-      canPop: allowPop || (!dirty && !saving),
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop || saving) return;
-        if (await adminConfirm(
-              context,
-              'Discard your changes?',
-              'Your task has not been saved.',
-              action: 'Discard changes',
-
-              actionIcon: Icons.delete_outline,
-              destructive: true,
-            ) &&
-            mounted) {
-          setState(() => allowPop = true);
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) Navigator.pop(context);
-          });
-        }
-      },
+    builder: (context, _) => DirtyEditorGuard(
+      dirty: !allowPop && dirty,
+      busy: !allowPop && saving,
+      confirmDiscard: () => adminConfirm(
+        context,
+        'Discard your changes?',
+        'Your task has not been saved.',
+        action: 'Discard changes',
+        actionIcon: Icons.delete_outline,
+        destructive: true,
+      ),
       child: TaskPage(
         title: editing ? 'Edit task' : 'New task',
         scope: session.scopeLabel,

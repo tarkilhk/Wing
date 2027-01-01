@@ -170,6 +170,48 @@ class ProfileModelDefaultsSession extends ChangeNotifier {
     return ++_commands;
   }
 
+  /// Loads only the active model and supported reasoning/speed controls for
+  /// [profile], coalescing with any concurrent `AdminDefaultsPage` catalog
+  /// refresh when stacked routes rebuild together on a profile switch.
+  static Future<
+    ({ConfiguredModel model, List<ModelDefaultSetting> settings})
+  >
+  loadReasoningAndSpeed(ProfileAdministration profile) async {
+    Future<ModelCatalog> readCatalog() async {
+      try {
+        return await profile.modelCatalog.load(explicitOnly: true);
+      } on StateError catch (error) {
+        if (!error.message.contains('superseded')) rethrow;
+        return profile.modelCatalog.load(explicitOnly: true);
+      }
+    }
+
+    final values = await Future.wait<Object>([
+      profile.read('model/info'),
+      readCatalog(),
+    ]);
+    final model = ConfiguredModel.fromInfo(values[0] as Map<String, dynamic>);
+    final catalog = values[1] as ModelCatalog;
+    final controls = catalog.choice(model.provider, model.model)?.controls;
+    return (
+      model: model,
+      settings: [
+        if (controls?.reasoning == true)
+          ModelDefaultSetting(
+            ModelDefaultSettingKind.reasoning,
+            'agent.reasoning_effort',
+            ['', ...controls!.reasoningChoices],
+          ),
+        if (controls?.fast == true)
+          ModelDefaultSetting(
+            ModelDefaultSettingKind.serviceTier,
+            'agent.service_tier',
+            ['', 'normal', 'fast'],
+          ),
+      ],
+    );
+  }
+
   Future<void> load() async {
     if (_disposed || _busy) return;
     final generation = ++_reads;

@@ -13,6 +13,7 @@ import '../../services/connection_custom_icon_store.dart';
 import '../../services/operator_tools_session.dart';
 import '../../services/provider_credential_edit_session.dart';
 import '../../services/provider_inventory_session.dart';
+import '../../widgets/dirty_editor_guard.dart';
 import '../../widgets/read_recovery.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_action_label.dart';
@@ -313,6 +314,7 @@ class _CredentialEditor extends StatefulWidget {
 }
 
 class _CredentialEditorState extends State<_CredentialEditor> {
+  final _guardKey = GlobalKey<DirtyEditorGuardState>();
   final _input = TextEditingController();
   late final session = ProviderCredentialEditSession(
     widget.profile,
@@ -355,25 +357,17 @@ class _CredentialEditorState extends State<_CredentialEditor> {
     session.setDraft(text);
   }
 
+  Future<bool> _confirmDiscard() => adminConfirm(
+    context,
+    'Discard key?',
+    'The new credential has not been confirmed as saved.',
+    action: 'Discard',
+    actionIcon: Icons.delete_outline,
+    destructive: true,
+  );
+
   Future<void> _close() async {
-    if (session.busy) {
-      return;
-    }
-    if (session.dirty &&
-        !await adminConfirm(
-          context,
-          'Discard key?',
-          'The new credential has not been confirmed as saved.',
-          action: 'Discard',
-          actionIcon: Icons.delete_outline,
-          destructive: true,
-        )) {
-      return;
-    }
-    if (mounted) {
-      setState(() => _leave = true);
-      Navigator.pop(context);
-    }
+    await _guardKey.currentState?.requestClose();
   }
 
   Future<void> _save() async {
@@ -729,13 +723,11 @@ class _CredentialEditorState extends State<_CredentialEditor> {
           ],
         ),
       );
-      return PopScope(
-        canPop: _leave || (!session.busy && !session.dirty),
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) {
-            _close();
-          }
-        },
+      return DirtyEditorGuard(
+        key: _guardKey,
+        dirty: !_leave && session.dirty,
+        busy: !_leave && session.busy,
+        confirmDiscard: _confirmDiscard,
         child: ConnectionCustomIconScope(
           store: ConnectionCustomIconStore.shared,
           server: session.profile.server,

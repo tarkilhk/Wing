@@ -6,6 +6,24 @@ import 'administration_repository.dart';
 
 enum _Operation { create, clone, rename, delete }
 
+/// Confirmed profile roster and optional mutation details published to the
+/// owning Administration selection controller after server acknowledgement.
+class ProfileManagementRosterSync {
+  const ProfileManagementRosterSync({
+    required this.profiles,
+    this.renamedFrom,
+    this.renamedTo,
+    this.deletedProfile,
+    this.mutationConfirmed = false,
+  });
+
+  final List<HermesProfile> profiles;
+  final String? renamedFrom;
+  final String? renamedTo;
+  final String? deletedProfile;
+  final bool mutationConfirmed;
+}
+
 /// An unforgeable, route-owned command. A refreshed roster never rebases it.
 class ProfilesManagementIntent {
   ProfilesManagementIntent._(this._operation, this._opening, this._revision)
@@ -24,11 +42,13 @@ class ProfilesManagementSession extends ChangeNotifier {
   ProfilesManagementSession({
     required this._server,
     required this._openProfile,
+    this.onRosterSynced,
   }) {
     _server.retain();
   }
   final AdministrationRepository _server;
   final Future<bool> Function(String canonicalName) _openProfile;
+  final ValueChanged<ProfileManagementRosterSync>? onRosterSynced;
   List<HermesProfile> _profiles = const [];
   ProfilesManagementIntent? _intent;
   ProfilesManagementOutcome? _outcome;
@@ -94,7 +114,7 @@ class ProfilesManagementSession extends ChangeNotifier {
     await _readRoster();
   }
 
-  Future<bool?> _readRoster({int? command}) async {
+  Future<bool?> _readRoster({int? command, bool publishSync = true}) async {
     if (_disposed || command != null && !_owns(command)) return null;
     final read = ++_readRevision;
     _loading = true;
@@ -106,6 +126,11 @@ class ProfilesManagementSession extends ChangeNotifier {
         ..sort(HermesProfile.compareForDisplay);
       _hasRoster = true;
       _error = null;
+      if (publishSync) {
+        onRosterSynced?.call(
+          ProfileManagementRosterSync(profiles: List.unmodifiable(_profiles)),
+        );
+      }
       return true;
     } catch (_) {
       if (!_disposed && read == _readRevision) {
@@ -306,8 +331,23 @@ class ProfilesManagementSession extends ChangeNotifier {
       _intent = null;
       _submitting = false;
       _publish();
-      final refreshed = await _readRoster(command: revision);
-      if (_owns(revision) && refreshed == false) {
+      final refreshed = await _readRoster(
+        command: revision,
+        publishSync: false,
+      );
+      if (_owns(revision) && refreshed == true) {
+        onRosterSynced?.call(
+          ProfileManagementRosterSync(
+            profiles: List.unmodifiable(_profiles),
+            renamedFrom: operation == _Operation.rename ? source : null,
+            renamedTo: operation == _Operation.rename ? outcome.target : null,
+            deletedProfile: operation == _Operation.delete
+                ? outcome.target
+                : null,
+            mutationConfirmed: true,
+          ),
+        );
+      } else if (_owns(revision) && refreshed == false) {
         _outcome = outcome.refreshFailed;
         _publish();
       }
@@ -419,6 +459,11 @@ class ProfilesManagementSession extends ChangeNotifier {
     try {
       final fresh = await _server.discover();
       if (!_owns(revision)) return false;
+      _profiles = List.of(fresh.profiles)
+        ..sort(HermesProfile.compareForDisplay);
+      onRosterSynced?.call(
+        ProfileManagementRosterSync(profiles: List.unmodifiable(_profiles)),
+      );
       if (fresh.named(name) == null) {
         throw const _Conflict(
           'The profile is no longer present. Refresh the list.',

@@ -2,10 +2,13 @@ import '../../widgets/adaptive_inspector_pane.dart';
 import '../../widgets/admin_hermes_guide_pane.dart';
 import '../../models/admin_hermes_guide.dart';
 import '../../widgets/selection_viewport.dart';
+import '../../models/connection.dart';
 import '../../models/hermes_profile.dart';
 import '../../models/scheduled_task.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import '../../widgets/wing_app_bar.dart';
+import '../../widgets/workspace_picker.dart';
+import '../../widgets/workspace_profile_navigation.dart';
 import '../../services/administration_logs_session.dart';
 import '../../services/operator_tools_session.dart';
 import '../../theme/wing_window_class.dart';
@@ -61,6 +64,13 @@ class HermesAdministrationContent extends StatefulWidget {
   final VoidCallback onOpenMenu;
   final VoidCallback? onConnections;
   final AdministrationRepository? repository;
+  final List<SavedConnection> Function()? savedConnections;
+  final Future<void> Function(
+    SavedConnection connection, {
+    WorkspaceProfileNavigation? approvedNavigation,
+  })?
+  onSelectConnection;
+  final ValueChanged<Future<bool> Function()?>? onRegisterLeaveGuard;
   final Future<void> Function(ProfileSessionKey) onOpenSession;
   final ValueChanged<ScheduledTaskInvestigationRequest>? onInvestigate;
   final ValueChanged<String>? onOpenBotChat;
@@ -74,6 +84,9 @@ class HermesAdministrationContent extends StatefulWidget {
     required this.onOpenMenu,
     this.onConnections,
     this.repository,
+    this.savedConnections,
+    this.onSelectConnection,
+    this.onRegisterLeaveGuard,
     required this.onOpenSession,
     this.onInvestigate,
     this.onOpenBotChat,
@@ -87,10 +100,258 @@ class HermesAdministrationContent extends StatefulWidget {
       _HermesAdministrationContentState();
 }
 
+/// Owns the single visit-scoped Administration-local profile selection owner
+/// and mounts its [ServerConnectionScope] above [_HermesAdministrationBody] so
+/// every pushed route and nested wide pane shares one source of profile truth
+/// without disturbing the active chat workspace.
 class _HermesAdministrationContentState
     extends State<HermesAdministrationContent> {
-  late final _healthSession = widget.controller.healthSession(
-    repository: widget.repository,
+  WorkspaceProfileNavigation? _adminProfileNavigation;
+  String? _lastWorkspaceProfileName;
+  Object? _lastDiscovery;
+  List<HermesProfile>? _confirmedRoster;
+
+  List<HermesProfile> get _availableProfiles =>
+      _confirmedRoster ?? widget.controller.discovery?.profiles ?? const [];
+
+  HermesProfile? _profileNamed(String name) =>
+      _availableProfiles.where((profile) => profile.name == name).firstOrNull;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.healthOnly) {
+      _lastWorkspaceProfileName = widget.controller.current?.scope.profileName;
+      _lastDiscovery = widget.controller.discovery;
+      _adminProfileNavigation = WorkspaceProfileNavigation(
+        profileName: _lastWorkspaceProfileName,
+        onSelect: (name) async {
+          if (_profileNamed(name) == null) return false;
+          FocusManager.instance.primaryFocus?.unfocus();
+          return true;
+        },
+      )..addListener(_navigationChanged);
+      widget.controller.addListener(_controllerChanged);
+      widget.onRegisterLeaveGuard?.call(_confirmLeaveDestination);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (!widget.healthOnly) {
+      widget.onRegisterLeaveGuard?.call(null);
+      widget.controller.removeListener(_controllerChanged);
+      _adminProfileNavigation?.removeListener(_navigationChanged);
+      _adminProfileNavigation?.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<bool> _confirmLeaveDestination() async {
+    final navigation = _adminProfileNavigation;
+    if (navigation == null) return true;
+    if (!navigation.canRequestSwitch) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Finish or discard your edits before leaving Administration.',
+            ),
+          ),
+        );
+      }
+      return false;
+    }
+    return navigation.confirmLeave();
+  }
+
+  void _navigationChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _controllerChanged() {
+    if (!mounted) return;
+    final navigation = _adminProfileNavigation;
+    if (navigation == null) return;
+    if (!identical(widget.controller.discovery, _lastDiscovery)) {
+      _lastDiscovery = widget.controller.discovery;
+      _confirmedRoster = null;
+    }
+    final workspaceName = widget.controller.current?.scope.profileName;
+    if (workspaceName != _lastWorkspaceProfileName) {
+      _lastWorkspaceProfileName = workspaceName;
+      navigation.syncExternal(workspaceName);
+    } else if (navigation.profileName == null && workspaceName != null) {
+      navigation.syncExternal(workspaceName);
+    }
+    setState(() {});
+  }
+
+  void _onRosterSynced(ProfileManagementRosterSync sync) {
+    if (!mounted) return;
+    final navigation = _adminProfileNavigation;
+    if (navigation == null) return;
+    _confirmedRoster = sync.profiles;
+    final current = navigation.profileName;
+    if (sync.mutationConfirmed &&
+        sync.renamedFrom != null &&
+        sync.renamedTo != null &&
+        sync.renamedFrom != sync.renamedTo &&
+        current == sync.renamedFrom &&
+        sync.profiles.any((p) => p.name == sync.renamedTo)) {
+      navigation.syncExternal(sync.renamedTo);
+    } else if (current != null && !sync.profiles.any((p) => p.name == current)) {
+      final workspaceName = widget.controller.current?.scope.profileName;
+      final fallback =
+          workspaceName != null &&
+              sync.profiles.any((p) => p.name == workspaceName)
+          ? workspaceName
+          : sync.profiles.any((p) => p.name == 'default')
+          ? 'default'
+          : sync.profiles.firstOrNull?.name;
+      navigation.syncExternal(fallback);
+    }
+    if (sync.mutationConfirmed) {
+      unawaited(widget.controller.refresh());
+    }
+    setState(() {});
+  }
+
+  Future<bool> _selectLocalProfile(String name, {BuildContext? anchor}) async {
+    final navigation = _adminProfileNavigation;
+    if (navigation == null) return false;
+    if (name == navigation.profileName && !navigation.hasPendingRouteSync) {
+      return true;
+    }
+    if (_profileNamed(name) == null) return false;
+    if (!navigation.canRequestSwitch) {
+      if (anchor != null && anchor.mounted) {
+        ScaffoldMessenger.of(anchor).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Finish or discard your edits before switching profiles.',
+            ),
+          ),
+        );
+      }
+      return false;
+    }
+    return navigation.switchTo(name, () async {
+      if (_profileNamed(name) == null) return false;
+      FocusManager.instance.primaryFocus?.unfocus();
+      return true;
+    });
+  }
+
+  Future<void> _pickAdminWorkspace(
+    BuildContext anchor, {
+    required WorkspacePickerMode mode,
+  }) async {
+    final navigation = _adminProfileNavigation;
+    if (navigation == null ||
+        widget.controller.switching ||
+        navigation.switching) {
+      return;
+    }
+    final connections =
+        widget.savedConnections?.call() ?? [widget.controller.connection];
+    final choice = await showWorkspacePicker(
+      anchor,
+      connections: connections,
+      connectionId: widget.controller.connection.id,
+      profiles: _availableProfiles,
+      profileName: navigation.profileName,
+      busy: widget.controller.switching || navigation.switching,
+      mode: mode,
+    );
+    if (!mounted ||
+        !anchor.mounted ||
+        choice == null ||
+        widget.controller.switching ||
+        navigation.switching) {
+      return;
+    }
+    if (choice.kind == WorkspaceChoiceKind.profile) {
+      await _selectLocalProfile(choice.id!, anchor: anchor);
+      return;
+    }
+    if (choice.kind == WorkspaceChoiceKind.connection &&
+        choice.id == widget.controller.connection.id) {
+      return;
+    }
+    if (!navigation.canRequestSwitch) {
+      ScaffoldMessenger.of(anchor).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Finish or discard your edits before switching instances.',
+          ),
+        ),
+      );
+      return;
+    }
+    if (!await navigation.confirmLeave() || !mounted) return;
+    final connection = connections
+        .where((item) => item.id == choice.id)
+        .firstOrNull;
+    if (connection != null && widget.onSelectConnection != null) {
+      await widget.onSelectConnection!(
+        connection,
+        approvedNavigation: navigation,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.healthOnly) {
+      return _HermesAdministrationBody(parent: widget);
+    }
+    final navigation = _adminProfileNavigation!;
+    final parentScope = ServerConnectionScope.scopeOf(context);
+    return ServerConnectionScope(
+      status: parentScope?.status ?? widget.controller.connectionStatus,
+      icon: parentScope?.icon ?? widget.controller.connection.icon,
+      profileNavigation: navigation,
+      onPickWorkspace: (anchor, {required mode}) =>
+          unawaited(_pickAdminWorkspace(anchor, mode: mode)),
+      child: _HermesAdministrationBody(
+        parent: widget,
+        adminProfileNavigation: navigation,
+        availableProfiles: _availableProfiles,
+        onSelectProfile: _selectLocalProfile,
+        onRosterSynced: _onRosterSynced,
+      ),
+    );
+  }
+}
+
+class _HermesAdministrationBody extends StatefulWidget {
+  const _HermesAdministrationBody({
+    required this.parent,
+    this.adminProfileNavigation,
+    this.availableProfiles = const [],
+    this.onSelectProfile,
+    this.onRosterSynced,
+  });
+
+  final HermesAdministrationContent parent;
+  final WorkspaceProfileNavigation? adminProfileNavigation;
+  final List<HermesProfile> availableProfiles;
+  final Future<bool> Function(String name, {BuildContext? anchor})?
+  onSelectProfile;
+  final ValueChanged<ProfileManagementRosterSync>? onRosterSynced;
+
+  @override
+  State<_HermesAdministrationBody> createState() =>
+      _HermesAdministrationBodyState();
+}
+
+class _HermesAdministrationBodyState extends State<_HermesAdministrationBody> {
+  HermesAdministrationContent get _parent => widget.parent;
+  ProfileWorkspaceController get _controller => _parent.controller;
+  bool get _healthOnly => _parent.healthOnly;
+  late final _healthSession = _controller.healthSession(
+    repository: _parent.repository,
   );
   late final _server = _healthSession.server;
   HealthOperatorToolsSession? _operatorTools;
@@ -102,8 +363,9 @@ class _HermesAdministrationContentState
   String? _guideOverrideKey;
   bool _guideOpen = true;
   ProfileOverviewSession? _overviewSession;
-  String? _localProfileName;
-  String? _lastWorkspaceProfileName;
+  String? _lastDisplayedProfileName;
+  String? _widePaneProfileName;
+  int _widePaneRevision = 0;
   String? _healthProfileName;
   bool _refreshingHealth = false;
   bool get _checkingProfile => _healthSession.checking(_profile?.name);
@@ -135,7 +397,7 @@ class _HermesAdministrationContentState
   }
 
   void _selectOverviewProfile() {
-    if (widget.healthOnly) return;
+    if (_healthOnly) return;
     final profile = _profile;
     if (_overviewSession?.scope == profile?.scope) return;
     _overviewSession?.removeListener(_overviewChanged);
@@ -144,7 +406,7 @@ class _HermesAdministrationContentState
         ? null
         : ProfileOverviewSession(
             profile,
-            refreshWorkspace: widget.controller.refresh,
+            refreshWorkspace: _controller.refresh,
           );
     final session = _overviewSession;
     if (session != null) {
@@ -162,24 +424,24 @@ class _HermesAdministrationContentState
     if (openEditor == null) return;
     final session = _overviewSession;
     final overviewDestination = destination.overviewDestination;
-    if (!widget.healthOnly && session != null && overviewDestination != null) {
+    if (!_healthOnly && session != null && overviewDestination != null) {
       await session.review(overviewDestination, openEditor);
     } else {
       await openEditor();
-      if (mounted && widget.healthOnly) await _refreshHealthProfile();
+      if (mounted && _healthOnly) await _refreshHealthProfile();
     }
   }
 
   void _selectHealthProfile() {
-    if (!widget.healthOnly) return;
+    if (!_healthOnly) return;
     _healthSession.select(
-      _profile == null ? null : widget.controller.current?.gateway,
+      _profile == null ? null : _controller.current?.gateway,
       checkConfiguration: true,
     );
   }
 
   Future<void> _refreshHealthProfile() {
-    final workspace = widget.controller.current;
+    final workspace = _controller.current;
     return workspace == null
         ? Future.value()
         : _healthSession.refresh(workspace.gateway, checkConfiguration: true);
@@ -189,7 +451,7 @@ class _HermesAdministrationContentState
     Future<void> Function(ProfileAdministration profile) openEditor,
   )?
   _reviewAccessCommand() {
-    final workspace = widget.controller.current;
+    final workspace = _controller.current;
     if (workspace == null || workspace.scope != _profile?.scope) return null;
     return (openEditor) =>
         _healthSession.reviewAccess(workspace.gateway, openEditor);
@@ -198,15 +460,18 @@ class _HermesAdministrationContentState
   @override
   void initState() {
     super.initState();
-    _lastWorkspaceProfileName = widget.controller.current?.scope.profileName;
-    if (widget.healthOnly) {
+    _lastDisplayedProfileName = _profile?.name;
+    _widePaneProfileName = _profile?.name;
+    _widePaneRevision = widget.adminProfileNavigation?.revision ?? 0;
+    if (_healthOnly) {
       _healthProfileName = _profile?.name;
       _operatorTools = HealthOperatorToolsSession(_server);
     }
-    widget.controller.addListener(_workspaceChanged);
+    _controller.addListener(_workspaceChanged);
+    widget.adminProfileNavigation?.addListener(_adminProfileChanged);
     _selectHealthProfile();
     _selectOverviewProfile();
-    if (widget.healthOnly) {
+    if (_healthOnly) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           unawaited(_healthSession.health.refreshDiagnostics());
@@ -216,42 +481,75 @@ class _HermesAdministrationContentState
     }
   }
 
-  void _workspaceChanged() {
-    if (!mounted) return;
-    final workspaceName = widget.controller.current?.scope.profileName;
-    if (workspaceName != _lastWorkspaceProfileName) {
-      _lastWorkspaceProfileName = workspaceName;
-      _localProfileName = null;
-    }
+  @override
+  void didUpdateWidget(covariant _HermesAdministrationBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncProfileState(notify: false);
+  }
+
+  void _syncProfileState({bool notify = true}) {
     final name = _profile?.name;
-    if (widget.healthOnly && name != _healthProfileName) {
+    final navigation = widget.adminProfileNavigation;
+    if (!_healthOnly && navigation != null) {
+      if (navigation.revision != _widePaneRevision) {
+        _widePaneRevision = navigation.revision;
+        _widePaneProfileName = name;
+      } else if (_widePaneProfileName == null && name != null) {
+        _widePaneProfileName = name;
+      } else if (_widePaneProfileName != null &&
+          !widget.availableProfiles.any(
+            (p) => p.name == _widePaneProfileName,
+          )) {
+        _widePaneProfileName = name;
+      }
+    }
+    if (_healthOnly && name != _healthProfileName) {
       _healthProfileName = name;
       _selectHealthProfile();
     }
+    if (name != _lastDisplayedProfileName) {
+      _lastDisplayedProfileName = name;
+      _guideOverrideKey = null;
+      _behaviorInitialField = null;
+    }
     _selectOverviewProfile();
-    _guideOverrideKey = null;
-    _behaviorInitialField = null;
-    setState(() {});
+    if (notify && mounted) setState(() {});
   }
 
-  void _selectAdminProfile(String choice) {
-    if (choice == _profile?.name) return;
-    if (widget.controller.discovery?.named(choice) == null) return;
-    _localProfileName = choice;
-    _guideOverrideKey = null;
-    _behaviorInitialField = null;
-    _selectOverviewProfile();
-    setState(() {});
+  void _adminProfileChanged() {
+    if (!mounted) return;
+    _syncProfileState();
+  }
+
+  void _workspaceChanged() {
+    if (!mounted) return;
+    _syncProfileState();
+  }
+
+  Future<bool> _confirmWidePaneLeave() async {
+    final navigation = widget.adminProfileNavigation;
+    if (navigation == null) return true;
+    if (!navigation.canRequestSwitch) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Finish or discard your edits before switching sections.',
+          ),
+        ),
+      );
+      return false;
+    }
+    return navigation.confirmLeave();
   }
 
   ProfileDiagnosticsController? _checksForCurrentProfile() {
-    final workspace = widget.controller.current;
+    final workspace = _controller.current;
     if (workspace == null || workspace.scope != _profile?.scope) return null;
     return _healthSession.checksFor(workspace.gateway);
   }
 
   Future<void> _refresh() async {
-    if (!widget.healthOnly) {
+    if (!_healthOnly) {
       final session = _overviewSession;
       if (session != null) {
         await Future.wait([
@@ -264,7 +562,7 @@ class _HermesAdministrationContentState
           }
         }
       } else {
-        await widget.controller.refresh();
+        await _controller.refresh();
       }
       return;
     }
@@ -272,11 +570,9 @@ class _HermesAdministrationContentState
     setState(() => _refreshingHealth = true);
     try {
       await Future.wait([
-        widget.controller.refresh(),
+        _controller.refresh(),
         _refreshHealthProfile(),
-        widget.controller
-            .hostResources(repository: widget.repository)
-            .refresh(),
+        _controller.hostResources(repository: _parent.repository).refresh(),
         if (_operatorTools case final tools?) tools.refresh(),
       ]);
     } catch (error) {
@@ -291,7 +587,8 @@ class _HermesAdministrationContentState
   final _searchInput = TextEditingController();
   @override
   void dispose() {
-    widget.controller.removeListener(_workspaceChanged);
+    _controller.removeListener(_workspaceChanged);
+    widget.adminProfileNavigation?.removeListener(_adminProfileChanged);
     _overviewSession?.removeListener(_overviewChanged);
     _overviewSession?.dispose();
     _operatorTools?.dispose();
@@ -300,34 +597,40 @@ class _HermesAdministrationContentState
   }
 
   ProfileAdministration? get _profile {
-    final discovery = widget.controller.discovery;
-    final workspaceName = widget.controller.current?.scope.profileName;
-    final localName = !widget.healthOnly ? _localProfileName : null;
-    final name = localName != null && discovery?.named(localName) != null
-        ? localName
-        : workspaceName;
-    if (name == null || discovery?.named(name) == null) {
-      return null;
+    if (_healthOnly) {
+      final discovery = _controller.discovery;
+      final workspaceName = _controller.current?.scope.profileName;
+      if (workspaceName == null || discovery?.named(workspaceName) == null) {
+        return null;
+      }
+      return _server.profile(workspaceName);
     }
-    return _server.profile(name);
+    final profiles = widget.availableProfiles;
+    final selected = widget.adminProfileNavigation?.profileName;
+    if (selected != null && profiles.any((p) => p.name == selected)) {
+      return _server.profile(selected);
+    }
+    final workspaceName = _controller.current?.scope.profileName;
+    if (workspaceName != null && profiles.any((p) => p.name == workspaceName)) {
+      return _server.profile(workspaceName);
+    }
+    return null;
   }
 
   Future<void> _manageProfiles() async {
-    final controller = widget.controller;
     final archiveProfile = _profile ?? _server.profile('default');
     await adminPush(
       context,
       (context) => AdminProfilesPage(
         createSession: () => ProfilesManagementSession(
           server: _server,
+          onRosterSynced: widget.onRosterSynced,
           openProfile: (name) async {
-            final opened = await controller.switchProfile(name);
-            if (opened && mounted) {
-              _localProfileName = null;
-              _selectOverviewProfile();
-              setState(() {});
+            final select = widget.onSelectProfile;
+            if (select != null) {
+              return select(name);
             }
-            return opened;
+            return _controller.switchProfile(name);
           },
         ),
         footer: _AdminProfileArchiveHost(profile: archiveProfile),
@@ -340,34 +643,44 @@ class _HermesAdministrationContentState
     ProfileAdministration profile,
     String key,
     Widget Function(BuildContext, ProfileAdministration) builder,
-  ) {
-    if (!widget.healthOnly && WingWindowLayout.of(context).isTwoPane) {
+  ) async {
+    if (!_healthOnly && WingWindowLayout.of(context).isTwoPane) {
+      if ((_wideDetailKey ?? 'models') == key && _wideDetailBuilder != null) {
+        return;
+      }
+      if (!await _confirmWidePaneLeave() || !mounted) return;
       setState(() {
         _wideDetailKey = key;
         _wideDetailBuilder = builder;
         _guideOverrideKey = null;
         if (key != 'behavior') _behaviorInitialField = null;
       });
-      return Future.value();
+      return;
     }
-    return adminPushProfile(context, profile, builder);
+    await adminPushProfile(context, profile, builder);
   }
 
   Future<void> _openBehaviorSubSection(
     ProfileAdministration profile,
     String subKey, {
     String? initialField,
-  }) {
-    if (!widget.healthOnly && WingWindowLayout.of(context).supportsInspector) {
+  }) async {
+    if (!_healthOnly && WingWindowLayout.of(context).supportsInspector) {
+      if (_wideDetailKey == 'behavior' &&
+          _behaviorSubKey == subKey &&
+          _behaviorInitialField == initialField) {
+        return;
+      }
+      if (!await _confirmWidePaneLeave() || !mounted) return;
       setState(() {
         _wideDetailKey = 'behavior';
         _behaviorSubKey = subKey;
         _behaviorInitialField = initialField;
         _guideOverrideKey = null;
       });
-      return Future.value();
+      return;
     }
-    return adminPushProfile(
+    await adminPushProfile(
       context,
       profile,
       (context, selected) => _buildBehaviorSubSectionEditor(
@@ -519,11 +832,20 @@ class _HermesAdministrationContentState
                         child: StudioButtonPress(
                           child: InkWell(
                             key: ValueKey('admin-behavior-sub-${item.key}'),
-                            onTap: () => setState(() {
-                              _behaviorSubKey = item.key;
-                              _behaviorInitialField = null;
-                              _guideOverrideKey = null;
-                            }),
+                            onTap: () => unawaited(() async {
+                              if (_behaviorSubKey == item.key &&
+                                  _behaviorInitialField == null) {
+                                return;
+                              }
+                              if (!await _confirmWidePaneLeave() || !mounted) {
+                                return;
+                              }
+                              setState(() {
+                                _behaviorSubKey = item.key;
+                                _behaviorInitialField = null;
+                                _guideOverrideKey = null;
+                              });
+                            }()),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 12,
@@ -588,7 +910,9 @@ class _HermesAdministrationContentState
   }
 
   Widget _selector({bool manage = false}) {
-    final profiles = widget.controller.discovery?.profiles ?? [];
+    final profiles = _healthOnly
+        ? (_controller.discovery?.profiles ?? const <HermesProfile>[])
+        : widget.availableProfiles;
     final name = _profile?.name;
     final colors = Theme.of(context).colorScheme;
     final manageAction = manage
@@ -620,11 +944,16 @@ class _HermesAdministrationContentState
           )
         : ProfileSelector(
             profiles: profiles,
-            createColors: widget.controller.createProfileColors,
+            createColors: _controller.createProfileColors,
             selectedProfile: name,
             padding: EdgeInsets.zero,
             trailing: manageAction,
-            onSelected: _selectAdminProfile,
+            onSelected: (choice) {
+              final select = widget.onSelectProfile;
+              if (select != null) {
+                unawaited(select(choice, anchor: context));
+              }
+            },
           );
     if (!manage || profiles.isNotEmpty) return selector;
     return Row(
@@ -636,15 +965,17 @@ class _HermesAdministrationContentState
   }
 
   Future<void> _identity(ProfileAdministration profile) async {
-    final controller = widget.controller;
-    final changed = await showAdminIdentityEditor(
-      context,
-      createSession: () => ProfileIdentityEditSession(profile),
-    );
-    if (changed &&
-        mounted &&
-        identical(controller, widget.controller) &&
-        _profile?.scope == profile.scope) {
+    final controller = _controller;
+    final changed =
+        await adminPushProfile<bool>(
+          context,
+          profile,
+          (context, selected) => AdminIdentityPage(
+            createSession: () => ProfileIdentityEditSession(selected),
+          ),
+        ) ??
+        false;
+    if (changed && mounted && identical(controller, _controller)) {
       await controller.refresh();
     }
   }
@@ -671,11 +1002,11 @@ class _HermesAdministrationContentState
   }) => profileConnectionsPage(
     profile,
     initialFilter: initialFilter,
-    onOpenDraft: widget.onOpenConnectionDraft == null
+    onOpenDraft: _parent.onOpenConnectionDraft == null
         ? null
-        : (prompt) => widget.onOpenConnectionDraft!(profile.scope, prompt),
+        : (prompt) => _parent.onOpenConnectionDraft!(profile.scope, prompt),
     wrapNavigation: _pushWithGuide,
-    authHealthStore: widget.controller.providerAuthHealth,
+    authHealthStore: _controller.providerAuthHealth,
   );
 
   Widget _menu(String title, String scope, List<Widget> rows) => AdminPage(
@@ -723,7 +1054,7 @@ class _HermesAdministrationContentState
       Icons.person_outline,
       p == null
           ? null
-          : () => !widget.healthOnly &&
+          : () => !_healthOnly &&
                     WingWindowLayout.of(context).supportsInspector
                 ? _openAdminSection(
                     p,
@@ -779,11 +1110,11 @@ class _HermesAdministrationContentState
                 (context, profile) => profileCapabilitiesPage(
                   context,
                   profile,
-                  openCardsChat: widget.openCardsChat,
-                  onRunPluginCommand: widget.onRunPluginCommand == null
+                  openCardsChat: _parent.openCardsChat,
+                  onRunPluginCommand: _parent.onRunPluginCommand == null
                       ? null
                       : (owner, prompt) {
-                          widget.onRunPluginCommand!(owner, prompt);
+                          _parent.onRunPluginCommand!(owner, prompt);
                           if (navigator.mounted) {
                             navigator.popUntil((route) => route == root);
                           }
@@ -808,11 +1139,11 @@ class _HermesAdministrationContentState
                 'plugins',
                 (context, profile) => AdminPluginsPage(
                   createSession: () => ProfilePluginsSession(profile),
-                  openCardsChat: widget.openCardsChat,
-                  onRunPluginCommand: widget.onRunPluginCommand == null
+                  openCardsChat: _parent.openCardsChat,
+                  onRunPluginCommand: _parent.onRunPluginCommand == null
                       ? null
                       : (owner, prompt) {
-                          widget.onRunPluginCommand!(owner, prompt);
+                          _parent.onRunPluginCommand!(owner, prompt);
                           if (navigator.mounted) {
                             navigator.popUntil((route) => route == root);
                           }
@@ -837,20 +1168,20 @@ class _HermesAdministrationContentState
                 'scheduled-tasks',
                 (context, profile) => AdminScheduledTasksPage(
                   profile: profile,
-                  onInvestigate: widget.onInvestigate == null
+                  onInvestigate: _parent.onInvestigate == null
                       ? null
                       : (request) {
-                          widget.onInvestigate!(request);
+                          _parent.onInvestigate!(request);
                           if (navigator.mounted) {
                             navigator.popUntil((route) => route == root);
                           }
                         },
                   acquireController: () => ScheduledTasksController.acquire(
                     profile,
-                    widget.controller.preferences,
+                    _controller.preferences,
                   ),
                   onOpenSession: (key) async {
-                    await widget.onOpenSession(key);
+                    await _parent.onOpenSession(key);
                     if (navigator.mounted) {
                       navigator.popUntil((route) => route == root);
                     }
@@ -949,7 +1280,7 @@ class _HermesAdministrationContentState
                       initialField: field.key,
                     );
                   }
-                  if (!widget.healthOnly &&
+                  if (!_healthOnly &&
                       WingWindowLayout.of(context).supportsInspector) {
                     return _openAdminSection(
                       p,
@@ -978,7 +1309,7 @@ class _HermesAdministrationContentState
       Icons.auto_awesome_outlined,
       p == null
           ? null
-          : () => !widget.healthOnly &&
+          : () => !_healthOnly &&
                     WingWindowLayout.of(context).supportsInspector
                 ? _openAdminSection(
                     p,
@@ -999,7 +1330,7 @@ class _HermesAdministrationContentState
       Icons.download_outlined,
       p == null
           ? null
-          : () => !widget.healthOnly &&
+          : () => !_healthOnly &&
                     WingWindowLayout.of(context).supportsInspector
                 ? _openAdminSection(
                     p,
@@ -1024,7 +1355,7 @@ class _HermesAdministrationContentState
       Icons.link,
       p == null
           ? null
-          : () => !widget.healthOnly &&
+          : () => !_healthOnly &&
                     WingWindowLayout.of(context).supportsInspector
                 ? _openAdminSection(
                     p,
@@ -1159,38 +1490,38 @@ class _HermesAdministrationContentState
 
   @override
   Widget build(BuildContext context) {
-    if (widget.healthOnly) {
+    if (_healthOnly) {
       return ListenableBuilder(
         listenable: Listenable.merge([
-          widget.controller,
+          _controller,
           _healthSession.health,
           _healthSession,
         ]),
         builder: (context, _) => AdminHealthContent(
           health: _healthSession.health,
-          hostResources: widget.controller.hostResources(
-            repository: widget.repository,
+          hostResources: _controller.hostResources(
+            repository: _parent.repository,
           ),
           operatorTools: _operatorTools,
           persistenceError: _healthSession.persistenceError,
           profile: _profile,
-          chatController: widget.controller,
+          chatController: _controller,
           onOpenSession: (key) async {
             final root = ModalRoute.of(context);
             final navigator = Navigator.of(context);
-            await widget.onOpenSession(key);
+            await _parent.onOpenSession(key);
             if (navigator.mounted) {
               navigator.popUntil((route) => route == root);
             }
           },
-          onCheckProfile: _checkingProfile || widget.controller.switching
+          onCheckProfile: _checkingProfile || _controller.switching
               ? null
               : _refreshHealthProfile,
           checkingProfile: _checkingProfile,
           profileCheckedAt: _healthSession.checkedAt(_profile?.name),
           accessChecks: _checksForCurrentProfile,
           onReviewAccess: _reviewAccessCommand(),
-          onConnections: widget.onConnections,
+          onConnections: _parent.onConnections,
           onRefresh: _refresh,
           onOpenDestination: (title) async {
             final destination = _destinations(
@@ -1204,9 +1535,21 @@ class _HermesAdministrationContentState
       );
     }
     final profile = _profile;
+    final widePaneProfile = profile == null
+        ? null
+        : (_widePaneProfileName != null &&
+              widget.availableProfiles.any(
+                (item) => item.name == _widePaneProfileName,
+              ))
+        ? _server.profile(_widePaneProfileName!)
+        : profile;
     final windowLayout = WingWindowLayout.of(context);
     final tokens = WingTokens.of(context);
-    final overviewPane = profile == null
+    if (profile != null && _overviewSession?.scope != profile.scope) {
+      _selectOverviewProfile();
+    }
+    final overviewSession = _overviewSession;
+    final overviewPane = profile == null || overviewSession == null
         ? ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -1222,8 +1565,12 @@ class _HermesAdministrationContentState
           )
         : AdminProfileOverview(
             key: ValueKey(profile.scope.storageNamespace),
-            metadata: widget.controller.discovery?.named(profile.name),
-            session: _overviewSession!,
+            metadata:
+                widget.availableProfiles
+                    .where((item) => item.name == profile.name)
+                    .firstOrNull ??
+                _controller.discovery?.named(profile.name),
+            session: overviewSession,
             selector: _selector(manage: true),
             search: _searchField(),
             searchResults: _searchResults(profile),
@@ -1244,7 +1591,7 @@ class _HermesAdministrationContentState
                 child: IconButton(
                   tooltip: 'Open navigation menu',
                   icon: const Icon(Icons.menu),
-                  onPressed: widget.onOpenMenu,
+                  onPressed: _parent.onOpenMenu,
                 ),
               ),
         title: const Text('Administration'),
@@ -1252,8 +1599,8 @@ class _HermesAdministrationContentState
           label: _server.connectionLabel,
           suffix: profile?.name,
           style: Theme.of(context).textTheme.bodySmall,
-          icon: widget.controller.connection.icon,
-          status: widget.controller.connectionStatus,
+          icon: _controller.connection.icon,
+          status: _controller.connectionStatus,
         ),
         actions: [
           if (windowLayout.isTwoPane)
@@ -1277,20 +1624,22 @@ class _HermesAdministrationContentState
       ),
       body: StudioLoadingRegion(
         available: profile != null,
-        busy: widget.controller.switching,
+        busy:
+            _controller.switching ||
+            (widget.adminProfileNavigation?.switching ?? false),
         label: 'Switching profile',
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             WorkspaceConnectionStatus(
-              status: widget.controller.connectionStatus,
+              status: _controller.connectionStatus,
             ),
-            if (widget.controller.error != null)
+            if (_controller.error != null)
               ListTile(
-                title: StudioError(widget.controller.error!),
+                title: StudioError(_controller.error!),
                 trailing: StudioButtonPress(
                   child: TextButton(
-                    onPressed: widget.controller.resumeConnection,
+                    onPressed: _controller.resumeConnection,
                     child: const Text('Retry'),
                   ),
                 ),
@@ -1315,7 +1664,10 @@ class _HermesAdministrationContentState
                           ),
                         ),
                         if (isWideBehavior) ...[
-                          _buildWideBehaviorSubmenu(context, profile),
+                          _buildWideBehaviorSubmenu(
+                            context,
+                            widePaneProfile ?? profile,
+                          ),
                           Expanded(
                             child: ColoredBox(
                               key: const ValueKey('admin-wide-behavior-editor'),
@@ -1326,22 +1678,21 @@ class _HermesAdministrationContentState
                                   constraints: BoxConstraints(
                                     maxWidth: windowLayout.maxReadingWidth,
                                   ),
-                                  child: Navigator(
+                                  child: _WideAdminPaneNavigator(
                                     key: ValueKey((
                                       'admin-wide-behavior-editor',
-                                      profile.scope.storageNamespace,
+                                      (widePaneProfile ?? profile)
+                                          .scope
+                                          .storageNamespace,
                                       _behaviorSubKey,
                                       _behaviorInitialField,
                                     )),
-                                    onGenerateRoute: (_) =>
-                                        MaterialPageRoute<void>(
-                                          builder: (_) =>
-                                              _buildBehaviorSubSectionEditor(
-                                                profile,
-                                                _behaviorSubKey,
-                                                initialField:
-                                                    _behaviorInitialField,
-                                              ),
+                                    navigation: widget.adminProfileNavigation!,
+                                    builder: (_) =>
+                                        _buildBehaviorSubSectionEditor(
+                                          widePaneProfile ?? profile,
+                                          _behaviorSubKey,
+                                          initialField: _behaviorInitialField,
                                         ),
                                   ),
                                 ),
@@ -1350,29 +1701,30 @@ class _HermesAdministrationContentState
                           ),
                         ] else
                           Expanded(
-                            child: Navigator(
+                            child: _WideAdminPaneNavigator(
                               key: ValueKey((
                                 'admin-wide-detail',
-                                profile.scope.storageNamespace,
+                                (widePaneProfile ?? profile)
+                                    .scope
+                                    .storageNamespace,
                                 _wideDetailKey ?? 'models',
                               )),
-                              onGenerateRoute: (_) => MaterialPageRoute<void>(
-                                builder: (detailContext) =>
-                                    (_wideDetailBuilder ??
-                                    (ctx, p) => AdminDefaultsPage(profile: p))(
-                                      detailContext,
-                                      profile,
-                                    ),
-                              ),
+                              navigation: widget.adminProfileNavigation!,
+                              builder: (detailContext) =>
+                                  (_wideDetailBuilder ??
+                                  (ctx, p) => AdminDefaultsPage(profile: p))(
+                                    detailContext,
+                                    widePaneProfile ?? profile,
+                                  ),
                             ),
                           ),
                         if (supportsInspector && _guideOpen)
                           AdminHermesGuidePane(
                             entry: adminHermesGuideFor(_activeGuideKey),
                             onClose: () => setState(() => _guideOpen = false),
-                            onAskHermes: widget.onOpenBotChat == null
+                            onAskHermes: _parent.onOpenBotChat == null
                                 ? null
-                                : () => widget.onOpenBotChat!(profile.name),
+                                : () => _parent.onOpenBotChat!(profile.name),
                           ),
                       ],
                     )
@@ -1388,6 +1740,47 @@ class _HermesAdministrationContentState
       child: Focus(autofocus: true, child: scaffold),
     );
   }
+}
+
+/// Nested wide-pane navigator that registers its routes with [navigation] so
+/// dirty-editor leave guards and settings flushes protect wide-layout pane,
+/// profile, and connection switches.
+class _WideAdminPaneNavigator extends StatefulWidget {
+  const _WideAdminPaneNavigator({
+    super.key,
+    required this.navigation,
+    required this.builder,
+  });
+
+  final WorkspaceProfileNavigation navigation;
+  final WidgetBuilder builder;
+
+  @override
+  State<_WideAdminPaneNavigator> createState() =>
+      _WideAdminPaneNavigatorState();
+}
+
+class _WideAdminPaneNavigatorState extends State<_WideAdminPaneNavigator> {
+  late final WorkspaceRouteObserver _observer = WorkspaceRouteObserver(
+    widget.navigation,
+  );
+
+  @override
+  void dispose() {
+    _observer.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Navigator(
+    observers: [_observer],
+    onGenerateRoute: (_) => MaterialPageRoute<void>(
+      builder: (detailContext) => AdminRouteScopeProvider(
+        scope: AdminRouteScope.followingProfile,
+        child: widget.builder(detailContext),
+      ),
+    ),
+  );
 }
 
 /// The dedicated Health destination keeps the same retained observations and

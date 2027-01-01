@@ -713,7 +713,17 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   (ProfileWorkspaceController, ChatReadingFocus)? _renderedReadingFocus;
   final _composer = SkillComposerController();
-  final _profileNavigation = WorkspaceProfileNavigation();
+  late final _profileNavigation = WorkspaceProfileNavigation(
+    onSelect: (name) {
+      _cancelVoice();
+      FocusManager.instance.primaryFocus?.unfocus();
+      controller.cancelNotificationOpen();
+      return controller.switchProfile(
+        name,
+        resetNavigation: _destination == AppDestination.chats,
+      );
+    },
+  );
   final _composerFocus = FocusNode();
   final _chatSearchFocus = FocusNode();
   _SteerError? _steerError;
@@ -1883,6 +1893,34 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       });
       return;
     }
+    if (!_profileNavigation.canRequestSwitch) {
+      ScaffoldMessenger.of(anchor).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Finish or discard your edits before switching instances.',
+          ),
+        ),
+      );
+      return;
+    }
+    if (!await _profileNavigation.confirmLeave() || !mounted) return;
+    final connection = widget.savedConnections
+        ?.call()
+        .where((connection) => connection.id == choice.id)
+        .firstOrNull;
+    if (connection != null) {
+      await _switchToConnection(
+        connection,
+        approvedNavigation: _profileNavigation,
+      );
+    }
+  }
+
+  Future<void> _switchToConnection(
+    SavedConnection connection, {
+    WorkspaceProfileNavigation? approvedNavigation,
+  }) async {
+    if (!mounted) return;
     // Connection changes leave this workspace; respect editor guards first.
     final navigator = Navigator.of(context);
     final root = ModalRoute.of(context);
@@ -1893,7 +1931,14 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         return true;
       });
       if (top == root) break;
-      if (top == null || top!.popDisposition != RoutePopDisposition.pop) {
+      final currentTop = top;
+      if (currentTop == null) return;
+      final approved =
+          approvedNavigation != null &&
+          currentTop is ModalRoute<dynamic> &&
+          (approvedNavigation.hasLeaveGuard(currentTop) ||
+              approvedNavigation.isInternalBackRoute(currentTop));
+      if (currentTop.popDisposition != RoutePopDisposition.pop && !approved) {
         await navigator.maybePop();
         return;
       }
@@ -1902,11 +1947,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     if (!mounted) return;
     _cancelVoice();
     FocusManager.instance.primaryFocus?.unfocus();
-    final connection = widget.savedConnections
-        ?.call()
-        .where((connection) => connection.id == choice.id)
-        .firstOrNull;
-    if (connection != null && widget.onSelectConnection != null) {
+    if (widget.onSelectConnection != null) {
       await _run(() => widget.onSelectConnection!(connection, _destination));
     }
   }
@@ -2032,15 +2073,38 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     };
   }
 
+  Future<bool> Function()? _administrationLeaveGuard;
+
+  Future<bool> _requestDestination(
+    AppDestination target, {
+    bool leaveConversation = false,
+  }) async {
+    if (_destination == AppDestination.administration &&
+        target != AppDestination.administration) {
+      final guard = _administrationLeaveGuard;
+      if (guard != null && (!await guard() || !mounted)) return false;
+    }
+    if (leaveConversation) {
+      _leaveConversation(target);
+    } else {
+      _selectDestination(target);
+    }
+    return true;
+  }
+
   void _focusWorkspaceSearch() {
     final activeChat = controller.notificationChat ?? controller.current?.chat;
     if (_showsInlineConversation && activeChat != null) {
       unawaited(_openFind(activeChat));
     } else {
-      if (_destination != AppDestination.chats) {
-        _selectDestination(AppDestination.chats);
-      }
-      _chatSearchFocus.requestFocus();
+      unawaited(() async {
+        if (_destination != AppDestination.chats) {
+          if (!await _requestDestination(AppDestination.chats) || !mounted) {
+            return;
+          }
+        }
+        _chatSearchFocus.requestFocus();
+      }());
     }
   }
 
@@ -2061,13 +2125,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             ? () => setState(() => _railCollapsed = !_railCollapsed)
             : null,
         onSearch: _focusWorkspaceSearch,
-        onSelected: (destination) {
-          if (destination == AppDestination.chats) {
-            _leaveConversation(AppDestination.chats);
-          } else {
-            _selectDestination(destination);
-          }
-        },
+        onSelected: (destination) => unawaited(
+          _requestDestination(
+            destination,
+            leaveConversation: destination == AppDestination.chats,
+          ),
+        ),
       ),
     );
   }
@@ -2309,11 +2372,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       onSelectDestinationIndex: (index) {
         if (index < 0 || index >= AppDestination.values.length) return;
         final target = AppDestination.values[index];
-        if (target == AppDestination.chats) {
-          _leaveConversation(AppDestination.chats);
-        } else {
-          _selectDestination(target);
-        }
+        unawaited(
+          _requestDestination(
+            target,
+            leaveConversation: target == AppDestination.chats,
+          ),
+        );
       },
       child: child,
     );
@@ -4587,6 +4651,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       context,
       chat,
       chat.model,
+      chat.provider,
       observation,
       chat.fastMode,
       chat.reasoningEffort,
@@ -4599,6 +4664,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     final controls = ChatIntelligenceButton(
       key: ValueKey(('chat-intelligence', chat.key)),
       model: chat.model ?? 'Model',
+      provider: chat.provider,
       observation: observation,
       fastMode: chat.fastMode,
       onReasoningChanged: (effort) =>
@@ -5959,13 +6025,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         access: controller.access,
         connectionStatus: controller.connectionStatus,
         badges: _destinationBadges(healthAlerts),
-        onSelected: (destination) {
-          if (destination == AppDestination.chats) {
-            _leaveConversation(AppDestination.chats);
-          } else {
-            _selectDestination(destination);
-          }
-        },
+        onSelected: (destination) => unawaited(
+          _requestDestination(
+            destination,
+            leaveConversation: destination == AppDestination.chats,
+          ),
+        ),
       ),
     ),
   );
@@ -6305,6 +6370,14 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                       onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
                       key: ValueKey(controller.connectionIdentity),
                       controller: controller,
+                      savedConnections: widget.savedConnections,
+                      onRegisterLeaveGuard: (guard) =>
+                          _administrationLeaveGuard = guard,
+                      onSelectConnection: (connection, {approvedNavigation}) =>
+                          _switchToConnection(
+                            connection,
+                            approvedNavigation: approvedNavigation,
+                          ),
                       onInvestigate: (request) =>
                           unawaited(openTaskInvestigation(request)),
                       onOpenBotChat: (profileName) => unawaited(

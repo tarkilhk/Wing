@@ -1,3 +1,4 @@
+import 'admin_navigation.dart';
 export 'admin_navigation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -33,34 +34,48 @@ class AdminPage extends StatelessWidget {
     this.floatingActionButton,
   });
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: WingAppBar(
-      context: context,
+  Widget build(BuildContext context) {
+    final connectionStatus = ServerConnectionScope.of(context);
+    final routeScope = AdminRouteScopeProvider.of(context);
+    final effectivePickerMode =
+        pickerMode ??
+        switch (routeScope) {
+          AdminRouteScope.followingProfile =>
+            WorkspacePickerMode.connectionAndProfile,
+          AdminRouteScope.connection ||
+          AdminRouteScope.capturedProfile => WorkspacePickerMode.connections,
+          null => null,
+        };
+    return Scaffold(
+      appBar: WingAppBar(
+        context: context,
 
-      title: Text(title, maxLines: 6, softWrap: true),
-      actions: actions,
-      contextActions: contextActions,
-      contextRow: ServerConnectionScope.of(context) == null
-          ? Text(scope, style: Theme.of(context).textTheme.bodySmall)
-          : ServerConnectionLabel(
-              label: scope,
-              pickerMode: pickerMode,
-              includeProfiles:
-                  scope != ServerConnectionScope.of(context)?.label,
-              status: ServerConnectionScope.of(context),
+        title: Text(title, maxLines: 6, softWrap: true),
+        actions: actions,
+        contextActions: contextActions,
+        contextRow: connectionStatus == null
+            ? Text(scope, style: Theme.of(context).textTheme.bodySmall)
+            : ServerConnectionLabel(
+                label: scope,
+                pickerMode: effectivePickerMode,
+                includeProfiles: routeScope == null
+                    ? scope != connectionStatus.label
+                    : routeScope == AdminRouteScope.followingProfile,
+                status: connectionStatus,
+              ),
+      ),
+      bottomNavigationBar: bottomNavigationBar == null
+          ? null
+          : Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(context).bottom,
+              ),
+              child: bottomNavigationBar,
             ),
-    ),
-    bottomNavigationBar: bottomNavigationBar == null
-        ? null
-        : Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewInsetsOf(context).bottom,
-            ),
-            child: bottomNavigationBar,
-          ),
-    floatingActionButton: floatingActionButton,
-    body: child,
-  );
+      floatingActionButton: floatingActionButton,
+      body: child,
+    );
+  }
 }
 
 class AdminGroup extends StatelessWidget {

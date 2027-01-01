@@ -7,6 +7,7 @@ import '../../models/settings_edit.dart';
 import '../../services/administration_repository.dart';
 import '../../services/settings_edit_session.dart';
 import '../../widgets/compact_switch.dart';
+import '../../widgets/dirty_editor_guard.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_capacity_meter.dart';
 import '../../widgets/studio_error.dart';
@@ -48,8 +49,6 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   String? get _error => state.error;
   bool get _saving => state.saving;
   bool get _loading => state.loading;
-  bool _leave = false;
-  bool _closing = false;
   bool _customLiveVoice = false;
   String? _visibleError;
   final _anchors = <String, GlobalKey>{};
@@ -141,43 +140,32 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
     super.dispose();
   }
 
-  Future<void> _close() async {
-    if (_closing) {
-      return;
-    }
-    _closing = true;
-    try {
-      FocusScope.of(context).unfocus();
+  Future<bool> _confirmLeave() async {
+    FocusScope.of(context).unfocus();
+    if (_dirty || _saving) {
+      if (!state.uncertain && !_fields.any((item) => item.conflicted)) {
+        await session.save();
+      }
+      if (!mounted) {
+        return false;
+      }
       if (_dirty || _saving) {
-        if (!state.uncertain && !_fields.any((item) => item.conflicted)) {
-          await session.save();
+        if (_error != null) {
+          revealAdminNotice(context, _noticeAnchor);
         }
-        if (!mounted) {
-          return;
-        }
-        if (_dirty || _saving) {
-          if (_error != null) {
-            revealAdminNotice(context, _noticeAnchor);
-          }
-          if (!await adminConfirm(
-            context,
-            'Discard edits?',
-            'Your unsaved changes to ${_profile.name} will be discarded.',
-            action: 'Discard',
-            actionIcon: Icons.delete_outline,
-            destructive: true,
-          )) {
-            return;
-          }
+        if (!await adminConfirm(
+          context,
+          'Discard edits?',
+          'Your unsaved changes to ${_profile.name} will be discarded.',
+          action: 'Discard',
+          actionIcon: Icons.delete_outline,
+          destructive: true,
+        )) {
+          return false;
         }
       }
-      if (mounted) {
-        setState(() => _leave = true);
-        Navigator.pop(context);
-      }
-    } finally {
-      _closing = false;
     }
+    return mounted;
   }
 
   void _retrySave() {
@@ -673,13 +661,10 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
     listenable: session,
     builder: (context, _) {
       _syncInputs();
-      return PopScope(
-        canPop: _leave || (!_dirty && !_saving),
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) {
-            _close();
-          }
-        },
+      return DirtyEditorGuard(
+        dirty: _dirty,
+        busy: _saving,
+        onLeave: _confirmLeave,
         child: AdminPage(
           title: widget.title,
           scope: _profile.label,

@@ -1,3 +1,4 @@
+import '../../widgets/dirty_editor_guard.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/studio_form_actions.dart';
@@ -284,7 +285,7 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
   Future<void> _edit() async {
     final editor = _session.openEditor(_route);
     try {
-      await adminPush(
+      await adminPushCapturedProfile(
         context,
         (_) =>
             AdminSkillEditor(session: _session, route: editor, detail: _route),
@@ -513,6 +514,7 @@ class AdminSkillEditor extends StatefulWidget {
 }
 
 class _AdminSkillEditorState extends State<AdminSkillEditor> {
+  final _guardKey = GlobalKey<DirtyEditorGuardState>();
   late final _session = widget.session;
   late final _route = widget.route;
   late final _detail = widget.detail;
@@ -524,22 +526,20 @@ class _AdminSkillEditorState extends State<AdminSkillEditor> {
     super.dispose();
   }
 
-  Future<void> _close() async {
-    if (await _session.requestClose(
-          _route,
-          () => adminConfirm(
-            context,
-            'Discard instruction edits?',
-            'The unsaved instructions will be discarded.',
-            action: 'Discard',
+  Future<bool> _confirmLeave() => _session.requestClose(
+    _route,
+    () => adminConfirm(
+      context,
+      'Discard instruction edits?',
+      'The unsaved instructions will be discarded.',
+      action: 'Discard',
+      actionIcon: Icons.delete_outline,
+      destructive: true,
+    ),
+  );
 
-            actionIcon: Icons.delete_outline,
-            destructive: true,
-          ),
-        ) &&
-        mounted) {
-      Navigator.pop(context);
-    }
+  Future<void> _close() async {
+    await _guardKey.currentState?.requestClose();
   }
 
   Future<void> _save() async {
@@ -556,11 +556,11 @@ class _AdminSkillEditorState extends State<AdminSkillEditor> {
     listenable: _session,
     builder: (context, _) {
       final state = _session.state;
-      return PopScope(
-        canPop: state.canPopEditor,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) _close();
-        },
+      return DirtyEditorGuard(
+        key: _guardKey,
+        dirty: !state.canPopEditor && !state.busy,
+        busy: state.busy,
+        onLeave: _confirmLeave,
         child: AdminPage(
           title: 'Edit ${_route.name}',
           scope: _session.scopeLabel,

@@ -335,7 +335,8 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     await adminPushFollowingProfile<void>(
       context,
       baseProfile,
-      (_, selectedProfile) => selectedProfile == baseProfile
+      (_, selectedProfile) =>
+          selectedProfile == baseProfile && !baseSession.disposed
           ? AdminPluginDetailPage(
               session: baseSession,
               pluginKey: row.key,

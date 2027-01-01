@@ -75,15 +75,18 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
     await adminPushProfile(
       context,
       session.profile,
-      (context, profile) => AdminMemoryProviderConfigPage(
-        profile: profile,
-        providerName: providerName,
-        providerLabel: label,
-        initialConfig: initialConfig,
-        layersSession: profile.name == layersSession.profile.name
-            ? layersSession
-            : null,
-      ),
+      (context, profile) {
+        final sameProfile =
+            profile.name == layersSession.profile.name &&
+            !layersSession.disposed;
+        return AdminMemoryProviderConfigPage(
+          profile: profile,
+          providerName: providerName,
+          providerLabel: label,
+          initialConfig: sameProfile ? initialConfig : null,
+          layersSession: sameProfile ? layersSession : null,
+        );
+      },
     );
   }
 

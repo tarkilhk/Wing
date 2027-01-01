@@ -27,7 +27,7 @@ AdminSpeechSynthesisPage profileSpeechSynthesisPage(
     profile,
     (context, selected) => AdminSecretPage(profile: selected, name: field.key),
   ),
-  onResult: (context, operation) => adminPush(
+  onResult: (context, operation) => adminPushCapturedProfile(
     context,
     (_) => AdminActionPage(
       operation: operation,

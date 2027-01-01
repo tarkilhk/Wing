@@ -408,7 +408,7 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
   }
 
   Future<void> _fileRemoval() => _recovery.visit(
-    () => adminPush(
+    () => adminPushCapturedProfile(
       context,
       (context) =>
           AdminProviderFileRemoval(createSession: _recovery.createFileReview),

@@ -8,6 +8,7 @@ import '../../services/connection_custom_icon_store.dart';
 import '../../services/messaging_platforms_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/compact_switch.dart';
+import '../../widgets/dirty_editor_guard.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_error.dart';
@@ -72,11 +73,9 @@ class _AdminMessagingPlatformPageState
     super.didUpdateWidget(oldWidget);
     final switchingBorrowed =
         widget.session != null && !identical(oldWidget.session, widget.session);
-    final switchingOwned =
-        widget.session == null &&
-        (oldWidget.session != null ||
-            oldWidget.createSession != widget.createSession);
-    final sessionChanged = switchingBorrowed || switchingOwned;
+    final switchingFromBorrowedToOwned =
+        widget.session == null && oldWidget.session != null;
+    final sessionChanged = switchingBorrowed || switchingFromBorrowedToOwned;
     if (sessionChanged) {
       _session.removeListener(_onSessionChanged);
       if (_ownsSession) _session.dispose();
@@ -290,8 +289,17 @@ class _AdminMessagingPlatformPageState
       final testing = _session.testingPlatformId == widget.platformId;
       final dirty = platform != null && _hasUnsavedChanges(platform);
 
-      return PopScope(
-        canPop: !_session.mutating,
+      return DirtyEditorGuard(
+        dirty: dirty,
+        busy: _session.mutating,
+        confirmDiscard: () => adminConfirm(
+          context,
+          'Discard unsaved changes?',
+          'Your unsaved changes to ${platform?.name ?? widget.platformId} will be discarded.',
+          action: 'Discard',
+          actionIcon: Icons.delete_outline,
+          destructive: true,
+        ),
         child: AdminPage(
           title: platform?.name ?? widget.platformId,
           scope: _session.scopeLabel,

@@ -11,6 +11,7 @@ import 'package:wing/core/screens/administration/admin_settings_page.dart';
 import 'package:wing/core/screens/administration/admin_skills_page.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/app_connections_session.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/profile_connectors_session.dart';
@@ -19,6 +20,7 @@ import 'package:wing/core/services/profile_skills_session.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/settings_edit_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 
 import '../test/support/existing_backend_login.dart';
 import '../test/helpers/journey_controls.dart';
@@ -120,6 +122,18 @@ void main() {
         tester,
         () => find.byType(AdminAppConnectionsPage).evaluate().isNotEmpty,
         'Connections page opens',
+      );
+      final connections = _owner<AppConnectionsSession>(tester);
+      await _until(
+        tester,
+        () =>
+            !connections.state.loading &&
+            find.byType(StudioLoading).evaluate().isEmpty,
+        'Connections hub settles',
+      );
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('connections-section-action-mcp')),
       );
       await _tap(tester, find.text('MCP connectors'));
       await _until(

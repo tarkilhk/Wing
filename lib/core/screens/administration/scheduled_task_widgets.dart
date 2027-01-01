@@ -66,14 +66,25 @@ class TaskPage extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: ServerConnectionScope.of(context) == null
-                ? Text(scope, style: Theme.of(context).textTheme.bodySmall)
-                : ServerConnectionLabel(
-                    label: scope,
-                    includeProfiles:
-                        scope != ServerConnectionScope.of(context)?.label,
-                    status: ServerConnectionScope.of(context),
-                  ),
+            child: Builder(
+              builder: (context) {
+                final connectionStatus = ServerConnectionScope.of(context);
+                if (connectionStatus == null) {
+                  return Text(
+                    scope,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  );
+                }
+                final routeScope = AdminRouteScopeProvider.of(context);
+                return ServerConnectionLabel(
+                  label: scope,
+                  includeProfiles: routeScope == null
+                      ? scope != connectionStatus.label
+                      : routeScope == AdminRouteScope.followingProfile,
+                  status: connectionStatus,
+                );
+              },
+            ),
           ),
           Expanded(child: child),
         ],

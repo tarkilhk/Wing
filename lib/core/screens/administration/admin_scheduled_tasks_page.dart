@@ -62,11 +62,10 @@ class _AdminScheduledTasksPageState extends State<AdminScheduledTasksPage>
     super.dispose();
   }
 
-  void edit([ScheduledTask? task]) => adminPushProfile(
+  void edit([ScheduledTask? task]) => adminPushCapturedProfile(
     context,
-    widget.profile,
-    (context, profile) => AdminTaskRoute(
-      profile: profile,
+    (context) => AdminTaskRoute(
+      profile: widget.profile,
       acquireController: controller.acquireLease,
       title: task == null ? 'New task' : 'Edit task',
       taskId: task?.id,
@@ -258,11 +257,10 @@ class _AdminScheduledTasksPageState extends State<AdminScheduledTasksPage>
         : tokens.muted;
     return StudioButtonPress(
       child: InkWell(
-        onTap: () => adminPushProfile(
+        onTap: () => adminPushCapturedProfile(
           context,
-          widget.profile,
-          (context, profile) => AdminTaskRoute(
-            profile: profile,
+          (context) => AdminTaskRoute(
+            profile: widget.profile,
             acquireController: controller.acquireLease,
             title: 'Task details',
             taskId: task.id,

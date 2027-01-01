@@ -70,6 +70,7 @@ class MemoryLayersSession extends ChangeNotifier {
   bool _savingConfig = false;
   bool _retryable = false;
   bool _disposed = false;
+  bool get disposed => _disposed;
   String? _error;
   String? _configError;
   String? _actionError;

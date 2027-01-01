@@ -53,6 +53,7 @@ class ProfilePluginsSession extends ChangeNotifier {
   ProfilePluginsState get state => _state;
 
   bool _disposed = false;
+  bool get disposed => _disposed;
   int _generation = 0, _notificationDepth = 0;
   int _catalogGeneration = 0;
   int _autoUpdateGeneration = 0;

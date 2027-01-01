@@ -15,6 +15,7 @@ import '../../services/remote_agents_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/compact_switch.dart';
 import '../../widgets/selection_viewport.dart';
+import '../../widgets/dirty_editor_guard.dart';
 import '../../widgets/server_connection_label.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_loading.dart';
@@ -498,7 +499,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     }
     final navigation = ServerConnectionScope.scopeOf(context)?.profileNavigation;
     if (navigation != null) {
-      unawaited(navigation.switchTo('default', () async => true));
+      unawaited(navigation.selectProfile('default'));
       return;
     }
     unawaited(
@@ -1158,7 +1159,27 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                 reason: skipped?.reason,
               );
 
-      return AdminPage(
+      final mutating =
+          state.phase == ProfilePluginsPhase.saving ||
+          state.phase == ProfilePluginsPhase.updating ||
+          state.phase == ProfilePluginsPhase.installing ||
+          state.phase == ProfilePluginsPhase.removing ||
+          state.busyWingToolset != null ||
+          _savingCallbackUrl ||
+          _operation.isPending;
+
+      return DirtyEditorGuard(
+        dirty: _dirty || _callbackDirty,
+        busy: mutating,
+        confirmDiscard: () => adminConfirm(
+          context,
+          'Discard unsaved changes?',
+          'Your unsaved plugin changes will be discarded.',
+          action: 'Discard',
+          actionIcon: Icons.delete_outline,
+          destructive: true,
+        ),
+        child: AdminPage(
         title: plugin?.name ?? widget.pluginKey,
         scope: _session.scopeLabel,
         actions: [
@@ -1732,7 +1753,8 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
           ],
         ),
       ),
-    );
+    ),
+  );
   },
 );
 

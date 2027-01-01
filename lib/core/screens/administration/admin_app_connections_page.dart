@@ -21,6 +21,7 @@ import '../../widgets/compact_switch.dart';
 import '../../widgets/read_recovery.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/server_connection_label.dart';
+import '../../widgets/workspace_profile_navigation.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_loading.dart';
@@ -118,6 +119,26 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   bool _hideInherited = false;
   late final ValueNotifier<DateTime> _clock = ValueNotifier(widget.now());
   Timer? _countdownTimer;
+  WorkspaceProfileNavigation? _profileNavigation;
+  ModalRoute<dynamic>? _route;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final navigation = ServerConnectionScope.scopeOf(
+      context,
+    )?.profileNavigation;
+    final route = ModalRoute.of(context);
+    if (_profileNavigation == navigation && _route == route) return;
+    if (_route != null) {
+      _profileNavigation?.unregisterInternalBackRoute(_route!, this);
+    }
+    _profileNavigation = navigation;
+    _route = route;
+    if (route != null) {
+      navigation?.registerInternalBackRoute(route, this);
+    }
+  }
 
   @override
   void initState() {
@@ -227,6 +248,9 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
 
   @override
   void dispose() {
+    if (_route != null) {
+      _profileNavigation?.unregisterInternalBackRoute(_route!, this);
+    }
     _countdownTimer?.cancel();
     _countdownTimer = null;
     _clock.dispose();

@@ -372,11 +372,10 @@ class _AdminScheduledTaskDetailPageState
               task: task,
               controller: controller,
               showStopProgress: false,
-              onEdit: () => adminPushProfile(
+              onEdit: () => adminPushCapturedProfile(
                 context,
-                controller.repository.profile,
-                (context, profile) => AdminTaskRoute(
-                  profile: profile,
+                (context) => AdminTaskRoute(
+                  profile: controller.repository.profile,
                   acquireController: controller.acquireLease,
                   title: 'Edit task',
                   taskId: task.id,

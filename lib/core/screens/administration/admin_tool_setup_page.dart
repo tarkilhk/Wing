@@ -42,7 +42,7 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
   Future<void> _models(String provider) async {
     final editor = _session.openModelEditor(provider);
     try {
-      await adminPush(
+      await adminPushCapturedProfile(
         context,
         (context) => AdminToolModelsPage(session: _session, editor: editor),
       );
@@ -94,7 +94,7 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
       showResult: (operation) async {
         _operation.clear();
         if (mounted) {
-          await adminPush(
+          await adminPushCapturedProfile(
             context,
             (context) => AdminActionPage(
               operation: operation,

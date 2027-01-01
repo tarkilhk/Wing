@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../models/memory_layers.dart';
@@ -6,6 +7,7 @@ import '../../services/administration_repository.dart';
 import '../../services/memory_layers_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/compact_switch.dart';
+import '../../widgets/dirty_editor_guard.dart';
 import '../../widgets/read_recovery.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_loading.dart';
@@ -83,6 +85,7 @@ class _AdminMemoryProviderConfigPageState
     'retain_mode',
   };
 
+  final _guardKey = GlobalKey<DirtyEditorGuardState>();
   final _noticeAnchor = GlobalKey();
   late final MemoryLayersSession _session =
       widget.layersSession ?? MemoryLayersSession(widget.profile);
@@ -98,7 +101,6 @@ class _AdminMemoryProviderConfigPageState
   final _fieldErrors = <String, String>{};
   bool _showValidation = false;
   bool _advancedExpanded = false;
-  bool _leave = false;
   String? _localError;
 
   String get _title =>
@@ -115,7 +117,9 @@ class _AdminMemoryProviderConfigPageState
     if (seed != null) {
       _hydrate(seed);
     } else {
-      _loadConfig();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_loadConfig());
+      });
     }
   }
 
@@ -287,23 +291,17 @@ class _AdminMemoryProviderConfigPageState
     return dirtyKeys.length;
   }
 
+  Future<bool> _confirmDiscard() => adminConfirm(
+    context,
+    'Discard edits?',
+    'Your unsaved changes to $_title will be discarded.',
+    action: 'Discard',
+    actionIcon: Icons.delete_outline,
+    destructive: true,
+  );
+
   Future<void> _close() async {
-    if (_session.state.savingConfig) return;
-    if (_dirtyCount > 0 &&
-        !await adminConfirm(
-          context,
-          'Discard edits?',
-          'Your unsaved changes to $_title will be discarded.',
-          action: 'Discard',
-          actionIcon: Icons.delete_outline,
-          destructive: true,
-        )) {
-      return;
-    }
-    if (mounted) {
-      setState(() => _leave = true);
-      Navigator.pop(context);
-    }
+    await _guardKey.currentState?.requestClose();
   }
 
   Future<void> _save() async {
@@ -641,13 +639,11 @@ class _AdminMemoryProviderConfigPageState
     final sections = _partitionSections(visible);
     final dirtyCount = _dirtyCount;
 
-    return PopScope(
-      canPop: _leave || (!saving && dirtyCount == 0),
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          _close();
-        }
-      },
+    return DirtyEditorGuard(
+      key: _guardKey,
+      dirty: dirtyCount > 0,
+      busy: saving,
+      confirmDiscard: _confirmDiscard,
       child: AdminPage(
         title: '$_title configuration',
         scope: widget.profile.label,

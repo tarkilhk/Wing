@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/profile_identity_edit.dart';
 import '../../services/profile_identity_edit_session.dart';
+import '../../widgets/dirty_editor_guard.dart';
 import '../../widgets/server_connection_label.dart';
 import 'admin_widgets.dart';
 
@@ -39,11 +40,13 @@ class AdminIdentityPage extends StatefulWidget {
 }
 
 class _AdminIdentityPageState extends State<AdminIdentityPage> {
+  final _guardKey = GlobalKey<DirtyEditorGuardState>();
   final _noticeAnchor = GlobalKey();
   final _description = TextEditingController();
   final _soul = TextEditingController();
   late final ProfileIdentityEditSession _session;
-  bool _syncingText = false, _allowPop = false;
+  bool _syncingText = false;
+  bool _closeResult = false;
   String? _visibleError;
   ProfileIdentityEditState get _state => _session.state;
 
@@ -104,11 +107,11 @@ class _AdminIdentityPageState extends State<AdminIdentityPage> {
     FocusScope.of(context).unfocus();
     final outcome = await _session.save();
     if (mounted && outcome == ProfileIdentitySaveOutcome.confirmed) {
-      await _finish(_session.requestClose().result);
+      await _guardKey.currentState?.requestClose();
     }
   }
 
-  Future<void> _close() async {
+  Future<bool> _confirmLeave() async {
     var decision = _session.requestClose();
     if (decision.needsDiscardConfirmation) {
       final discard = await adminConfirm(
@@ -119,17 +122,16 @@ class _AdminIdentityPageState extends State<AdminIdentityPage> {
         actionIcon: Icons.delete_outline,
         destructive: true,
       );
-      if (!discard || !mounted) return;
+      if (!discard || !mounted) return false;
       decision = _session.requestClose(discard: true);
     }
-    if (decision.canClose) await _finish(decision.result);
+    if (!decision.canClose) return false;
+    _closeResult = decision.result;
+    return true;
   }
 
-  Future<void> _finish(bool result) async {
-    if (!mounted) return;
-    setState(() => _allowPop = true);
-    await WidgetsBinding.instance.endOfFrame;
-    if (mounted) Navigator.pop(context, result);
+  Future<void> _close() async {
+    await _guardKey.currentState?.requestClose();
   }
 
   Widget _comparison(
@@ -185,11 +187,13 @@ class _AdminIdentityPageState extends State<AdminIdentityPage> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: _allowPop,
-    onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) unawaited(_close());
-    },
+  Widget build(BuildContext context) => DirtyEditorGuard(
+    key: _guardKey,
+    dirty: _state.dirtyCount > 0,
+    busy: _state.saving,
+    canPopWhenClean: false,
+    onLeave: _confirmLeave,
+    popResult: () => _closeResult,
     child: AdminPage(
       title: 'Identity',
       scope: _state.scopeLabel,
