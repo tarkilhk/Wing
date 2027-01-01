@@ -1346,7 +1346,15 @@ void main() {
       }
       await tester.tap(find.text('Connections'));
       await tester.pumpAndSettle();
-      if (!fromBot) {
+      if (fromBot) {
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('connections-empty-providers')),
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('connections-empty-providers')),
+        );
+        await tester.pumpAndSettle();
+      } else {
         await tester.tap(
           find.byKey(const ValueKey('connections-filter-providers')),
         );
@@ -1404,7 +1412,7 @@ void main() {
             )
             .first,
       );
-      expect(tester.widget<ChoiceChip>(providers).selected, !fromBot);
+      expect(tester.widget<ChoiceChip>(providers).selected, isTrue);
     });
   }
 
