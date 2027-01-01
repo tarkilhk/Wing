@@ -20,7 +20,7 @@ Feature ID: `administration-connectors`.
   without probing or launching a connector; retain explicit-test provenance.
 - `administration-connectors.configure` — Edit the captured connector.
 - `administration-connectors.tool-access` — Choose the MCP tools a profile can use from a config-owned or plugin-provided connector.
-- `administration-connectors.authorize` — Complete or cancel its access flow. After a failed MCP sign-in, check whether Hermes still has a sign-in stored. This cannot establish whose account it is or whether it works. Close to keep it or confirm **Sign out** to remove credentials for this profile. Configuration stays intact and existing connections may continue.
+- `administration-connectors.authorize` — Complete or cancel its access flow inline on the connector detail screen. After a failed MCP sign-in, check whether Hermes still has a sign-in stored. This cannot establish whose account it is or whether it works. Keep it or confirm **Sign out** to remove credentials for this profile. Configuration stays intact and existing connections may continue.
 - `administration-connectors.recover` — Reconnect or retry without a stale setup taking over.
 - `administration-connectors.hosted-accounts` — Browse hosted apps; connect, name,
   reconnect or remove an exact account, and toggle per-agent app availability
@@ -39,9 +39,9 @@ and becomes the primary detail action while cached runtime reports sign-in requi
 When a connector has a cached runtime failure or sign-in warning, a passing
 **Test connection** reconciles that profile’s live MCP runtime on Hermes
 (`reload.mcp`) and refreshes cached status so confirmed recovery clears the
-runtime error and its Health alert. Returning from an approved OAuth **Sign in**
+runtime error and its Health alert. An approved inline OAuth **Sign in**
 and explicit **Reconnect MCP tools** also reconcile that profile’s MCP runtime
-and refresh cached status. If Hermes still reports a failure after
+and refresh cached status on the same detail screen. If Hermes still reports a failure after
 reconciliation, the runtime error and alert remain visible truthfully.
 Pull-to-refresh reads configuration and cached status with visible progress.
 A status-read failure keeps the last cached observation with an unavailable notice.

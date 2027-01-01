@@ -1079,6 +1079,7 @@ void main() {
                   fixture.server.profile('client-work'),
                   'aspire',
                 ),
+                openBrowser: (_) async => true,
               ),
             ),
           ),
@@ -1093,16 +1094,14 @@ void main() {
         // Cancelling sign-in does not trigger reload.mcp.
         await tester.tap(find.text('Sign in'));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Close'));
+        await tester.tap(find.byTooltip('Cancel sign-in'));
         await tester.pumpAndSettle();
         expect(reloadCount, 0);
         expect(find.byKey(const ValueKey('health-alert-bell')), findsOneWidget);
 
-        // Completing sign-in triggers reload.mcp on return and clears the alert.
+        // Completing sign-in triggers reload.mcp inline and clears the alert.
         reloadGate = Completer<void>();
         await tester.tap(find.text('Sign in'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Start sign-in'));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byType(TextField),
@@ -1110,14 +1109,7 @@ void main() {
         );
         await tester.tap(find.text('Complete sign-in'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Check status'));
-        await tester.pumpAndSettle();
-        expect(find.text('Signed in'), findsOneWidget);
-        expect(
-          find.textContaining('Close to reconnect MCP tools'),
-          findsOneWidget,
-        );
-        await tester.tap(find.byTooltip('Close'));
+        await tester.tap(find.byTooltip('Check status'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(reloadCount, 1);

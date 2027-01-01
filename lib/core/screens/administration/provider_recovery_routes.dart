@@ -1,9 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
-import '../../models/provider_access.dart';
-import '../../models/provider_inventory.dart';
-import '../../models/provider_recovery.dart';
 import '../../services/administration_repository.dart';
+import '../../services/connection_custom_icon_store.dart';
 import '../../services/profile_quota_session.dart';
 import '../../services/provider_recovery.dart';
 import '../../theme/wing_theme.dart';
@@ -11,6 +11,7 @@ import '../../widgets/studio_action_label.dart';
 import 'admin_provider_credentials.dart';
 import 'admin_provider_detail.dart';
 import 'admin_widgets.dart';
+import 'connection_brand_mark.dart';
 
 /// Builds a [ProfileQuotaSession] wired to standard Hermes quota endpoints for
 /// [profile], optionally scoped to [providerFilter].
@@ -83,29 +84,41 @@ Widget providerRecoveryPage({
   ProviderAuthHealth? liveAuthHealth,
   ProviderAuthRefreshRpc? onRefreshAuth,
 }) {
-  final detail = AdminProviderDetail(
-    createSession: () => ProviderRecovery(
-      profile,
-      providerId: providerId,
-    ),
-    createQuotaSession: () =>
-        createProfileQuotaSession(profile, providerFilter: providerId),
-    onDeviceSignIn: (context, target) => adminPushProfile(
-      context,
-      profile,
-      (context, selected) =>
-          AdminProviderSignIn(profile: selected, target: target),
+  Widget buildDetail({
+    required ProfileAdministration selectedProfile,
+    required String selectedProviderId,
+    ProviderInlineSignInController? signInController,
+  }) => AdminProviderDetail(
+    key: ValueKey((
+      selectedProfile.server.connectionIdentity,
+      selectedProfile.name,
+      selectedProviderId,
+    )),
+    createSession: () =>
+        ProviderRecovery(selectedProfile, providerId: selectedProviderId),
+    createQuotaSession: () => createProfileQuotaSession(
+      selectedProfile,
+      providerFilter: selectedProviderId,
     ),
     onKeys: (context) => adminPushProfile(
       context,
-      profile,
+      selectedProfile,
       (context, selected) => AdminServiceKeyCatalog(profile: selected),
     ),
+    signInController: signInController,
   );
   if (authHealthStore == null &&
       liveAuthHealth == null &&
       onRefreshAuth == null) {
-    return detail;
+    unawaited(ConnectionCustomIconStore.shared.refresh(profile.server));
+    return ConnectionCustomIconScope(
+      store: ConnectionCustomIconStore.shared,
+      server: profile.server,
+      child: buildDetail(
+        selectedProfile: profile,
+        selectedProviderId: providerId,
+      ),
+    );
   }
   return _ProviderRecoveryLiveRoute(
     profile: profile,
@@ -113,7 +126,7 @@ Widget providerRecoveryPage({
     authHealthStore: authHealthStore,
     initialLiveHealth: liveAuthHealth,
     onRefreshAuth: onRefreshAuth,
-    detail: detail,
+    buildDetail: buildDetail,
   );
 }
 
@@ -121,7 +134,7 @@ class _ProviderRecoveryLiveRoute extends StatefulWidget {
   const _ProviderRecoveryLiveRoute({
     required this.profile,
     required this.providerId,
-    required this.detail,
+    required this.buildDetail,
     this.authHealthStore,
     this.initialLiveHealth,
     this.onRefreshAuth,
@@ -129,7 +142,12 @@ class _ProviderRecoveryLiveRoute extends StatefulWidget {
 
   final ProfileAdministration profile;
   final String providerId;
-  final Widget detail;
+  final Widget Function({
+    required ProfileAdministration selectedProfile,
+    required String selectedProviderId,
+    ProviderInlineSignInController? signInController,
+  })
+  buildDetail;
   final ProviderAuthHealthStore? authHealthStore;
   final ProviderAuthHealth? initialLiveHealth;
   final ProviderAuthRefreshRpc? onRefreshAuth;
@@ -141,13 +159,23 @@ class _ProviderRecoveryLiveRoute extends StatefulWidget {
 
 class _ProviderRecoveryLiveRouteState
     extends State<_ProviderRecoveryLiveRoute> {
+  final _signInController = ProviderInlineSignInController();
+  late Widget _detail = _createDetail();
   ProviderAuthHealth? _localHealth;
+
+  Widget _createDetail() => widget.buildDetail(
+    selectedProfile: widget.profile,
+    selectedProviderId: widget.providerId,
+    signInController: _signInController,
+  );
 
   @override
   void initState() {
     super.initState();
     _localHealth = widget.initialLiveHealth;
     widget.authHealthStore?.addListener(_onStoreChanged);
+    _signInController.addListener(_onStoreChanged);
+    unawaited(ConnectionCustomIconStore.shared.refresh(widget.profile.server));
   }
 
   @override
@@ -160,11 +188,24 @@ class _ProviderRecoveryLiveRouteState
     if (oldWidget.initialLiveHealth != widget.initialLiveHealth) {
       _localHealth = widget.initialLiveHealth;
     }
+    final identityChanged =
+        oldWidget.profile.server.connectionIdentity !=
+            widget.profile.server.connectionIdentity ||
+        oldWidget.profile.name != widget.profile.name ||
+        oldWidget.providerId != widget.providerId;
+    if (identityChanged) {
+      _detail = _createDetail();
+      unawaited(
+        ConnectionCustomIconStore.shared.refresh(widget.profile.server),
+      );
+    }
   }
 
   @override
   void dispose() {
     widget.authHealthStore?.removeListener(_onStoreChanged);
+    _signInController.removeListener(_onStoreChanged);
+    _signInController.dispose();
     super.dispose();
   }
 
@@ -199,67 +240,7 @@ class _ProviderRecoveryLiveRouteState
     return outcome;
   }
 
-  Future<void> _openSignIn() async {
-    final health = _activeHealth;
-    final row = administrationRows(
-      widget.profile.maybeInventory?.providers.value?['providers'],
-    ).where((r) => r['id'] == widget.providerId).firstOrNull;
-    final target = row == null
-        ? null
-        : ProviderSignInTarget.tryFromAccess(ProviderAccess(row));
-    if (!mounted) return;
-    if (target != null) {
-      await adminPushProfile(
-        context,
-        widget.profile,
-        (context, selected) =>
-            AdminProviderSignIn(profile: selected, target: target),
-      );
-      return;
-    }
-    final recovery = ProviderRecovery(
-      widget.profile,
-      providerId: widget.providerId,
-    );
-    try {
-      final observed = await recovery.observe(widget.providerId);
-      final observedTarget = ProviderSignInTarget.tryFromAccess(observed);
-      if (!mounted) return;
-      if (observedTarget != null) {
-        await adminPushProfile(
-          context,
-          widget.profile,
-          (context, selected) =>
-              AdminProviderSignIn(profile: selected, target: observedTarget),
-        );
-      } else {
-        final rawCmd = observed.row['cli_command'];
-        final command =
-            rawCmd is String && rawCmd.trim().isNotEmpty
-                ? rawCmd.trim()
-                : (health != null && health.cliCommand.isNotEmpty
-                    ? health.cliCommand
-                    : null);
-        await adminPush(
-          context,
-          (context) => AdminProviderInstructions(
-            instructions: ProviderRecoveryInstructions(
-              scope: widget.profile.label,
-              name: observed.name,
-              removal: false,
-              claude: observed.id == 'claude-code',
-              description: observed.id == 'claude-code'
-                  ? 'Open Claude Code on ${widget.profile.server.connectionLabel} and use /login. Then return to Wing and check status.'
-                  : 'Complete sign-in using the provider’s tool on ${widget.profile.server.connectionLabel}, then return to Wing and check status.',
-              command: command,
-            ),
-          ),
-        );
-      }
-    } finally {
-      recovery.dispose();
-    }
-  }
+  Future<void> _openSignIn() => _signInController.requestSignIn();
 
   @override
   Widget build(BuildContext context) {
@@ -268,43 +249,55 @@ class _ProviderRecoveryLiveRouteState
         (widget.authHealthStore?.supportsRefresh ?? false) ||
         widget.onRefreshAuth != null;
     final showBanner = health != null && health.isStale;
-    if (!showBanner) return widget.detail;
     final tokens = WingTokens.of(context);
-    return Column(
-      children: [
-        Expanded(child: widget.detail),
-        Material(
-          color: tokens.surface,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: tokens.border)),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  WingSpacing.lg,
-                  WingSpacing.sm,
-                  WingSpacing.lg,
-                  WingSpacing.sm,
+    final maxBannerHeight = (MediaQuery.sizeOf(context).height * 0.35).clamp(
+      140.0,
+      280.0,
+    );
+    return ConnectionCustomIconScope(
+      store: ConnectionCustomIconStore.shared,
+      server: widget.profile.server,
+      child: Column(
+        children: [
+          Expanded(child: _detail),
+          if (showBanner)
+            Material(
+              color: tokens.surface,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: tokens.border)),
                 ),
-                child: ProviderAuthRecoveryBanner(
-                  health: health,
-                  onRefreshAuth: hasRefresh ? _refreshLiveAuth : null,
-                  onSignIn: _openSignIn,
-                  onHealthUpdated: (updated) {
-                    widget.authHealthStore?.recordChanged(
-                      updated,
-                      profile: widget.profile.name,
-                    );
-                    if (mounted) setState(() => _localHealth = updated);
-                  },
+                child: SafeArea(
+                  top: false,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: maxBannerHeight),
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(
+                        WingSpacing.lg,
+                        WingSpacing.sm,
+                        WingSpacing.lg,
+                        WingSpacing.sm,
+                      ),
+                      child: ProviderAuthRecoveryBanner(
+                        health: health,
+                        externalBusy: _signInController.active,
+                        onRefreshAuth: hasRefresh ? _refreshLiveAuth : null,
+                        onSignIn: _openSignIn,
+                        onHealthUpdated: (updated) {
+                          widget.authHealthStore?.recordChanged(
+                            updated,
+                            profile: widget.profile.name,
+                          );
+                          if (mounted) setState(() => _localHealth = updated);
+                        },
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -320,12 +313,14 @@ class ProviderAuthRecoveryBanner extends StatefulWidget {
   const ProviderAuthRecoveryBanner({
     super.key,
     required this.health,
+    this.externalBusy = false,
     this.onRefreshAuth,
     this.onSignIn,
     this.onHealthUpdated,
   });
 
   final ProviderAuthHealth health;
+  final bool externalBusy;
   final Future<ProviderAuthRefreshOutcome> Function()? onRefreshAuth;
   final Future<void> Function()? onSignIn;
   final ValueChanged<ProviderAuthHealth>? onHealthUpdated;
@@ -423,7 +418,7 @@ class _ProviderAuthRecoveryBannerState
     if (!_health.isStale) return const SizedBox.shrink();
     final tokens = WingTokens.of(context);
     final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
-    final busy = _refreshing || _signingIn;
+    final busy = _refreshing || _signingIn || widget.externalBusy;
     final canRefresh = widget.onRefreshAuth != null && !_unsupported;
     final detailText =
         _error ??

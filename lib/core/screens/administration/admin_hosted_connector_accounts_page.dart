@@ -679,7 +679,7 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
           label: 'Updating connected apps',
           child: StudioRefresh(
             available: _session.hasObservation,
-            enabled: !(_session.loading || _session.busy),
+            enabled: !(_session.loading || _session.busy || _openingAuthorization),
             label: 'Updating connected apps',
             onRefresh: _session.refresh,
             child: ListView(

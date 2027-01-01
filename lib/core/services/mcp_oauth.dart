@@ -16,8 +16,7 @@ class McpOAuth extends ChangeNotifier {
   final ProfileAdministration _administration;
   String get profileName => _administration.name;
   String get scopeLabel => _administration.label;
-  String get terminalCommand =>
-      "hermes --profile ${_shellQuote(profileName)} mcp login ${_shellQuote(name)}";
+  String get terminalCommand => mcpOAuthTerminalCommand(profileName, name);
   final String name;
   final OAuthLoopbackFactory bindLoopback;
   late final _gateway = _administration.gateway;
@@ -36,6 +35,9 @@ class McpOAuth extends ChangeNotifier {
   String _status = 'idle';
   String? _error;
   bool _busy = false;
+  bool _starting = false;
+  bool _submitting = false;
+  bool _cancelling = false;
   bool _callbackAccepted = false;
   Uri? get authUrl => _authUrl;
   bool get manualOnly => _manualOnly;
@@ -43,6 +45,9 @@ class McpOAuth extends ChangeNotifier {
   String get status => _status;
   String? get error => _error;
   bool get busy => _busy;
+  bool get starting => _starting;
+  bool get submitting => _submitting;
+  bool get cancelling => _cancelling;
   bool? _stored;
   bool? get storedSignIn => _stored;
   bool _removing = false;
@@ -199,6 +204,7 @@ class McpOAuth extends ChangeNotifier {
     _callbackAccepted = false;
     _terminalRequired = false;
     _busy = true;
+    _starting = true;
     _error = null;
     _administration.server.retain();
     _changed();
@@ -332,6 +338,7 @@ class McpOAuth extends ChangeNotifier {
       try {
         if (_disposed || _sessionId == null) await _closeListener();
         _busy = false;
+        _starting = false;
         _changed();
       } finally {
         _administration.server.release();
@@ -369,6 +376,7 @@ class McpOAuth extends ChangeNotifier {
       return false;
     }
     _busy = true;
+    _submitting = true;
     _error = null;
     _timer?.cancel();
     _changed();
@@ -386,6 +394,7 @@ class McpOAuth extends ChangeNotifier {
       return false;
     } finally {
       _busy = false;
+      _submitting = false;
       _changed();
       _schedulePoll();
     }
@@ -448,6 +457,7 @@ class McpOAuth extends ChangeNotifier {
     if (_busy || _disposed) return false;
     if (!pending) return true;
     _busy = true;
+    _cancelling = true;
     _closing = true;
     _timer?.cancel();
     _changed();
@@ -461,6 +471,7 @@ class McpOAuth extends ChangeNotifier {
       return false;
     } finally {
       _busy = false;
+      _cancelling = false;
       _closing = false;
       _changed();
     }
@@ -495,5 +506,8 @@ bool _validCallback(Uri? uri) =>
     uri.userInfo.isEmpty &&
     !uri.hasQuery &&
     !uri.hasFragment;
+
+String mcpOAuthTerminalCommand(String profileName, String connectorName) =>
+    "hermes --profile ${_shellQuote(profileName)} mcp login ${_shellQuote(connectorName)}";
 
 String _shellQuote(String value) => "'${value.replaceAll("'", "'\"'\"'")}'";

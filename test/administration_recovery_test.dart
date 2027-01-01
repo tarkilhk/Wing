@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'package:wing/core/widgets/studio_loading.dart';
-import 'package:wing/core/models/provider_inventory.dart';
-import 'package:wing/core/screens/administration/admin_provider_credentials.dart';
+import 'package:wing/core/screens/administration/admin_provider_detail.dart';
+import 'package:wing/core/services/provider_recovery.dart';
+import 'package:wing/core/theme/wing_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/screens/administration/admin_connector_routes.dart';
@@ -335,9 +336,22 @@ void main() {
     'device-code recovery captures owner, avoids duplicate start and cancels exact session',
     (tester) async {
       final f = AdministrationFixture();
+      addTearDown(f.server.close);
       f.override = (method, path, query, body) async {
         if (path == 'profiles') return profiles();
         if (path == 'profiles/active') return {'current': 'default'};
+        if (path == 'providers/oauth') {
+          return {
+            'providers': [
+              {
+                'id': 'provider-a',
+                'name': 'Provider A',
+                'flow': 'device_code',
+                'status': {'logged_in': false},
+              },
+            ],
+          };
+        }
         if (path.endsWith('/start')) {
           return {
             'session_id': 'owned-session',
@@ -351,20 +365,23 @@ void main() {
         if (method == 'DELETE') {
           return {'ok': true, 'session_id': 'owned-session'};
         }
-        throw StateError('Unexpected request');
+        throw StateError('Unexpected request $path');
       };
       Future<void> show(String name) => tester.pumpWidget(
         MaterialApp(
-          home: AdminProviderSignIn(
-            profile: f.server.profile(name),
-            target: const ProviderSignInTarget(
-              id: 'provider-a',
-              name: 'Provider A',
+          theme: wingTheme(Brightness.dark),
+          home: AdminProviderDetail(
+            createSession: () => ProviderRecovery(
+              f.server.profile(name),
+              providerId: 'provider-a',
             ),
+            onKeys: (_) async {},
           ),
         ),
       );
       await show('personal');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
       await tester.pumpAndSettle();
       expect(f.requests.where((r) => r.$2.endsWith('/start')), hasLength(1));
       await show('work');
@@ -388,9 +405,22 @@ void main() {
     tester,
   ) async {
     final f = AdministrationFixture();
+    addTearDown(f.server.close);
     var cancelled = false;
     f.override = (method, path, query, body) async {
       if (path == 'profiles') return profiles();
+      if (path == 'providers/oauth') {
+        return {
+          'providers': [
+            {
+              'id': 'provider-a',
+              'name': 'Provider A',
+              'flow': 'device_code',
+              'status': {'logged_in': false},
+            },
+          ],
+        };
+      }
       if (path.endsWith('/start')) {
         return {
           'session_id': 'pending',
@@ -405,15 +435,18 @@ void main() {
     };
     await tester.pumpWidget(
       MaterialApp(
-        home: AdminProviderSignIn(
-          profile: f.server.profile('default'),
-          target: const ProviderSignInTarget(
-            id: 'provider-a',
-            name: 'Provider A',
+        theme: wingTheme(Brightness.dark),
+        home: AdminProviderDetail(
+          createSession: () => ProviderRecovery(
+            f.server.profile('default'),
+            providerId: 'provider-a',
           ),
+          onKeys: (_) async {},
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
     await tester.pumpAndSettle();
     expect(f.requests.where((r) => r.$2.endsWith('/start')), hasLength(1));
     await tester.tap(find.byTooltip('Cancel sign-in'));
@@ -432,7 +465,8 @@ void main() {
       find.textContaining('Cancellation could not be confirmed'),
       findsNothing,
     );
-    expect(find.byType(AdminProviderSignIn), findsNothing);
+    expect(find.byTooltip('Cancel sign-in'), findsNothing);
+    expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

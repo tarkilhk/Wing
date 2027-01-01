@@ -2,9 +2,8 @@ import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/screens/administration/admin_operations_page.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
-import 'package:wing/core/models/provider_access.dart';
-import 'package:wing/core/models/provider_inventory.dart';
 import 'package:wing/core/screens/administration/admin_provider_credentials.dart';
+import 'package:wing/core/screens/administration/provider_recovery_routes.dart';
 import 'package:wing/core/models/settings_edit.dart';
 import 'package:wing/core/services/server_connection_status.dart';
 import 'package:flutter/material.dart';
@@ -1122,13 +1121,14 @@ void main() {
       final context = tester.element(find.byType(HermesAdministrationContent));
       Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => AdminProviderSignIn(
+          builder: (_) => providerRecoveryPage(
             profile: profile,
-            target: ProviderSignInTarget.fromAccess(ProviderAccess(candidate)),
+            providerId: candidate['id'] as String,
           ),
         ),
       );
       await idle(tester);
+      await tap(tester, 'Sign in');
       expect(find.text('Start sign-in'), findsNothing);
       await until(
         tester,
@@ -1138,13 +1138,13 @@ void main() {
         'provider sign-in response',
       );
       expect(find.text('Status: pending'), findsOneWidget);
-      await tap(tester, 'Check status');
+      await tap(tester, 'Check status', icon: true);
       expect(find.text('Status: pending'), findsOneWidget);
       await tap(tester, 'Cancel sign-in', icon: true);
       await until(
         tester,
-        () => find.byType(AdminProviderSignIn).evaluate().isEmpty,
-        'sign-in cancellation closes',
+        () => find.byTooltip('Cancel sign-in').evaluate().isEmpty,
+        'sign-in cancellation settles',
       );
       final after = administrationRows(
         (await profile.read('providers/oauth'))['providers'],

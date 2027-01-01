@@ -5,6 +5,8 @@ import '../models/provider_access.dart';
 import '../models/provider_recovery.dart';
 import 'administration_repository.dart';
 import 'connection_manager.dart';
+import 'oauth_loopback.dart';
+import 'provider_device_sign_in_session.dart';
 import 'ws_client.dart';
 
 /// Maps Wing's OAuth catalog identifiers to upstream `provider.auth.*` slugs.
@@ -797,22 +799,16 @@ class ProviderRecovery extends ChangeNotifier {
     );
   }
 
-  Future<void> openSignIn({
-    required Future<void> Function(ProviderSignInTarget) deviceSignIn,
-    required Future<void> Function(ProviderRecoveryInstructions) externalSignIn,
-  }) async {
-    if (_disposed || _busy || _access == null) {
-      return;
-    }
-    final target = ProviderRecoveryObservation(_access!).signIn;
-    if (target != null) {
-      await deviceSignIn(target);
-    } else {
-      await externalSignIn(instructions());
-    }
-    if (!_disposed) {
-      await refresh();
-    }
+  ProviderDeviceSignInSession createSignIn(
+    ProviderSignInTarget target, {
+    OAuthLoopbackFactory? bindLoopback,
+  }) {
+    _ensureAuthority();
+    return ProviderDeviceSignInSession(
+      _profile,
+      target,
+      bindLoopback: bindLoopback ?? OAuthLoopback.bind,
+    );
   }
 
   Future<void> visit(Future<void> Function() route) async {

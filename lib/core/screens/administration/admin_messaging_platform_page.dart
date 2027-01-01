@@ -214,6 +214,9 @@ class _AdminMessagingPlatformPageState
         }
       }
     }
+    _testConfirmTimer?.cancel();
+    _testConfirmTimer = null;
+    if (_testConfirmed) setState(() => _testConfirmed = false);
     final ok = await widget.session.updatePlatform(
       platform.id,
       enabled: _enabledDraft,
@@ -230,14 +233,26 @@ class _AdminMessagingPlatformPageState
 
   Future<void> _runTest() async {
     if (widget.session.busy) return;
+    final session = widget.session;
+    final platformId = widget.platformId;
     _testConfirmTimer?.cancel();
     _testConfirmTimer = null;
     if (_testConfirmed) setState(() => _testConfirmed = false);
-    final result = await widget.session.testPlatform(widget.platformId);
-    if (!mounted || result == null || !result.ok) return;
+    final result = await session.testPlatform(platformId);
+    if (!mounted ||
+        !identical(widget.session, session) ||
+        widget.platformId != platformId ||
+        result == null ||
+        !result.ok) {
+      return;
+    }
     setState(() => _testConfirmed = true);
     _testConfirmTimer = Timer(studioCheckConfirmationDuration, () {
-      if (!mounted) return;
+      if (!mounted ||
+          !identical(widget.session, session) ||
+          widget.platformId != platformId) {
+        return;
+      }
       setState(() => _testConfirmed = false);
     });
   }
@@ -260,7 +275,16 @@ class _AdminMessagingPlatformPageState
         canPop: !widget.session.mutating,
         child: AdminPage(
           title: platform?.name ?? widget.platformId,
-        scope: widget.session.scopeLabel,
+          scope: widget.session.scopeLabel,
+          actions: [
+            if (platform != null)
+              StudioRefreshMorphButton(
+                tooltip: 'Reload settings',
+                onPressed: widget.session.busy || dirty
+                    ? null
+                    : () => unawaited(widget.session.refresh()),
+              ),
+          ],
         bottomNavigationBar: platform == null
             ? null
             : DecoratedBox(
@@ -292,14 +316,8 @@ class _AdminMessagingPlatformPageState
         child: StudioPageLoading(
           active: widget.session.loading,
           label: 'Loading platform',
-          child: StudioRefresh(
-            available: platform != null,
-            enabled: !widget.session.busy,
-            label: 'Loading platform',
-            onRefresh: widget.session.refresh,
-            child: platform == null
+          child: platform == null
                 ? ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(WingSpacing.lg),
                     children: [
                       if (widget.session.error case final err?)
@@ -315,15 +333,13 @@ class _AdminMessagingPlatformPageState
                     ],
                   )
                 : ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(WingSpacing.lg),
                     children: [
                       if (widget.session.error case final err?) ...[
                         StudioError(err),
                         const SizedBox(height: WingSpacing.md),
                       ],
-                      if (widget.session.notice case final notice?
-                          when testResult == null) ...[
+                      if (widget.session.notice case final notice?) ...[
                         AdminNotice(notice),
                         const SizedBox(height: WingSpacing.md),
                       ],
@@ -468,7 +484,6 @@ class _AdminMessagingPlatformPageState
                     ],
                   ),
           ),
-        ),
         ),
       );
     },

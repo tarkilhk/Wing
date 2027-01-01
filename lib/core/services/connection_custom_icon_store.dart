@@ -208,6 +208,7 @@ class _HostIconState {
   final Map<String, String> manifestHashes = {};
   final Map<String, String> loadedHashes = {};
   final Map<String, Uint8List> bytes = {};
+  final Map<String, int> mutationRevisions = {};
   final Set<String> downloading = {};
   final Set<String> busy = {};
   final Map<String, String> errors = {};
@@ -373,6 +374,7 @@ class ConnectionCustomIconStore extends ChangeNotifier {
     }
 
     state.refreshing = true;
+    final startRevisions = Map<String, int>.of(state.mutationRevisions);
     try {
       final body = await server.request('GET', basePath, const {}, null);
       state.pluginSupported = true;
@@ -392,11 +394,16 @@ class ConnectionCustomIconStore extends ChangeNotifier {
         }
       }
 
+      bool mutatedSinceStart(String slug) =>
+          state.busy.contains(slug) ||
+          (state.mutationRevisions[slug] ?? 0) != (startRevisions[slug] ?? 0);
+
       var changed = false;
       final removedSlugs = state.manifestHashes.keys
           .where((slug) => !nextHashes.containsKey(slug))
           .toList();
       for (final slug in removedSlugs) {
+        if (mutatedSinceStart(slug)) continue;
         state.manifestHashes.remove(slug);
         state.loadedHashes.remove(slug);
         state.bytes.remove(slug);
@@ -408,6 +415,7 @@ class ConnectionCustomIconStore extends ChangeNotifier {
       for (final entry in nextHashes.entries) {
         final slug = entry.key;
         final hash = entry.value;
+        if (mutatedSinceStart(slug)) continue;
         final prevManifest = state.manifestHashes[slug];
         if (prevManifest != hash) {
           state.manifestHashes[slug] = hash;
@@ -509,6 +517,7 @@ class ConnectionCustomIconStore extends ChangeNotifier {
       final hash = (resp['hash'] is String && (resp['hash'] as String).isNotEmpty)
           ? (resp['hash'] as String).trim()
           : 'local_${prepared.bytes.length}';
+      state.mutationRevisions[slug] = (state.mutationRevisions[slug] ?? 0) + 1;
       state.pluginSupported = true;
       state.manifestHashes[slug] = hash;
       state.loadedHashes[slug] = hash;
@@ -548,6 +557,7 @@ class ConnectionCustomIconStore extends ChangeNotifier {
     notifyListeners();
     try {
       await server.request('DELETE', iconEndpoint(slug), const {}, null);
+      state.mutationRevisions[slug] = (state.mutationRevisions[slug] ?? 0) + 1;
       state.manifestHashes.remove(slug);
       state.loadedHashes.remove(slug);
       state.bytes.remove(slug);

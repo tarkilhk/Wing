@@ -5,6 +5,7 @@ import '../../theme/wing_icons.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/server_connection_label.dart';
+import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_loading.dart';
@@ -945,6 +946,122 @@ void adminMessage(
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+/// Shared inline callback/code submission card used inside single-screen
+/// connector and provider sign-in flows.
+class ConnectionSignInCallbackCard extends StatelessWidget {
+  const ConnectionSignInCallbackCard({
+    super.key,
+    required this.instructions,
+    required this.fieldLabel,
+    required this.controller,
+    required this.enabled,
+    required this.busy,
+    required this.onSubmit,
+    this.keyboardType = TextInputType.url,
+  });
+
+  final String instructions;
+  final String fieldLabel;
+  final TextEditingController controller;
+  final bool enabled;
+  final bool busy;
+  final VoidCallback onSubmit;
+  final TextInputType keyboardType;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return AdminGroup(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(WingSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                instructions,
+                style: tokens.typography.body.copyWith(
+                  fontSize: 13,
+                  height: 1.35,
+                  color: tokens.muted,
+                ),
+              ),
+              const SizedBox(height: WingSpacing.md),
+              viewportSelection(
+                TextField(
+                  controller: controller,
+                  enabled: enabled,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  keyboardType: keyboardType,
+                  textInputAction: TextInputAction.done,
+                  decoration: InputDecoration(labelText: fieldLabel),
+                  onSubmitted: (_) {
+                    if (enabled) onSubmit();
+                  },
+                  selectionWidthStyle: .tight,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: WingSpacing.md,
+            vertical: WingSpacing.sm,
+          ),
+          child: Wrap(
+            spacing: WingSpacing.sm,
+            children: [
+              StudioButtonPress(
+                child: OutlinedButton(
+                  onPressed: enabled ? onSubmit : null,
+                  child: StudioActionLabel('Complete sign-in', busy: busy),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Shared icon-only cancel button for inline sign-in flows.
+class ConnectionSignInCancelButton extends StatelessWidget {
+  const ConnectionSignInCancelButton({
+    super.key,
+    required this.onPressed,
+    this.cancelling = false,
+    this.tooltip = 'Cancel sign-in',
+  });
+
+  final VoidCallback? onPressed;
+  final bool cancelling;
+  final String tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    return StudioButtonPress(
+      child: IconButton.outlined(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: cancelling
+            ? SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  value: reducedMotion ? 0.75 : null,
+                ),
+              )
+            : const Icon(Icons.close),
+      ),
+    );
   }
 }
 

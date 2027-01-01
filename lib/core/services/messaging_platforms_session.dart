@@ -81,8 +81,8 @@ class MessagingPlatformsSession extends ChangeNotifier {
     if (id.isEmpty) return null;
     final generation = _generation;
     _testingPlatformId = id;
+    _testResults.remove(id);
     _error = null;
-    _notice = null;
     _emit();
     try {
       final response = await _profile.server.request(
@@ -94,7 +94,6 @@ class MessagingPlatformsSession extends ChangeNotifier {
       if (!_live(generation)) return null;
       final result = MessagingPlatformTestResult.fromJson(id, response);
       _testResults[id] = result;
-      _notice = result.message.isNotEmpty ? result.message : null;
       return result;
     } catch (error) {
       if (!_live(generation)) return null;
@@ -117,6 +116,7 @@ class MessagingPlatformsSession extends ChangeNotifier {
     if (id.isEmpty) return false;
     final generation = _generation;
     _mutating = true;
+    _testResults.remove(id);
     _error = null;
     _notice = null;
     _emit();

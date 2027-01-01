@@ -17,7 +17,6 @@ import 'package:wing/core/screens/administration/connection_brand_mark.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/services/mcp_error.dart';
 import 'package:wing/core/screens/administration/admin_connector_routes.dart';
-import 'package:wing/core/services/mcp_oauth.dart';
 import 'package:wing/core/services/oauth_loopback.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'support/administration_fixture.dart';
@@ -342,25 +341,147 @@ void main() {
       };
       await tester.pumpWidget(
         MaterialApp(
-          home: AdminMcpSignIn(
-            createFlow: () => McpOAuth(
-              profile: fixture.server.profile('personal'),
-              name: 'aspire',
-              bindLoopback: fakeLoopback,
-            ),
+          theme: wingTheme(Brightness.dark),
+          home: AdminConnectorDetail(
+            createRoute: () {
+              final parent = ProfileConnectorsSession(
+                fixture.server.profile('personal'),
+              );
+              addTearDown(parent.dispose);
+              return parent.openDetail('aspire', signInOnOpen: false);
+            },
+            bindLoopback: fakeLoopback,
+            openBrowser: (_) async => true,
           ),
         ),
       );
-      await tester.tap(find.text('Start sign-in'));
       await tester.pumpAndSettle();
-      expect(calls.single.$1, 'mcp.servers.oauth.start');
-      expect(calls.single.$2['profile'], 'personal');
+      expect(find.text('Start sign-in'), findsNothing);
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign in to aspire'), findsNothing);
+      expect(find.text('Start sign-in'), findsNothing);
+      final oauthCalls = calls
+          .where((c) => c.$1.startsWith('mcp.servers.oauth.'))
+          .toList();
+      expect(oauthCalls.single.$1, 'mcp.servers.oauth.start');
+      expect(oauthCalls.single.$2['profile'], 'personal');
       expect(
-        Uri.parse(calls.single.$2['client_redirect_uri'] as String).host,
+        Uri.parse(oauthCalls.single.$2['client_redirect_uri'] as String).host,
         '127.0.0.1',
       );
       expect(find.widgetWithText(TextField, 'Callback URL'), findsOneWidget);
       expect(find.text('Complete sign-in'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'MCP sign-in runs inline on the single connector detail screen with immediate start feedback, cancel, and auto-reconcile on approval',
+    (tester) async {
+      final fixture = fixtureWith({});
+      addTearDown(fixture.server.close);
+      final startGate = Completer<void>();
+      var pollApproved = false;
+      final openedUrls = <Uri>[];
+      fixture.rpcOverride = (method, params) async {
+        if (method == 'mcp.servers.oauth.start') {
+          await startGate.future;
+          return started(params);
+        }
+        if (method == 'mcp.servers.oauth.cancel') {
+          return {'ok': true};
+        }
+        if (method == 'mcp.servers.oauth.poll') {
+          return {'ok': true, 'status': pollApproved ? 'approved' : 'pending'};
+        }
+        if (method == 'reload.mcp') {
+          return {'status': 'reloaded'};
+        }
+        if (method == 'mcp.servers.status') {
+          return {
+            'servers': [
+              {
+                'name': 'aspire',
+                'status': pollApproved ? 'connected' : 'needs_auth',
+                'tools': pollApproved ? 3 : 0,
+              },
+            ],
+          };
+        }
+        throw StateError('Unexpected RPC $method');
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminConnectorDetail(
+            createRoute: () {
+              final parent = ProfileConnectorsSession(
+                fixture.server.profile('personal'),
+              );
+              addTearDown(parent.dispose);
+              return parent.openDetail('aspire', signInOnOpen: false);
+            },
+            bindLoopback: fakeLoopback,
+            openBrowser: (uri) async {
+              openedUrls.add(uri);
+              return true;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Single screen: no intermediate Start sign-in screen.
+      final signInButton = find.widgetWithText(OutlinedButton, 'Sign in');
+      expect(signInButton, findsOneWidget);
+      await tester.tap(signInButton);
+      await tester.pump();
+      // Frame-0 immediate busy cue inside Sign in button; Test connection disabled.
+      expect(
+        find.descendant(
+          of: signInButton,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Test connection'),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(find.text('Sign in to aspire'), findsNothing);
+
+      startGate.complete();
+      await tester.pumpAndSettle();
+      expect(openedUrls, hasLength(1));
+      expect(find.text('Waiting for sign-in'), findsOneWidget);
+      expect(find.text('Open sign-in page'), findsOneWidget);
+      expect(find.byTooltip('Check status'), findsOneWidget);
+      expect(find.byTooltip('Cancel sign-in'), findsOneWidget);
+      expect(find.text('Sign in to aspire'), findsNothing);
+
+      // Cancel returns cleanly to resting state on the same screen.
+      await tester.tap(find.byTooltip('Cancel sign-in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Waiting for sign-in'), findsNothing);
+      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.byType(AdminConnectorDetail), findsOneWidget);
+
+      // Start again and approve via poll: auto-reconciles inline without Close step.
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      pollApproved = true;
+      await tester.tap(find.byTooltip('Check status'));
+      await tester.pumpAndSettle();
+      expect(find.text('Waiting for sign-in'), findsNothing);
+      expect(find.text('Signed in.'), findsOneWidget);
+      expect(
+        fixture.rpcRequests.map((r) => r.$2),
+        contains('reload.mcp'),
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -492,16 +613,22 @@ void main() {
         };
         await tester.pumpWidget(
           MaterialApp(
-            home: AdminMcpSignIn(
-              createFlow: () => McpOAuth(
-                profile: fixture.server.profile('personal'),
-                name: 'aspire',
-                bindLoopback: fakeLoopback,
-              ),
+            theme: wingTheme(Brightness.dark),
+            home: AdminConnectorDetail(
+              createRoute: () {
+                final parent = ProfileConnectorsSession(
+                  fixture.server.profile('personal'),
+                );
+                addTearDown(parent.dispose);
+                return parent.openDetail('aspire', signInOnOpen: false);
+              },
+              bindLoopback: fakeLoopback,
+              openBrowser: (_) async => true,
             ),
           ),
         );
-        await tester.tap(find.text('Start sign-in'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Sign in'));
         await tester.pumpAndSettle();
         if (polled) {
           await tester.pump(const Duration(seconds: 3));
@@ -668,7 +795,7 @@ void main() {
             'error-screen-connector-inventory-${brightness.name}-$enlarged',
           );
           fail = false;
-          await tester.tap(find.text('Refresh'));
+          await tester.tap(find.byTooltip('Retry'));
           await tester.pumpAndSettle();
           expect(failure, findsNothing);
           expect(find.text('Test connection'), findsOneWidget);
@@ -741,14 +868,6 @@ void main() {
                 ),
                 home: reload || reconnect
                     ? profileConnectorsPage(fixture.server.profile('personal'))
-                    : signIn
-                    ? AdminMcpSignIn(
-                        createFlow: () => McpOAuth(
-                          profile: fixture.server.profile('personal'),
-                          name: 'aspire',
-                          bindLoopback: fakeLoopback,
-                        ),
-                      )
                     : AdminConnectorDetail(
                         createRoute: () {
                           final parent = ProfileConnectorsSession(
@@ -760,6 +879,8 @@ void main() {
                             signInOnOpen: false,
                           );
                         },
+                        bindLoopback: fakeLoopback,
+                        openBrowser: (_) async => true,
                       ),
               ),
             ),
@@ -800,8 +921,8 @@ void main() {
             await tester.tap(find.byTooltip('Reconnect tools'));
             await tester.pumpAndSettle();
           } else if (signIn) {
-            await tester.scrollUntilVisible(find.text('Start sign-in'), 200);
-            await tester.tap(find.text('Start sign-in'));
+            await tester.scrollUntilVisible(find.text('Sign in'), 200);
+            await tester.tap(find.text('Sign in'));
             await tester.pumpAndSettle();
           } else {
             await testConnection(tester);
@@ -887,7 +1008,7 @@ void main() {
           }
           if (!reload && !reconnect) {
             await tester.scrollUntilVisible(
-              signIn ? find.byTooltip('Close') : find.text('Remove connector'),
+              find.text('Remove connector'),
               200,
             );
           }
@@ -1055,6 +1176,112 @@ void main() {
         findsNothing,
       );
       expect(find.textContaining('Reload failed'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'MCP cancel shows progress only on Cancel button, browser launch guards duplicates, and refresh retires stale stored sign-in',
+    (tester) async {
+      final fixture = fixtureWith({});
+      addTearDown(fixture.server.close);
+      final cancelGate = Completer<void>();
+      final browserGate = Completer<bool>();
+      var holdBrowser = false;
+      var browserCalls = 0;
+      var failStart = false;
+      final baseOverride = fixture.override!;
+      fixture.override = (method, path, query, body) async {
+        if (path == 'mcp/servers/aspire/auth') return {'stored': true};
+        return baseOverride(method, path, query, body);
+      };
+      fixture.rpcOverride = (method, params) async {
+        if (method == 'mcp.servers.oauth.start') {
+          if (failStart) {
+            throw JsonRpcError(method, 'OAuth failed.', code: 5024);
+          }
+          return started(params);
+        }
+        if (method == 'mcp.servers.oauth.cancel') {
+          await cancelGate.future;
+          return {'ok': true};
+        }
+        if (method == 'mcp.servers.status') return {'servers': []};
+        throw StateError('Unexpected RPC $method');
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminConnectorDetail(
+            createRoute: () {
+              final parent = ProfileConnectorsSession(
+                fixture.server.profile('personal'),
+              );
+              addTearDown(parent.dispose);
+              return parent.openDetail('aspire', signInOnOpen: false);
+            },
+            bindLoopback: fakeLoopback,
+            openBrowser: (_) {
+              browserCalls++;
+              if (holdBrowser) return browserGate.future;
+              return Future.value(true);
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      expect(browserCalls, 1);
+
+      // Held browser launch disables duplicate taps.
+      holdBrowser = true;
+      final openBtn = find.widgetWithText(FilledButton, 'Open sign-in page');
+      await tester.tap(openBtn);
+      await tester.pump();
+      expect(tester.widget<FilledButton>(openBtn).onPressed, isNull);
+      await tester.tap(openBtn, warnIfMissed: false);
+      await tester.pump();
+      expect(browserCalls, 2);
+      browserGate.complete(true);
+      await tester.pumpAndSettle();
+
+      // Held cancel shows spinner ONLY on Cancel sign-in, NOT on Complete sign-in.
+      final cancelBtn = find.byTooltip('Cancel sign-in');
+      final submitBtn = find.widgetWithText(OutlinedButton, 'Complete sign-in');
+      await tester.tap(cancelBtn);
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: cancelBtn,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: submitBtn,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
+      );
+      cancelGate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Waiting for sign-in'), findsNothing);
+
+      // Failed sign-in shows stored sign-in card; refreshing connector retires it.
+      failStart = true;
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      expect(find.text('A sign-in is still stored'), findsOneWidget);
+      await tester.fling(
+        find.byType(SingleChildScrollView),
+        const Offset(0, 300),
+        1000,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('A sign-in is still stored'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

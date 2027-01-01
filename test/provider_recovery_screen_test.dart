@@ -1,5 +1,3 @@
-import 'package:wing/core/models/provider_inventory.dart';
-import 'package:wing/core/screens/administration/admin_provider_credentials.dart';
 import 'package:wing/core/services/oauth_loopback.dart';
 import 'dart:async';
 import 'dart:io';
@@ -443,6 +441,18 @@ void main() {
         };
       }
       if (path == 'profiles/active') return {'current': 'personal'};
+      if (path == 'providers/oauth') {
+        return {
+          'providers': [
+            {
+              'id': 'nous',
+              'name': 'Nous',
+              'flow': 'device_code',
+              'status': {'logged_in': false},
+            },
+          ],
+        };
+      }
       if (path.endsWith('/start')) {
         return {
           'session_id': 'test-session',
@@ -460,12 +470,18 @@ void main() {
     };
     await show(
       tester,
-      AdminProviderSignIn(
-        profile: fixture.server.profile('personal'),
-        target: const ProviderSignInTarget(id: 'nous', name: 'Nous'),
+      AdminProviderDetail(
+        createSession: () => ProviderRecovery(
+          fixture.server.profile('personal'),
+          providerId: 'nous',
+        ),
+        onKeys: (_) async {},
       ),
     );
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.pumpAndSettle();
     expect(find.text('Start sign-in'), findsNothing);
+    expect(find.text('Sign in to Nous'), findsNothing);
     expect(fixture.requests.where((r) => r.$1 == 'POST'), hasLength(1));
     expect(find.text('Copy code'), findsNothing);
     await tester.tap(find.byTooltip('Copy code'));
@@ -473,7 +489,7 @@ void main() {
     expect(copied, 'ABCD-EFGH');
     expect(find.byType(SnackBar), findsNothing);
     await shot(tester, 'device-code-copy');
-    await tester.tap(find.text('Check status'));
+    await tester.tap(find.byTooltip('Check status'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Start again'));
     await tester.pumpAndSettle();
@@ -518,7 +534,9 @@ void main() {
       expect(find.text('Sign-in options'), findsNothing);
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
       await tester.pumpAndSettle();
-      expect(find.text('Sign in to Google AI Ultra plan'), findsOneWidget);
+      expect(find.text('Sign in to Google AI Ultra plan'), findsNothing);
+      expect(find.text('Google AI Ultra plan'), findsOneWidget);
+      expect(find.text('Waiting for sign-in'), findsOneWidget);
       expect(find.text('Start sign-in'), findsNothing);
       expect(browser.opened, ['https://accounts.google.com/o/oauth2/v2/auth']);
       expect(browser.modes, [PreferredLaunchMode.inAppBrowserView]);
@@ -534,7 +552,9 @@ void main() {
       expect(browser.opened, hasLength(1));
       await tester.tap(find.byTooltip('Cancel sign-in'));
       await tester.pumpAndSettle();
+      expect(find.text('Waiting for sign-in'), findsNothing);
       expect(find.text('Google AI Ultra plan'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
     },
   );
 
@@ -562,6 +582,18 @@ void main() {
               };
             }
             if (path == 'profiles/active') return {'current': 'personal'};
+            if (path == 'providers/oauth') {
+              return {
+                'providers': [
+                  {
+                    'id': 'google-ai-ultra',
+                    'name': 'Google AI Ultra plan',
+                    'flow': 'pkce',
+                    'status': {'logged_in': false},
+                  },
+                ],
+              };
+            }
             if (path == 'providers/oauth/google-ai-ultra/start' &&
                 method == 'POST') {
               await startGate.future;
@@ -607,13 +639,12 @@ void main() {
                   child: child!,
                 ),
               ),
-              home: AdminProviderSignIn(
-                profile: fixture.server.profile('personal'),
-                target: const ProviderSignInTarget(
-                  id: 'google-ai-ultra',
-                  name: 'Google AI Ultra plan',
-                  flow: ProviderSignInFlow.pkce,
+              home: AdminProviderDetail(
+                createSession: () => ProviderRecovery(
+                  fixture.server.profile('personal'),
+                  providerId: 'google-ai-ultra',
                 ),
+                onKeys: (_) async {},
                 bindLoopback: (_, _) async =>
                     OAuthLoopback(close: () async => loopbackClosed = true),
                 openBrowser: (uri) async {
@@ -624,10 +655,18 @@ void main() {
               ),
             ),
           );
-          await tester.pump(const Duration(milliseconds: 500));
+          await tester.pumpAndSettle();
+          final signInButton = find.widgetWithText(FilledButton, 'Sign in');
+          await tester.tap(signInButton);
           await tester.pump();
           expect(find.text('Start sign-in'), findsNothing);
-          expect(find.byType(StudioLoading), findsOneWidget);
+          expect(
+            find.descendant(
+              of: signInButton,
+              matching: find.byType(CircularProgressIndicator),
+            ),
+            findsOneWidget,
+          );
           await shot(tester, 'pkce-starting-${brightness.name}-$scale');
           startGate.complete();
           await tester.pumpAndSettle();
@@ -704,9 +743,7 @@ void main() {
 
           expect(loopbackClosed, true);
           expect(
-            find.text(
-              'Sign-in saved for owner@example.com. Return to check credential status.',
-            ),
+            find.text('Sign-in saved for owner@example.com.'),
             findsOneWidget,
           );
           expect(tester.takeException(), isNull);
@@ -739,7 +776,6 @@ void main() {
               fixture.server.profile('personal'),
               providerId: 'openai-codex',
             ),
-            onDeviceSignIn: (_, _) async {},
             onKeys: (_) async {},
             createQuotaSession: () => ProfileQuotaSession(
               profiles: const ['personal'],
@@ -1120,7 +1156,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.text('Sign in to Claude Code'), findsOneWidget);
+      expect(find.text('Sign in to Claude Code'), findsNothing);
+      expect(find.text('Claude Code'), findsOneWidget);
+      expect(find.text('Waiting for sign-in'), findsOneWidget);
       expect(
         find.text('Waiting for sign-in link from the provider CLI…'),
         findsOneWidget,
@@ -1128,7 +1166,7 @@ void main() {
       expect(find.text('Open sign-in page'), findsNothing);
       expect(browser.opened, isEmpty);
 
-      await tester.tap(find.text('Check status'));
+      await tester.tap(find.byTooltip('Check status'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(browser.opened, ['https://claude.ai/oauth/authorize?code=1']);
@@ -1142,21 +1180,49 @@ void main() {
       expect(submitBody, {'session_id': 'cli-rec-1', 'code': 'cli-code-42'});
 
       await tester.scrollUntilVisible(
-        find.text('Check status'),
+        find.byTooltip('Check status'),
         -200,
         scrollable: scroll,
       );
-      await tester.ensureVisible(find.text('Check status'));
+      await tester.ensureVisible(find.byTooltip('Check status'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Check status'));
+      await tester.tap(find.byTooltip('Check status'));
       await tester.pumpAndSettle();
       expect(
-        find.text(
-          'Sign-in saved for dev@example.com. Return to check credential status.',
-        ),
+        find.text('Sign-in saved for dev@example.com.'),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'external provider sign-in and removal instructions expand inline on one screen',
+    (tester) async {
+      observation = {
+        'id': 'external-tool',
+        'name': 'External Tool',
+        'flow': 'external',
+        'cli_command': 'external-tool login',
+        'disconnect_command': 'external-tool logout',
+        'disconnect_hint': 'Restart gateway after logout.',
+        'disconnectable': false,
+        'status': {'logged_in': true, 'source': 'external_cli'},
+      };
+      await show(tester, detail());
+      expect(find.text('External Tool'), findsOneWidget);
+      expect(find.text('Server sign-in'), findsNothing);
+      await tester.tap(find.text('Sign-in options'));
+      await tester.pumpAndSettle();
+      expect(find.text('Server sign-in'), findsOneWidget);
+      expect(find.text('external-tool login'), findsOneWidget);
+      expect(find.text('Return to check status'), findsNothing);
+
+      await reveal(tester, 'Removal options');
+      await tester.tap(find.text('Removal options'));
+      await tester.pumpAndSettle();
+      expect(find.text('external-tool logout'), findsOneWidget);
+      expect(find.text('Restart gateway after logout.'), findsOneWidget);
     },
   );
 
@@ -1506,6 +1572,240 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('File found'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'provider retry honors outstanding cleanup DELETE and preserves unknownStart across failed pull-to-refresh',
+    (tester) async {
+      // 1. Hold cleanup DELETE after expiry: Start again must stay disabled.
+      final cleanupGate = Completer<void>();
+      var starts = 0;
+      var failStartTimeout = false;
+      var failRead = false;
+      fixture.override = (method, path, query, body) async {
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'personal'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') return {'current': 'personal'};
+        if (path == 'providers/oauth') {
+          if (failRead) throw TimeoutException('offline');
+          return {
+            'providers': [
+              {
+                'id': 'nous',
+                'name': 'Nous',
+                'flow': 'device_code',
+                'status': {'logged_in': false},
+              },
+            ],
+          };
+        }
+        if (path.endsWith('/start')) {
+          starts++;
+          if (failStartTimeout) {
+            throw TimeoutException('response lost');
+          }
+          return {
+            'session_id': 'exp-session-$starts',
+            'flow': 'device_code',
+            'expires_in': 1,
+            'user_code': 'WAIT-1234',
+            'poll_interval': 60,
+            'verification_url': 'https://example.com/sign-in',
+          };
+        }
+        if (method == 'DELETE' && path.contains('/sessions/')) {
+          await cleanupGate.future;
+          return {'ok': true, 'session_id': 'exp-session-1'};
+        }
+        throw StateError('Unexpected $method $path');
+      };
+
+      await show(
+        tester,
+        AdminProviderDetail(
+          createSession: () => ProviderRecovery(
+            fixture.server.profile('personal'),
+            providerId: 'nous',
+          ),
+          onKeys: (_) async {},
+        ),
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await tester.pumpAndSettle();
+      expect(starts, 1);
+
+      // Let the 1s client deadline expire so _releaseKnown holds DELETE.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      final retryButton = find.widgetWithText(FilledButton, 'Start again');
+      expect(retryButton, findsOneWidget);
+      expect(tester.widget<FilledButton>(retryButton).onPressed, isNull);
+      await tester.tap(retryButton, warnIfMissed: false);
+      await tester.pump();
+      expect(starts, 1);
+
+      // Release cleanup -> retry becomes admitted and reuses the session.
+      cleanupGate.complete();
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(retryButton).onPressed, isNotNull);
+
+      // 2. Dispatched start times out -> unknownStart locks admission even
+      // across a failed pull-to-refresh.
+      failStartTimeout = true;
+      await tester.tap(retryButton);
+      await tester.pumpAndSettle();
+      expect(starts, 2);
+      expect(
+        find.textContaining('Sign-in start could not be confirmed.'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign in'))
+            .onPressed,
+        isNull,
+      );
+
+      failRead = true;
+      await pullToRefresh(tester, settle: true);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign in'))
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(
+        find.widgetWithText(FilledButton, 'Sign in'),
+        warnIfMissed: false,
+      );
+      await tester.pump();
+      expect(starts, 2);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'live stale-to-healthy health transitions preserve active inline PKCE sign-in and banner locks while signing in',
+    (tester) async {
+      observation = {
+        'id': 'google-ai-ultra',
+        'name': 'Google AI Ultra plan',
+        'flow': 'pkce',
+        'disconnectable': true,
+        'status': {'logged_in': false},
+      };
+      final browser = _ProviderBrowser();
+      final originalBrowser = UrlLauncherPlatform.instance;
+      UrlLauncherPlatform.instance = browser;
+      addTearDown(() => UrlLauncherPlatform.instance = originalBrowser);
+
+      final startGate = Completer<void>();
+      var starts = 0;
+      var cancels = 0;
+      final read = fixture.override!;
+      fixture.override = (method, path, query, body) async {
+        if (path == 'providers/oauth/google-ai-ultra/start' &&
+            method == 'POST') {
+          starts++;
+          await startGate.future;
+          return {
+            'session_id': 'live-pkce-1',
+            'flow': 'pkce',
+            'auth_url': 'https://accounts.google.com/o/oauth2/v2/auth',
+            'expires_in': 600,
+            'poll_interval': 60,
+          };
+        }
+        if (path == 'providers/oauth/sessions/live-pkce-1' &&
+            method == 'DELETE') {
+          cancels++;
+          return {'ok': true, 'session_id': 'live-pkce-1'};
+        }
+        return read(method, path, query, body);
+      };
+
+      final store = ProviderAuthHealthStore();
+      addTearDown(store.dispose);
+      store.recordChanged(
+        ProviderAuthHealth(
+          provider: 'google-ai-ultra',
+          providerLabel: 'Google AI Ultra plan',
+          status: ProviderAuthHealthStatus.stale,
+          cliCommand: 'hermes auth add google-ai-ultra',
+          checkedAt: DateTime.utc(2027, 1, 1),
+          detail: 'Token stale.',
+          profile: 'personal',
+        ),
+        profile: 'personal',
+      );
+
+      await show(
+        tester,
+        providerRecoveryPage(
+          profile: fixture.server.profile('personal'),
+          providerId: 'google-ai-ultra',
+          authHealthStore: store,
+        ),
+      );
+      final bannerSignIn = find.byKey(
+        const ValueKey('provider-auth-signin-google-ai-ultra'),
+      );
+      expect(bannerSignIn, findsOneWidget);
+
+      // Start via docked banner: banner disables while inline start is held.
+      await tester.tap(bannerSignIn);
+      await tester.pump();
+      expect(starts, 1);
+      expect(tester.widget<IconButton>(bannerSignIn).onPressed, isNull);
+
+      startGate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Waiting for sign-in'), findsOneWidget);
+      expect(tester.widget<IconButton>(bannerSignIn).onPressed, isNull);
+
+      // Flip live health stale -> healthy -> stale while PKCE is pending.
+      store.recordChanged(
+        ProviderAuthHealth(
+          provider: 'google-ai-ultra',
+          providerLabel: 'Google AI Ultra plan',
+          status: ProviderAuthHealthStatus.healthy,
+          cliCommand: 'hermes auth add google-ai-ultra',
+          checkedAt: DateTime.utc(2027, 1, 1, 0, 1),
+          profile: 'personal',
+        ),
+        profile: 'personal',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Waiting for sign-in'), findsOneWidget);
+      expect(cancels, 0);
+
+      store.recordChanged(
+        ProviderAuthHealth(
+          provider: 'google-ai-ultra',
+          providerLabel: 'Google AI Ultra plan',
+          status: ProviderAuthHealthStatus.stale,
+          cliCommand: 'hermes auth add google-ai-ultra',
+          checkedAt: DateTime.utc(2027, 1, 1, 0, 2),
+          detail: 'Stale again.',
+          profile: 'personal',
+        ),
+        profile: 'personal',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Waiting for sign-in'), findsOneWidget);
+      expect(cancels, 0);
+
+      // Cleanly cancel the preserved attempt.
+      await tester.tap(find.byTooltip('Cancel sign-in'));
+      await tester.pumpAndSettle();
+      expect(cancels, 1);
+      expect(find.text('Waiting for sign-in'), findsNothing);
     },
   );
 }

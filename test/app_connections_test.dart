@@ -3100,7 +3100,6 @@ void main() {
                 providerFixture.server.profile('alfred'),
                 providerId: 'openai-codex',
               ),
-              onDeviceSignIn: (_, _) async {},
               onKeys: (_) async {},
             ),
             brightness,
@@ -3384,4 +3383,88 @@ void main() {
       );
     },
   );
+
+  test(
+    'ConnectionCustomIconStore ignores stale manifest GET results after upload or remove',
+    () async {
+      final pngBytes = Uint8List.fromList([
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D,
+      ]);
+      final getGate = Completer<Map<String, dynamic>>();
+      final server = _RaceIconServer(
+        connectionIdentity: 'host-race',
+        request: (method, path, query, body) async {
+          if (method == 'GET') return getGate.future;
+          if (method == 'PUT') return {'ok': true, 'hash': 'new-hash'};
+          if (method == 'DELETE') return {'ok': true};
+          throw StateError('Unexpected $method $path');
+        },
+        downloadBytes: (_, _) async => (
+          bytes: pngBytes,
+          contentDisposition: null,
+        ),
+      );
+      final store = ConnectionCustomIconStore(
+        prepareImage: (raw) async => (contentType: 'image/png', bytes: raw),
+      );
+      addTearDown(store.dispose);
+
+      // 1. Start manifest GET before upload completes.
+      final refresh1 = store.refresh(server, force: true);
+      final uploaded = await store.upload(server, 'aspire', pngBytes);
+      expect(uploaded, isTrue);
+      expect(store.bytesFor('host-race', 'aspire'), pngBytes);
+
+      // Stale manifest (empty) finishes later -> must NOT wipe uploaded icon.
+      getGate.complete({'icons': <String, dynamic>{}});
+      await refresh1;
+      expect(store.bytesFor('host-race', 'aspire'), pngBytes);
+      expect(store.hasCustomIcon('host-race', 'aspire'), isTrue);
+
+      // 2. Start manifest GET before remove completes.
+      final getGate2 = Completer<Map<String, dynamic>>();
+      final server2 = _RaceIconServer(
+        connectionIdentity: 'host-race',
+        request: (method, path, query, body) async {
+          if (method == 'GET') return getGate2.future;
+          if (method == 'DELETE') return {'ok': true};
+          throw StateError('Unexpected $method $path');
+        },
+        downloadBytes: (_, _) async => (
+          bytes: pngBytes,
+          contentDisposition: null,
+        ),
+      );
+      final refresh2 = store.refresh(server2, force: true);
+      final removed = await store.remove(server2, 'aspire');
+      expect(removed, isTrue);
+      expect(store.hasCustomIcon('host-race', 'aspire'), isFalse);
+
+      // Stale manifest (still listing aspire) finishes later -> must NOT restore.
+      getGate2.complete({
+        'icons': {
+          'aspire': {'hash': 'new-hash'},
+        },
+      });
+      await refresh2;
+      expect(store.hasCustomIcon('host-race', 'aspire'), isFalse);
+      expect(store.bytesFor('host-race', 'aspire'), isNull);
+    },
+  );
+}
+
+class _RaceIconServer implements ConnectionIconServer {
+  _RaceIconServer({
+    required this.connectionIdentity,
+    required this.request,
+    this.downloadBytes,
+  });
+
+  @override
+  final String connectionIdentity;
+  @override
+  final ConnectionIconJsonRequest request;
+  @override
+  final ConnectionIconBytesDownload? downloadBytes;
 }

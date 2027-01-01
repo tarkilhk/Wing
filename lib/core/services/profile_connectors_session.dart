@@ -199,6 +199,9 @@ class ProfileConnectorsSession extends ChangeNotifier {
       identical(route, _detail) &&
       state.canMutate &&
       connector(route)?.canSignIn == true;
+  String terminalCommand(ConnectorDetailRoute route) =>
+      mcpOAuthTerminalCommand(profileName, route.name);
+
   McpOAuth createSignIn(
     ConnectorDetailRoute route, {
     required OAuthLoopbackFactory bindLoopback,
@@ -290,9 +293,9 @@ class ProfileConnectorsSession extends ChangeNotifier {
   }
 
   Future<void> test(
-    ConnectorDetailRoute route,
-    Future<bool> Function() confirm,
-  ) async {
+    ConnectorDetailRoute route, [
+    Future<bool> Function()? confirm,
+  ]) async {
     if (!identical(_detail, route) || connector(route) == null) return;
     await _command(
       route,

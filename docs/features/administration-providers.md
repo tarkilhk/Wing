@@ -20,11 +20,14 @@ Items that need attention (expired tokens, stale OAuth health, or incomplete API
 
 Inspect credentials, manage a key, or start the supported device-code or PKCE browser sign-in/renewal flow (including Google AI Ultra and any PKCE-capable provider plugin). For PKCE providers, Wing binds a temporary phone loopback listener when the authorization URL uses a loopback callback, opens the system browser, relays the captured callback to Hermes, and keeps a manual callback URL paste fallback available.
 
-**Sign in** and **Sign in again** start one attempt immediately. PKCE opens the
-browser after Hermes returns the authorization URL. Device-code providers show
-the code and an **Open sign-in page** action. The header Wing indicates startup.
-An expired attempt offers **Start again**. An uncertain start reports its state
-without starting a second attempt.
+**Sign in** and **Sign in again** start one attempt inline on the provider
+detail screen immediately. PKCE opens the browser after Hermes returns the
+authorization URL. Device-code providers show the code and an **Open sign-in
+page** action inline. External-only providers expand server sign-in and removal
+instructions inline on the same screen. The **Sign in** button indicates
+startup; approval refreshes credential status in place. An expired attempt
+offers **Start again**. An uncertain start reports its state without starting a
+second attempt.
 
 Google's number-matching prompt is completed in Google's sign-in browser tab.
 Use Android **Recent apps** to find the number in that tab and switch back to

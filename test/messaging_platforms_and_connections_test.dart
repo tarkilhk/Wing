@@ -16,7 +16,6 @@ import 'package:wing/core/widgets/selection_viewport.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
 import 'support/administration_fixture.dart';
-import 'support/pull_refresh_helper.dart';
 
 class _MessagingConnectionsFixture {
   final http = AdministrationFixture('Claw');
@@ -309,7 +308,8 @@ void main() {
         fixture.telegramEnabled = false;
         fixture.allowedUsers = '99999';
         fixture.extraThreadMode = 'topic';
-        await pullToRefresh(tester, settle: true);
+        await tester.tap(find.byTooltip('Reload settings'));
+        await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
         expect(
@@ -334,13 +334,14 @@ void main() {
               .text,
           'topic',
         );
-        // Clean form remains clean after refresh (Save stays disabled).
+        // Clean form remains clean after reload (Save stays disabled).
         expect(
           tester.widget<IconButton>(saveButton()).onPressed,
           isNull,
         );
 
-        // User edits Allowed users, then refreshes while server changes other fields.
+        // User edits Allowed users -> Reload disables while dirty; background
+        // session refresh preserves the dirty edit and updates untouched fields.
         await tester.enterText(
           find.byKey(const ValueKey('messaging-env-TELEGRAM_ALLOWED_USERS')),
           '55555',
@@ -350,11 +351,20 @@ void main() {
           tester.widget<IconButton>(saveButton()).onPressed,
           isNotNull,
         );
+        expect(
+          tester
+              .widget<StudioRefreshMorphButton>(
+                find.byType(StudioRefreshMorphButton),
+              )
+              .onPressed,
+          isNull,
+        );
 
         fixture.telegramEnabled = true;
         fixture.allowedUsers = '77777';
         fixture.extraThreadMode = 'flat';
-        await pullToRefresh(tester, settle: true);
+        await session.refresh();
+        await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
         // Dirty user edit is preserved; untouched fields update to server values.
@@ -460,6 +470,102 @@ void main() {
         expect(
           tester.widget<FilledButton>(testButton).onPressed,
           isNotNull,
+        );
+      },
+    );
+
+    testWidgets(
+      'AdminMessagingPlatformPage omits pull-to-refresh, clears stale test results on failure/save, and never suppresses save notice',
+      (tester) async {
+        final fixture = _MessagingConnectionsFixture();
+        addTearDown(fixture.http.server.close);
+        final session = MessagingPlatformsSession(
+          fixture.http.server.profile('default'),
+        );
+        addTearDown(session.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: StudioLoadingFrame(
+              child: AdminMessagingPlatformPage(
+                session: session,
+                platformId: 'telegram',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Draft editor uses explicit reload button, never pull-to-refresh.
+        expect(find.byType(StudioRefresh), findsNothing);
+        expect(find.byTooltip('Reload settings'), findsOneWidget);
+
+        // 1. Successful test renders green result.
+        final testButton = find.byKey(
+          const ValueKey('messaging-platform-test-button'),
+        );
+        await tester.tap(testButton);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'Telegram is connected. Restricted to configured allowlist.',
+          ),
+          findsOneWidget,
+        );
+
+        // 2. Transport failure on repeat test clears the stale green result.
+        final baseOverride = fixture.http.override!;
+        var failTest = true;
+        fixture.http.override = (method, path, query, body) async {
+          if (failTest && method == 'POST' && path.endsWith('/test')) {
+            throw TimeoutException('offline');
+          }
+          return baseOverride(method, path, query, body);
+        };
+        await tester.tap(testButton);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'Telegram is connected. Restricted to configured allowlist.',
+          ),
+          findsNothing,
+        );
+
+        // 3. Re-run passing test, then edit a setting: Reload disables while
+        // dirty, and saving clears the old test result and shows save notice.
+        failTest = false;
+        await tester.tap(testButton);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'Telegram is connected. Restricted to configured allowlist.',
+          ),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byType(CompactSwitch));
+        await tester.pump();
+        expect(
+          tester
+              .widget<StudioRefreshMorphButton>(
+                find.byType(StudioRefreshMorphButton),
+              )
+              .onPressed,
+          isNull,
+        );
+
+        await tester.tap(find.byTooltip('Save changes'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'Telegram is connected. Restricted to configured allowlist.',
+          ),
+          findsNothing,
+        );
+        expect(
+          find.text('Saved and applied to the running gateway.'),
+          findsOneWidget,
         );
       },
     );

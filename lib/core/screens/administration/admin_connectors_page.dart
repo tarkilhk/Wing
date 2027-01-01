@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_form_actions.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:flutter/material.dart';
@@ -413,8 +412,15 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
 }
 
 class AdminConnectorDetail extends StatefulWidget {
-  const AdminConnectorDetail({super.key, required this.createRoute});
+  const AdminConnectorDetail({
+    super.key,
+    required this.createRoute,
+    this.bindLoopback = OAuthLoopback.bind,
+    this.openBrowser = _launchMcpBrowser,
+  });
   final ConnectorDetailRoute Function() createRoute;
+  final OAuthLoopbackFactory bindLoopback;
+  final Future<bool> Function(Uri) openBrowser;
   @override
   State<AdminConnectorDetail> createState() => _AdminConnectorDetailState();
 }
@@ -422,13 +428,24 @@ class AdminConnectorDetail extends StatefulWidget {
 class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
   late final _session = _route.session;
   late final _route = widget.createRoute();
+  final _callback = TextEditingController();
+  McpOAuth? _signInFlow;
   bool _didAutoSignIn = false;
   bool _testConfirmed = false;
+  bool _openingBrowser = false;
+  bool _leave = false;
+  bool _handlingApproval = false;
+  String? _browserError;
+  String? _signInNotice;
   Timer? _testConfirmTimer;
   String get _name => _route.name;
   bool get _loading => _session.state.phase == ConnectorPhase.reading;
   bool get _busy => _session.state.busy;
   bool get _testing => _session.state.phase == ConnectorPhase.testing;
+  bool get _signInPending => _signInFlow?.pending == true;
+  bool get _signInBusy => _signInFlow?.busy == true;
+  bool get _signInStarting => _signInFlow?.starting == true;
+  bool get _signInActive => _signInPending || _signInBusy || _openingBrowser;
   ProfileConnector? get _configuration => _session.connector(_route);
   ConnectorProbe? get _probe => _session.state.probe;
   String? get _error => _session.state.error;
@@ -444,10 +461,21 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
     });
   }
 
+  void _disposeSignInFlow() {
+    final flow = _signInFlow;
+    _signInFlow = null;
+    if (flow != null) {
+      flow.removeListener(_onSignInChanged);
+      flow.dispose();
+    }
+  }
+
   @override
   void dispose() {
     _testConfirmTimer?.cancel();
     _testConfirmTimer = null;
+    _disposeSignInFlow();
+    _callback.dispose();
     _route.dispose();
     super.dispose();
   }
@@ -459,26 +487,124 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
         _route.signInOnOpen &&
         _session.canSignIn(_route)) {
       _didAutoSignIn = true;
-      await _signIn(autoStart: true);
+      await _signIn();
     }
   }
 
-  Future<void> _signIn({bool autoStart = false}) async {
-    McpOAuth? flow;
-    await adminPush(
-      context,
-      (_) => AdminMcpSignIn(
-        createFlow: () => flow = _session.createSignIn(
-          _route,
-          bindLoopback: OAuthLoopback.bind,
-        ),
-        autoStart: autoStart,
-      ),
-    );
-    await _session.returnedFromSignIn(
+  Future<void> _refresh() async {
+    if (_signInActive) return;
+    _disposeSignInFlow();
+    setState(() {
+      _signInNotice = null;
+      _browserError = null;
+    });
+    await _session.refresh();
+  }
+
+  Future<void> _signIn() async {
+    if (_signInActive || !_session.canSignIn(_route)) return;
+    _disposeSignInFlow();
+    _callback.clear();
+    _browserError = null;
+    _signInNotice = null;
+    _handlingApproval = false;
+    final flow = _session.createSignIn(
       _route,
-      approved: flow?.status == 'approved',
+      bindLoopback: widget.bindLoopback,
     );
+    _signInFlow = flow;
+    flow.addListener(_onSignInChanged);
+    setState(() {});
+    await flow.start();
+    if (mounted &&
+        identical(_signInFlow, flow) &&
+        flow.authUrl != null &&
+        flow.pending) {
+      await _openSignInBrowser();
+    }
+  }
+
+  void _onSignInChanged() {
+    if (!mounted) return;
+    final flow = _signInFlow;
+    if (flow == null) return;
+    if (flow.callbackAccepted || !flow.pending) _callback.clear();
+    if (flow.status == 'approved' && !_handlingApproval) {
+      _handlingApproval = true;
+      unawaited(Future.microtask(() => _finishApprovedSignIn(flow)));
+    }
+    setState(() {});
+  }
+
+  Future<void> _finishApprovedSignIn(McpOAuth flow) async {
+    await _session.returnedFromSignIn(_route, approved: true);
+    if (!mounted) return;
+    if (identical(_signInFlow, flow)) {
+      _disposeSignInFlow();
+    }
+    setState(() {
+      _handlingApproval = false;
+      _browserError = null;
+      _signInNotice = _session.state.error == null
+          ? (_session.state.notice ?? 'Signed in.')
+          : null;
+    });
+  }
+
+  Future<void> _openSignInBrowser() async {
+    final flow = _signInFlow;
+    final url = flow?.authUrl;
+    if (flow == null || url == null || _openingBrowser) return;
+    setState(() {
+      _openingBrowser = true;
+      _browserError = null;
+    });
+    var opened = false;
+    try {
+      opened = await widget.openBrowser(url);
+    } catch (_) {
+      // Never include the authorization URL in diagnostics.
+    } finally {
+      if (mounted) {
+        setState(() {
+          _openingBrowser = false;
+          if (!opened && identical(_signInFlow, flow)) {
+            _browserError = 'Could not open the sign-in page. Try again.';
+          }
+        });
+      }
+    }
+  }
+
+  Future<void> _submitSignInCallback() async {
+    final flow = _signInFlow;
+    if (flow == null) return;
+    final callback = _callback.text;
+    _callback.clear();
+    FocusScope.of(context).unfocus();
+    await flow.submitCallback(callback);
+  }
+
+  Future<void> _cancelSignIn({bool popAfter = false}) async {
+    final flow = _signInFlow;
+    if (flow == null) {
+      if (popAfter && mounted) {
+        setState(() => _leave = true);
+        Navigator.pop(context);
+      }
+      return;
+    }
+    if (flow.busy) return;
+    if (!await flow.cancel() || !mounted) return;
+    _disposeSignInFlow();
+    _browserError = null;
+    if (popAfter) {
+      setState(() => _leave = true);
+      Navigator.pop(context);
+      return;
+    }
+    await _session.returnedFromSignIn(_route, approved: false);
+    if (mounted) setState(() {});
   }
 
   Future<void> _openToolAccess() async {
@@ -496,10 +622,16 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
   }
 
   Future<void> _test() async {
+    if (_signInActive) return;
     _testConfirmTimer?.cancel();
     _testConfirmTimer = null;
-    if (_testConfirmed) setState(() => _testConfirmed = false);
-    await _session.test(_route, () async => true);
+    if (_testConfirmed || _signInNotice != null) {
+      setState(() {
+        _testConfirmed = false;
+        _signInNotice = null;
+      });
+    }
+    await _session.test(_route);
     if (!mounted || _probe?.connected != true) return;
     setState(() => _testConfirmed = true);
     _testConfirmTimer = Timer(studioCheckConfirmationDuration, () {
@@ -577,32 +709,35 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
         return AdminPage(
           title: _name,
           scope: _session.scopeLabel,
-          child: _loading
-              ? StudioPageLoading(
-                  active: true,
-                  label: 'Loading connectors',
-                  child: ListView(
+          child: StudioPageLoading(
+            active: _loading,
+            label: 'Loading connectors',
+            child: _loading
+                ? ListView(
                     padding: const EdgeInsets.all(WingSpacing.lg),
                     children: const [ConnectionDetailSkeleton(sectionRows: 2)],
+                  )
+                : ListView(
+                    padding: const EdgeInsets.all(WingSpacing.lg),
+                    children: [
+                      if (_error case final error?)
+                        AdminNotice.error(error, retry: _busy ? null : _load)
+                      else ...[
+                        const AdminNotice(
+                          'This connector is not available in this profile.',
+                        ),
+                        const SizedBox(height: WingSpacing.sm),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: StudioRefreshMorphButton(
+                            tooltip: 'Refresh',
+                            onPressed: _busy ? null : _load,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.all(WingSpacing.lg),
-                  children: [
-                    if (_error case final error?)
-                      AdminNotice.error(error)
-                    else
-                      const AdminNotice(
-                        'This connector is not available in this profile.',
-                      ),
-                    StudioButtonPress(
-                      child: TextButton(
-                        onPressed: _load,
-                        child: const Text('Refresh'),
-                      ),
-                    ),
-                  ],
-                ),
+          ),
         );
       }
 
@@ -721,158 +856,371 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
         _ => configuration.transport,
       };
 
-      return AdminPage(
-        title: _name,
-        scope: _session.scopeLabel,
-        child: StudioPageLoading(
-          active:
-              state.phase == ConnectorPhase.reading ||
-              state.phase == ConnectorPhase.reconnecting,
-          label: switch (state.phase) {
-            ConnectorPhase.reconnecting => 'Reconnecting MCP tools',
-            _ => 'Loading connectors',
+      final flow = _signInFlow;
+      final signInPending = _signInPending;
+      final signInActive = _signInActive;
+
+      return ReadRecovery(
+        shouldRetry: () => !_leave && flow?.canRecoverPoll == true,
+        retry: () => flow!.poll(),
+        child: PopScope(
+          canPop: _leave || !signInActive,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && !_signInBusy) {
+              unawaited(_cancelSignIn(popAfter: true));
+            }
           },
-          child: StudioRefresh(
-            available: true,
-            enabled: !_busy,
-            label: 'Loading connectors',
-            onRefresh: _session.refresh,
-            child: SingleChildScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(WingSpacing.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (state.runtimeError case final error?)
-                    AdminNotice.error(error),
-                ConnectionDetailHeroCard(
-                  leading: ConnectionBrandMark(
-                    id: configuration.name,
-                    label: configuration.name,
-                    kind: AppConnectionKind.mcpServer,
-                    size: 48,
-                    tapToCustomize: true,
-                  ),
-                  title: heroTitle,
-                  titleColor: heroTitleColor,
-                  statusLabel: heroPillLabel,
-                  statusColor: heroPillColor,
-                  statusFilled: heroPillFilled,
-                  highlightColor: heroHighlight,
-                  subtitle: '$shortTransport · $sourceSummary',
-                  body: _buildHeroBody(
-                    context,
-                    cachedRuntime: cachedRuntime,
-                    probe: _probe,
-                    reducedMotion: reducedMotion,
-                  ),
-                  actions: [
-                    if (prioritizeSignIn) ...[
-                      StudioButtonPress(
-                        child: FilledButton(
-                          onPressed: _session.canSignIn(_route)
-                              ? _signIn
-                              : null,
-                          child: const Text('Sign in'),
+          child: AdminPage(
+            title: _name,
+            scope: _session.scopeLabel,
+            child: StudioPageLoading(
+              active:
+                  state.phase == ConnectorPhase.reading ||
+                  state.phase == ConnectorPhase.reconnecting,
+              label: switch (state.phase) {
+                ConnectorPhase.reconnecting => 'Reconnecting MCP tools',
+                _ => 'Loading connectors',
+              },
+              child: StudioRefresh(
+                available: true,
+                enabled: !_busy && !signInActive,
+                label: 'Loading connectors',
+                onRefresh: _refresh,
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(WingSpacing.lg),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (state.runtimeError case final error?) ...[
+                        AdminNotice.error(error),
+                        const SizedBox(height: WingSpacing.sm),
+                      ],
+                      if (flow?.error case final error?) ...[
+                        AdminNotice.error(error),
+                        const SizedBox(height: WingSpacing.sm),
+                      ],
+                      if (_browserError case final error?) ...[
+                        AdminNotice.error(error),
+                        const SizedBox(height: WingSpacing.sm),
+                      ],
+                      if (_signInNotice case final notice?) ...[
+                        Semantics(liveRegion: true, child: AdminNotice(notice)),
+                        const SizedBox(height: WingSpacing.sm),
+                      ],
+                      if (flow != null &&
+                          (flow.status == 'error' ||
+                              flow.status == 'signedOut')) ...[
+                        AdminStatusCard(
+                          icon: Icons.account_circle_outlined,
+                          iconColor: tokens.accent,
+                          title: flow.busy
+                              ? 'Checking stored sign-in…'
+                              : switch (flow.storedSignIn) {
+                                  true => 'A sign-in is still stored',
+                                  false => 'No sign-in stored',
+                                  null => 'Stored sign-in unknown',
+                                },
+                          detail: flow.storedSignIn == true
+                              ? 'Wing cannot verify the account or whether it still works. Keep it or sign out.'
+                              : 'The connector configuration is unchanged.',
+                          actions: [
+                            if (flow.storedSignIn == true)
+                              StudioButtonPress(
+                                child: IconButton.outlined(
+                                  tooltip: 'Sign out',
+                                  icon: const Icon(Icons.logout),
+                                  onPressed: () => adminConfirmAction<bool>(
+                                    context,
+                                    'Sign out of ${flow.name}?',
+                                    'Remove the stored sign-in for ${flow.scopeLabel}. Existing connections may stay active. The connector stays configured.',
+                                    action: 'Sign out',
+                                    actionIcon: Icons.logout,
+                                    destructive: true,
+                                    progressLabel: 'Signing out',
+                                    onConfirm: () async {
+                                      await flow.signOut();
+                                      return const AdminActionResult.completed(
+                                        true,
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
-                      ),
-                      StudioButtonPress(
-                        child: OutlinedButton(
-                          onPressed: _session.state.canMutate ? _test : null,
-                          child: StudioActionLabel(
-                            'Test connection',
-                            busy: _testing,
-                            confirmed: _testConfirmed,
+                        const SizedBox(height: WingSpacing.md),
+                      ],
+                      if (signInPending && flow != null) ...[
+                        ConnectionDetailHeroCard(
+                          leading: ConnectionBrandMark(
+                            id: configuration.name,
+                            label: configuration.name,
+                            kind: AppConnectionKind.mcpServer,
+                            size: 48,
                           ),
+                          title: flow.callbackAccepted
+                              ? 'Authorization received'
+                              : 'Waiting for sign-in',
+                          titleColor: tokens.accent,
+                          highlightColor: tokens.accent,
+                          subtitle: '$shortTransport · $sourceSummary',
+                          detail: flow.callbackAccepted
+                              ? 'Waiting for Hermes to finish sign-in.'
+                              : 'Approve access in your browser, then return to Wing.',
+                          actions: [
+                            if (flow.authUrl != null && !flow.callbackAccepted)
+                              StudioButtonPress(
+                                child: FilledButton(
+                                  onPressed: flow.busy || _openingBrowser
+                                      ? null
+                                      : _openSignInBrowser,
+                                  child: StudioActionLabel(
+                                    'Open sign-in page',
+                                    busy: _openingBrowser,
+                                  ),
+                                ),
+                              ),
+                            StudioCheckAction(
+                              key: const ValueKey('mcp-oauth-check-status'),
+                              enabled: !flow.busy && !_openingBrowser,
+                              onCheck: () async {
+                                await flow.poll();
+                                return flow.error == null;
+                              },
+                              builder:
+                                  (
+                                    context, {
+                                    required busy,
+                                    required confirmed,
+                                    required onPressed,
+                                  }) => StudioButtonPress(
+                                    child: IconButton.outlined(
+                                      tooltip: 'Check status',
+                                      onPressed: onPressed,
+                                      icon: StudioCheckIcon(
+                                        icon: Icons.refresh,
+                                        busy: busy,
+                                        confirmed: confirmed,
+                                        size: 18,
+                                        busySemanticsLabel:
+                                            'Checking sign-in status',
+                                        confirmedSemanticsLabel:
+                                            'Sign-in status checked',
+                                      ),
+                                    ),
+                                  ),
+                            ),
+                            ConnectionSignInCancelButton(
+                              onPressed: flow.busy
+                                  ? null
+                                  : () => unawaited(_cancelSignIn()),
+                              cancelling: flow.cancelling,
+                            ),
+                          ],
                         ),
-                      ),
-                    ] else ...[
-                      StudioButtonPress(
-                        child: FilledButton(
-                          onPressed: _session.state.canMutate ? _test : null,
-                          child: StudioActionLabel(
-                            'Test connection',
-                            busy: _testing,
-                            confirmed: _testConfirmed,
-                            confirmedColor: Theme.of(
-                              context,
-                            ).colorScheme.onPrimary,
+                        if (flow.authUrl != null && !flow.callbackAccepted) ...[
+                          const SizedBox(height: WingSpacing.md),
+                          ConnectionSignInCallbackCard(
+                            instructions: flow.manualOnly
+                                ? 'This connector uses its registered callback address. After approving access, copy the full address from your browser and paste it below, even if the page does not load.'
+                                : 'Return to Wing after approval. If your browser stops at a localhost page, paste its full address below.',
+                            fieldLabel: 'Callback URL',
+                            controller: _callback,
+                            enabled: !flow.busy,
+                            busy: flow.submitting,
+                            onSubmit: _submitSignInCallback,
                           ),
+                        ],
+                      ] else
+                        ConnectionDetailHeroCard(
+                          leading: ConnectionBrandMark(
+                            id: configuration.name,
+                            label: configuration.name,
+                            kind: AppConnectionKind.mcpServer,
+                            size: 48,
+                            tapToCustomize: true,
+                          ),
+                          title: heroTitle,
+                          titleColor: heroTitleColor,
+                          statusLabel: heroPillLabel,
+                          statusColor: heroPillColor,
+                          statusFilled: heroPillFilled,
+                          highlightColor: heroHighlight,
+                          subtitle: '$shortTransport · $sourceSummary',
+                          body: _buildHeroBody(
+                            context,
+                            cachedRuntime: cachedRuntime,
+                            probe: _probe,
+                            reducedMotion: reducedMotion,
+                          ),
+                          actions: [
+                            if (prioritizeSignIn) ...[
+                              StudioButtonPress(
+                                child: FilledButton(
+                                  onPressed:
+                                      !signInActive &&
+                                          _session.canSignIn(_route)
+                                      ? _signIn
+                                      : null,
+                                  child: StudioActionLabel(
+                                    'Sign in',
+                                    busy: _signInStarting,
+                                  ),
+                                ),
+                              ),
+                              StudioButtonPress(
+                                child: OutlinedButton(
+                                  onPressed:
+                                      !signInActive && _session.state.canMutate
+                                      ? _test
+                                      : null,
+                                  child: StudioActionLabel(
+                                    'Test connection',
+                                    busy: _testing,
+                                    confirmed: _testConfirmed,
+                                  ),
+                                ),
+                              ),
+                            ] else ...[
+                              StudioButtonPress(
+                                child: FilledButton(
+                                  onPressed:
+                                      !signInActive && _session.state.canMutate
+                                      ? _test
+                                      : null,
+                                  child: StudioActionLabel(
+                                    'Test connection',
+                                    busy: _testing,
+                                    confirmed: _testConfirmed,
+                                    confirmedColor: Theme.of(
+                                      context,
+                                    ).colorScheme.onPrimary,
+                                  ),
+                                ),
+                              ),
+                              if (configuration.canSignIn)
+                                StudioButtonPress(
+                                  child: OutlinedButton(
+                                    onPressed:
+                                        !signInActive &&
+                                            _session.canSignIn(_route)
+                                        ? _signIn
+                                        : null,
+                                    child: StudioActionLabel(
+                                      'Sign in',
+                                      busy: _signInStarting,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ],
                         ),
+                      const AdminSectionHeader(
+                        'Configuration',
+                        topPadding: WingSpacing.lg,
                       ),
-                      if (configuration.canSignIn)
-                        StudioButtonPress(
-                          child: OutlinedButton(
-                            onPressed: _session.canSignIn(_route)
-                                ? _signIn
+                      AdminGroup(
+                        children: [
+                          AdminRow(
+                            title: 'Tool access',
+                            subtitle: 'Choose which tools this profile can use',
+                            icon: Icons.tune,
+                            onTap:
+                                !signInActive &&
+                                    _session.canViewToolAccess(_route)
+                                ? _openToolAccess
                                 : null,
-                            child: const Text('Sign in'),
                           ),
-                        ),
-                    ],
-                  ],
-                ),
-                const AdminSectionHeader(
-                  'Configuration',
-                  topPadding: WingSpacing.lg,
-                ),
-                AdminGroup(
-                  children: [
-                    AdminRow(
-                      title: 'Tool access',
-                      subtitle: 'Choose which tools this profile can use',
-                      icon: Icons.tune,
-                      onTap: _session.canViewToolAccess(_route)
-                          ? _openToolAccess
-                          : null,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: WingSpacing.md),
-                AdminDisclosureCard(
-                  title: 'Connector details',
-                  children: [
-                    AdminFactRow(
-                      label: 'Status',
-                      value: configuration.enabled ? 'Enabled' : 'Disabled',
-                    ),
-                    AdminFactRow(
-                      label: 'Transport',
-                      value: _transportLabel(configuration.transport),
-                    ),
-                    AdminFactRow(
-                      label: 'Authentication',
-                      value: _authLabel(configuration.authentication),
-                    ),
-                    AdminFactRow(label: 'Source', value: sourceSummary),
-                    if (_probe case final probe? when probe.connected)
-                      AdminFactRow(
-                        label: 'Discovered tools',
-                        value: '${probe.tools.length}',
-                        tabular: true,
+                        ],
                       ),
-                  ],
+                      const SizedBox(height: WingSpacing.md),
+                      AdminDisclosureCard(
+                        title: 'Connector details',
+                        children: [
+                          AdminFactRow(
+                            label: 'Status',
+                            value: configuration.enabled
+                                ? 'Enabled'
+                                : 'Disabled',
+                          ),
+                          AdminFactRow(
+                            label: 'Transport',
+                            value: _transportLabel(configuration.transport),
+                          ),
+                          AdminFactRow(
+                            label: 'Authentication',
+                            value: _authLabel(configuration.authentication),
+                          ),
+                          AdminFactRow(label: 'Source', value: sourceSummary),
+                          if (_probe case final probe? when probe.connected)
+                            AdminFactRow(
+                              label: 'Discovered tools',
+                              value: '${probe.tools.length}',
+                              tabular: true,
+                            ),
+                        ],
+                      ),
+                      if (configuration.canSignIn && !signInPending) ...[
+                        const SizedBox(height: WingSpacing.md),
+                        AdminDisclosureCard(
+                          key: ValueKey(flow?.terminalRequired ?? false),
+                          initiallyExpanded: flow?.terminalRequired ?? false,
+                          title: 'Other sign-in methods',
+                          children: [
+                            Text(
+                              'Device-code sign-in and providers requiring a client metadata document need a terminal on your Hermes server. Run the command for this profile, then return here to test the connector.',
+                              style: tokens.typography.body.copyWith(
+                                fontSize: 13,
+                                height: 1.35,
+                                color: tokens.muted,
+                              ),
+                            ),
+                            const SizedBox(height: WingSpacing.sm),
+                            AdminCodeBlock(
+                              text: _session.terminalCommand(_route),
+                              copyTooltip: 'Copy command',
+                            ),
+                            const SizedBox(height: WingSpacing.sm),
+                            Text(
+                              'For device-code sign-in, add --flow device. The provider must support it.',
+                              style: tokens.typography.body.copyWith(
+                                fontSize: 13,
+                                height: 1.35,
+                                color: tokens.muted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      if (_error != null) ...[
+                        const SizedBox(height: WingSpacing.sm),
+                        AdminNotice.error(
+                          _error!,
+                          retry: _busy || signInActive ? null : _load,
+                        ),
+                      ],
+                      const SizedBox(height: WingSpacing.md),
+                      AdminGroup(
+                        children: [
+                          AdminActionRow(
+                            title: 'Remove connector',
+                            subtitle: configuration.canConfigure
+                                ? null
+                                : 'Managed by plugin ${configuration.plugin}',
+                            icon: Icons.delete_outline,
+                            destructive: true,
+                            showChevron: false,
+                            onTap:
+                                !signInActive && _session.canConfigure(_route)
+                                ? _remove
+                                : null,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-                if (_error != null) ...[
-                  const SizedBox(height: WingSpacing.sm),
-                  AdminNotice.error(_error!, retry: _busy ? null : _load),
-                ],
-                const SizedBox(height: WingSpacing.md),
-                AdminGroup(
-                  children: [
-                    AdminActionRow(
-                      title: 'Remove connector',
-                      subtitle: configuration.canConfigure
-                          ? null
-                          : 'Managed by plugin ${configuration.plugin}',
-                      icon: Icons.delete_outline,
-                      destructive: true,
-                      showChevron: false,
-                      onTap: _session.canConfigure(_route) ? _remove : null,
-                    ),
-                  ],
-                ),
-                ],
               ),
             ),
           ),
@@ -952,368 +1300,6 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
           ),
         ),
       ],
-    );
-  }
-}
-
-class AdminMcpSignIn extends StatefulWidget {
-  final McpOAuth Function() createFlow;
-  final bool autoStart;
-  final Future<bool> Function(Uri) openBrowser;
-  const AdminMcpSignIn({
-    super.key,
-    required this.createFlow,
-    this.autoStart = false,
-    this.openBrowser = _launchMcpBrowser,
-  });
-  @override
-  State<AdminMcpSignIn> createState() => _AdminMcpSignInState();
-}
-
-class _AdminMcpSignInState extends State<AdminMcpSignIn> {
-  late final _flow = widget.createFlow();
-  final _callback = TextEditingController();
-  bool _leave = false;
-  String? _browserError;
-
-  @override
-  void initState() {
-    super.initState();
-    _flow.addListener(_changed);
-    if (widget.autoStart) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _start();
-      });
-    }
-  }
-
-  Future<void> _start() async {
-    setState(() => _browserError = null);
-    await _flow.start();
-    if (mounted && _flow.authUrl != null && _flow.pending) await _openBrowser();
-  }
-
-  void _changed() {
-    if (!mounted) return;
-    if (_flow.callbackAccepted || !_flow.pending) _callback.clear();
-    setState(() {});
-  }
-
-  @override
-  void dispose() {
-    _flow.removeListener(_changed);
-    _flow.dispose();
-    _callback.dispose();
-    super.dispose();
-  }
-
-  Future<void> _openBrowser() async {
-    final url = _flow.authUrl;
-    if (url == null) return;
-    setState(() => _browserError = null);
-    try {
-      if (await widget.openBrowser(url)) return;
-    } catch (_) {
-      // Never include the authorization URL in diagnostics.
-    }
-    if (mounted) {
-      setState(
-        () => _browserError = 'Could not open the sign-in page. Try again.',
-      );
-    }
-  }
-
-  Future<void> _submit() async {
-    final callback = _callback.text;
-    _callback.clear();
-    FocusScope.of(context).unfocus();
-    await _flow.submitCallback(callback);
-  }
-
-  Future<void> _close() async {
-    if (_flow.busy) return;
-    if (!await _flow.cancel() || !mounted) return;
-    setState(() => _leave = true);
-    Navigator.pop(context);
-  }
-
-  @override
-  Widget build(BuildContext context) => ReadRecovery(
-    shouldRetry: () => !_leave && _flow.canRecoverPoll,
-    retry: _flow.poll,
-    child: _buildContent(context),
-  );
-
-  Widget _buildContent(BuildContext context) {
-    final tokens = WingTokens.of(context);
-    return PopScope(
-      canPop: _leave || (!_flow.pending && !_flow.busy),
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _close();
-      },
-      child: AdminPage(
-        title: 'Sign in to ${_flow.name}',
-        scope: _flow.scopeLabel,
-        child: ListView(
-          padding: const EdgeInsets.all(WingSpacing.lg),
-          children: [
-            if (_flow.error != null) ...[
-              AdminNotice.error(_flow.error!),
-              const SizedBox(height: WingSpacing.sm),
-            ],
-            if (_browserError != null) ...[
-              AdminNotice.error(_browserError!),
-              const SizedBox(height: WingSpacing.sm),
-            ],
-            if (_flow.status == 'error' || _flow.status == 'signedOut') ...[
-              AdminStatusCard(
-                icon: Icons.account_circle_outlined,
-                iconColor: tokens.accent,
-                title: _flow.busy
-                    ? 'Checking stored sign-in…'
-                    : switch (_flow.storedSignIn) {
-                        true => 'A sign-in is still stored',
-                        false => 'No sign-in stored',
-                        null => 'Stored sign-in unknown',
-                      },
-                detail: _flow.storedSignIn == true
-                    ? 'Wing cannot verify the account or whether it still works. Close to keep it.'
-                    : 'The connector configuration is unchanged.',
-                actions: [
-                  if (_flow.storedSignIn == true)
-                    StudioButtonPress(
-                      child: IconButton.outlined(
-                        tooltip: 'Sign out',
-                        icon: const Icon(Icons.logout),
-                        onPressed: () => adminConfirmAction<bool>(
-                          context,
-                          'Sign out of ${_flow.name}?',
-                          'Remove the stored sign-in for ${_flow.scopeLabel}. Existing connections may stay active. The connector stays configured.',
-                          action: 'Sign out',
-                          actionIcon: Icons.logout,
-                          destructive: true,
-                          progressLabel: 'Signing out',
-                          onConfirm: () async {
-                            await _flow.signOut();
-                            return const AdminActionResult.completed(true);
-                          },
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: WingSpacing.md),
-            ],
-            if (_flow.status == 'approved')
-              ConnectionDetailHeroCard(
-                leading: ConnectionBrandMark(
-                  id: _flow.name,
-                  label: _flow.name,
-                  kind: AppConnectionKind.mcpServer,
-                  size: 46,
-                ),
-                title: _flow.name,
-                statusLabel: 'Signed in',
-                statusColor: tokens.success,
-                detail:
-                    'Close to reconnect MCP tools and refresh connector status.',
-                actions: [
-                  StudioButtonPress(
-                    child: IconButton.outlined(
-                      tooltip: 'Close',
-                      onPressed: _flow.busy ? null : _close,
-                      icon: const Icon(Icons.close),
-                    ),
-                  ),
-                ],
-              )
-            else if (!_flow.pending)
-              ConnectionDetailHeroCard(
-                leading: ConnectionBrandMark(
-                  id: _flow.name,
-                  label: _flow.name,
-                  kind: AppConnectionKind.mcpServer,
-                  size: 46,
-                ),
-                title: _flow.name,
-                statusLabel: 'Browser sign-in',
-                statusColor: tokens.accent,
-                detail: 'Sign in with your browser for this profile.',
-                actions: [
-                  StudioButtonPress(
-                    child: FilledButton(
-                      onPressed: _flow.busy ? null : _start,
-                      child: StudioActionLabel(
-                        'Start sign-in',
-                        busy: _flow.busy,
-                      ),
-                    ),
-                  ),
-                  StudioButtonPress(
-                    child: IconButton.outlined(
-                      tooltip: 'Close',
-                      onPressed: _flow.busy ? null : _close,
-                      icon: const Icon(Icons.close),
-                    ),
-                  ),
-                ],
-              )
-            else ...[
-              ConnectionDetailHeroCard(
-                leading: ConnectionBrandMark(
-                  id: _flow.name,
-                  label: _flow.name,
-                  kind: AppConnectionKind.mcpServer,
-                  size: 46,
-                ),
-                title: _flow.name,
-                statusLabel: _flow.callbackAccepted
-                    ? 'Authorization received'
-                    : 'Waiting for sign-in',
-                statusColor: tokens.accent,
-                detail: _flow.callbackAccepted
-                    ? 'Waiting for Hermes to finish sign-in.'
-                    : 'Approve access in your browser, then return to Wing.',
-                actions: [
-                  if (_flow.authUrl != null && !_flow.callbackAccepted)
-                    StudioButtonPress(
-                      child: FilledButton(
-                        onPressed: _flow.busy ? null : _openBrowser,
-                        child: const Text('Open sign-in page'),
-                      ),
-                    ),
-                  StudioCheckAction(
-                    key: const ValueKey('mcp-oauth-check-status'),
-                    enabled: !_flow.busy,
-                    onCheck: () async {
-                      await _flow.poll();
-                      return _flow.error == null;
-                    },
-                    builder:
-                        (
-                          context, {
-                          required busy,
-                          required confirmed,
-                          required onPressed,
-                        }) => StudioButtonPress(
-                          child: TextButton(
-                            onPressed: onPressed,
-                            child: StudioActionLabel.check(
-                              'Check status',
-                              icon: Icons.refresh,
-                              busy: busy,
-                              confirmed: confirmed,
-                            ),
-                          ),
-                        ),
-                  ),
-                  StudioButtonPress(
-                    child: IconButton.outlined(
-                      tooltip: 'Cancel sign-in',
-                      onPressed: _flow.busy ? null : _close,
-                      icon: const Icon(Icons.close),
-                    ),
-                  ),
-                ],
-              ),
-              if (_flow.authUrl != null && !_flow.callbackAccepted) ...[
-                const SizedBox(height: WingSpacing.md),
-                AdminGroup(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(WingSpacing.md),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            _flow.manualOnly
-                                ? 'This connector uses its registered callback address. After approving access, copy the full address from your browser and paste it below, even if the page does not load.'
-                                : 'Return to Wing after approval. If your browser stops at a localhost page, paste its full address below.',
-                            style: tokens.typography.body.copyWith(
-                              fontSize: 13,
-                              height: 1.35,
-                              color: tokens.muted,
-                            ),
-                          ),
-                          const SizedBox(height: WingSpacing.md),
-                          viewportSelection(
-                            TextField(
-                              controller: _callback,
-                              enabled: !_flow.busy,
-                              obscureText: true,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                              keyboardType: TextInputType.url,
-                              textInputAction: TextInputAction.done,
-                              decoration: const InputDecoration(
-                                labelText: 'Callback URL',
-                              ),
-                              onSubmitted: (_) => _submit(),
-                              selectionWidthStyle: .tight,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: WingSpacing.md,
-                        vertical: WingSpacing.sm,
-                      ),
-                      child: Wrap(
-                        spacing: WingSpacing.sm,
-                        children: [
-                          StudioButtonPress(
-                            child: OutlinedButton(
-                              onPressed: _flow.busy ? null : _submit,
-                              child: StudioActionLabel(
-                                'Complete sign-in',
-                                busy: _flow.busy,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ],
-            if (!_flow.pending && _flow.status != 'approved') ...[
-              const SizedBox(height: WingSpacing.md),
-              AdminDisclosureCard(
-                key: ValueKey(_flow.terminalRequired),
-                initiallyExpanded: _flow.terminalRequired,
-                title: 'Other sign-in methods',
-                children: [
-                  Text(
-                    'Device-code sign-in and providers requiring a client metadata document need a terminal on your Hermes server. Run the command for this profile, then return here to test the connector.',
-                    style: tokens.typography.body.copyWith(
-                      fontSize: 13,
-                      height: 1.35,
-                      color: tokens.muted,
-                    ),
-                  ),
-                  const SizedBox(height: WingSpacing.sm),
-                  AdminCodeBlock(
-                    text: _flow.terminalCommand,
-                    copyTooltip: 'Copy command',
-                  ),
-                  const SizedBox(height: WingSpacing.sm),
-                  Text(
-                    'For device-code sign-in, add --flow device. The provider must support it.',
-                    style: tokens.typography.body.copyWith(
-                      fontSize: 13,
-                      height: 1.35,
-                      color: tokens.muted,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
     );
   }
 }

@@ -2,8 +2,9 @@ import 'package:wing/core/services/chat_outputs_session.dart';
 import 'package:wing/core/services/chat_reading_source.dart';
 import 'package:wing/core/services/usage_analytics.dart';
 import 'package:wing/core/services/usage_analytics_session.dart';
-import 'package:wing/core/models/provider_inventory.dart';
-import 'package:wing/core/screens/administration/admin_provider_credentials.dart';
+import 'package:wing/core/screens/administration/admin_provider_detail.dart';
+import 'package:wing/core/services/profile_connectors_session.dart';
+import 'package:wing/core/services/provider_recovery.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,8 +12,8 @@ import 'package:wing/core/screens/administration/admin_connectors_page.dart';
 import 'package:wing/core/screens/administration/admin_usage_dashboard.dart';
 import 'package:wing/core/screens/chat_outputs_screen.dart';
 import 'package:wing/core/services/profile_gateway.dart';
-import 'package:wing/core/services/mcp_oauth.dart';
 import 'package:wing/core/services/connection_manager.dart';
+import 'package:wing/core/theme/wing_theme.dart';
 import 'support/administration_fixture.dart';
 import 'administration_mcp_test.dart' show fixtureWith, started, fakeLoopback;
 import 'read_recovery_test.dart' show resume;
@@ -41,6 +42,18 @@ void main() {
             };
           }
           if (path == 'profiles/active') return {'current': 'personal'};
+          if (path == 'providers/oauth') {
+            return {
+              'providers': [
+                {
+                  'id': 'provider',
+                  'name': 'Provider',
+                  'flow': 'device_code',
+                  'status': {'logged_in': false},
+                },
+              ],
+            };
+          }
           if (path.endsWith('/start')) {
             return {
               'session_id': 'session',
@@ -58,28 +71,36 @@ void main() {
             }
             return {'session_id': 'session', 'status': 'approved'};
           }
-          throw StateError('Unexpected request');
+          throw StateError('Unexpected request $path');
         };
         await tester.pumpWidget(
           MaterialApp(
-            home: AdminProviderSignIn(
-              profile: fixture.server.profile('personal'),
-              target: const ProviderSignInTarget(
-                id: 'provider',
-                name: 'Provider',
+            theme: wingTheme(Brightness.dark),
+            home: AdminProviderDetail(
+              createSession: () => ProviderRecovery(
+                fixture.server.profile('personal'),
+                providerId: 'provider',
               ),
+              onKeys: (_) async {},
             ),
           ),
         );
         await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+        await tester.pumpAndSettle();
         expect(find.text('Start sign-in'), findsNothing);
-        await tester.tap(find.text('Check status'));
+        await tester.tap(find.byTooltip('Check status'));
         await exhaustReadRetries(tester);
-        final before = fixture.requests.length;
+        final beforePolls = fixture.requests
+            .where((r) => r.$2.contains('/poll/'))
+            .length;
         fail = false;
         await resume(tester);
         await tester.pumpAndSettle();
-        expect(fixture.requests.length, before + (temporary ? 1 : 0));
+        expect(
+          fixture.requests.where((r) => r.$2.contains('/poll/')).length,
+          beforePolls + (temporary ? 1 : 0),
+        );
         expect(fixture.requests.where((r) => r.$1 != 'GET').length, 1);
         expect(
           fixture.requests
@@ -109,6 +130,18 @@ void main() {
         };
       }
       if (path == 'profiles/active') return {'current': 'personal'};
+      if (path == 'providers/oauth') {
+        return {
+          'providers': [
+            {
+              'id': 'provider',
+              'name': 'Provider',
+              'flow': 'device_code',
+              'status': {'logged_in': false},
+            },
+          ],
+        };
+      }
       return path.endsWith('/start')
           ? {
               'session_id': 'session',
@@ -122,28 +155,35 @@ void main() {
     };
     await tester.pumpWidget(
       MaterialApp(
-        home: AdminProviderSignIn(
-          profile: fixture.server.profile('personal'),
-          target: const ProviderSignInTarget(id: 'provider', name: 'Provider'),
+        theme: wingTheme(Brightness.dark),
+        home: AdminProviderDetail(
+          createSession: () => ProviderRecovery(
+            fixture.server.profile('personal'),
+            providerId: 'provider',
+          ),
+          onKeys: (_) async {},
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
     await tester.pumpAndSettle();
     expect(find.text('Start sign-in'), findsNothing);
     await resume(tester);
     await tester.pumpAndSettle();
     expect(
       fixture.requests
-          .where((r) => r.$2.startsWith('providers/'))
+          .where((r) => r.$2.startsWith('providers/oauth/provider/'))
           .map((r) => r.$2),
       [
         'providers/oauth/provider/start',
         'providers/oauth/provider/poll/session',
       ],
     );
+    final afterApproval = fixture.requests.length;
     await resume(tester);
     await tester.pumpAndSettle();
-    expect(fixture.requests.length, 4);
+    expect(fixture.requests.length, afterApproval);
   });
 
   testWidgets(
@@ -159,20 +199,28 @@ void main() {
           if (fail) throw TimeoutException('offline');
           return {'ok': true, 'status': approved ? 'approved' : 'pending'};
         }
+        if (method == 'reload.mcp') return {'status': 'reloaded'};
+        if (method == 'mcp.servers.status') return {'servers': []};
         throw StateError('Unexpected mutation $method');
       };
       await tester.pumpWidget(
         MaterialApp(
-          home: AdminMcpSignIn(
-            createFlow: () => McpOAuth(
-              profile: fixture.server.profile('personal'),
-              name: 'aspire',
-              bindLoopback: fakeLoopback,
-            ),
+          theme: wingTheme(Brightness.dark),
+          home: AdminConnectorDetail(
+            createRoute: () {
+              final parent = ProfileConnectorsSession(
+                fixture.server.profile('personal'),
+              );
+              addTearDown(parent.dispose);
+              return parent.openDetail('aspire', signInOnOpen: false);
+            },
+            bindLoopback: fakeLoopback,
+            openBrowser: (_) async => true,
           ),
         ),
       );
-      await tester.tap(find.text('Start sign-in'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign in'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'unsent callback');
       await tester.pump(const Duration(seconds: 3));
@@ -184,19 +232,21 @@ void main() {
       approved = true;
       await resume(tester);
       await tester.pumpAndSettle();
-      expect(fixture.rpcRequests.map((r) => r.$2), [
-        'mcp.servers.oauth.start',
-        'mcp.servers.oauth.poll',
-        'mcp.servers.oauth.poll',
-        'mcp.servers.oauth.poll',
-      ]);
-      expect(find.text('Signed in'), findsOneWidget);
       expect(
-        find.textContaining('Close to reconnect MCP tools'),
-        findsOneWidget,
+        fixture.rpcRequests
+            .where((r) => r.$2.startsWith('mcp.servers.oauth.'))
+            .map((r) => r.$2),
+        [
+          'mcp.servers.oauth.start',
+          'mcp.servers.oauth.poll',
+          'mcp.servers.oauth.poll',
+          'mcp.servers.oauth.poll',
+        ],
       );
+      expect(find.text('Signed in.'), findsOneWidget);
+      final countAfterApproval = fixture.rpcRequests.length;
       await tester.pump(const Duration(seconds: 10));
-      expect(fixture.rpcRequests.length, 4);
+      expect(fixture.rpcRequests.length, countAfterApproval);
     },
   );
 
