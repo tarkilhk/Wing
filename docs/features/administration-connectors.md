@@ -70,7 +70,8 @@ your profile into scannable sections: **Needs attention** first (expired OAuth,
 incomplete API keys, failing MCP, or pending apps), the illustrated **Ready to
 try** carousel, **AI providers** (OAuth plans with inline quota bars alongside
 configured API-key providers), **Apps** (connected apps with per-agent switches
-plus a compact **Connect more apps** logo rail), **Messaging** (active channel
+plus the first few available apps as full-width cards and a **Browse all apps**
+row matching the other categories), **Messaging** (active channel
 tiles), and **MCP & Tool keys** (configured MCP servers and stored tool keys).
 Use the single-row filter strip (**All**, **Providers**, **Apps**, **Messaging**,
 **MCP & Tools**, and **Needs attention** when active) to focus any category, or

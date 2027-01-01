@@ -7,6 +7,8 @@ import '../../services/administration_repository.dart';
 import '../../services/connection_custom_icon_store.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/studio_error.dart';
+import '../../widgets/studio_loading.dart';
+import 'admin_widgets.dart';
 import 'connection_brand_vectors.dart';
 
 export 'connection_brand_vectors.dart' show BrandVectorSpec, kBrandVectorSpecs;
@@ -1413,17 +1415,38 @@ class ConnectionBrandMark extends StatelessWidget {
   }
 
   Widget _buildDefaultMark(BuildContext context) {
-    // Use Wing's full-color sprite sheet for cataloged hosted apps; for any
-    // hosted app not in `catalog.png`, fall through to our offline SVG registry.
-    if (hostedItem != null &&
-        kind == AppConnectionKind.hostedApp &&
-        ConnectionMark.hasCatalogLogo(hostedItem!.targetId)) {
+    // Use Wing's full-color sprite sheet for cataloged hosted apps across both
+    // the Connections overview and every hosted-app detail/form screen; for any
+    // hosted app outside `catalog.png`, fall through to our offline SVG registry.
+    final catalogSlug = hostedItem?.targetId ?? id;
+    if (kind == AppConnectionKind.hostedApp &&
+        ConnectionMark.hasCatalogLogo(catalogSlug)) {
+      final index = _logoIndex[catalogSlug]!;
+      final tokens = WingTokens.of(context);
+      final isDark = Theme.of(context).brightness == Brightness.dark;
       return ExcludeSemantics(
-        child: SizedBox.square(
-          dimension: size,
-          child: FittedBox(
-            fit: BoxFit.contain,
-            child: ConnectionMark(hostedItem!),
+        child: Container(
+          width: size,
+          height: size,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(size * 0.27),
+            border: isDark ? null : Border.all(color: tokens.border),
+          ),
+          child: SizedBox.square(
+            dimension: size * (22 / 30),
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: Image.asset(
+                'assets/connections/catalog.png',
+                width: 22,
+                height: 22,
+                scale: 96 / 22,
+                fit: BoxFit.none,
+                alignment: Alignment((index % 9) / 4 - 1, (index ~/ 9) - 1.0),
+              ),
+            ),
           ),
         ),
       );
@@ -1793,4 +1816,410 @@ class _KeyPlusPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_KeyPlusPainter oldDelegate) => oldDelegate.color != color;
+}
+
+/// Shared Studio hero identity card for every detail and configuration screen
+/// opened from Connections (AI providers, hosted apps, MCP servers, messaging
+/// channels, and sign-in flows). Keeps brand identity, status pill, summary,
+/// optional inline detail/status strip, and tonal action footer consistent with
+/// the Connections overview.
+class ConnectionDetailHeroCard extends StatelessWidget {
+  const ConnectionDetailHeroCard({
+    super.key,
+    required this.leading,
+    required this.title,
+    this.titleColor,
+    this.statusLabel,
+    this.statusColor,
+    this.statusFilled = true,
+    this.subtitle,
+    this.detail,
+    this.trailing,
+    this.body,
+    this.actions = const [],
+    this.footerMeta,
+    this.highlightColor,
+    this.surfaceColor,
+    this.busyBadge = false,
+    this.busySemanticsLabel,
+    this.liveRegion = false,
+  });
+
+  final Widget leading;
+  final String title;
+  final Color? titleColor;
+  final String? statusLabel;
+  final Color? statusColor;
+  final bool statusFilled;
+  final String? subtitle;
+  final String? detail;
+  final Widget? trailing;
+  final Widget? body;
+  final List<Widget> actions;
+  final Widget? footerMeta;
+  final Color? highlightColor;
+  final Color? surfaceColor;
+  final bool busyBadge;
+  final String? busySemanticsLabel;
+  final bool liveRegion;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final dark = tokens.brightness == Brightness.dark;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final hasSubtitle = subtitle != null && subtitle!.isNotEmpty;
+    final hasDetail = detail != null && detail!.isNotEmpty;
+    final pillColor = statusColor ?? tokens.muted;
+
+    final badge = busyBadge
+        ? Stack(
+            clipBehavior: Clip.none,
+            children: [
+              leading,
+              Positioned(
+                right: -4,
+                bottom: -4,
+                child: Semantics(
+                  container: true,
+                  liveRegion: liveRegion,
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: tokens.raised,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: tokens.border),
+                    ),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: tokens.accent,
+                      value: reducedMotion ? 0.75 : null,
+                      semanticsLabel: busySemanticsLabel,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          )
+        : leading;
+
+    final titleBlock = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: WingSpacing.sm,
+          runSpacing: WingSpacing.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              title,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                height: 1.25,
+                color: titleColor ?? tokens.onSurface,
+              ),
+            ),
+            if (statusLabel != null && statusLabel!.isNotEmpty)
+              AdminStatusPill(
+                label: statusLabel!,
+                color: pillColor,
+                filled: statusFilled,
+              ),
+          ],
+        ),
+        if (!largeText && hasSubtitle) ...[
+          const SizedBox(height: 3),
+          Text(
+            subtitle!,
+            style: tokens.typography.body.copyWith(
+              fontSize: 13.5,
+              height: 1.38,
+              color: tokens.muted,
+            ),
+          ),
+        ],
+      ],
+    );
+
+    final effectiveSurface =
+        surfaceColor ??
+        (highlightColor == null
+            ? null
+            : highlightColor == tokens.danger
+            ? tokens.dangerSurface
+            : tokens.warningSurface);
+    final effectiveShape = highlightColor == null
+        ? null
+        : RoundedRectangleBorder(
+            borderRadius: WingRadius.card,
+            side: BorderSide(color: highlightColor!.withValues(alpha: 0.4)),
+          );
+
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      color: effectiveSurface,
+      shape: effectiveShape,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.all(largeText ? WingSpacing.md : WingSpacing.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: largeText
+                      ? CrossAxisAlignment.start
+                      : CrossAxisAlignment.center,
+                  children: [
+                    badge,
+                    const SizedBox(width: WingSpacing.md),
+                    Expanded(child: titleBlock),
+                    if (!largeText && trailing != null) ...[
+                      const SizedBox(width: WingSpacing.xs),
+                      trailing!,
+                    ],
+                  ],
+                ),
+                if (largeText && hasSubtitle) ...[
+                  const SizedBox(height: WingSpacing.xs),
+                  Text(
+                    subtitle!,
+                    style: tokens.typography.body.copyWith(
+                      fontSize: 13,
+                      height: 1.35,
+                      color: tokens.muted,
+                    ),
+                  ),
+                ],
+                if (largeText && trailing != null) ...[
+                  const SizedBox(height: WingSpacing.xs),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: trailing!,
+                  ),
+                ],
+                if (hasDetail) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  Text(
+                    detail!,
+                    style: tokens.typography.body.copyWith(
+                      fontSize: 13,
+                      height: 1.4,
+                      color: tokens.muted,
+                    ),
+                  ),
+                ],
+                if (body case final content?) ...[
+                  SizedBox(height: largeText ? WingSpacing.sm : WingSpacing.md),
+                  content,
+                ],
+              ],
+            ),
+          ),
+          if (actions.isNotEmpty || footerMeta != null) ...[
+            const Divider(height: 1),
+            ColoredBox(
+              color: tokens.surface.withValues(alpha: dark ? 0.34 : 0.48),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: largeText ? WingSpacing.md : WingSpacing.lg,
+                  vertical: largeText ? WingSpacing.xs : WingSpacing.sm + 2,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (actions.isNotEmpty)
+                      Wrap(
+                        spacing: WingSpacing.sm,
+                        runSpacing: WingSpacing.xs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: actions,
+                      ),
+                    if (footerMeta case final meta?) ...[
+                      if (actions.isNotEmpty)
+                        const SizedBox(height: WingSpacing.xs + 2),
+                      meta,
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Framed subtle inset panel used inside [ConnectionDetailHeroCard.body] for
+/// structured runtime/probe/channel metadata without creating nested cards.
+class ConnectionDetailInset extends StatelessWidget {
+  const ConnectionDetailInset({
+    super.key,
+    required this.child,
+    this.accentColor,
+  });
+
+  final Widget child;
+  final Color? accentColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final dark = tokens.brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: WingSpacing.md,
+        vertical: WingSpacing.sm + 2,
+      ),
+      decoration: BoxDecoration(
+        color: accentColor != null
+            ? accentColor!.withValues(alpha: dark ? 0.12 : 0.08)
+            : tokens.surface.withValues(alpha: dark ? 0.55 : 0.72),
+        borderRadius: WingRadius.control,
+        border: Border.all(
+          color: accentColor != null
+              ? accentColor!.withValues(alpha: 0.34)
+              : tokens.border.withValues(alpha: 0.7),
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Shared breathing skeleton placeholder for Connection detail and list routes.
+/// Reserves the real hero card and section card geometry on frame 0 so loading
+/// never flashes an empty void.
+class ConnectionDetailSkeleton extends StatelessWidget {
+  const ConnectionDetailSkeleton({
+    super.key,
+    this.sectionRows = 2,
+    this.showActionFooter = true,
+  });
+
+  final int sectionRows;
+  final bool showActionFooter;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final dark = tokens.brightness == Brightness.dark;
+    return ExcludeSemantics(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Card(
+            margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(WingSpacing.lg),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      const StudioSkeletonBar(
+                        width: 48,
+                        height: 48,
+                        radius: 13,
+                      ),
+                      const SizedBox(width: WingSpacing.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            StudioSkeletonLine(
+                              style: theme.textTheme.titleMedium,
+                              widthFactor: 0.54,
+                            ),
+                            const SizedBox(height: WingSpacing.xs),
+                            StudioSkeletonLine(
+                              style: theme.textTheme.bodySmall,
+                              widthFactor: 0.82,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (showActionFooter) ...[
+                  const Divider(height: 1),
+                  ColoredBox(
+                    color: tokens.surface.withValues(alpha: dark ? 0.34 : 0.48),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: WingSpacing.lg,
+                        vertical: WingSpacing.md,
+                      ),
+                      child: Row(
+                        children: [
+                          StudioSkeletonBar(width: 128, height: 34, radius: 6),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (sectionRows > 0) ...[
+            const SizedBox(height: WingSpacing.md),
+            Card(
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < sectionRows; i++) ...[
+                    if (i > 0) const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.all(WingSpacing.md),
+                      child: Row(
+                        children: [
+                          const StudioSkeletonBar(
+                            width: 34,
+                            height: 34,
+                            radius: 9,
+                          ),
+                          const SizedBox(width: WingSpacing.md),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                StudioSkeletonLine(
+                                  style: theme.textTheme.titleSmall,
+                                  widthFactor: 0.44,
+                                ),
+                                const SizedBox(height: 4),
+                                StudioSkeletonLine(
+                                  style: theme.textTheme.bodySmall,
+                                  widthFactor: 0.68,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }

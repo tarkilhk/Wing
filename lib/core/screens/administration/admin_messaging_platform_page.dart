@@ -233,8 +233,10 @@ class _AdminMessagingPlatformPageState
       final testing = widget.session.testingPlatformId == widget.platformId;
       final dirty = platform != null && _hasUnsavedChanges(platform);
 
-      return AdminPage(
-        title: platform?.name ?? widget.platformId,
+      return PopScope(
+        canPop: !widget.session.mutating,
+        child: AdminPage(
+          title: platform?.name ?? widget.platformId,
         scope: widget.session.scopeLabel,
         actions: [
           StudioButtonPress(
@@ -257,30 +259,35 @@ class _AdminMessagingPlatformPageState
         ],
         bottomNavigationBar: platform == null
             ? null
-            : SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  child: StudioFormActions(
-                    onCancel: widget.session.mutating
-                        ? null
-                        : () => Navigator.of(context).maybePop(),
-                    onConfirm: widget.session.mutating || !dirty
-                        ? null
-                        : () => unawaited(_save(platform)),
-                    confirmLabel: 'Save changes',
-                    busy: widget.session.mutating,
-                    progressLabel: 'Saving platform settings',
+            : DecoratedBox(
+                decoration: BoxDecoration(
+                  color: tokens.raised,
+                  border: Border(top: BorderSide(color: tokens.border)),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: WingSpacing.lg,
+                      vertical: WingSpacing.sm,
+                    ),
+                    child: StudioFormActions(
+                      onCancel: widget.session.mutating
+                          ? null
+                          : () => Navigator.of(context).maybePop(),
+                      onConfirm: widget.session.mutating || !dirty
+                          ? null
+                          : () => unawaited(_save(platform)),
+                      confirmLabel: 'Save changes',
+                      busy: widget.session.mutating,
+                      progressLabel: 'Saving platform settings',
+                    ),
                   ),
                 ),
               ),
         child: StudioPageLoading(
-          active: widget.session.busy,
-          label: widget.session.mutating
-              ? 'Saving platform'
-              : testing
-              ? 'Testing platform'
-              : 'Loading platform',
+          active: widget.session.loading,
+          label: 'Loading platform',
           child: StudioRefresh(
             available: platform != null,
             enabled: !widget.session.busy,
@@ -297,6 +304,8 @@ class _AdminMessagingPlatformPageState
                           busy: widget.session.loading,
                           onRetry: () => unawaited(widget.session.refresh()),
                         )
+                      else if (widget.session.loading)
+                        const ConnectionDetailSkeleton(sectionRows: 2)
                       else if (widget.session.hasObservation)
                         const AdminNotice('Platform details are unavailable.'),
                     ],
@@ -304,161 +313,236 @@ class _AdminMessagingPlatformPageState
                 : ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(WingSpacing.lg),
-                  children: [
-                    if (widget.session.error case final err?) ...[
-                      StudioError(err),
-                      const SizedBox(height: WingSpacing.md),
-                    ],
-                    if (widget.session.notice case final notice?
-                        when testResult == null) ...[
-                      AdminNotice(notice),
-                      const SizedBox(height: WingSpacing.md),
-                    ],
-                    if (testResult != null) ...[
-                      Container(
-                        key: const ValueKey('messaging-platform-test-result'),
-                        padding: const EdgeInsets.all(WingSpacing.md),
-                        decoration: BoxDecoration(
-                          color: tokens.raised,
-                          borderRadius: WingRadius.card,
-                          border: Border.all(
+                    children: [
+                      if (widget.session.error case final err?) ...[
+                        StudioError(err),
+                        const SizedBox(height: WingSpacing.md),
+                      ],
+                      if (widget.session.notice case final notice?
+                          when testResult == null) ...[
+                        AdminNotice(notice),
+                        const SizedBox(height: WingSpacing.md),
+                      ],
+                      if (testResult != null) ...[
+                        Container(
+                          key: const ValueKey('messaging-platform-test-result'),
+                          padding: const EdgeInsets.all(WingSpacing.md),
+                          decoration: BoxDecoration(
                             color: !testResult.ok
-                                ? tokens.danger
+                                ? tokens.dangerSurface
                                 : testResult.isWarningPosture
-                                ? tokens.warning
-                                : tokens.success,
-                          ),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(
-                              !testResult.ok
-                                  ? Icons.error_outline
-                                  : testResult.isWarningPosture
-                                  ? Icons.warning_amber_outlined
-                                  : Icons.check_circle_outline,
-                              size: 20,
-                              color: !testResult.ok
-                                  ? tokens.danger
-                                  : testResult.isWarningPosture
-                                  ? tokens.warning
-                                  : tokens.success,
+                                ? tokens.warningSurface
+                                : tokens.success.withValues(alpha: 0.10),
+                            borderRadius: WingRadius.card,
+                            border: Border.all(
+                              color: (!testResult.ok
+                                      ? tokens.danger
+                                      : testResult.isWarningPosture
+                                      ? tokens.warning
+                                      : tokens.success)
+                                  .withValues(alpha: 0.42),
                             ),
-                            const SizedBox(width: WingSpacing.sm),
-                            Expanded(
-                              child: Text(
-                                testResult.message.isNotEmpty
-                                    ? testResult.message
-                                    : (testResult.ok
-                                          ? '${platform.name} is connected.'
-                                          : 'Connection check failed.'),
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: WingSpacing.md),
-                    ],
-                    AdminGroup(
-                      children: [
-                        ListTile(
-                          leading: ConnectionBrandMark(
-                            id: platform.id,
-                            label: platform.name,
-                            kind: AppConnectionKind.messaging,
-                            size: 36,
-                            tapToCustomize: true,
                           ),
-                          title: Text(
-                            platform.statusLabel,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Column(
+                          child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (platform.description.isNotEmpty)
-                                Text(platform.description),
-                              if (platform.homeChannel case final home?)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 4),
-                                  child: Text(
-                                    'Home channel: ${home.displayLabel}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(color: tokens.muted),
-                                  ),
+                              Icon(
+                                !testResult.ok
+                                    ? Icons.error_outline
+                                    : testResult.isWarningPosture
+                                    ? Icons.warning_amber_outlined
+                                    : Icons.check_circle_outline,
+                                size: 20,
+                                color: !testResult.ok
+                                    ? tokens.danger
+                                    : testResult.isWarningPosture
+                                    ? tokens.warning
+                                    : tokens.success,
+                              ),
+                              const SizedBox(width: WingSpacing.sm),
+                              Expanded(
+                                child: Text(
+                                  testResult.message.isNotEmpty
+                                      ? testResult.message
+                                      : (testResult.ok
+                                            ? '${platform.name} is connected.'
+                                            : 'Connection check failed.'),
+                                  style: Theme.of(context).textTheme.bodySmall,
                                 ),
-                              if (platform.errorMessage case final err?)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 4),
-                                  child: Text(
-                                    err,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(color: tokens.danger),
-                                  ),
-                                ),
+                              ),
                             ],
                           ),
                         ),
-                        ListTile(
-                          title: const Text('Enabled'),
-                          subtitle: Text(
-                            platform.disabledByRelay
-                                ? 'Managed by relay for this profile'
-                                : 'Allow Hermes gateway to connect to ${platform.name}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          trailing: CompactSwitch(
-                            value: _enabledDraft ?? platform.enabled,
-                            onChanged:
-                                platform.disabledByRelay ||
-                                    widget.session.mutating
-                                ? null
-                                : (value) =>
-                                      setState(() => _enabledDraft = value),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (platform.envVars.isNotEmpty) ...[
-                      const SizedBox(height: WingSpacing.lg),
-                      Text(
-                        'Channel settings',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: WingSpacing.sm),
-                      for (final ev in platform.envVars) ...[
-                        _EnvVarField(
-                          envVar: ev,
-                          controller: _controllers.putIfAbsent(
-                            ev.key,
-                            () => TextEditingController(
-                              text: ev.isSecret ? '' : (ev.value ?? ''),
-                            ),
-                          ),
-                          cleared: _clearedKeys.contains(ev.key),
-                          disabled: widget.session.mutating,
-                          onChanged: () => setState(() {
-                            _clearedKeys.remove(ev.key);
-                          }),
-                          onClear: ev.isSet
-                              ? () => setState(() {
-                                  _clearedKeys.add(ev.key);
-                                  _controllers[ev.key]?.clear();
-                                })
-                              : null,
-                        ),
                         const SizedBox(height: WingSpacing.md),
                       ],
+                      ConnectionDetailHeroCard(
+                        leading: ConnectionBrandMark(
+                          id: platform.id,
+                          label: platform.name,
+                          kind: AppConnectionKind.messaging,
+                          size: 48,
+                          tapToCustomize: true,
+                        ),
+                        title: platform.statusLabel,
+                        titleColor: platform.errorMessage != null
+                            ? tokens.danger
+                            : platform.isConnected
+                            ? tokens.success
+                            : null,
+                        statusLabel: platform.disabledByRelay
+                            ? 'Relay managed'
+                            : platform.isConnected
+                            ? 'Active'
+                            : null,
+                        statusColor: platform.isConnected
+                            ? tokens.success
+                            : tokens.muted,
+                        statusFilled: platform.isConnected,
+                        highlightColor: platform.errorMessage != null
+                            ? tokens.danger
+                            : null,
+                        subtitle: platform.description.isNotEmpty
+                            ? platform.description
+                            : null,
+                        body:
+                            platform.homeChannel != null ||
+                                platform.errorMessage != null
+                            ? ConnectionDetailInset(
+                                accentColor: platform.errorMessage != null
+                                    ? tokens.danger
+                                    : null,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (platform.homeChannel case final home?)
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            Icons.home_outlined,
+                                            size: 16,
+                                            color: tokens.muted,
+                                          ),
+                                          const SizedBox(width: WingSpacing.sm),
+                                          Expanded(
+                                            child: Text(
+                                              'Home channel: ${home.displayLabel}',
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall
+                                                  ?.copyWith(
+                                                    color: tokens.onSurface,
+                                                  ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    if (platform.errorMessage case final err?)
+                                      Padding(
+                                        padding: EdgeInsets.only(
+                                          top: platform.homeChannel != null
+                                              ? WingSpacing.xs
+                                              : 0,
+                                        ),
+                                        child: Text(
+                                          err,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(color: tokens.danger),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              )
+                            : null,
+                      ),
+                      const SizedBox(height: WingSpacing.md),
+                      AdminGroup(
+                        children: [
+                          ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: WingSpacing.md,
+                              vertical: WingSpacing.xs,
+                            ),
+                            title: const Text(
+                              'Enabled',
+                              style: TextStyle(fontWeight: FontWeight.w500),
+                            ),
+                            subtitle: Text(
+                              platform.disabledByRelay
+                                  ? 'Managed by relay for this profile'
+                                  : 'Allow Hermes gateway to connect to ${platform.name}',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            trailing: CompactSwitch(
+                              value: _enabledDraft ?? platform.enabled,
+                              onChanged:
+                                  platform.disabledByRelay ||
+                                      widget.session.mutating
+                                  ? null
+                                  : (value) =>
+                                        setState(() => _enabledDraft = value),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (platform.envVars.isNotEmpty) ...[
+                        const AdminSectionHeader(
+                          'Channel settings',
+                          topPadding: WingSpacing.lg,
+                        ),
+                        Card(
+                          margin: EdgeInsets.zero,
+                          child: Padding(
+                            padding: const EdgeInsets.all(WingSpacing.lg),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (var i = 0; i < platform.envVars.length; i++) ...[
+                                  if (i > 0)
+                                    const SizedBox(height: WingSpacing.md),
+                                  _EnvVarField(
+                                    envVar: platform.envVars[i],
+                                    controller: _controllers.putIfAbsent(
+                                      platform.envVars[i].key,
+                                      () => TextEditingController(
+                                        text: platform.envVars[i].isSecret
+                                            ? ''
+                                            : (platform.envVars[i].value ?? ''),
+                                      ),
+                                    ),
+                                    cleared: _clearedKeys.contains(
+                                      platform.envVars[i].key,
+                                    ),
+                                    disabled: widget.session.mutating,
+                                    onChanged: () => setState(() {
+                                      _clearedKeys.remove(
+                                        platform.envVars[i].key,
+                                      );
+                                    }),
+                                    onClear: platform.envVars[i].isSet
+                                        ? () => setState(() {
+                                            _clearedKeys.add(
+                                              platform.envVars[i].key,
+                                            );
+                                            _controllers[platform
+                                                    .envVars[i]
+                                                    .key]
+                                                ?.clear();
+                                          })
+                                        : null,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
+                  ),
           ),
+        ),
         ),
       );
     },
@@ -466,7 +550,7 @@ class _AdminMessagingPlatformPageState
   );
 }
 
-class _EnvVarField extends StatelessWidget {
+class _EnvVarField extends StatefulWidget {
   const _EnvVarField({
     required this.envVar,
     required this.controller,
@@ -484,12 +568,29 @@ class _EnvVarField extends StatelessWidget {
   final VoidCallback? onClear;
 
   @override
+  State<_EnvVarField> createState() => _EnvVarFieldState();
+}
+
+class _EnvVarFieldState extends State<_EnvVarField> {
+  late bool _obscure = widget.envVar.isSecret;
+
+  @override
+  void didUpdateWidget(_EnvVarField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.envVar.key != widget.envVar.key ||
+        oldWidget.envVar.isSecret != widget.envVar.isSecret) {
+      _obscure = widget.envVar.isSecret;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final tokens = WingTokens.of(context);
+    final envVar = widget.envVar;
     final label = envVar.required
         ? '${envVar.displayLabel} *'
         : envVar.displayLabel;
-    final hint = cleared
+    final hint = widget.cleared
         ? 'Will be cleared on save'
         : envVar.isSecret && envVar.isSet
         ? (envVar.redactedValue ?? 'Stored (enter new value to replace)')
@@ -498,31 +599,58 @@ class _EnvVarField extends StatelessWidget {
       if (envVar.description.isNotEmpty) envVar.description,
       if (envVar.help.isNotEmpty) envVar.help,
     ];
+    final showClear = widget.onClear != null && !widget.cleared;
+    final showToggle = envVar.isSecret;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         viewportSelection(
           TextField(
             key: ValueKey('messaging-env-${envVar.key}'),
-            controller: controller,
-            enabled: !disabled,
-            obscureText: envVar.isSecret,
+            controller: widget.controller,
+            enabled: !widget.disabled,
+            obscureText: _obscure,
             autocorrect: false,
             enableSuggestions: false,
             decoration: InputDecoration(
               labelText: label,
               hintText: hint,
-              suffixIcon: onClear != null && !cleared
-                  ? StudioButtonPress(
-                      child: IconButton(
-                        tooltip: 'Clear ${envVar.displayLabel}',
-                        icon: const Icon(Icons.delete_outline, size: 20),
-                        onPressed: disabled ? null : onClear,
-                      ),
+              suffixIcon: (showToggle || showClear)
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (showToggle)
+                          StudioButtonPress(
+                            child: IconButton(
+                              tooltip: _obscure
+                                  ? 'Show ${envVar.displayLabel}'
+                                  : 'Hide ${envVar.displayLabel}',
+                              icon: Icon(
+                                _obscure
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                                size: 20,
+                              ),
+                              onPressed: widget.disabled
+                                  ? null
+                                  : () => setState(() => _obscure = !_obscure),
+                            ),
+                          ),
+                        if (showClear)
+                          StudioButtonPress(
+                            child: IconButton(
+                              tooltip: 'Clear ${envVar.displayLabel}',
+                              icon: const Icon(Icons.delete_outline, size: 20),
+                              onPressed: widget.disabled
+                                  ? null
+                                  : widget.onClear,
+                            ),
+                          ),
+                      ],
                     )
                   : null,
             ),
-            onChanged: (_) => onChanged(),
+            onChanged: (_) => widget.onChanged(),
             selectionWidthStyle: .tight,
           ),
         ),

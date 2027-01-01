@@ -191,7 +191,19 @@ class ProviderInventoryBody extends StatelessWidget {
                 ),
               ),
             if (session.observation case final data?)
-              Expanded(key: const ValueKey('content'), child: builder(data)),
+              Expanded(key: const ValueKey('content'), child: builder(data))
+            else if (session.loading)
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.all(WingSpacing.lg),
+                  children: const [
+                    ConnectionDetailSkeleton(
+                      sectionRows: 4,
+                      showActionFooter: false,
+                    ),
+                  ],
+                ),
+              ),
           ],
         ),
       ),
@@ -274,9 +286,11 @@ class _AdminSecretPageState extends State<AdminSecretPage> {
             active: _inventory.loading,
             label: 'Loading credential',
             child: ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(WingSpacing.lg),
               children: [
-                if (!_inventory.loading)
+                if (_inventory.loading)
+                  const ConnectionDetailSkeleton(sectionRows: 1)
+                else
                   AdminNotice.error(
                     _inventory.error ?? 'This credential is unavailable.',
                     retry: _inventory.refresh,
@@ -479,6 +493,246 @@ class _CredentialEditorState extends State<_CredentialEditor> {
         busy: session.busy,
         progressLabel: 'Saving credential',
       );
+      final editorCardBody = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.all(largeText ? WingSpacing.md : WingSpacing.lg),
+            child: Row(
+              crossAxisAlignment: largeText
+                  ? CrossAxisAlignment.start
+                  : CrossAxisAlignment.center,
+              children: [
+                ConnectionBrandMark(
+                  id: _providerSlug.isNotEmpty ? _providerSlug : session.key,
+                  label: widget.field.displayName,
+                  kind: widget.field.isModelProvider
+                      ? AppConnectionKind.provider
+                      : null,
+                  size: largeText ? 40 : 46,
+                  tapToCustomize: true,
+                ),
+                const SizedBox(width: WingSpacing.md),
+                Expanded(
+                  child: Wrap(
+                    spacing: WingSpacing.sm,
+                    runSpacing: WingSpacing.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        session.key,
+                        style: tokens.typography.mono.copyWith(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.onSurface,
+                        ),
+                      ),
+                      statusPill,
+                      if (largeText && externalLink != null) externalLink,
+                    ],
+                  ),
+                ),
+                if (!largeText && externalLink != null) externalLink,
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Padding(
+            padding: EdgeInsets.all(largeText ? WingSpacing.md : WingSpacing.lg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (session.error case final error?) ...[
+                  AdminNotice.error(error),
+                  if (session.reviewRequired)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: StudioButtonPress(
+                        child: TextButton(
+                          onPressed: session.busy ? null : session.review,
+                          child: const Text('Refresh and review'),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: WingSpacing.sm),
+                ],
+                if (widget.field.description.isNotEmpty) ...[
+                  Text(
+                    widget.field.description,
+                    style: tokens.typography.body.copyWith(
+                      fontSize: 13.5,
+                      height: 1.4,
+                      color: tokens.muted,
+                    ),
+                  ),
+                  const SizedBox(height: WingSpacing.xs),
+                ],
+                if (session.isSet) ...[
+                  Text(
+                    'Enter a new value to replace it. Existing secrets are never loaded into this form.',
+                    style: tokens.typography.body.copyWith(
+                      fontSize: 12.5,
+                      height: 1.35,
+                      color: tokens.muted,
+                    ),
+                  ),
+                  const SizedBox(height: WingSpacing.md),
+                ] else if (widget.field.description.isNotEmpty)
+                  const SizedBox(height: WingSpacing.sm),
+                viewportSelection(
+                  TextField(
+                    controller: _input,
+                    obscureText: _obscure,
+                    enabled: !session.busy,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    textInputAction: TextInputAction.done,
+                    autofillHints: widget.field.isPassword
+                        ? const [AutofillHints.password]
+                        : null,
+                    style: !_obscure
+                        ? tokens.typography.mono.copyWith(
+                            fontSize: 14,
+                            height: 1.35,
+                            color: tokens.onSurface,
+                          )
+                        : null,
+                    decoration: InputDecoration(
+                      labelText: 'New credential',
+                      hintText: widget.field.isPassword
+                          ? 'Paste or enter key'
+                          : 'Enter value',
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          StudioButtonPress(
+                            child: IconButton(
+                              key: const ValueKey('credential-paste-button'),
+                              tooltip: 'Paste from clipboard',
+                              onPressed: session.busy
+                                  ? null
+                                  : _pasteFromClipboard,
+                              icon: const Icon(
+                                Icons.content_paste_rounded,
+                                size: 19,
+                              ),
+                            ),
+                          ),
+                          if (widget.field.isPassword)
+                            StudioButtonPress(
+                              child: IconButton(
+                                key: const ValueKey(
+                                  'credential-visibility-toggle',
+                                ),
+                                tooltip: _obscure
+                                    ? 'Show credential'
+                                    : 'Hide credential',
+                                onPressed: session.busy
+                                    ? null
+                                    : () =>
+                                          setState(() => _obscure = !_obscure),
+                                icon: Icon(
+                                  _obscure
+                                      ? Icons.visibility_outlined
+                                      : Icons.visibility_off_outlined,
+                                  size: 20,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    onChanged: session.setDraft,
+                    selectionWidthStyle: .tight,
+                  ),
+                ),
+                AnimatedSize(
+                  duration: reducedMotion ? Duration.zero : WingMotion.standard,
+                  curve: WingMotion.curve,
+                  alignment: Alignment.topCenter,
+                  child: AnimatedSwitcher(
+                    duration: reducedMotion
+                        ? Duration.zero
+                        : WingMotion.standard,
+                    switchInCurve: WingMotion.curve,
+                    switchOutCurve: WingMotion.curve,
+                    child: session.verification == null
+                        ? const SizedBox.shrink(
+                            key: ValueKey('verification-none'),
+                          )
+                        : Padding(
+                            key: ValueKey((
+                              session.verification!.status,
+                              session.verification!.checkedAt,
+                            )),
+                            padding: const EdgeInsets.only(top: WingSpacing.sm),
+                            child: _VerificationStrip(
+                              result: session.verification!,
+                            ),
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+      final editorCardFooter = ColoredBox(
+        color: tokens.surface.withValues(
+          alpha: tokens.brightness == Brightness.dark ? 0.34 : 0.48,
+        ),
+        child: Padding(
+          key: const ValueKey('credential-editor-footer'),
+          padding: EdgeInsets.symmetric(
+            horizontal: largeText ? WingSpacing.md : WingSpacing.lg,
+            vertical: WingSpacing.sm + 2,
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final stacked = largeText || constraints.maxWidth < 290;
+              if (stacked) {
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: testButton,
+                    ),
+                    const SizedBox(height: WingSpacing.sm),
+                    formActions,
+                  ],
+                );
+              }
+              return Row(children: [testButton, const Spacer(), formActions]);
+            },
+          ),
+        ),
+      );
+      final editorCard = Card(
+        key: const ValueKey('credential-editor-card'),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (keyboardOpen)
+              Flexible(
+                child: SingleChildScrollView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  child: editorCardBody,
+                ),
+              )
+            else
+              editorCardBody,
+            const Divider(height: 1),
+            editorCardFooter,
+          ],
+        ),
+      );
       return PopScope(
         canPop: _leave || (!session.busy && !session.dirty),
         onPopInvokedWithResult: (didPop, _) {
@@ -494,302 +748,60 @@ class _CredentialEditorState extends State<_CredentialEditor> {
             scope: session.profile.label,
             child: SafeArea(
             top: false,
-            child: Padding(
-              padding: const EdgeInsets.all(WingSpacing.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Flexible(
-                    child: Card(
-                      key: const ValueKey('credential-editor-card'),
-                      clipBehavior: Clip.antiAlias,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Flexible(
-                            child: SingleChildScrollView(
-                              padding: const EdgeInsets.all(WingSpacing.md),
-                              keyboardDismissBehavior:
-                                  ScrollViewKeyboardDismissBehavior.onDrag,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  if (session.error case final error?) ...[
-                                    AdminNotice.error(error),
-                                    if (session.reviewRequired)
-                                      Align(
-                                        alignment:
-                                            AlignmentDirectional.centerStart,
-                                        child: StudioButtonPress(
-                                          child: TextButton(
-                                            onPressed: session.busy
-                                                ? null
-                                                : session.review,
-                                            child: const Text(
-                                              'Refresh and review',
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    const SizedBox(height: WingSpacing.sm),
-                                  ],
-                                  Row(
-                                    crossAxisAlignment: largeText
-                                        ? CrossAxisAlignment.start
-                                        : CrossAxisAlignment.center,
-                                    children: [
-                                      ConnectionBrandMark(
-                                        id: _providerSlug.isNotEmpty
-                                            ? _providerSlug
-                                            : session.key,
-                                        label: widget.field.displayName,
-                                        kind: widget.field.isModelProvider
-                                            ? AppConnectionKind.provider
-                                            : null,
-                                        size: 38,
-                                        tapToCustomize: true,
-                                      ),
-                                      const SizedBox(width: WingSpacing.md),
-                                      Expanded(
-                                        child: Wrap(
-                                          alignment:
-                                              WrapAlignment.spaceBetween,
-                                          crossAxisAlignment:
-                                              WrapCrossAlignment.center,
-                                          spacing: WingSpacing.sm,
-                                          runSpacing: WingSpacing.xs,
-                                          children: [
-                                            Text(
-                                              session.key,
-                                              style: tokens.typography.mono
-                                                  .copyWith(
-                                                    fontSize: 13,
-                                                    fontWeight: FontWeight.w600,
-                                                    color: tokens.onSurface,
-                                                  ),
-                                            ),
-                                            statusPill,
-                                            if (largeText &&
-                                                externalLink != null)
-                                              externalLink,
-                                          ],
-                                        ),
-                                      ),
-                                      if (!largeText && externalLink != null)
-                                        externalLink,
-                                    ],
-                                  ),
-                                  if (widget.field.description.isNotEmpty) ...[
-                                    const SizedBox(height: WingSpacing.sm),
-                                    Text(
-                                      widget.field.description,
-                                      style: tokens.typography.body.copyWith(
-                                        fontSize: 13,
-                                        height: 1.35,
-                                        color: tokens.muted,
-                                      ),
-                                    ),
-                                  ],
-                                  if (session.isSet) ...[
-                                    const SizedBox(height: WingSpacing.xs),
-                                    Text(
-                                      'Enter a new value to replace it. Existing secrets are never loaded into this form.',
-                                      style: tokens.typography.body.copyWith(
-                                        fontSize: 12.5,
-                                        height: 1.35,
-                                        color: tokens.muted,
-                                      ),
-                                    ),
-                                  ],
-                                  const SizedBox(height: WingSpacing.md),
-                                  viewportSelection(
-                                    TextField(
-                                      controller: _input,
-                                      obscureText: _obscure,
-                                      enabled: !session.busy,
-                                      autocorrect: false,
-                                      enableSuggestions: false,
-                                      textInputAction: TextInputAction.done,
-                                      autofillHints: widget.field.isPassword
-                                          ? const [AutofillHints.password]
-                                          : null,
-                                      style: !_obscure
-                                          ? tokens.typography.mono.copyWith(
-                                              fontSize: 14,
-                                              height: 1.35,
-                                              color: tokens.onSurface,
-                                            )
-                                          : null,
-                                      decoration: InputDecoration(
-                                        labelText: 'New credential',
-                                        hintText: widget.field.isPassword
-                                            ? 'Paste or enter key'
-                                            : 'Enter value',
-                                        suffixIcon: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            StudioButtonPress(
-                                              child: IconButton(
-                                                key: const ValueKey(
-                                                  'credential-paste-button',
-                                                ),
-                                                tooltip: 'Paste from clipboard',
-                                                onPressed: session.busy
-                                                    ? null
-                                                    : _pasteFromClipboard,
-                                                icon: const Icon(
-                                                  Icons.content_paste_rounded,
-                                                  size: 19,
-                                                ),
-                                              ),
-                                            ),
-                                            if (widget.field.isPassword)
-                                              StudioButtonPress(
-                                                child: IconButton(
-                                                  key: const ValueKey(
-                                                    'credential-visibility-toggle',
-                                                  ),
-                                                  tooltip: _obscure
-                                                      ? 'Show credential'
-                                                      : 'Hide credential',
-                                                  onPressed: session.busy
-                                                      ? null
-                                                      : () => setState(
-                                                          () => _obscure =
-                                                              !_obscure,
-                                                        ),
-                                                  icon: Icon(
-                                                    _obscure
-                                                        ? Icons
-                                                              .visibility_outlined
-                                                        : Icons
-                                                              .visibility_off_outlined,
-                                                    size: 20,
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                      onChanged: session.setDraft,
-                                      selectionWidthStyle: .tight,
-                                    ),
-                                  ),
-                                  AnimatedSize(
-                                    duration: reducedMotion
-                                        ? Duration.zero
-                                        : WingMotion.standard,
-                                    curve: WingMotion.curve,
-                                    alignment: Alignment.topCenter,
-                                    child: AnimatedSwitcher(
-                                      duration: reducedMotion
-                                          ? Duration.zero
-                                          : WingMotion.standard,
-                                      switchInCurve: WingMotion.curve,
-                                      switchOutCurve: WingMotion.curve,
-                                      child: session.verification == null
-                                          ? const SizedBox.shrink(
-                                              key: ValueKey('verification-none'),
-                                            )
-                                          : Padding(
-                                              key: ValueKey((
-                                                session.verification!.status,
-                                                session
-                                                    .verification!
-                                                    .checkedAt,
-                                              )),
-                                              padding: const EdgeInsets.only(
-                                                top: WingSpacing.sm,
-                                              ),
-                                              child: _VerificationStrip(
-                                                result: session.verification!,
-                                              ),
-                                            ),
-                                    ),
-                                  ),
-                                ],
-                              ),
+            child: keyboardOpen
+                ? Padding(
+                    padding: const EdgeInsets.all(WingSpacing.lg),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [Flexible(child: editorCard)],
+                    ),
+                  )
+                : SingleChildScrollView(
+                    padding: const EdgeInsets.all(WingSpacing.lg),
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        editorCard,
+                        if (_supportsBackupPool) ...[
+                          const SizedBox(height: WingSpacing.md),
+                          AdminCredentialPoolSection(
+                            key: ValueKey(
+                              'provider-backup-keys-$_providerSlug',
                             ),
-                          ),
-                          const Divider(height: 1),
-                          Padding(
-                            key: const ValueKey('credential-editor-footer'),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: WingSpacing.md,
-                              vertical: WingSpacing.sm,
-                            ),
-                            child: LayoutBuilder(
-                              builder: (context, constraints) {
-                                final stacked =
-                                    largeText || constraints.maxWidth < 290;
-                                if (stacked) {
-                                  return Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      Align(
-                                        alignment:
-                                            AlignmentDirectional.centerStart,
-                                        child: testButton,
-                                      ),
-                                      const SizedBox(height: WingSpacing.sm),
-                                      formActions,
-                                    ],
-                                  );
-                                }
-                                return Row(
-                                  children: [
-                                    testButton,
-                                    const Spacer(),
-                                    formActions,
-                                  ],
-                                );
-                              },
-                            ),
+                            session: _ensurePoolSession(),
+                            initiallyExpanded: false,
+                            providerFilter: _providerSlug,
+                            manualBackupsOnly: true,
+                            title: 'Backup keys',
+                            emptyLabel:
+                                'Add extra API keys here for automatic fallback if your primary key hits rate limits.',
+                            onExpand: () {
+                              final pool = _ensurePoolSession();
+                              if (!pool.hasObservation && !pool.loading) {
+                                unawaited(pool.refresh());
+                              }
+                            },
                           ),
                         ],
-                      ),
-                    ),
-                  ),
-                  if (!keyboardOpen && _supportsBackupPool) ...[
-                    const SizedBox(height: WingSpacing.md),
-                    AdminCredentialPoolSection(
-                      key: ValueKey('provider-backup-keys-$_providerSlug'),
-                      session: _ensurePoolSession(),
-                      initiallyExpanded: false,
-                      providerFilter: _providerSlug,
-                      manualBackupsOnly: true,
-                      title: 'Backup keys',
-                      emptyLabel:
-                          'Add extra API keys here for automatic fallback if your primary key hits rate limits.',
-                      onExpand: () {
-                        final pool = _ensurePoolSession();
-                        if (!pool.hasObservation && !pool.loading) {
-                          unawaited(pool.refresh());
-                        }
-                      },
-                    ),
-                  ],
-                  if (!keyboardOpen && session.isSet) ...[
-                    const SizedBox(height: WingSpacing.md),
-                    AdminGroup(
-                      children: [
-                        AdminActionRow(
-                          title: 'Remove stored credential',
-                          icon: Icons.delete_outline,
-                          destructive: true,
-                          showChevron: false,
-                          onTap: session.canRemove ? _remove : null,
-                        ),
+                        if (session.isSet) ...[
+                          const SizedBox(height: WingSpacing.md),
+                          AdminGroup(
+                            children: [
+                              AdminActionRow(
+                                title: 'Remove stored credential',
+                                icon: Icons.delete_outline,
+                                destructive: true,
+                                showChevron: false,
+                                onTap: session.canRemove ? _remove : null,
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
-                  ],
-                ],
-              ),
-            ),
+                  ),
           ),
         ),
         ),
@@ -1119,12 +1131,22 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                   const SizedBox(height: WingSpacing.sm),
                 ],
                 if (session.starting)
-                  const StudioPageLoading.waiting(label: 'Starting sign-in'),
+                  const StudioPageLoading(
+                    active: true,
+                    label: 'Starting sign-in',
+                    child: ConnectionDetailSkeleton(sectionRows: 0),
+                  ),
                 if (attempt == null && session.showStart && !session.starting)
-                  AdminStatusCard(
-                    icon: Icons.login_outlined,
-                    iconColor: tokens.accent,
-                    title: 'Sign-in ready',
+                  ConnectionDetailHeroCard(
+                    leading: ConnectionBrandMark(
+                      id: session.target.id,
+                      label: session.target.name,
+                      kind: AppConnectionKind.provider,
+                      size: 46,
+                    ),
+                    title: session.target.name,
+                    statusLabel: 'Sign-in ready',
+                    statusColor: tokens.accent,
                     actions: [
                       StudioButtonPress(
                         child: FilledButton(
@@ -1161,20 +1183,32 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                       ],
                     ),
                   ] else if (approved)
-                    AdminStatusCard(
-                      icon: Icons.check_circle_outline,
-                      iconColor: tokens.success,
+                    ConnectionDetailHeroCard(
+                      leading: ConnectionBrandMark(
+                        id: session.target.id,
+                        label: session.target.name,
+                        kind: AppConnectionKind.provider,
+                        size: 46,
+                      ),
                       title: 'Sign-in saved',
+                      statusLabel: 'Connected',
+                      statusColor: tokens.success,
                       detail: session.accountEmail != null
                           ? 'Sign-in saved for ${session.accountEmail}. Return to check credential status.'
                           : 'Sign-in saved. Return to check credential status.',
                       actions: [_closeButton()],
                     )
                   else if (session.pending && attempt.isPkce) ...[
-                    AdminStatusCard(
-                      icon: Icons.open_in_browser_outlined,
-                      iconColor: tokens.accent,
-                      title: 'Status: ${session.statusLabel}',
+                    ConnectionDetailHeroCard(
+                      leading: ConnectionBrandMark(
+                        id: session.target.id,
+                        label: session.target.name,
+                        kind: AppConnectionKind.provider,
+                        size: 46,
+                      ),
+                      title: session.target.name,
+                      statusLabel: 'Status: ${session.statusLabel}',
+                      statusColor: tokens.accent,
                       detail: session.callbackAccepted
                           ? 'Authorization received. Waiting for Hermes to finish sign-in.'
                           : session.target.id == 'google-ai-ultra'
@@ -1267,12 +1301,16 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                       ),
                     ],
                   ] else if (session.pending && attempt.isCliLogin) ...[
-                    AdminStatusCard(
-                      icon: session.openUrl != null
-                          ? Icons.open_in_browser_outlined
-                          : Icons.terminal_outlined,
-                      iconColor: tokens.accent,
-                      title: 'Status: ${session.statusLabel}',
+                    ConnectionDetailHeroCard(
+                      leading: ConnectionBrandMark(
+                        id: session.target.id,
+                        label: session.target.name,
+                        kind: AppConnectionKind.provider,
+                        size: 46,
+                      ),
+                      title: session.target.name,
+                      statusLabel: 'Status: ${session.statusLabel}',
+                      statusColor: tokens.accent,
                       detail: session.openUrl != null
                           ? 'Finish sign-in in your browser. If the CLI prompts for a code, paste it below.'
                           : 'Waiting for sign-in link from the provider CLI…',
@@ -1385,10 +1423,16 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                       ),
                     ],
                   ] else if (session.pending) ...[
-                    AdminStatusCard(
-                      icon: Icons.key_outlined,
-                      iconColor: tokens.accent,
-                      title: 'Status: ${session.statusLabel}',
+                    ConnectionDetailHeroCard(
+                      leading: ConnectionBrandMark(
+                        id: session.target.id,
+                        label: session.target.name,
+                        kind: AppConnectionKind.provider,
+                        size: 46,
+                      ),
+                      title: session.target.name,
+                      statusLabel: 'Status: ${session.statusLabel}',
+                      statusColor: tokens.accent,
                       detail: attempt.userCode != null
                           ? 'Enter this code on the sign-in page.'
                           : 'Continue sign-in on the verification page.',
@@ -1431,10 +1475,17 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                       ],
                     ),
                   ] else ...[
-                    AdminStatusCard(
-                      icon: Icons.info_outline,
-                      iconColor: tokens.muted,
-                      title: 'Status: ${session.statusLabel}',
+                    ConnectionDetailHeroCard(
+                      leading: ConnectionBrandMark(
+                        id: session.target.id,
+                        label: session.target.name,
+                        kind: AppConnectionKind.provider,
+                        size: 46,
+                      ),
+                      title: session.target.name,
+                      statusLabel: 'Status: ${session.statusLabel}',
+                      statusColor: tokens.muted,
+                      statusFilled: false,
                       actions: [
                         if (session.showStart && !session.starting)
                           StudioButtonPress(

@@ -239,153 +239,229 @@ class _AdminMcpSetupPageState extends State<AdminMcpSetupPage> {
                 ),
               ),
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(WingSpacing.lg),
           children: [
-            const AdminNotice(
+            const AdminScopeNote(
               'Give this profile tools from another service using MCP. '
               'Credentials are saved on your Hermes server.',
             ),
-            _field(
-              _name,
-              'Connector name',
-              example: 'work-docs',
-              hint:
-                  'A unique name in this profile, such as work-docs. '
-                  'Use 1–64 letters, numbers, dashes or underscores; start with a letter or number.',
+            const AdminSectionHeader(
+              'Server details',
+              topPadding: WingSpacing.md,
             ),
-            StudioSelect<bool>(
-              key: ValueKey('transport-$_subprocess'),
-              label: 'Connection',
-              value: _subprocess,
-              options: const [
-                (value: false, label: 'Remote service'),
-                (value: true, label: 'Program on Hermes'),
-              ],
-              onChanged: _busy || _uncertain
-                  ? null
-                  : (value) => setState(() {
-                      _address.clear();
-                      _sync(subprocess: value!);
-                    }),
-            ),
-            _help(
-              _subprocess
-                  ? 'Runs an MCP program installed on your Hermes server, not on your phone.'
-                  : 'Connects Hermes to a service over the internet or your network using an MCP address.',
-            ),
-            const SizedBox(height: 16),
-            _field(
-              _address,
-              _subprocess ? 'Command' : 'MCP address',
-              example: _subprocess ? 'npx' : 'https://service.example/mcp',
-              hint: _subprocess
-                  ? 'The executable name or full path on Hermes. Put its arguments in the next field.'
-                  : 'Paste the full MCP URL from the service’s setup instructions, '
-                        'including https://. This is usually different from its website address.',
-            ),
-            if (_subprocess) ...[
-              const AdminNotice(
-                'Adding saves the settings. Test connection starts the program on Hermes.',
-              ),
-              _field(
-                _args,
-                'Arguments',
-                lines: 3,
-                hint:
-                    'Optional startup options. Put each argument on its own line, '
-                    'without shell quotes. For npx, -y and the package name go on separate lines.',
-              ),
-            ] else ...[
-              StudioSelect<McpAuthentication>(
-                key: ValueKey('auth-$_auth'),
-                label: 'Authentication',
-                value: _auth,
-                options: const [
-                  (value: McpAuthentication.browser, label: 'Browser sign-in'),
-                  (
-                    value: McpAuthentication.bearer,
-                    label: 'API key / bearer token',
-                  ),
-                  (value: McpAuthentication.none, label: 'No authentication'),
-                  (value: McpAuthentication.headers, label: 'Custom headers'),
-                ],
-                onChanged: _busy || _uncertain
-                    ? null
-                    : (value) => _sync(authentication: value!),
-              ),
-              _help(_authenticationHelp),
-              const SizedBox(height: 16),
-              if (_auth == McpAuthentication.bearer)
-                _field(
-                  _token,
-                  'API key or bearer token',
-                  secret: true,
-                  hint:
-                      'Paste only the key or token, without “Bearer ”. '
-                      'If the service asks for a header such as X-API-Key, choose Custom headers.',
+            Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  WingSpacing.lg,
+                  WingSpacing.lg,
+                  WingSpacing.lg,
+                  WingSpacing.xs,
                 ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _field(
+                      _name,
+                      'Connector name',
+                      example: 'work-docs',
+                      hint:
+                          'A unique name in this profile, such as work-docs. '
+                          'Use 1–64 letters, numbers, dashes or underscores; start with a letter or number.',
+                    ),
+                    StudioSelect<bool>(
+                      key: ValueKey('transport-$_subprocess'),
+                      label: 'Connection',
+                      value: _subprocess,
+                      options: const [
+                        (value: false, label: 'Remote service'),
+                        (value: true, label: 'Program on Hermes'),
+                      ],
+                      onChanged: _busy || _uncertain
+                          ? null
+                          : (value) => setState(() {
+                              _address.clear();
+                              _sync(subprocess: value!);
+                            }),
+                    ),
+                    _help(
+                      _subprocess
+                          ? 'Runs an MCP program installed on your Hermes server, not on your phone.'
+                          : 'Connects Hermes to a service over the internet or your network using an MCP address.',
+                    ),
+                    const SizedBox(height: WingSpacing.lg),
+                    _field(
+                      _address,
+                      _subprocess ? 'Command' : 'MCP address',
+                      example: _subprocess
+                          ? 'npx'
+                          : 'https://service.example/mcp',
+                      hint: _subprocess
+                          ? 'The executable name or full path on Hermes. Put its arguments in the next field.'
+                          : 'Paste the full MCP URL from the service’s setup instructions, '
+                                'including https://. This is usually different from its website address.',
+                    ),
+                    if (_subprocess) ...[
+                      const AdminNotice(
+                        'Adding saves the settings. Test connection starts the program on Hermes.',
+                      ),
+                      _field(
+                        _args,
+                        'Arguments',
+                        lines: 3,
+                        hint:
+                            'Optional startup options. Put each argument on its own line, '
+                            'without shell quotes. For npx, -y and the package name go on separate lines.',
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            if (!_subprocess) ...[
+              const AdminSectionHeader(
+                'Authentication',
+                topPadding: WingSpacing.lg,
+              ),
+              Card(
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    WingSpacing.lg,
+                    WingSpacing.lg,
+                    WingSpacing.lg,
+                    WingSpacing.md,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      StudioSelect<McpAuthentication>(
+                        key: ValueKey('auth-$_auth'),
+                        label: 'Authentication',
+                        value: _auth,
+                        options: const [
+                          (
+                            value: McpAuthentication.browser,
+                            label: 'Browser sign-in',
+                          ),
+                          (
+                            value: McpAuthentication.bearer,
+                            label: 'API key / bearer token',
+                          ),
+                          (
+                            value: McpAuthentication.none,
+                            label: 'No authentication',
+                          ),
+                          (
+                            value: McpAuthentication.headers,
+                            label: 'Custom headers',
+                          ),
+                        ],
+                        onChanged: _busy || _uncertain
+                            ? null
+                            : (value) => _sync(authentication: value!),
+                      ),
+                      _help(_authenticationHelp),
+                      if (_auth == McpAuthentication.bearer) ...[
+                        const SizedBox(height: WingSpacing.lg),
+                        _field(
+                          _token,
+                          'API key or bearer token',
+                          secret: true,
+                          hint:
+                              'Paste only the key or token, without “Bearer ”. '
+                              'If the service asks for a header such as X-API-Key, choose Custom headers.',
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
             ],
             if (_subprocess || _auth == McpAuthentication.headers) ...[
-              if (_subprocess)
-                const AdminNotice(
-                  'Environment variables give the program API keys or settings. '
-                  'Add them only if its setup instructions require them.',
-                ),
-              for (final (index, row) in _credentials.indexed) ...[
-                _field(
-                  row.name,
-                  _subprocess
-                      ? 'Environment variable ${index + 1}'
-                      : 'Header name ${index + 1}',
-                  hint: _subprocess
-                      ? 'The exact variable name requested by the program, such as SERVICE_API_KEY.'
-                      : 'The exact header name requested by the service, such as X-API-Key.',
-                ),
-                _field(
-                  row.value,
-                  'Value ${index + 1}',
-                  secret: true,
-                  hint: _subprocess
-                      ? 'The key or setting for this variable. Passed to the program when it starts.'
-                      : 'Sent exactly as entered. Include any required prefix, such as Bearer, '
-                            'if the service’s instructions show one.',
-                ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: StudioButtonPress(
-                    child: TextButton(
-                      onPressed: _busy || _uncertain
-                          ? null
-                          : () => setState(() {
-                              _credentials.remove(row);
-                              row.dispose();
-                              _sync();
-                            }),
-                      child: Text(
-                        _subprocess
-                            ? 'Remove variable ${index + 1}'
-                            : 'Remove header ${index + 1}',
+              AdminSectionHeader(
+                _subprocess ? 'Environment variables' : 'Custom headers',
+                topPadding: WingSpacing.lg,
+              ),
+              Card(
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.all(WingSpacing.lg),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_subprocess)
+                        const AdminNotice(
+                          'Environment variables give the program API keys or settings. '
+                          'Add them only if its setup instructions require them.',
+                        ),
+                      for (final (index, row) in _credentials.indexed) ...[
+                        if (index > 0) ...[
+                          const Divider(height: 1),
+                          const SizedBox(height: WingSpacing.md),
+                        ],
+                        _field(
+                          row.name,
+                          _subprocess
+                              ? 'Environment variable ${index + 1}'
+                              : 'Header name ${index + 1}',
+                          hint: _subprocess
+                              ? 'The exact variable name requested by the program, such as SERVICE_API_KEY.'
+                              : 'The exact header name requested by the service, such as X-API-Key.',
+                        ),
+                        _field(
+                          row.value,
+                          'Value ${index + 1}',
+                          secret: true,
+                          hint: _subprocess
+                              ? 'The key or setting for this variable. Passed to the program when it starts.'
+                              : 'Sent exactly as entered. Include any required prefix, such as Bearer, '
+                                    'if the service’s instructions show one.',
+                        ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: StudioButtonPress(
+                            child: TextButton(
+                              onPressed: _busy || _uncertain
+                                  ? null
+                                  : () => setState(() {
+                                      _credentials.remove(row);
+                                      row.dispose();
+                                      _sync();
+                                    }),
+                              child: Text(
+                                _subprocess
+                                    ? 'Remove variable ${index + 1}'
+                                    : 'Remove header ${index + 1}',
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: StudioButtonPress(
+                          child: IconButton.outlined(
+                            tooltip: _subprocess
+                                ? 'Add environment variable'
+                                : 'Add header',
+                            onPressed: _busy || _uncertain
+                                ? null
+                                : () => setState(() {
+                                    _credentials.add(_CredentialFields());
+                                    _sync();
+                                  }),
+                            icon: const Icon(Icons.add),
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                ),
-              ],
-              StudioButtonPress(
-                child: IconButton.outlined(
-                  tooltip: _subprocess
-                      ? 'Add environment variable'
-                      : 'Add header',
-                  onPressed: _busy || _uncertain
-                      ? null
-                      : () => setState(() {
-                          _credentials.add(_CredentialFields());
-                          _sync();
-                        }),
-                  icon: const Icon(Icons.add),
                 ),
               ),
             ],
-            if (!_subprocess)
+            if (!_subprocess) ...[
+              const SizedBox(height: WingSpacing.md),
               AdminDisclosureCard(
                 title: 'Advanced',
                 subtitle: _auth == McpAuthentication.browser
@@ -473,7 +549,11 @@ class _AdminMcpSetupPageState extends State<AdminMcpSetupPage> {
                   ),
                 ],
               ),
-            if (_error != null) AdminNotice.error(_error!),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: WingSpacing.sm),
+              AdminNotice.error(_error!),
+            ],
             if (_uncertain) ...[
               const AdminNotice(
                 'Some settings may have been saved. Return to the connector list and refresh before trying again.',

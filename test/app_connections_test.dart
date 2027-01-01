@@ -1,7 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:wing/core/screens/administration/admin_connectors_page.dart';
+import 'package:wing/core/screens/administration/admin_hosted_connector_accounts_page.dart';
+import 'package:wing/core/screens/administration/admin_messaging_platform_page.dart';
+import 'package:wing/core/screens/administration/admin_provider_credentials.dart';
+import 'package:wing/core/screens/administration/admin_provider_detail.dart';
+import 'package:wing/core/services/messaging_platforms_session.dart';
+import 'package:wing/core/services/profile_connectors_session.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
+import 'support/hosted_connector_fixture.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/services/administration_repository.dart';
@@ -2378,6 +2390,744 @@ void main() {
       expect(find.text('CD'), findsOneWidget);
       expect(stored.containsKey('cellar-door'), isFalse);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Apps section on Connections All uses consistent vertical cards and Browse all apps row',
+    (tester) async {
+      final f = _ConnectionsFixture();
+      addTearDown(f.http.server.close);
+      final baseRpc = f.http.rpcOverride!;
+      f.http.rpcOverride = (method, params) async {
+        if (method == 'connectors.catalog') {
+          return {
+            'connectors': [
+              {
+                'slug': 'adobe',
+                'name': 'Adobe Marketing Agent',
+                'description': 'Use Adobe Marketing Agent through Hermes',
+                'category': 'marketing',
+              },
+              {
+                'slug': 'ahrefs',
+                'name': 'Ahrefs',
+                'description': 'SEO and backlink analytics',
+                'category': 'marketing',
+              },
+              {
+                'slug': 'airtable',
+                'name': 'Airtable',
+                'description': 'Bases, tables and records',
+                'category': 'productivity',
+              },
+              {
+                'slug': 'amplitude',
+                'name': 'Amplitude',
+                'description': 'Product analytics',
+                'category': 'analytics',
+              },
+              {
+                'slug': 'apollo',
+                'name': 'Apollo',
+                'description': 'Sales intelligence',
+                'category': 'sales',
+              },
+              {
+                'slug': 'asana',
+                'name': 'Asana',
+                'description': 'Project tasks',
+                'category': 'productivity',
+              },
+            ],
+          };
+        }
+        if (method == 'connectors.accounts') {
+          return {'accounts': []};
+        }
+        return baseRpc(method, params);
+      };
+
+      final profile = f.http.server.profile('work');
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminAppConnectionsPage(
+            createSession: () => AppConnectionsSession(profile),
+            onOpenHostedApp: (_, _) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Vertical cards for first 4 available apps, never a horizontal square rail.
+      expect(find.text('Connect more apps'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('connections-browse-all-apps')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Adobe Marketing Agent'), findsOneWidget);
+      expect(find.text('Ahrefs'), findsOneWidget);
+      expect(find.text('Airtable'), findsOneWidget);
+      expect(find.text('Amplitude'), findsOneWidget);
+      expect(find.text('Apollo'), findsNothing);
+      expect(find.text('Browse all 6 apps'), findsOneWidget);
+      expect(find.text('+2 more apps ready to connect'), findsOneWidget);
+
+      // Full-width cards span the content width rather than narrow square tiles.
+      final adobeCard = tester.getRect(
+        find
+            .ancestor(
+              of: find.text('Adobe Marketing Agent'),
+              matching: find.byType(Card),
+            )
+            .first,
+      );
+      expect(adobeCard.width, greaterThan(300));
+
+      // Tapping Browse all switches to the Apps filter where all 6 are shown.
+      await tester.tap(find.byKey(const ValueKey('connections-browse-all-apps')));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Asana'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Apollo'), findsOneWidget);
+      expect(find.text('Asana'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Hosted app detail shows skeleton on held load, hero card, empty state, branded sheet and held removal',
+    (tester) async {
+      final fixture = HostedConnectorFixture();
+      addTearDown(fixture.server.close);
+      final baseHostedRpc = fixture.rpcOverride!;
+      fixture.rpcOverride = (method, params) async {
+        if (method == 'connectors.catalog') {
+          return {
+            'connectors': [
+              {
+                'slug': 'adobe',
+                'name': 'Adobe Marketing Agent',
+                'description': 'Use Adobe Marketing Agent through Hermes',
+                'category': 'marketing',
+              },
+            ],
+          };
+        }
+        return baseHostedRpc(method, params);
+      };
+      fixture.accounts.clear();
+      fixture.accountsGate = Completer<void>();
+
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminHostedConnectorAccountsPage(
+            profile: fixture.server.profile('personal'),
+            focusedSlug: 'adobe',
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Frame 0 while held: skeleton placeholders reserve layout alongside header Wing.
+      expect(find.byType(ConnectionDetailSkeleton), findsOneWidget);
+      expect(find.byType(StudioSkeletonBar), findsWidgets);
+
+      fixture.accountsGate!.complete();
+      fixture.accountsGate = null;
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ConnectionDetailHeroCard), findsOneWidget);
+      expect(find.text('Adobe Marketing Agent'), findsOneWidget);
+      expect(find.text('Not connected'), findsOneWidget);
+      expect(find.text('No accounts connected yet'), findsOneWidget);
+      expect(
+        find.byTooltip('Connect Adobe Marketing Agent account'),
+        findsOneWidget,
+      );
+
+      // Open account naming sheet and verify brand mark + form controls.
+      await tester.tap(find.text('Connect account'));
+      await tester.pumpAndSettle();
+      expect(find.text('Connect Adobe Marketing Agent'), findsOneWidget);
+      expect(find.byType(ConnectionBrandMark), findsWidgets);
+      await tester.tap(find.byTooltip('Cancel'));
+      await tester.pumpAndSettle();
+
+      // Switch to populated account and verify held destructive removal stays open with progress.
+      fixture.accounts
+        ..clear()
+        ..add({
+          'connection_id': 'conn-adobe-1',
+          'connector': 'adobe',
+          'label': 'Marketing',
+          'alias': 'work',
+          'status': 'active',
+          'status_reason': null,
+          'active': true,
+          'disabled': false,
+        });
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminHostedConnectorAccountsPage(
+            profile: fixture.server.profile('personal'),
+            focusedSlug: 'adobe',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Connected accounts'), findsOneWidget);
+      expect(find.text('work'), findsOneWidget);
+      fixture.mutationGate = Completer<void>();
+      await tester.tap(find.byTooltip('Remove work'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove work?'), findsOneWidget);
+      await tester.tap(find.byTooltip('Remove account'));
+      await tester.pump();
+      // Dialog remains open with active component progress while held.
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      fixture.mutationGate!.complete();
+      fixture.mutationGate = null;
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('No accounts connected yet'), findsOneWidget);
+
+      // Uncertain removal failure closes the dialog into the page's refresh recovery
+      // instead of stranding the user on an unactionable in-dialog Retry button.
+      fixture.accounts
+        ..clear()
+        ..add({
+          'connection_id': 'conn-adobe-2',
+          'connector': 'adobe',
+          'label': 'Personal',
+          'alias': 'personal',
+          'status': 'active',
+          'status_reason': null,
+          'active': true,
+          'disabled': false,
+        });
+      fixture.failMutation = true;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminHostedConnectorAccountsPage(
+            profile: fixture.server.profile('personal'),
+            focusedSlug: 'adobe',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Remove personal'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Remove account'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.textContaining('Refresh accounts before trying again.'),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Retry'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'AdminMessagingPlatformPage keeps a single progress cue for held Test and Save and guards Back while saving',
+    (tester) async {
+      final fixture = AdministrationFixture('Claw');
+      addTearDown(fixture.server.close);
+      final testGate = Completer<Map<String, dynamic>>();
+      final saveGate = Completer<Map<String, dynamic>>();
+      fixture.override = (method, path, query, body) async {
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'alfred'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') return {'current': 'alfred'};
+        if (path == 'messaging/platforms' && method == 'GET') {
+          return {
+            'platforms': [
+              {
+                'id': 'telegram',
+                'name': 'Telegram',
+                'description': 'Telegram bot',
+                'enabled': true,
+                'configured': true,
+                'gateway_running': true,
+                'state': 'connected',
+                'env_vars': [
+                  {
+                    'key': 'TELEGRAM_ALLOWED_USERS',
+                    'required': false,
+                    'is_set': true,
+                    'value': '12345',
+                    'description': 'Allowed IDs',
+                    'prompt': 'Allowed users',
+                  },
+                ],
+              },
+            ],
+          };
+        }
+        if (path == 'messaging/platforms/telegram/test' && method == 'POST') {
+          return testGate.future;
+        }
+        if (path == 'messaging/platforms/telegram' && method == 'PUT') {
+          return saveGate.future;
+        }
+        return {};
+      };
+
+      final session = MessagingPlatformsSession(
+        fixture.server.profile('alfred'),
+      );
+      addTearDown(session.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: StudioLoadingFrame(
+            child: AdminMessagingPlatformPage(
+              session: session,
+              platformId: 'telegram',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Held Test: button spinner owns progress without duplicating the header Wing.
+      await tester.tap(find.byKey(const ValueKey('messaging-platform-test-button')));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(StudioLoading), findsNothing);
+      testGate.complete({'ok': true, 'state': 'connected', 'message': 'OK'});
+      await tester.pumpAndSettle();
+
+      // Held Save: StudioFormActions spinner owns progress without header Wing,
+      // and PopScope blocks dismissal while saving.
+      await tester.enterText(
+        find.byKey(const ValueKey('messaging-env-TELEGRAM_ALLOWED_USERS')),
+        '12345,67890',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Save changes'));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(
+        tester.widget<PopScope>(find.byType(PopScope).first).canPop,
+        isFalse,
+      );
+      saveGate.complete({'ok': true, 'platform': 'telegram'});
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<PopScope>(find.byType(PopScope).first).canPop,
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  const capturePolish = bool.fromEnvironment('CAPTURE_CONNECTIONS_POLISH');
+  testWidgets(
+    'Connections detail screens render cleanly across dark/light themes and normal/enlarged text',
+    (tester) async {
+      if (capturePolish) {
+        const fontDir = String.fromEnvironment('CAPTURE_FONT_DIR');
+        await tester.runAsync(() async {
+          for (final entry in {
+            'Roboto': 'Roboto-Regular.ttf',
+            'MaterialIcons': 'MaterialIcons-Regular.otf',
+          }.entries) {
+            await (FontLoader(entry.key)..addFont(
+                  File(
+                    '$fontDir/${entry.value}',
+                  ).readAsBytes().then((b) => ByteData.sublistView(b)),
+                ))
+                .load();
+          }
+        });
+      }
+
+      const captureKey = ValueKey('connections-polish-capture');
+      Future<void> capture(String name) async {
+        if (!capturePolish) return;
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(captureKey),
+        );
+        await tester.runAsync(() async {
+          final image = await boundary.toImage(pixelRatio: 2);
+          try {
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            final file = File('build/design-previews/connections-polish/$name.png');
+            file.parent.createSync(recursive: true);
+            await file.writeAsBytes(bytes!.buffer.asUint8List());
+          } finally {
+            image.dispose();
+          }
+        });
+      }
+
+      Future<void> mount(
+        Widget page,
+        Brightness brightness,
+        double scale,
+      ) async {
+        tester.view.physicalSize = Size(scale > 1 ? 320 : 390, 844);
+        tester.view.devicePixelRatio = 1;
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: captureKey,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: child!,
+              ),
+              home: page,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      addTearDown(tester.view.reset);
+
+      for (final brightness in Brightness.values) {
+        for (final scale in [1.0, 2.0]) {
+          final tag = '${brightness.name}-${scale.toInt()}x';
+
+          // 1. Connections All overview (Apps vertical cards).
+          final connFixture = _ConnectionsFixture();
+          final baseRpc = connFixture.http.rpcOverride!;
+          connFixture.http.rpcOverride = (method, params) async {
+            if (method == 'connectors.catalog') {
+              return {
+                'connectors': [
+                  {
+                    'slug': 'adobe',
+                    'name': 'Adobe Marketing Agent',
+                    'description': 'Use Adobe Marketing Agent through Hermes',
+                    'category': 'marketing',
+                  },
+                  {
+                    'slug': 'ahrefs',
+                    'name': 'Ahrefs',
+                    'description': 'SEO analytics and keyword insights',
+                    'category': 'marketing',
+                  },
+                  {
+                    'slug': 'airtable',
+                    'name': 'Airtable',
+                    'description': 'Bases, tables and records',
+                    'category': 'productivity',
+                  },
+                  {
+                    'slug': 'amplitude',
+                    'name': 'Amplitude',
+                    'description': 'Product analytics',
+                    'category': 'analytics',
+                  },
+                  {
+                    'slug': 'apollo',
+                    'name': 'Apollo',
+                    'description': 'Lead enrichment',
+                    'category': 'sales',
+                  },
+                ],
+              };
+            }
+            if (method == 'connectors.accounts') return {'accounts': []};
+            return baseRpc(method, params);
+          };
+          await mount(
+            AdminAppConnectionsPage(
+              createSession: () =>
+                  AppConnectionsSession(connFixture.http.server.profile('work')),
+              onOpenHostedApp: (_, _) async {},
+            ),
+            brightness,
+            scale,
+          );
+          await tester.scrollUntilVisible(
+            find.byKey(const ValueKey('connections-browse-all-apps')),
+            220,
+            scrollable: find.byType(Scrollable).first,
+          );
+          await tester.pumpAndSettle();
+          await capture('01-overview-apps-$tag');
+          expect(tester.takeException(), isNull);
+          connFixture.http.server.close();
+
+          // 2. Hosted app detail (empty state + sheet with keyboard).
+          final hosted = HostedConnectorFixture();
+          final baseHostedRpc = hosted.rpcOverride!;
+          hosted.rpcOverride = (method, params) async {
+            if (method == 'connectors.catalog') {
+              return {
+                'connectors': [
+                  {
+                    'slug': 'adobe',
+                    'name': 'Adobe Marketing Agent',
+                    'description': 'Use Adobe Marketing Agent through Hermes',
+                    'category': 'marketing',
+                  },
+                ],
+              };
+            }
+            return baseHostedRpc(method, params);
+          };
+          hosted.accounts.clear();
+          await mount(
+            AdminHostedConnectorAccountsPage(
+              profile: hosted.server.profile('personal'),
+              focusedSlug: 'adobe',
+            ),
+            brightness,
+            scale,
+          );
+          await capture('02-hosted-app-empty-$tag');
+          expect(tester.takeException(), isNull);
+          hosted.server.close();
+
+          // 3. MCP Connector detail (cellar-door with cached runtime).
+          final mcpFixture = AdministrationFixture('Claw');
+          mcpFixture.override = (method, path, query, body) async {
+            if (path == 'profiles') {
+              return {
+                'profiles': [
+                  {'name': 'alfred'},
+                ],
+              };
+            }
+            if (path == 'profiles/active') return {'current': 'alfred'};
+            if (path == 'mcp/servers') {
+              return {
+                'servers': [
+                  {
+                    'name': 'cellar-door',
+                    'transport': 'http',
+                    'auth': 'bearer',
+                    'enabled': true,
+                    'source': 'config',
+                    'plugin': null,
+                  },
+                ],
+              };
+            }
+            return {};
+          };
+          mcpFixture.rpcOverride = (method, params) async {
+            if (method == 'mcp.servers.status') {
+              return {
+                'checked_at': DateTime.utc(2026, 12, 15, 11, 15).millisecondsSinceEpoch,
+                'servers': [
+                  {
+                    'name': 'cellar-door',
+                    'transport': 'http',
+                    'tools': 16,
+                    'connected': true,
+                    'disabled': false,
+                    'needs_auth': false,
+                    'status': 'connected',
+                    'source': 'config',
+                    'plugin': null,
+                  },
+                ],
+              };
+            }
+            return {};
+          };
+          await mount(
+            AdminConnectorDetail(
+              createRoute: () => ProfileConnectorsSession.openStandaloneDetail(
+                mcpFixture.server.profile('alfred'),
+                'cellar-door',
+              ),
+            ),
+            brightness,
+            scale,
+          );
+          await capture('03-mcp-detail-$tag');
+          expect(tester.takeException(), isNull);
+          mcpFixture.server.close();
+
+          // 4. OAuth Provider detail (ChatGPT / Codex).
+          final providerFixture = AdministrationFixture('Claw');
+          providerFixture.override = (method, path, query, body) async {
+            if (path == 'profiles') {
+              return {
+                'profiles': [
+                  {'name': 'alfred'},
+                ],
+              };
+            }
+            if (path == 'profiles/active') return {'current': 'alfred'};
+            if (path == 'providers/oauth') {
+              return {
+                'providers': [
+                  {
+                    'id': 'openai-codex',
+                    'name': 'ChatGPT / Codex',
+                    'flow': 'device_code',
+                    'status': {
+                      'logged_in': true,
+                      'source': 'hermes-auth-store',
+                      'source_label': 'chatgpt',
+                      'has_refresh_token': true,
+                    },
+                  },
+                ],
+              };
+            }
+            return {};
+          };
+          await mount(
+            AdminProviderDetail(
+              createSession: () => ProviderRecovery(
+                providerFixture.server.profile('alfred'),
+                providerId: 'openai-codex',
+              ),
+              onDeviceSignIn: (_, _) async {},
+              onKeys: (_) async {},
+            ),
+            brightness,
+            scale,
+          );
+          await capture('04-provider-detail-$tag');
+          expect(tester.takeException(), isNull);
+          providerFixture.server.close();
+
+          // 5. API key editor (OpenRouter).
+          final secretFixture = AdministrationFixture('Claw');
+          secretFixture.override = (method, path, query, body) async {
+            if (path == 'profiles') {
+              return {
+                'profiles': [
+                  {'name': 'alfred'},
+                ],
+              };
+            }
+            if (path == 'profiles/active') return {'current': 'alfred'};
+            if (path == 'env') {
+              return {
+                'OPENROUTER_API_KEY': {
+                  'is_set': true,
+                  'channel_managed': false,
+                  'category': 'provider',
+                  'provider_label': 'OpenRouter',
+                  'description': 'Route requests across frontier models via OpenRouter.',
+                  'url': 'https://openrouter.ai/keys',
+                },
+              };
+            }
+            return {};
+          };
+          await mount(
+            AdminSecretPage(
+              profile: secretFixture.server.profile('alfred'),
+              name: 'OPENROUTER_API_KEY',
+            ),
+            brightness,
+            scale,
+          );
+          await capture('05-api-key-editor-$tag');
+          expect(tester.takeException(), isNull);
+          secretFixture.server.close();
+
+          // 6. Messaging platform detail (Telegram).
+          final msgFixture = AdministrationFixture('Claw');
+          msgFixture.override = (method, path, query, body) async {
+            if (path == 'profiles') {
+              return {
+                'profiles': [
+                  {'name': 'alfred'},
+                ],
+              };
+            }
+            if (path == 'profiles/active') return {'current': 'alfred'};
+            if (path == 'messaging/platforms') {
+              return {
+                'platforms': [
+                  {
+                    'id': 'telegram',
+                    'name': 'Telegram',
+                    'description': 'Run Hermes from Telegram DMs, groups, and topics.',
+                    'enabled': true,
+                    'configured': true,
+                    'gateway_running': true,
+                    'state': 'connected',
+                    'home_channel': {
+                      'platform': 'telegram',
+                      'chat_id': '6049280298',
+                      'name': 'Home',
+                    },
+                    'env_vars': [
+                      {
+                        'key': 'TELEGRAM_BOT_TOKEN',
+                        'required': true,
+                        'is_set': true,
+                        'redacted_value': '«redacted:8432...YHRI»',
+                        'value': null,
+                        'description': 'Bot token from @BotFather',
+                        'prompt': 'Telegram bot token',
+                      },
+                    ],
+                  },
+                ],
+              };
+            }
+            return {};
+          };
+          final msgSession = MessagingPlatformsSession(
+            msgFixture.server.profile('alfred'),
+          );
+          await mount(
+            AdminMessagingPlatformPage(
+              session: msgSession,
+              platformId: 'telegram',
+            ),
+            brightness,
+            scale,
+          );
+          await capture('06-messaging-detail-$tag');
+          expect(tester.takeException(), isNull);
+          msgSession.dispose();
+          msgFixture.server.close();
+
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+      }
     },
   );
 }

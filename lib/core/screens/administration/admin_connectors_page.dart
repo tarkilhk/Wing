@@ -117,17 +117,30 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
   Widget build(BuildContext context) => ConnectionCustomIconScope(
     store: ConnectionCustomIconStore.shared,
     server: _session.server,
-    child: AdminPage(
-    title: 'MCP connectors',
-    scope: _session.scopeLabel,
-    child: ReadRecovery(
-      shouldRetry: () => _session.canRecoverRead,
-      retry: _session.refresh,
-      child: ListenableBuilder(
-        listenable: _session,
-        builder: (context, _) {
-          final state = _session.state;
-          return StudioPageLoading(
+    child: ListenableBuilder(
+      listenable: _session,
+      builder: (context, _) {
+        final state = _session.state;
+        final tokens = WingTokens.of(context);
+        final onAccent = Theme.of(context).colorScheme.onPrimary;
+        return AdminPage(
+          title: 'MCP connectors',
+          scope: _session.scopeLabel,
+          floatingActionButton: state.checked
+              ? StudioButtonPress(
+                  child: FloatingActionButton(
+                    tooltip: 'Add connector',
+                    backgroundColor: tokens.accent,
+                    foregroundColor: onAccent,
+                    onPressed: state.canMutate ? _add : null,
+                    child: Icon(Icons.add_rounded, color: onAccent),
+                  ),
+                )
+              : null,
+          child: ReadRecovery(
+            shouldRetry: () => _session.canRecoverRead,
+            retry: _session.refresh,
+            child: StudioPageLoading(
             active:
                 state.phase == ConnectorPhase.reading ||
                 state.phase == ConnectorPhase.saving ||
@@ -165,6 +178,18 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
                         ),
                       ),
                     ),
+                  if (!state.checked && state.busy)
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.all(WingSpacing.lg),
+                        children: const [
+                          ConnectionDetailSkeleton(
+                            sectionRows: 3,
+                            showActionFooter: false,
+                          ),
+                        ],
+                      ),
+                    ),
                   if (state.checked)
                     Expanded(
                       child: StudioRefresh(
@@ -174,95 +199,215 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
                         onRefresh: _session.refresh,
                         child: ListView(
                           physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.all(16),
+                          padding: const EdgeInsets.fromLTRB(
+                            WingSpacing.lg,
+                            WingSpacing.lg,
+                            WingSpacing.lg,
+                            WingSpacing.lg + 76,
+                          ),
                           children: [
-                            const AdminNotice(
-                              'Manage the external tools available to this profile.',
+                            const AdminScopeNote(
+                              'Manage the external MCP tool servers available to this profile.',
                             ),
-                            if (state.runtimeError case final error?)
+                            if (state.runtimeError case final error?) ...[
+                              const SizedBox(height: WingSpacing.sm),
                               AdminNotice.error(error),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                StudioButtonPress(
-                                  child: IconButton.filled(
-                                    tooltip: 'Add connector',
-                                    onPressed: state.canMutate ? _add : null,
-                                    icon: const Icon(Icons.add),
+                            ],
+                            const SizedBox(height: WingSpacing.md),
+                            if (state.connectors.isEmpty)
+                              Card(
+                                margin: EdgeInsets.zero,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(WingSpacing.lg),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Container(
+                                        width: 36,
+                                        height: 36,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: tokens.accent.withValues(
+                                            alpha: 0.12,
+                                          ),
+                                          borderRadius: WingRadius.control,
+                                        ),
+                                        child: Icon(
+                                          Icons.hub_outlined,
+                                          size: 18,
+                                          color: tokens.accent,
+                                        ),
+                                      ),
+                                      const SizedBox(width: WingSpacing.md),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'No MCP connectors yet',
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .titleSmall
+                                                  ?.copyWith(
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              'No MCP connectors configured for this profile.',
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall
+                                                  ?.copyWith(
+                                                    color: tokens.muted,
+                                                  ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                   ),
+                                ),
+                              )
+                            else
+                              for (final row in state.connectors) ...[
+                                _connectorRow(row, state),
+                                const SizedBox(height: WingSpacing.sm),
+                              ],
+                            const SizedBox(height: WingSpacing.sm),
+                            AdminStatusCard(
+                              icon: Icons.hub_outlined,
+                              iconColor: tokens.accent,
+                              title: 'MCP runtime',
+                              detail:
+                                  'Apply connector changes or retry connections for this profile.',
+                              actions: [
+                                AdminReloadConnectorsButton(
+                                  session: _session,
+                                  operation: _operation,
                                 ),
                               ],
                             ),
-                          if (state.connectors.isEmpty)
-                            const AdminNotice(
-                              'No MCP connectors configured for this profile.',
-                            ),
-                          AdminGroup(
-                            children: [
-                              for (final row in state.connectors)
-                                _connectorRow(row, state),
-                            ],
-                          ),
-                          const SizedBox(height: WingSpacing.lg),
-                          AdminStatusCard(
-                            icon: Icons.hub_outlined,
-                            iconColor: WingTokens.of(context).muted,
-                            title: 'MCP runtime',
-                            detail:
-                                'Apply connector changes or retry connections for this profile.',
-                            actions: [
-                              AdminReloadConnectorsButton(
-                                session: _session,
-                                operation: _operation,
-                              ),
-                            ],
-                          ),
-                        ],
+                          ],
                         ),
                       ),
                     ),
                 ],
               ),
             ),
-          );
-        },
-      ),
-    ),
+            ),
+          ),
+        );
+      },
     ),
   );
 
+  Color _runtimeStatusColor(WingTokens tokens, ConnectorRuntime? runtime) {
+    if (runtime == null) return tokens.muted;
+    if (runtime.needsAuth) return tokens.warning;
+    return switch (runtime.status) {
+      ConnectorRuntimeStatus.connected ||
+      ConnectorRuntimeStatus.lazy => tokens.success,
+      ConnectorRuntimeStatus.failed => tokens.danger,
+      ConnectorRuntimeStatus.connecting => tokens.accent,
+      ConnectorRuntimeStatus.disabled ||
+      ConnectorRuntimeStatus.configured => tokens.muted,
+    };
+  }
+
   Widget _connectorRow(ProfileConnector row, ProfileConnectorsState state) {
-    return StudioButtonPress(
-      child: ListTile(
-        minTileHeight: 56,
-        minVerticalPadding: 4,
-        horizontalTitleGap: 12,
-        leading: ConnectionBrandMark(
-          id: row.name,
-          label: row.name,
-          kind: AppConnectionKind.mcpServer,
-          size: 34,
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final runtime = state.runtime?.forConnector(row);
+    final statusColor = _runtimeStatusColor(tokens, runtime);
+    final highlight = runtime?.needsAttention == true;
+    return Card(
+      margin: EdgeInsets.zero,
+      color: !highlight
+          ? null
+          : runtime!.status == ConnectorRuntimeStatus.failed
+          ? tokens.dangerSurface
+          : tokens.warningSurface,
+      shape: !highlight
+          ? null
+          : RoundedRectangleBorder(
+              borderRadius: WingRadius.card,
+              side: BorderSide(color: statusColor.withValues(alpha: 0.38)),
+            ),
+      child: StudioButtonPress(
+        child: InkWell(
+          borderRadius: WingRadius.card,
+          onTap: state.canMutate
+              ? () => _open(
+                  row.name,
+                  profileName: _session.profileName,
+                  signInOnOpen: false,
+                )
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.all(WingSpacing.md),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                ConnectionBrandMark(
+                  id: row.name,
+                  label: row.name,
+                  kind: AppConnectionKind.mcpServer,
+                  size: 38,
+                ),
+                const SizedBox(width: WingSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: WingSpacing.sm,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(row.name, style: theme.textTheme.titleMedium),
+                          if (runtime != null)
+                            AdminStatusPill(
+                              label: runtime.tools > 0 &&
+                                      runtime.status ==
+                                          ConnectorRuntimeStatus.connected
+                                  ? '${runtime.tools} ${runtime.tools == 1 ? 'tool' : 'tools'}'
+                                  : runtime.label,
+                              color: statusColor,
+                              filled:
+                                  runtime.needsAttention ||
+                                  runtime.status ==
+                                      ConnectorRuntimeStatus.connected,
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        [
+                          row.transport,
+                          if (runtime != null) 'Cached: ${runtime.label}',
+                        ].join(' · '),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: WingSpacing.sm),
+                CompactSwitch(
+                  semanticLabel: 'Enable ${row.name}',
+                  value: row.enabled,
+                  onChanged: state.canMutate
+                      ? (value) => _toggle(row, value)
+                      : null,
+                ),
+              ],
+            ),
+          ),
         ),
-        title: Text(row.name),
-        subtitle: Text(
-          [
-            row.transport,
-            if (state.runtime?.forConnector(row) case final runtime?)
-              'Cached: ${runtime.label}',
-          ].join(' · '),
-        ),
-        trailing: CompactSwitch(
-          semanticLabel: 'Enable ${row.name}',
-          value: row.enabled,
-          onChanged: state.canMutate ? (value) => _toggle(row, value) : null,
-        ),
-        onTap: state.canMutate
-            ? () => _open(
-                row.name,
-                profileName: _session.profileName,
-                signInOnOpen: false,
-              )
-            : null,
       ),
     );
   }
@@ -374,6 +519,21 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
     if (mounted && removed) Navigator.pop(context);
   }
 
+  String _transportLabel(String transport) => switch (transport) {
+    'http' => 'Remote (HTTP)',
+    'stdio' => 'Local program (stdio)',
+    _ => transport,
+  };
+
+  String _authLabel(String? auth) => switch (auth) {
+    'oauth' => 'OAuth browser sign-in',
+    'bearer' => 'Bearer token',
+    'headers' => 'Custom headers',
+    'none' => 'None',
+    null || '' => 'Not reported',
+    _ => auth,
+  };
+
   @override
   Widget build(BuildContext context) => ConnectionCustomIconScope(
     store: ConnectionCustomIconStore.shared,
@@ -387,9 +547,16 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
           title: _name,
           scope: _session.scopeLabel,
           child: _loading
-              ? StudioPageLoading.waiting(label: 'Loading connectors')
+              ? StudioPageLoading(
+                  active: true,
+                  label: 'Loading connectors',
+                  child: ListView(
+                    padding: const EdgeInsets.all(WingSpacing.lg),
+                    children: const [ConnectionDetailSkeleton(sectionRows: 2)],
+                  ),
+                )
               : ListView(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(WingSpacing.lg),
                   children: [
                     if (_error case final error?)
                       AdminNotice.error(error)
@@ -414,6 +581,114 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
       final cachedRuntime = state.runtime?.forConnector(configuration);
       final prioritizeSignIn =
           configuration.canSignIn && cachedRuntime?.needsAuth == true;
+
+      final (
+        heroTitle,
+        heroTitleColor,
+        heroPillLabel,
+        heroPillColor,
+        heroPillFilled,
+        heroHighlight,
+      ) = _testing
+          ? (
+              configuration.name,
+              null,
+              null,
+              tokens.accent,
+              false,
+              null,
+            )
+          : connected
+          ? (
+              'Connected',
+              tokens.success,
+              _probe!.tools.isNotEmpty
+                  ? '${_probe!.tools.length} ${_probe!.tools.length == 1 ? 'tool' : 'tools'}'
+                  : null,
+              tokens.success,
+              true,
+              null,
+            )
+          : _testFailure != null
+          ? (
+              'Test failed',
+              tokens.danger,
+              null,
+              tokens.danger,
+              true,
+              tokens.danger,
+            )
+          : cachedRuntime != null
+          ? switch (cachedRuntime.status) {
+              _ when cachedRuntime.needsAuth => (
+                'Sign in required',
+                tokens.warning,
+                'Not tested',
+                tokens.muted,
+                false,
+                tokens.warning,
+              ),
+              ConnectorRuntimeStatus.connected => (
+                cachedRuntime.tools > 0
+                    ? 'Active · ${cachedRuntime.tools} ${cachedRuntime.tools == 1 ? 'tool' : 'tools'}'
+                    : 'Active',
+                tokens.onSurface,
+                'Not tested',
+                tokens.muted,
+                false,
+                null,
+              ),
+              ConnectorRuntimeStatus.failed => (
+                'Runtime error',
+                tokens.danger,
+                'Not tested',
+                tokens.muted,
+                false,
+                tokens.danger,
+              ),
+              ConnectorRuntimeStatus.lazy => (
+                'Ready on first use',
+                tokens.onSurface,
+                'Not tested',
+                tokens.muted,
+                false,
+                null,
+              ),
+              ConnectorRuntimeStatus.disabled => (
+                'Disabled',
+                tokens.muted,
+                'Not tested',
+                tokens.muted,
+                false,
+                null,
+              ),
+              _ => (
+                'Not tested',
+                tokens.onSurface,
+                configuration.enabled ? null : 'Disabled',
+                tokens.muted,
+                false,
+                null,
+              ),
+            }
+          : (
+              'Not tested',
+              tokens.onSurface,
+              configuration.enabled ? null : 'Disabled',
+              tokens.muted,
+              false,
+              null,
+            );
+
+      final sourceSummary = configuration.plugin != null
+          ? 'Plugin · ${configuration.plugin}'
+          : 'Profile config';
+      final shortTransport = switch (configuration.transport) {
+        'http' => 'HTTP',
+        'stdio' => 'Stdio',
+        _ => configuration.transport,
+      };
+
       return AdminPage(
         title: _name,
         scope: _session.scopeLabel,
@@ -427,170 +702,200 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
             ConnectorPhase.reconnecting => 'Reconnecting MCP tools',
             _ => 'Loading connectors',
           },
-          child: ListView(
-            padding: const EdgeInsets.all(WingSpacing.lg),
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: WingSpacing.md),
-                child: Row(
-                  children: [
-                    ConnectionBrandMark(
-                      id: _name,
-                      label: _name,
-                      kind: AppConnectionKind.mcpServer,
-                      size: 46,
-                      tapToCustomize: true,
-                    ),
-                    const SizedBox(width: WingSpacing.md),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _name,
-                            style: Theme.of(context).textTheme.titleMedium,
+          child: StudioRefresh(
+            available: true,
+            enabled: !_busy,
+            label: 'Loading connectors',
+            onRefresh: _session.refresh,
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(WingSpacing.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (state.runtimeError case final error?)
+                    AdminNotice.error(error),
+                  if (_testFailure case final failure?)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: WingSpacing.md),
+                      child: StudioErrorFrame(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: WingSpacing.md,
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            configuration.transport,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: tokens.muted),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (state.runtimeError case final error?)
-                AdminNotice.error(error),
-              if (_testFailure case final failure?)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: WingSpacing.md),
-                  child: StudioErrorFrame(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: WingSpacing.md,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const Padding(
-                            padding: EdgeInsets.only(top: WingSpacing.md),
-                            child: StudioError(
-                              'Connection failed',
-                              framed: false,
-                            ),
-                          ),
-                          Theme(
-                            data: Theme.of(
-                              context,
-                            ).copyWith(dividerColor: Colors.transparent),
-                            child: ExpansionTile(
-                              key: ValueKey(failure),
-                              tilePadding: EdgeInsets.zero,
-                              title: const Text('Failure details'),
-                              expandedCrossAxisAlignment:
-                                  CrossAxisAlignment.start,
-                              childrenPadding: const EdgeInsets.only(
-                                bottom: WingSpacing.md,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Padding(
+                                padding: EdgeInsets.only(top: WingSpacing.md),
+                                child: StudioError(
+                                  'Connection failed',
+                                  framed: false,
+                                ),
                               ),
-                              children: [Text(failure)],
+                            Theme(
+                              data: Theme.of(
+                                context,
+                              ).copyWith(dividerColor: Colors.transparent),
+                              child: ExpansionTile(
+                                key: ValueKey(failure),
+                                tilePadding: EdgeInsets.zero,
+                                title: const Text('Failure details'),
+                                expandedCrossAxisAlignment:
+                                    CrossAxisAlignment.start,
+                                childrenPadding: const EdgeInsets.only(
+                                  bottom: WingSpacing.md,
+                                ),
+                                children: [Text(failure)],
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              AdminStatusCard(
-                icon: connected
-                    ? Icons.check_circle_outline
-                    : Icons.hub_outlined,
-                iconColor: connected
-                    ? tokens.success
-                    : _testFailure != null
-                    ? tokens.danger
-                    : tokens.muted,
-                busyIcon: _testing,
-                busySemanticsLabel: 'Testing connection',
-                liveRegion: true,
-                title: _testing
-                    ? null
-                    : connected
-                    ? 'Connected'
-                    : 'Not tested',
-                subtitle: switch (cachedRuntime) {
-                  final runtime? =>
-                    'Cached runtime: ${runtime.label}${runtime.tools > 0 ? ' · ${runtime.tools} tools' : ''}',
-                  null => null,
-                },
-                detail: cachedRuntime != null
-                    ? 'This is separate from Test connection.'
-                    : null,
-                actions: [
-                  if (prioritizeSignIn) ...[
-                    StudioButtonPress(
-                      child: FilledButton(
-                        onPressed: _session.canSignIn(_route) ? _signIn : null,
-                        child: const Text('Sign in'),
-                      ),
-                    ),
-                    StudioButtonPress(
-                      child: OutlinedButton(
-                        onPressed: _session.state.canMutate ? _test : null,
-                        child: const Text('Test connection'),
-                      ),
-                    ),
-                  ] else ...[
-                    StudioButtonPress(
-                      child: FilledButton(
-                        onPressed: _session.state.canMutate ? _test : null,
-                        child: const Text('Test connection'),
-                      ),
-                    ),
-                    if (configuration.canSignIn)
+                ConnectionDetailHeroCard(
+                  leading: ConnectionBrandMark(
+                    id: configuration.name,
+                    label: configuration.name,
+                    kind: AppConnectionKind.mcpServer,
+                    size: 48,
+                    tapToCustomize: true,
+                  ),
+                  busyBadge: _testing,
+                  busySemanticsLabel: 'Testing connection',
+                  liveRegion: true,
+                  title: heroTitle,
+                  titleColor: heroTitleColor,
+                  statusLabel: heroPillLabel,
+                  statusColor: heroPillColor,
+                  statusFilled: heroPillFilled,
+                  highlightColor: heroHighlight,
+                  subtitle: '$shortTransport · $sourceSummary',
+                  body: cachedRuntime == null
+                      ? null
+                      : ConnectionDetailInset(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                'Cached runtime: ${cachedRuntime.label}${cachedRuntime.tools > 0 ? ' · ${cachedRuntime.tools} tools' : ''}',
+                                style: tokens.typography.body.copyWith(
+                                  fontSize: 12.5,
+                                  height: 1.35,
+                                  color: tokens.onSurface,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'This is separate from Test connection.',
+                                style: tokens.typography.body.copyWith(
+                                  fontSize: 12,
+                                  height: 1.3,
+                                  color: tokens.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                  actions: [
+                    if (prioritizeSignIn) ...[
                       StudioButtonPress(
-                        child: OutlinedButton(
+                        child: FilledButton(
                           onPressed: _session.canSignIn(_route)
                               ? _signIn
                               : null,
                           child: const Text('Sign in'),
                         ),
                       ),
+                      StudioButtonPress(
+                        child: OutlinedButton(
+                          onPressed: _session.state.canMutate ? _test : null,
+                          child: const Text('Test connection'),
+                        ),
+                      ),
+                    ] else ...[
+                      StudioButtonPress(
+                        child: FilledButton(
+                          onPressed: _session.state.canMutate ? _test : null,
+                          child: const Text('Test connection'),
+                        ),
+                      ),
+                      if (configuration.canSignIn)
+                        StudioButtonPress(
+                          child: OutlinedButton(
+                            onPressed: _session.canSignIn(_route)
+                                ? _signIn
+                                : null,
+                            child: const Text('Sign in'),
+                          ),
+                        ),
+                    ],
                   ],
+                ),
+                const AdminSectionHeader(
+                  'Configuration',
+                  topPadding: WingSpacing.lg,
+                ),
+                AdminGroup(
+                  children: [
+                    AdminRow(
+                      title: 'Tool access',
+                      subtitle: 'Choose which tools this profile can use',
+                      icon: Icons.tune,
+                      onTap: _session.canViewToolAccess(_route)
+                          ? _openToolAccess
+                          : null,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: WingSpacing.md),
+                AdminDisclosureCard(
+                  title: 'Connector details',
+                  children: [
+                    AdminFactRow(
+                      label: 'Status',
+                      value: configuration.enabled ? 'Enabled' : 'Disabled',
+                    ),
+                    AdminFactRow(
+                      label: 'Transport',
+                      value: _transportLabel(configuration.transport),
+                    ),
+                    AdminFactRow(
+                      label: 'Authentication',
+                      value: _authLabel(configuration.authentication),
+                    ),
+                    AdminFactRow(label: 'Source', value: sourceSummary),
+                    if (_probe case final probe? when probe.connected)
+                      AdminFactRow(
+                        label: 'Discovered tools',
+                        value: '${probe.tools.length}',
+                        tabular: true,
+                      ),
+                  ],
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  AdminNotice.error(_error!, retry: _busy ? null : _load),
+                ],
+                const SizedBox(height: WingSpacing.md),
+                AdminGroup(
+                  children: [
+                    AdminActionRow(
+                      title: 'Remove connector',
+                      subtitle: configuration.canConfigure
+                          ? null
+                          : 'Managed by plugin ${configuration.plugin}',
+                      icon: Icons.delete_outline,
+                      destructive: true,
+                      showChevron: false,
+                      onTap: _session.canConfigure(_route) ? _remove : null,
+                    ),
+                  ],
+                ),
                 ],
               ),
-              const SizedBox(height: WingSpacing.md),
-              AdminGroup(
-                children: [
-                  AdminRow(
-                    title: 'Tool access',
-                    subtitle: 'Choose which tools this profile can use',
-                    icon: Icons.tune,
-                    onTap: _session.canViewToolAccess(_route)
-                        ? _openToolAccess
-                        : null,
-                  ),
-                ],
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: WingSpacing.sm),
-                AdminNotice.error(_error!, retry: _busy ? null : _load),
-              ],
-              const SizedBox(height: WingSpacing.md),
-              AdminGroup(
-                children: [
-                  AdminActionRow(
-                    title: 'Remove connector',
-                    icon: Icons.delete_outline,
-                    destructive: true,
-                    showChevron: false,
-                    onTap: _session.canConfigure(_route) ? _remove : null,
-                  ),
-                ],
-              ),
-            ],
+            ),
           ),
         ),
       );
@@ -748,10 +1053,16 @@ class _AdminMcpSignInState extends State<AdminMcpSignIn> {
               const SizedBox(height: WingSpacing.md),
             ],
             if (_flow.status == 'approved')
-              AdminStatusCard(
-                icon: Icons.check_circle_outline,
-                iconColor: tokens.success,
-                title: 'Signed in',
+              ConnectionDetailHeroCard(
+                leading: ConnectionBrandMark(
+                  id: _flow.name,
+                  label: _flow.name,
+                  kind: AppConnectionKind.mcpServer,
+                  size: 46,
+                ),
+                title: _flow.name,
+                statusLabel: 'Signed in',
+                statusColor: tokens.success,
                 detail:
                     'Close to reconnect MCP tools and refresh connector status.',
                 actions: [
@@ -765,10 +1076,16 @@ class _AdminMcpSignInState extends State<AdminMcpSignIn> {
                 ],
               )
             else if (!_flow.pending)
-              AdminStatusCard(
-                icon: Icons.open_in_browser_outlined,
-                iconColor: tokens.accent,
-                title: 'Browser sign-in',
+              ConnectionDetailHeroCard(
+                leading: ConnectionBrandMark(
+                  id: _flow.name,
+                  label: _flow.name,
+                  kind: AppConnectionKind.mcpServer,
+                  size: 46,
+                ),
+                title: _flow.name,
+                statusLabel: 'Browser sign-in',
+                statusColor: tokens.accent,
                 detail: 'Sign in with your browser for this profile.',
                 actions: [
                   StudioButtonPress(
@@ -790,12 +1107,18 @@ class _AdminMcpSignInState extends State<AdminMcpSignIn> {
                 ],
               )
             else ...[
-              AdminStatusCard(
-                icon: Icons.open_in_browser_outlined,
-                iconColor: tokens.accent,
-                title: _flow.callbackAccepted
+              ConnectionDetailHeroCard(
+                leading: ConnectionBrandMark(
+                  id: _flow.name,
+                  label: _flow.name,
+                  kind: AppConnectionKind.mcpServer,
+                  size: 46,
+                ),
+                title: _flow.name,
+                statusLabel: _flow.callbackAccepted
                     ? 'Authorization received'
                     : 'Waiting for sign-in',
+                statusColor: tokens.accent,
                 detail: _flow.callbackAccepted
                     ? 'Waiting for Hermes to finish sign-in.'
                     : 'Approve access in your browser, then return to Wing.',

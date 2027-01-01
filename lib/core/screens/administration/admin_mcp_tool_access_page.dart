@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../models/app_connections.dart';
 import '../../models/profile_connectors.dart';
 import '../../services/mcp_tool_access_session.dart';
 import '../../theme/wing_theme.dart';
@@ -9,6 +10,7 @@ import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_loading.dart';
 import '../../widgets/studio_selection_tile.dart';
 import 'admin_widgets.dart';
+import 'connection_brand_mark.dart';
 
 class AdminMcpToolAccessPage extends StatefulWidget {
   const AdminMcpToolAccessPage({super.key, required this.createSession});
@@ -118,8 +120,9 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
     ],
   );
 
-  Widget _toolTile(ConnectorTool tool) {
+  Widget _toolTile(ConnectorTool tool, {required bool isFirst, required bool isLast}) {
     final allowed = _session.allowed(tool.name);
+    final tokens = WingTokens.of(context);
     final detail = [
       if (tool.description.isNotEmpty) tool.description,
       if (_session.reviewed && allowed != _session.savedAllowed(tool.name))
@@ -127,10 +130,25 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
             ? 'Allowed in the saved settings'
             : 'Excluded in the saved settings',
     ];
-    return Column(
+    final radius = BorderRadius.vertical(
+      top: isFirst ? const Radius.circular(WingRadius.md) : Radius.zero,
+      bottom: isLast ? const Radius.circular(WingRadius.md) : Radius.zero,
+    );
+    return DecoratedBox(
       key: ValueKey(tool.name),
-      children: [
-        StudioSelectionTile(
+      decoration: BoxDecoration(
+        color: tokens.raised,
+        borderRadius: radius,
+        border: Border(
+          left: BorderSide(color: tokens.border),
+          right: BorderSide(color: tokens.border),
+          top: isFirst ? BorderSide(color: tokens.border) : BorderSide.none,
+          bottom: BorderSide(color: tokens.border),
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: StudioSelectionTile(
           value: allowed,
           title: Text(tool.name),
           subtitle: detail.isEmpty ? null : Text(detail.join('\n')),
@@ -138,8 +156,7 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
               ? (value) => _session.chooseTool(tool.name, value)
               : null,
         ),
-        const Divider(height: 1),
-      ],
+      ),
     );
   }
 
@@ -152,6 +169,7 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
               tool.description.toLowerCase().contains(query));
     }).toList();
     final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
     return StudioRefresh(
       available: true,
       enabled: _session.phase == McpToolAccessPhase.idle && !_session.canSave,
@@ -162,11 +180,79 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            padding: const EdgeInsets.fromLTRB(
+              WingSpacing.lg,
+              WingSpacing.lg,
+              WingSpacing.lg,
+              WingSpacing.sm,
+            ),
             sliver: SliverList.list(
               children: [
-                if (_session.error case final error?) _recovery(error),
-                Text(_session.name, style: theme.textTheme.titleMedium),
+                if (_session.error case final error?) ...[
+                  _recovery(error),
+                  const SizedBox(height: WingSpacing.sm),
+                ],
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.all(WingSpacing.md),
+                    child: Row(
+                      children: [
+                        ConnectionBrandMark(
+                          id: _session.name,
+                          label: _session.name,
+                          kind: AppConnectionKind.mcpServer,
+                          size: 38,
+                        ),
+                        const SizedBox(width: WingSpacing.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: WingSpacing.sm,
+                                runSpacing: WingSpacing.xs,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    _session.name,
+                                    style: theme.textTheme.titleMedium,
+                                  ),
+                                  if (_session.ready)
+                                    AdminStatusPill(
+                                      label: _session.allTools
+                                          ? 'All tools'
+                                          : '${_session.allowedCount} selected',
+                                      color: _session.allTools
+                                          ? tokens.success
+                                          : tokens.accent,
+                                    ),
+                                ],
+                              ),
+                              if (_session.ready) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${_session.discoveredCount} ${_session.discoveredCount == 1 ? 'tool' : 'tools'} available',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: tokens.muted,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (!_session.ready &&
+                    _session.phase == McpToolAccessPhase.reading) ...[
+                  const SizedBox(height: WingSpacing.md),
+                  const ConnectionDetailSkeleton(
+                    sectionRows: 4,
+                    showActionFooter: false,
+                  ),
+                ],
                 if (_session.ready) ...[
                   const SizedBox(height: WingSpacing.md),
                   if (_session.readOnly)
@@ -189,7 +275,9 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
                   const SizedBox(height: WingSpacing.sm),
                   Text(
                     '${tools.length} ${tools.length == 1 ? 'tool' : 'tools'} shown',
-                    style: theme.textTheme.bodySmall,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: tokens.muted,
+                    ),
                   ),
                   if (tools.isEmpty)
                     AdminNotice(
@@ -201,12 +289,21 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
               ],
             ),
           ),
-          if (_session.ready)
+          if (_session.ready && tools.isNotEmpty)
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              padding: const EdgeInsets.fromLTRB(
+                WingSpacing.lg,
+                0,
+                WingSpacing.lg,
+                WingSpacing.lg,
+              ),
               sliver: SliverList.builder(
                 itemCount: tools.length,
-                itemBuilder: (_, index) => _toolTile(tools[index]),
+                itemBuilder: (_, index) => _toolTile(
+                  tools[index],
+                  isFirst: index == 0,
+                  isLast: index == tools.length - 1,
+                ),
               ),
             ),
         ],
@@ -214,32 +311,44 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
     );
   }
 
-  Widget _footer(BuildContext context, bool saving) => SafeArea(
-    top: false,
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              _session.allTools
-                  ? 'All tools allowed'
-                  : '${_session.allowedCount} allowed',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-          const SizedBox(width: WingSpacing.sm),
-          StudioFormActions(
-            onCancel: () => Navigator.of(context).pop(),
-            onConfirm: _session.canSave ? _save : null,
-            confirmLabel: 'Save tool access',
-            progressLabel: 'Saving tool access',
-            busy: saving,
-          ),
-        ],
+  Widget _footer(BuildContext context, bool saving) {
+    final tokens = WingTokens.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.raised,
+        border: Border(top: BorderSide(color: tokens.border)),
       ),
-    ),
-  );
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: WingSpacing.lg,
+            vertical: WingSpacing.sm,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _session.allTools
+                      ? 'All tools allowed'
+                      : '${_session.allowedCount} allowed',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              const SizedBox(width: WingSpacing.sm),
+              StudioFormActions(
+                onCancel: () => Navigator.of(context).pop(),
+                onConfirm: _session.canSave ? _save : null,
+                confirmLabel: 'Save tool access',
+                progressLabel: 'Saving tool access',
+                busy: saving,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(

@@ -84,17 +84,28 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
   );
 
   Future<void> _remove(HostedConnectorAccount account) async {
-    if (!await adminConfirm(
+    await adminConfirmAction<bool>(
       context,
       'Remove ${account.title}?',
       'Hermes will lose access through this account. You can connect it again.',
       action: 'Remove account',
       actionIcon: Icons.delete_outline,
       destructive: true,
-    )) {
-      return;
-    }
-    await _session.remove(account);
+      progressLabel: 'Removing account',
+      onConfirm: () async {
+        final removed = await _session.remove(account);
+        if (removed) return const AdminActionResult.completed(true);
+        // When the write outcome is uncertain, the session requires an explicit
+        // refresh before any further mutation can dispatch; close the dialog so
+        // the user lands directly on the page's Refresh / Retry recovery banner.
+        if (!_session.canMutate) {
+          return const AdminActionResult.completed(false);
+        }
+        return AdminActionResult.failed(
+          _session.error ?? 'Could not remove ${account.title}.',
+        );
+      },
+    );
   }
 
   Future<void> _openAuthorization(BuildContext anchor, Uri url) async {
@@ -138,95 +149,110 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
     ];
   }
 
-  @override
-  Widget build(BuildContext context) => ConnectionCustomIconScope(
-    store: ConnectionCustomIconStore.shared,
-    server: widget.profile.server,
-    child: ListenableBuilder(
-      listenable: _session,
-      builder: (context, _) => AdminPage(
-      title: 'Connected apps',
-      scope: _session.scopeLabel,
-      actions: [
-        if (widget.onOpenProfileSignIn case final openSignIn?)
-          _action(
-            'Profile sign-in',
-            Icons.account_circle_outlined,
-            () => openSignIn(context),
-          ),
-      ],
-      child: StudioPageLoading(
-        active: _session.loading || _session.busy || _openingAuthorization,
-        label: 'Updating connected apps',
-        child: StudioRefresh(
-          available: _session.hasObservation,
-          enabled: !(_session.loading || _session.busy),
-          label: 'Updating connected apps',
-          onRefresh: _session.refresh,
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(16),
-          children: [
-            if (widget.focusedSlug == null) ...[
-              const Text(
-                'Hosted app accounts for this profile. Connect work and personal accounts with separate names.',
-              ),
-              const SizedBox(height: 12),
-              viewportSelection(
-                TextField(
-                  decoration: const InputDecoration(
-                    labelText: 'Find an app',
-                    prefixIcon: Icon(Icons.search),
+  Color _accountStatusColor(
+    WingTokens tokens,
+    HostedConnectorAccount account,
+  ) {
+    if (account.disabled) return tokens.muted;
+    if (account.active) return tokens.success;
+    return switch (account.status) {
+      'pending' || 'expired' => tokens.warning,
+      'revoked' || 'failed' => tokens.danger,
+      _ => tokens.muted,
+    };
+  }
+
+  (String label, Color color, bool filled, Color? highlight)
+  _connectorStatusSummary(
+    WingTokens tokens,
+    List<HostedConnectorAccount> accounts,
+  ) {
+    if (accounts.isEmpty) {
+      return ('Not connected', tokens.muted, false, null);
+    }
+    final activeCount = accounts.where((a) => a.active && !a.disabled).length;
+    final attention = accounts
+        .where((a) => !a.active && !a.disabled)
+        .firstOrNull;
+    if (attention != null && activeCount == 0) {
+      final color = _accountStatusColor(tokens, attention);
+      return (attention.statusLabel, color, true, color);
+    }
+    if (activeCount > 0) {
+      return (
+        activeCount == 1 ? 'Connected' : '$activeCount accounts',
+        tokens.success,
+        true,
+        null,
+      );
+    }
+    return ('Not connected', tokens.muted, false, null);
+  }
+
+  String _formatCategory(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    return trimmed
+        .split(RegExp(r'[_-]+'))
+        .where((p) => p.isNotEmpty)
+        .map((p) => '${p[0].toUpperCase()}${p.substring(1)}')
+        .join(' ');
+  }
+
+  Widget _buildOperationCard(
+    BuildContext context,
+    HostedConnectionOperation operation,
+  ) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: WingRadius.card,
+        side: BorderSide(color: tokens.accent.withValues(alpha: 0.42)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              WingSpacing.md,
+              WingSpacing.sm + 2,
+              WingSpacing.xs,
+              WingSpacing.sm + 2,
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: tokens.accent.withValues(alpha: 0.14),
+                    borderRadius: WingRadius.control,
                   ),
-                  onChanged: (value) => setState(() => _query = value),
-                  selectionWidthStyle: .tight,
+                  child: Icon(
+                    operation.settled
+                        ? Icons.check_circle_outline
+                        : Icons.open_in_browser_outlined,
+                    size: 18,
+                    color: operation.settled ? tokens.success : tokens.accent,
+                  ),
                 ),
-              ),
-            ] else if (!_session.loading &&
-                _session.error == null &&
-                _visibleConnectors.isEmpty)
-              const AdminNotice(
-                'This app is no longer available for this profile.',
-              ),
-            if (_session.error != null)
-              AdminNotice.error(
-                _session.error!,
-                retry: _session.loading || _session.busy
-                    ? null
-                    : _session.refresh,
-              ),
-            if (_session.operation case final operation?) ...[
-              const SizedBox(height: 16),
-              for (final target in operation.targets)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    target.alias == null
-                        ? target.name
-                        : '${target.name} · ${target.alias}',
+                const SizedBox(width: WingSpacing.sm + 2),
+                Expanded(
+                  child: Text(
+                    operation.settled
+                        ? 'Authorization complete'
+                        : 'Authorization in progress',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                  subtitle: Text(
-                    target.detail ?? target.state.replaceAll('_', ' '),
-                  ),
-                  trailing: target.needsAuthorization && !operation.settled
-                      ? Builder(
-                          builder: (anchor) => _action(
-                            'Authorize ${target.name}',
-                            Icons.open_in_new,
-                            _openingAuthorization
-                                ? null
-                                : () => _openAuthorization(
-                                    anchor,
-                                    target.connectUrl!,
-                                  ),
-                          ),
-                        )
-                      : null,
                 ),
-              if (!operation.settled)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: StudioButtonPress(
+                if (!operation.settled)
+                  StudioButtonPress(
                     child: IconButton(
                       key: const ValueKey(
                         'hosted-connector-check-authorization',
@@ -238,99 +264,493 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
                       icon: const Icon(Icons.refresh, size: 20),
                     ),
                   ),
-                ),
-            ],
-            for (final connector in _visibleConnectors) ...[
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  ConnectionBrandMark(
-                    id: connector.slug,
-                    label: connector.name,
-                    kind: AppConnectionKind.hostedApp,
-                    size: 30,
-                    tapToCustomize: true,
+              ],
+            ),
+          ),
+          for (final target in operation.targets) ...[
+            const Divider(height: 1),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: WingSpacing.md,
+                vertical: 2,
+              ),
+              leading: ConnectionBrandMark(
+                id: target.name,
+                label: target.name,
+                kind: AppConnectionKind.hostedApp,
+                size: 32,
+              ),
+              title: Text(
+                target.alias == null
+                    ? target.name
+                    : '${target.name} · ${target.alias}',
+                style: const TextStyle(fontWeight: FontWeight.w500),
+              ),
+              subtitle: Text(
+                target.detail ?? target.state.replaceAll('_', ' '),
+                style: theme.textTheme.bodySmall?.copyWith(color: tokens.muted),
+              ),
+              trailing: target.needsAuthorization && !operation.settled
+                  ? Builder(
+                      builder: (anchor) => StudioButtonPress(
+                        child: IconButton.filledTonal(
+                          tooltip: 'Authorize ${target.name}',
+                          onPressed: _openingAuthorization
+                              ? null
+                              : () => _openAuthorization(
+                                  anchor,
+                                  target.connectUrl!,
+                                ),
+                          icon: const Icon(Icons.open_in_new, size: 18),
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAccountRow(
+    BuildContext context,
+    HostedConnector connector,
+    HostedConnectorAccount account,
+  ) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final statusColor = _accountStatusColor(tokens, account);
+
+    final actions = Wrap(
+      alignment: WrapAlignment.end,
+      spacing: 2,
+      children: [
+        _action(
+          'Rename ${account.title}',
+          Icons.edit_outlined,
+          _session.canMutate
+              ? () => _nameAccount(connector, account: account)
+              : null,
+        ),
+        if (!account.disabled)
+          _action(
+            'Reconnect ${account.title}',
+            Icons.link,
+            _session.canMutate
+                ? () => _session.connect(connector, reconnect: account)
+                : null,
+          ),
+        StudioButtonPress(
+          child: IconButton(
+            tooltip: 'Remove ${account.title}',
+            onPressed: _session.canMutate ? () => _remove(account) : null,
+            icon: Icon(
+              Icons.delete_outline,
+              color: _session.canMutate ? tokens.danger : null,
+            ),
+          ),
+        ),
+      ],
+    );
+
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: WingSpacing.sm,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: statusColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+            Text(
+              account.title,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tokens.onSurface,
+              ),
+            ),
+            AdminStatusPill(
+              label: account.statusLabel,
+              color: statusColor,
+              filled: !account.disabled,
+            ),
+          ],
+        ),
+        if (account.statusReason?.isNotEmpty == true) ...[
+          const SizedBox(height: 4),
+          Text(
+            account.statusReason!,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: account.active ? tokens.muted : statusColor,
+            ),
+          ),
+        ],
+      ],
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        WingSpacing.md,
+        WingSpacing.sm + 2,
+        WingSpacing.xs,
+        WingSpacing.sm + 2,
+      ),
+      child: largeText
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                details,
+                const SizedBox(height: WingSpacing.xs),
+                Align(alignment: AlignmentDirectional.centerEnd, child: actions),
+              ],
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(child: details),
+                const SizedBox(width: WingSpacing.xs),
+                actions,
+              ],
+            ),
+    );
+  }
+
+  Widget _buildFocusedConnector(
+    BuildContext context,
+    HostedConnector connector,
+  ) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final appAccounts = _session.accounts
+        .where((row) => row.connector == connector.slug)
+        .toList();
+    final (statusLabel, statusColor, statusFilled, highlightColor) =
+        _connectorStatusSummary(tokens, appAccounts);
+    final categoryLabel = _formatCategory(connector.category);
+    final detailParts = <String>[
+      if (categoryLabel.isNotEmpty) categoryLabel,
+      if (appAccounts.isNotEmpty)
+        '${appAccounts.length} ${appAccounts.length == 1 ? 'account' : 'accounts'} linked for ${widget.profile.name}',
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ConnectionDetailHeroCard(
+          leading: ConnectionBrandMark(
+            id: connector.slug,
+            label: connector.name,
+            kind: AppConnectionKind.hostedApp,
+            size: 48,
+            tapToCustomize: true,
+          ),
+          title: connector.name,
+          statusLabel: statusLabel,
+          statusColor: statusColor,
+          statusFilled: statusFilled,
+          highlightColor: highlightColor,
+          subtitle: connector.description.isNotEmpty
+              ? connector.description
+              : null,
+          detail: detailParts.isEmpty ? null : detailParts.join(' · '),
+          actions: [
+            Tooltip(
+              message: 'Connect ${connector.name} account',
+              child: StudioButtonPress(
+                child: FilledButton(
+                  onPressed: _session.canMutate
+                      ? () => _nameAccount(connector)
+                      : null,
+                  child: Text(
+                    appAccounts.isEmpty
+                        ? 'Connect account'
+                        : 'Connect another account',
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      connector.name,
-                      style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (appAccounts.isNotEmpty) ...[
+          AdminSectionHeader(
+            'Connected accounts',
+            subtitle: 'Manage aliases, refresh access, or unlink accounts',
+            topPadding: WingSpacing.lg,
+          ),
+          AdminGroup(
+            children: [
+              for (final account in appAccounts)
+                _buildAccountRow(context, connector, account),
+            ],
+          ),
+        ] else ...[
+          const SizedBox(height: WingSpacing.md),
+          Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(WingSpacing.lg),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: tokens.accent.withValues(alpha: 0.12),
+                      borderRadius: WingRadius.control,
+                    ),
+                    child: Icon(
+                      Icons.link_rounded,
+                      size: 18,
+                      color: tokens.accent,
                     ),
                   ),
-                  _action(
-                    'Connect ${connector.name} account',
-                    Icons.add_link,
-                    _session.canMutate ? () => _nameAccount(connector) : null,
+                  const SizedBox(width: WingSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'No accounts connected yet',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Connect one or more ${connector.name} accounts for ${widget.profile.name}, such as separate work and personal accounts.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: tokens.muted,
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
-              Text(
-                connector.description,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              for (final account in _session.accounts.where(
-                (row) => row.connector == connector.slug,
-              ))
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildDirectoryConnectorCard(
+    BuildContext context,
+    HostedConnector connector,
+  ) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final appAccounts = _session.accounts
+        .where((row) => row.connector == connector.slug)
+        .toList();
+    final (statusLabel, statusColor, statusFilled, highlightColor) =
+        _connectorStatusSummary(tokens, appAccounts);
+
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      color: highlightColor == null
+          ? null
+          : highlightColor == tokens.danger
+          ? tokens.dangerSurface
+          : tokens.warningSurface,
+      shape: highlightColor == null
+          ? null
+          : RoundedRectangleBorder(
+              borderRadius: WingRadius.card,
+              side: BorderSide(color: highlightColor.withValues(alpha: 0.38)),
+            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              WingSpacing.md,
+              WingSpacing.md,
+              WingSpacing.xs,
+              WingSpacing.md,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                ConnectionBrandMark(
+                  id: connector.slug,
+                  label: connector.name,
+                  kind: AppConnectionKind.hostedApp,
+                  size: 40,
+                  tapToCustomize: true,
+                ),
+                const SizedBox(width: WingSpacing.md),
+                Expanded(
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(account.title),
-                      Text(
-                        account.statusLabel,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      if (account.statusReason?.isNotEmpty == true)
-                        Text(account.statusReason!),
                       Wrap(
-                        alignment: WrapAlignment.end,
+                        spacing: WingSpacing.sm,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          _action(
-                            'Rename ${account.title}',
-                            Icons.edit_outlined,
-                            _session.canMutate
-                                ? () =>
-                                      _nameAccount(connector, account: account)
-                                : null,
+                          Text(
+                            connector.name,
+                            style: theme.textTheme.titleMedium,
                           ),
-                          if (!account.disabled)
-                            _action(
-                              'Reconnect ${account.title}',
-                              Icons.link,
-                              _session.canMutate
-                                  ? () => _session.connect(
-                                      connector,
-                                      reconnect: account,
-                                    )
-                                  : null,
+                          if (appAccounts.isNotEmpty)
+                            AdminStatusPill(
+                              label: statusLabel,
+                              color: statusColor,
+                              filled: statusFilled,
                             ),
-                          _action(
-                            'Remove ${account.title}',
-                            Icons.delete_outline,
-                            _session.canMutate ? () => _remove(account) : null,
-                          ),
                         ],
                       ),
+                      if (connector.description.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          connector.description,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: tokens.muted,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
-            ],
-            if (!_session.loading &&
-                _session.hasObservation &&
-                _session.catalog.isEmpty)
-              const AdminNotice(
-                'No hosted apps are available for this profile.',
-              ),
-            if (_session.catalog.isNotEmpty &&
-                !_session.catalog.any((row) => row.matches(_query)))
-              const AdminNotice('No apps match this search.'),
+                const SizedBox(width: WingSpacing.xs),
+                StudioButtonPress(
+                  child: IconButton.filledTonal(
+                    tooltip: 'Connect ${connector.name} account',
+                    onPressed: _session.canMutate
+                        ? () => _nameAccount(connector)
+                        : null,
+                    icon: const Icon(Icons.add_link, size: 20),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          for (final account in appAccounts) ...[
+            const Divider(height: 1),
+            _buildAccountRow(context, connector, account),
           ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ConnectionCustomIconScope(
+    store: ConnectionCustomIconStore.shared,
+    server: widget.profile.server,
+    child: ListenableBuilder(
+      listenable: _session,
+      builder: (context, _) {
+      final visible = _visibleConnectors.toList();
+      final focusedConnector = widget.focusedSlug != null && visible.isNotEmpty
+          ? visible.first
+          : null;
+      final showInitialSkeleton = _session.loading && !_session.hasObservation;
+
+      return AdminPage(
+        title: 'Connected apps',
+        scope: _session.scopeLabel,
+        actions: [
+          if (widget.onOpenProfileSignIn case final openSignIn?)
+            _action(
+              'Profile sign-in',
+              Icons.account_circle_outlined,
+              () => openSignIn(context),
+            ),
+        ],
+        child: StudioPageLoading(
+          active: _session.loading || _session.busy || _openingAuthorization,
+          label: 'Updating connected apps',
+          child: StudioRefresh(
+            available: _session.hasObservation,
+            enabled: !(_session.loading || _session.busy),
+            label: 'Updating connected apps',
+            onRefresh: _session.refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(WingSpacing.lg),
+              children: [
+                if (widget.focusedSlug == null) ...[
+                  const AdminScopeNote(
+                    'Hosted app accounts for this profile. Connect work and personal accounts with separate names.',
+                  ),
+                  const SizedBox(height: WingSpacing.md),
+                  viewportSelection(
+                    TextField(
+                      decoration: const InputDecoration(
+                        labelText: 'Find an app',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      onChanged: (value) => setState(() => _query = value),
+                      selectionWidthStyle: .tight,
+                    ),
+                  ),
+                  const SizedBox(height: WingSpacing.md),
+                ] else if (!_session.loading &&
+                    _session.error == null &&
+                    visible.isEmpty)
+                  const AdminNotice(
+                    'This app is no longer available for this profile.',
+                  ),
+                if (_session.error != null) ...[
+                  AdminNotice.error(
+                    _session.error!,
+                    retry: _session.loading || _session.busy
+                        ? null
+                        : _session.refresh,
+                  ),
+                  const SizedBox(height: WingSpacing.sm),
+                ],
+                if (showInitialSkeleton)
+                  ConnectionDetailSkeleton(
+                    sectionRows: widget.focusedSlug != null ? 1 : 3,
+                    showActionFooter: widget.focusedSlug != null,
+                  )
+                else ...[
+                  if (_session.operation case final operation?) ...[
+                    _buildOperationCard(context, operation),
+                    const SizedBox(height: WingSpacing.md),
+                  ],
+                  if (widget.focusedSlug != null && focusedConnector != null)
+                    _buildFocusedConnector(context, focusedConnector)
+                  else
+                    for (var i = 0; i < visible.length; i++) ...[
+                      if (i > 0) const SizedBox(height: WingSpacing.sm),
+                      _buildDirectoryConnectorCard(context, visible[i]),
+                    ],
+                  if (!_session.loading &&
+                      _session.hasObservation &&
+                      _session.catalog.isEmpty)
+                    const AdminNotice(
+                      'No hosted apps are available for this profile.',
+                    ),
+                  if (widget.focusedSlug == null &&
+                      _session.catalog.isNotEmpty &&
+                      !_session.catalog.any((row) => row.matches(_query)))
+                    const AdminNotice('No apps match this search.'),
+                ],
+              ],
+            ),
           ),
         ),
-      ),
-    ),
+      );
+    },
     ),
   );
 }
@@ -409,13 +829,36 @@ class _HostedAccountNameFormState extends State<_HostedAccountNameForm> {
               ),
               children: [
                 StudioFormHeader(
-                  title: Text(
-                    widget.account == null
-                        ? 'Connect ${widget.connector.name}'
-                        : 'Name ${widget.connector.name} account',
+                  title: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      ConnectionBrandMark(
+                        id: widget.connector.slug,
+                        label: widget.connector.name,
+                        kind: AppConnectionKind.hostedApp,
+                        size: 36,
+                      ),
+                      const SizedBox(width: WingSpacing.md),
+                      Expanded(
+                        child: Text(
+                          widget.account == null
+                              ? 'Connect ${widget.connector.name}'
+                              : 'Name ${widget.connector.name} account',
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: WingSpacing.xs),
+                Text(
+                  widget.account == null
+                      ? 'Give this account a short name to tell work and personal connections apart.'
+                      : 'Update the display alias for this connected account.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: WingTokens.of(context).muted,
+                  ),
+                ),
+                const SizedBox(height: WingSpacing.md),
                 viewportSelection(
                   TextField(
                     controller: _input,

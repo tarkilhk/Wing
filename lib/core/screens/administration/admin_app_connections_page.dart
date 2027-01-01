@@ -967,12 +967,12 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
       }
     }
 
-    // 4. Hosted Apps (connected apps with inline switch + compact logo rail for more).
+    // 4. Hosted Apps (connected apps + first few available apps as consistent
+    // full-width cards matching AI providers and MCP & Tool keys).
     if (connectedApps.isNotEmpty || availableApps.isNotEmpty) {
       widgets.add(
         _SectionHeading(
           title: 'Apps',
-          subtitle: _session.profileName,
           actionLabel: 'All apps',
           onAction: () => _selectFilter(AppConnectionsFilter.hostedApps),
         ),
@@ -982,14 +982,35 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
         widgets.add(const SizedBox(height: WingSpacing.sm));
       }
       if (availableApps.isNotEmpty) {
-        widgets.add(
-          _ConnectMoreAppsRail(
-            apps: availableApps,
-            onTapApp: (app) => unawaited(_openItem(app)),
-            onShowAll: () => _selectFilter(AppConnectionsFilter.hostedApps),
-          ),
-        );
-        widgets.add(const SizedBox(height: WingSpacing.sm));
+        final previewCount = connectedApps.isEmpty ? 4 : 3;
+        final previewApps = availableApps.take(previewCount).toList();
+        final remaining = availableApps.length - previewApps.length;
+        for (final app in previewApps) {
+          widgets.add(
+            _AvailableAppRowCard(
+              app: app,
+              onTap: () => unawaited(_openItem(app)),
+            ),
+          );
+          widgets.add(const SizedBox(height: WingSpacing.sm));
+        }
+        if (remaining > 0) {
+          widgets.add(
+            AdminGroup(
+              children: [
+                AdminRow(
+                  key: const ValueKey('connections-browse-all-apps'),
+                  title: 'Browse all ${hostedApps.length} apps',
+                  subtitle:
+                      '+$remaining more ${remaining == 1 ? 'app' : 'apps'} ready to connect',
+                  icon: Icons.apps_outlined,
+                  onTap: () => _selectFilter(AppConnectionsFilter.hostedApps),
+                ),
+              ],
+            ),
+          );
+          widgets.add(const SizedBox(height: WingSpacing.sm));
+        }
       }
     }
 
@@ -1954,125 +1975,59 @@ class _AddProviderGrid extends StatelessWidget {
   }
 }
 
-class _ConnectMoreAppsRail extends StatelessWidget {
-  const _ConnectMoreAppsRail({
-    required this.apps,
-    required this.onTapApp,
-    required this.onShowAll,
-  });
+class _AvailableAppRowCard extends StatelessWidget {
+  const _AvailableAppRowCard({required this.app, required this.onTap});
 
-  final List<AppConnectionItem> apps;
-  final ValueChanged<AppConnectionItem> onTapApp;
-  final VoidCallback onShowAll;
+  final AppConnectionItem app;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
-    final preview = apps.take(8).toList();
-    final remaining = apps.length - preview.length;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: WingSpacing.xs),
-          child: Text(
-            'Connect more apps',
-            style: theme.textTheme.labelMedium?.copyWith(color: tokens.muted),
-          ),
-        ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final app in preview) ...[
-                Card(
-                  key: ValueKey('connection-${app.id}'),
-                  margin: EdgeInsets.zero,
-                  child: StudioButtonPress(
-                    child: InkWell(
-                      borderRadius: WingRadius.card,
-                      onTap: () => onTapApp(app),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: WingSpacing.sm + 2,
-                          vertical: WingSpacing.sm,
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ConnectionBrandMark.fromItem(app, size: 34),
-                            const SizedBox(height: 6),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 74),
-                              child: Text(
-                                app.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                          ],
+    return Card(
+      key: ValueKey('connection-${app.id}'),
+      margin: EdgeInsets.zero,
+      child: StudioButtonPress(
+        child: InkWell(
+          borderRadius: WingRadius.card,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(WingSpacing.md),
+            child: Row(
+              children: [
+                ConnectionBrandMark.fromItem(app, size: 38),
+                const SizedBox(width: WingSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        app.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        app.description?.isNotEmpty == true
+                            ? app.description!
+                            : 'Connect account',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.muted,
                         ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: WingSpacing.sm),
+                Icon(Icons.chevron_right, size: 20, color: tokens.muted),
               ],
-              if (remaining > 0)
-                Card(
-                  margin: EdgeInsets.zero,
-                  child: StudioButtonPress(
-                    child: InkWell(
-                      borderRadius: WingRadius.card,
-                      onTap: onShowAll,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: WingSpacing.md,
-                          vertical: WingSpacing.sm,
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 34,
-                              height: 34,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: tokens.accent.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                '+$remaining',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: tokens.accent,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'More',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: tokens.accent,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+            ),
           ),
         ),
-      ],
+      ),
     );
   }
 }

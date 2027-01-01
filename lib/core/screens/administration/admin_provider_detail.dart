@@ -6,6 +6,7 @@ import '../../widgets/subscription_quota_view.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:flutter/material.dart';
 
+import '../../models/app_connections.dart';
 import '../../models/provider_access.dart';
 import '../../models/provider_recovery.dart';
 import '../../models/provider_inventory.dart';
@@ -15,6 +16,7 @@ import '../../theme/wing_theme.dart';
 import '../../widgets/compact_switch.dart';
 import '../../widgets/studio_action_label.dart';
 import 'admin_widgets.dart';
+import 'connection_brand_mark.dart';
 
 class AdminProviderDetail extends StatefulWidget {
   const AdminProviderDetail({
@@ -144,6 +146,13 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
             access.canReviewFile ||
             access.hasRemovalInstructions);
 
+    final quotaState = _quotaSession?.state;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final showQuotaLoading =
+        quotaState != null &&
+        quotaState.loading &&
+        quotaState.snapshots.isEmpty;
+
     return PopScope(
       canPop: !_isBusy,
       child: AdminPage(
@@ -157,169 +166,222 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.all(WingSpacing.lg),
-          children: [
-            if (_noticeError != null) AdminNotice.error(_noticeError!),
-            if (_notice != null)
-              Semantics(liveRegion: true, child: AdminNotice(_notice!)),
-            if (access == null && _isBusy)
-              const StudioPageLoading.waiting(label: 'Loading provider'),
-            if (access != null) ...[
-              AdminStatusCard(
-                key: const ValueKey('provider-detail-status-card'),
-                icon: expired
-                    ? Icons.schedule
-                    : access.hasCredential
-                    ? Icons.key_outlined
-                    : Icons.info_outline,
-                iconColor: expired
-                    ? tokens.warning
-                    : connected
-                    ? tokens.success
-                    : tokens.muted,
-                title: access.statusLabel,
-                titleColor: expired ? tokens.warning : null,
-                subtitle: switch (access.expiresAt) {
-                  final expiresAt? =>
-                    '${access.expiryPrefix} ${_formatExpiryTimestamp(context, expiresAt)}',
-                  null =>
-                    connected && access.sourceLabel != 'Not reported'
-                        ? access.sourceLabel
-                        : null,
-                },
-                detail: connected ? null : access.detail,
-                actions: [
-                  if (canRenew)
-                    StudioButtonPress(
-                      child: FilledButton(
-                        onPressed: _isBusy ? null : _renew,
-                        child: StudioActionLabel(
-                          'Renew access',
-                          busy: _isRenewing,
+            children: [
+              if (_noticeError != null) ...[
+                AdminNotice.error(_noticeError!),
+                const SizedBox(height: WingSpacing.sm),
+              ],
+              if (_notice != null) ...[
+                Semantics(liveRegion: true, child: AdminNotice(_notice!)),
+                const SizedBox(height: WingSpacing.sm),
+              ],
+              if (access == null && _isBusy)
+                const StudioPageLoading(
+                  active: true,
+                  label: 'Loading provider',
+                  child: ConnectionDetailSkeleton(sectionRows: 2),
+                ),
+              if (access != null) ...[
+                ConnectionDetailHeroCard(
+                  key: const ValueKey('provider-detail-status-card'),
+                  leading: ConnectionBrandMark(
+                    id: _recovery.providerId,
+                    label: access.name,
+                    kind: AppConnectionKind.provider,
+                    size: 48,
+                  ),
+                  title: access.statusLabel,
+                  titleColor: expired ? tokens.warning : null,
+                  statusLabel: connected
+                      ? 'Active'
+                      : expired
+                      ? 'Expired'
+                      : null,
+                  statusColor: expired ? tokens.warning : tokens.success,
+                  statusFilled: true,
+                  highlightColor: expired ? tokens.warning : null,
+                  subtitle: switch (access.expiresAt) {
+                    final expiresAt? =>
+                      '${access.expiryPrefix} ${_formatExpiryTimestamp(context, expiresAt)}',
+                    null =>
+                      connected && access.sourceLabel != 'Not reported'
+                          ? access.sourceLabel
+                          : null,
+                  },
+                  detail: connected ? null : access.detail,
+                  actions: [
+                    if (canRenew)
+                      StudioButtonPress(
+                        child: FilledButton(
+                          onPressed: _isBusy ? null : _renew,
+                          child: StudioActionLabel(
+                            'Renew access',
+                            busy: _isRenewing,
+                          ),
                         ),
                       ),
+                    if (key)
+                      StudioButtonPress(
+                        child: FilledButton(
+                          onPressed: _isBusy ? null : _keys,
+                          child: const Text('Manage API keys'),
+                        ),
+                      )
+                    else if (!canRenew)
+                      StudioButtonPress(
+                        child: FilledButton(
+                          onPressed: _isBusy ? null : _signIn,
+                          child: Text(access.signInLabel),
+                        ),
+                      )
+                    else
+                      StudioButtonPress(
+                        child: OutlinedButton(
+                          onPressed: _isBusy ? null : _signIn,
+                          child: Text(access.signInLabel),
+                        ),
+                      ),
+                  ],
+                  footerMeta: Text(
+                    'Checked ${formatCheckedTime(context, access.checkedAt)}',
+                    style: tokens.typography.label.copyWith(
+                      color: tokens.muted,
+                      fontWeight: FontWeight.w400,
+                      letterSpacing: 0,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
-                  if (key)
-                    StudioButtonPress(
-                      child: FilledButton(
-                        onPressed: _isBusy ? null : _keys,
-                        child: const Text('Manage API keys'),
-                      ),
-                    )
-                  else if (!canRenew)
-                    StudioButtonPress(
-                      child: FilledButton(
-                        onPressed: _isBusy ? null : _signIn,
-                        child: Text(access.signInLabel),
-                      ),
-                    )
-                  else
-                    StudioButtonPress(
-                      child: OutlinedButton(
-                        onPressed: _isBusy ? null : _signIn,
-                        child: Text(access.signInLabel),
-                      ),
-                    ),
-                ],
-                footerMeta: Text(
-                  'Checked ${formatCheckedTime(context, access.checkedAt)}',
-                  style: tokens.typography.label.copyWith(
-                    color: tokens.muted,
-                    fontWeight: FontWeight.w400,
-                    letterSpacing: 0,
-                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-              ),
-              if (_quotaSession?.state case final quotaState?
-                  when quotaState.snapshots.isNotEmpty) ...[
-                const SizedBox(height: WingSpacing.md),
-                ProviderQuotaCard(
-                  key: ValueKey(
-                    'provider-detail-quota-${quotaState.snapshots.first.providerSlug}',
-                  ),
-                  snapshot: quotaState.snapshots.first,
-                  now: DateTime.now(),
-                  historySeries: quotaState.historyFor(
-                    quotaState.snapshots.first,
-                  ),
-                  showEmptyHistory: quotaState.historyAvailable,
-                ),
-              ],
-              const SizedBox(height: WingSpacing.md),
-              AdminDisclosureCard(
-                title: 'Credential details',
-                children: [
-                  AdminFactRow(label: 'Source', value: access.sourceLabel),
-                  if (access.expiresAt case final expiresAt?)
-                    AdminFactRow(
-                      label: access.expiryPrefix,
-                      value: _formatExpiryTimestamp(context, expiresAt),
-                      tabular: true,
-                    ),
-                  if (access.canRefresh)
-                    const AdminFactRow(
-                      label: 'Refresh token',
-                      value: 'Stored · renewal may still require sign-in',
-                    ),
-                  if (access.external)
-                    const AdminFactRow(
-                      label: 'Scope',
-                      value:
-                          'External · may be shared with other profiles or tools',
-                    ),
-                  if (access.reportedName != null &&
-                      access.reportedName != access.name)
-                    AdminFactRow(
-                      label: 'Reported name',
-                      value: access.reportedName!,
-                    ),
-                ],
-              ),
-              if (hasRemovalRow) ...[
-                const SizedBox(height: WingSpacing.md),
-                AdminGroup(
-                  children: [
-                    if (access.canRemove)
-                      AdminActionRow(
-                        title: 'Remove saved sign-in',
-                        icon: Icons.delete_outline,
-                        destructive: true,
-                        onTap: _isBusy ? null : _remove,
-                      )
-                    else if (access.canReviewFile)
-                      AdminActionRow(
-                        title: 'Delete saved credentials',
-                        subtitle: 'Shared file on the server',
-                        icon: Icons.delete_outline,
-                        destructive: true,
-                        onTap: _isBusy ? null : _fileRemoval,
-                      )
-                    else if (access.hasRemovalInstructions)
-                      AdminActionRow(
-                        title: 'Removal options',
-                        icon: Icons.info_outline,
-                        onTap: _isBusy
-                            ? null
-                            : () => adminPush(
-                                context,
-                                (context) => AdminProviderInstructions(
-                                  instructions: _recovery.instructions(
-                                    removal: true,
-                                  ),
+                AnimatedSize(
+                  duration: reducedMotion ? Duration.zero : WingMotion.standard,
+                  curve: WingMotion.curve,
+                  alignment: Alignment.topCenter,
+                  child: quotaState != null && quotaState.snapshots.isNotEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: WingSpacing.md),
+                          child: ProviderQuotaCard(
+                            key: ValueKey(
+                              'provider-detail-quota-${quotaState.snapshots.first.providerSlug}',
+                            ),
+                            snapshot: quotaState.snapshots.first,
+                            now: DateTime.now(),
+                            historySeries: quotaState.historyFor(
+                              quotaState.snapshots.first,
+                            ),
+                            showEmptyHistory: quotaState.historyAvailable,
+                          ),
+                        )
+                      : showQuotaLoading
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: WingSpacing.md),
+                          child: ExcludeSemantics(
+                            child: Card(
+                              margin: EdgeInsets.zero,
+                              child: Padding(
+                                padding: const EdgeInsets.all(WingSpacing.lg),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    StudioSkeletonLine(
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.titleMedium,
+                                      widthFactor: 0.56,
+                                    ),
+                                    const SizedBox(height: WingSpacing.sm),
+                                    const StudioSkeletonBar(
+                                      height: 6,
+                                      radius: 3,
+                                    ),
+                                    const SizedBox(height: WingSpacing.md),
+                                    const StudioSkeletonBar(
+                                      height: 54,
+                                      radius: 6,
+                                    ),
+                                  ],
                                 ),
                               ),
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                const SizedBox(height: WingSpacing.md),
+                AdminDisclosureCard(
+                  title: 'Credential details',
+                  children: [
+                    AdminFactRow(label: 'Source', value: access.sourceLabel),
+                    if (access.expiresAt case final expiresAt?)
+                      AdminFactRow(
+                        label: access.expiryPrefix,
+                        value: _formatExpiryTimestamp(context, expiresAt),
+                        tabular: true,
+                      ),
+                    if (access.canRefresh)
+                      const AdminFactRow(
+                        label: 'Refresh token',
+                        value: 'Stored · renewal may still require sign-in',
+                      ),
+                    if (access.external)
+                      const AdminFactRow(
+                        label: 'Scope',
+                        value:
+                            'External · may be shared with other profiles or tools',
+                      ),
+                    if (access.reportedName != null &&
+                        access.reportedName != access.name)
+                      AdminFactRow(
+                        label: 'Reported name',
+                        value: access.reportedName!,
                       ),
                   ],
                 ),
-              ],
-            ] else if (!_isBusy)
-              AdminStatusCard(
-                icon: Icons.cloud_off_outlined,
-                iconColor: tokens.muted,
-                title: 'Status unavailable',
-                detail: 'Pull down to check credentials from the server.',
-              ),
-          ],
+                if (hasRemovalRow) ...[
+                  const SizedBox(height: WingSpacing.md),
+                  AdminGroup(
+                    children: [
+                      if (access.canRemove)
+                        AdminActionRow(
+                          title: 'Remove saved sign-in',
+                          icon: Icons.delete_outline,
+                          destructive: true,
+                          showChevron: false,
+                          onTap: _isBusy ? null : _remove,
+                        )
+                      else if (access.canReviewFile)
+                        AdminActionRow(
+                          title: 'Delete saved credentials',
+                          subtitle: 'Shared file on the server',
+                          icon: Icons.delete_outline,
+                          destructive: true,
+                          onTap: _isBusy ? null : _fileRemoval,
+                        )
+                      else if (access.hasRemovalInstructions)
+                        AdminActionRow(
+                          title: 'Removal options',
+                          icon: Icons.info_outline,
+                          onTap: _isBusy
+                              ? null
+                              : () => adminPush(
+                                  context,
+                                  (context) => AdminProviderInstructions(
+                                    instructions: _recovery.instructions(
+                                      removal: true,
+                                    ),
+                                  ),
+                                ),
+                        ),
+                    ],
+                  ),
+                ],
+              ] else if (!_isBusy)
+                AdminStatusCard(
+                  icon: Icons.cloud_off_outlined,
+                  iconColor: tokens.muted,
+                  title: 'Status unavailable',
+                  detail: 'Pull down to check credentials from the server.',
+                ),
+            ],
           ),
         ),
       ),
@@ -342,11 +404,18 @@ class AdminProviderInstructions extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.all(WingSpacing.lg),
         children: [
-          AdminStatusCard(
-            icon: removal ? Icons.delete_outline : Icons.terminal_outlined,
-            iconColor: removal ? tokens.warning : tokens.accent,
+          ConnectionDetailHeroCard(
+            leading: ConnectionBrandMark(
+              id: claude ? 'claude-code' : instructions.name,
+              label: instructions.name,
+              kind: AppConnectionKind.provider,
+              size: 46,
+            ),
             title: instructions.name,
-            detail: instructions.description,
+            statusLabel: removal ? 'External removal' : 'Server sign-in',
+            statusColor: removal ? tokens.warning : tokens.accent,
+            highlightColor: removal ? tokens.warning : null,
+            subtitle: instructions.description,
             body: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

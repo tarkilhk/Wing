@@ -52,6 +52,7 @@ final class McpToolAccessSession extends ChangeNotifier {
           !allTools && !setEquals(_selection, _baselineSelection));
   bool get replacesPatterns =>
       _baseline?.filter.hasPatterns == true && !allTools && canSave;
+  int get discoveredCount => _tools.length;
   int get allowedCount => _tools.where((tool) => allowed(tool.name)).length;
   Iterable<ConnectorTool> get tools sync* {
     yield* _tools;
