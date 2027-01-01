@@ -209,12 +209,43 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
   ) {
     final tokens = WingTokens.of(context);
     final theme = Theme.of(context);
+    final outcome = operation.outcome;
+    final (IconData headerIcon, Color accentColor, Color? surfaceColor) =
+        switch (outcome) {
+          HostedOperationOutcome.inProgress => (
+            Icons.open_in_browser_outlined,
+            tokens.accent,
+            null,
+          ),
+          HostedOperationOutcome.complete => (
+            Icons.check_circle_outline,
+            tokens.success,
+            null,
+          ),
+          HostedOperationOutcome.attention => (
+            Icons.warning_amber_rounded,
+            tokens.warning,
+            tokens.warningSurface,
+          ),
+          HostedOperationOutcome.failed => (
+            Icons.error_outline,
+            tokens.danger,
+            tokens.dangerSurface,
+          ),
+          HostedOperationOutcome.cancelled => (
+            Icons.cancel_outlined,
+            tokens.muted,
+            null,
+          ),
+        };
+    final recoveryGuidance = operation.accountRecoveryGuidance;
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
+      color: surfaceColor,
       shape: RoundedRectangleBorder(
         borderRadius: WingRadius.card,
-        side: BorderSide(color: tokens.accent.withValues(alpha: 0.42)),
+        side: BorderSide(color: accentColor.withValues(alpha: 0.42)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -233,39 +264,47 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
                   height: 32,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: tokens.accent.withValues(alpha: 0.14),
+                    color: accentColor.withValues(alpha: 0.14),
                     borderRadius: WingRadius.control,
                   ),
                   child: Icon(
-                    operation.settled
-                        ? Icons.check_circle_outline
-                        : Icons.open_in_browser_outlined,
+                    headerIcon,
                     size: 18,
-                    color: operation.settled ? tokens.success : tokens.accent,
+                    color: accentColor,
                   ),
                 ),
                 const SizedBox(width: WingSpacing.sm + 2),
                 Expanded(
                   child: Text(
-                    operation.settled
-                        ? 'Authorization complete'
-                        : 'Authorization in progress',
+                    operation.accountCardTitle,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
-                if (!operation.settled)
+                if (operation.needsPolling)
+                  StudioRefreshMorphButton(
+                    key: const ValueKey(
+                      'hosted-connector-check-authorization',
+                    ),
+                    tooltip: 'Check authorization',
+                    iconSize: 20,
+                    onPressed: !_session.loading && !_session.busy
+                        ? _session.checkAuthorization
+                        : null,
+                  ),
+                if (!operation.needsPolling ||
+                    !operation.targets.any(
+                      (target) => target.needsAuthorization,
+                    ))
                   StudioButtonPress(
                     child: IconButton(
                       key: const ValueKey(
-                        'hosted-connector-check-authorization',
+                        'hosted-connector-dismiss-operation',
                       ),
-                      tooltip: 'Check authorization',
-                      onPressed: !_session.loading && !_session.busy
-                          ? _session.checkAuthorization
-                          : null,
-                      icon: const Icon(Icons.refresh, size: 20),
+                      tooltip: 'Dismiss',
+                      onPressed: _session.dismissOperation,
+                      icon: const Icon(Icons.close, size: 20),
                     ),
                   ),
               ],
@@ -291,8 +330,13 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
                 style: const TextStyle(fontWeight: FontWeight.w500),
               ),
               subtitle: Text(
-                target.detail ?? target.state.replaceAll('_', ' '),
-                style: theme.textTheme.bodySmall?.copyWith(color: tokens.muted),
+                target.detail ?? target.statusLabel,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: outcome == HostedOperationOutcome.failed ||
+                          outcome == HostedOperationOutcome.attention
+                      ? accentColor
+                      : tokens.muted,
+                ),
               ),
               trailing: target.needsAuthorization && !operation.settled
                   ? Builder(
@@ -310,6 +354,23 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
                       ),
                     )
                   : null,
+            ),
+          ],
+          if (recoveryGuidance != null) ...[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                WingSpacing.md,
+                WingSpacing.sm,
+                WingSpacing.md,
+                WingSpacing.sm + 2,
+              ),
+              child: Text(
+                recoveryGuidance,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: tokens.muted,
+                ),
+              ),
             ),
           ],
         ],

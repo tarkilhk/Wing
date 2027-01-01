@@ -194,6 +194,9 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
             result['status'] != 'removed') {
           throw const FormatException('Account removal was not confirmed');
         }
+        if (_operation case final op? when !op.needsPolling) {
+          _operation = null;
+        }
       },
       confirmsAccounts: (rows) => !rows.any((row) => row.id == account.id),
     );
@@ -227,6 +230,13 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
     );
   }
 
+  void dismissOperation() {
+    if (_disposed || _operation == null) return;
+    _poll?.cancel();
+    _operation = null;
+    _emit();
+  }
+
   void setActive(bool active) {
     _active = active;
     _poll?.cancel();
@@ -254,7 +264,7 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
 
   Future<void> _readOperation(int generation) async {
     final operation = _operation;
-    if (operation == null || operation.settled) return;
+    if (operation == null || !operation.needsPolling) return;
     final result = HostedConnectionOperation.fromJson(
       await profile.rpc('connectors.operation.status', {
         'owner': {'type': 'account'},
@@ -283,7 +293,7 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
         _loading ||
         _busy ||
         _operation == null ||
-        _operation!.settled) {
+        !_operation!.needsPolling) {
       return;
     }
     final generation = _generation;

@@ -578,11 +578,17 @@ final class AppConnectionItem {
     required String profileName,
   }) {
     final home = platform.homeChannel?.displayLabel;
-    final setCount = platform.envVars.where((v) => v.isSet).length;
+    final setCount = platform.configuredEnvCount;
     final accountSummary = home != null && home.isNotEmpty
         ? 'Home channel · $home'
         : setCount > 0
         ? '$setCount ${setCount == 1 ? 'credential' : 'credentials'} configured'
+        : platform.disabledByRelay
+        ? 'Managed by relay'
+        : platform.description.isNotEmpty
+        ? platform.description
+        : platform.isConfiguredOrActive
+        ? 'Configured'
         : 'Not configured';
     final agentAccessSummary = platform.disabledByRelay
         ? 'Managed by relay for $profileName'
@@ -598,6 +604,9 @@ final class AppConnectionItem {
           platform.errorMessage ?? 'Connection failed',
           AppConnectionStatusTone.error,
         );
+      }
+      if (platform.disabledByRelay) {
+        return ('Managed by relay', AppConnectionStatusTone.muted);
       }
       if (platform.configured && platform.enabled && !platform.gatewayRunning) {
         return ('Gateway stopped', AppConnectionStatusTone.attention);

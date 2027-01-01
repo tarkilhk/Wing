@@ -113,6 +113,23 @@ final class MessagingPlatform {
     this.envVars = const [],
     this.disabledByRelay = false,
     this.relayFronted = false,
+  }) : _configuredEnvCount = null;
+
+  const MessagingPlatform._(
+    this._configuredEnvCount, {
+    required this.id,
+    required this.name,
+    this.description = '',
+    this.docsUrl = '',
+    required this.enabled,
+    required this.configured,
+    required this.gatewayRunning,
+    required this.state,
+    this.errorMessage,
+    this.homeChannel,
+    this.envVars = const [],
+    this.disabledByRelay = false,
+    this.relayFronted = false,
   });
 
   final String id;
@@ -126,8 +143,14 @@ final class MessagingPlatform {
   final String? errorMessage;
   final MessagingHomeChannel? homeChannel;
   final List<MessagingEnvVar> envVars;
+  final int? _configuredEnvCount;
   final bool disabledByRelay;
   final bool relayFronted;
+
+  /// Count of set environment variables reported by Hermes, preserved even
+  /// when overview snapshots omit `envVars` (`includeSettings: false`).
+  int get configuredEnvCount =>
+      _configuredEnvCount ?? envVars.where((v) => v.isSet).length;
 
   String get normalizedState => state.trim().toLowerCase();
   bool get isConnected => normalizedState == 'connected';
@@ -154,7 +177,16 @@ final class MessagingPlatform {
   }) {
     final id = (json['id'] as String? ?? '').trim();
     final rawName = (json['name'] as String? ?? '').trim();
-    final rawEnv = includeSettings ? json['env_vars'] : null;
+    final rawEnvList = json['env_vars'];
+    var configuredEnvCount = 0;
+    if (rawEnvList is List) {
+      for (final entry in rawEnvList) {
+        if (entry is Map && entry['is_set'] == true) {
+          configuredEnvCount++;
+        }
+      }
+    }
+    final rawEnv = includeSettings ? rawEnvList : null;
     final envVars = <MessagingEnvVar>[
       if (rawEnv is List)
         for (final entry in rawEnv)
@@ -163,7 +195,8 @@ final class MessagingPlatform {
     ];
     final rawErr = (json['error_message'] as String?)?.trim();
     _expectOptionalString(json['error_code'] as String?);
-    return MessagingPlatform(
+    return MessagingPlatform._(
+      configuredEnvCount,
       id: id,
       name: rawName.isNotEmpty ? rawName : id,
       description: (json['description'] as String? ?? '').trim(),

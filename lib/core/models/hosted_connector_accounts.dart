@@ -437,6 +437,14 @@ final class HostedConnectionTarget {
   }
 }
 
+enum HostedOperationOutcome {
+  inProgress,
+  complete,
+  attention,
+  failed,
+  cancelled,
+}
+
 final class HostedConnectionOperation {
   HostedConnectionOperation({
     required this.id,
@@ -457,6 +465,65 @@ final class HostedConnectionOperation {
   final List<String> suggested;
   final String? toolCallId;
   final bool isDirectory;
+
+  /// True while at least one target still awaits sign-in or server progress.
+  bool get hasInFlightTarget =>
+      !settled &&
+      targets.any(
+        (target) =>
+            target.needsAuthorization ||
+            target.state == 'pending' ||
+            target.state == 'initiated',
+      );
+
+  /// Only poll Hermes while the operation still has in-flight work.
+  bool get needsPolling => !settled && (targets.isEmpty || hasInFlightTarget);
+
+  HostedOperationOutcome get outcome {
+    if (needsPolling) return HostedOperationOutcome.inProgress;
+    if (targets.any((target) => target.state == 'failed')) {
+      return HostedOperationOutcome.failed;
+    }
+    if (targets.any(
+      (target) =>
+          target.state == 'not_connected' || target.state == 'expired',
+    )) {
+      return HostedOperationOutcome.attention;
+    }
+    if (targets.isNotEmpty && targets.every((target) => target.connected)) {
+      return HostedOperationOutcome.complete;
+    }
+    if (targets.isNotEmpty &&
+        targets.every((target) => target.state == 'skipped')) {
+      return HostedOperationOutcome.cancelled;
+    }
+    return settled
+        ? HostedOperationOutcome.complete
+        : HostedOperationOutcome.attention;
+  }
+
+  String get accountCardTitle => switch (outcome) {
+    HostedOperationOutcome.inProgress => 'Authorization in progress',
+    HostedOperationOutcome.complete => 'Authorization complete',
+    HostedOperationOutcome.failed => 'Authorization failed',
+    HostedOperationOutcome.cancelled => 'Authorization cancelled',
+    HostedOperationOutcome.attention =>
+      targets.any((target) => target.state == 'not_connected')
+          ? 'Could not authorize'
+          : 'Authorization expired',
+  };
+
+  /// Concise recovery step when no browser sign-in link was produced.
+  String? get accountRecoveryGuidance => switch (outcome) {
+    HostedOperationOutcome.attention
+        when targets.any((target) => target.state == 'not_connected') =>
+      'Remove the old entry below and connect a new account.',
+    HostedOperationOutcome.attention =>
+      'Reconnect the account below to start a new sign-in.',
+    HostedOperationOutcome.failed =>
+      'Try reconnecting again, or remove the entry and connect a new account.',
+    _ => null,
+  };
 
   /// Status events deliberately omit the original tool and directory metadata.
   /// Only this operation's newer full status can replace its observed targets.

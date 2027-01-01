@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/app_connections.dart';
 import 'package:wing/core/models/messaging_platforms.dart';
 import 'package:wing/core/screens/administration/admin_app_connections_page.dart';
 import 'package:wing/core/screens/administration/admin_messaging_platform_page.dart';
@@ -567,6 +568,173 @@ void main() {
           find.text('Saved and applied to the running gateway.'),
           findsOneWidget,
         );
+      },
+    );
+
+    test(
+      'AppConnectionItem.fromMessagingPlatform never shows Not configured for configured platforms even when overview strips env settings',
+      () {
+        final apiServerWithDescription = MessagingPlatform.fromJson({
+          'id': 'api_server',
+          'name': 'API server',
+          'description': 'OpenAI-compatible HTTP API server',
+          'enabled': true,
+          'configured': true,
+          'gateway_running': true,
+          'state': 'connecting',
+          'env_vars': [],
+        }, includeSettings: false);
+        final apiWithDescItem = AppConnectionItem.fromMessagingPlatform(
+          apiServerWithDescription,
+          profileName: 'client-work',
+        );
+        expect(apiWithDescItem.statusLabel, 'Connecting');
+        expect(
+          apiWithDescItem.accountSummary,
+          'OpenAI-compatible HTTP API server',
+        );
+
+        final apiServerBlankDescription = MessagingPlatform.fromJson({
+          'id': 'api_server',
+          'name': 'API server',
+          'enabled': true,
+          'configured': true,
+          'gateway_running': true,
+          'state': 'connecting',
+          'env_vars': [],
+        }, includeSettings: false);
+        final apiBlankDescItem = AppConnectionItem.fromMessagingPlatform(
+          apiServerBlankDescription,
+          profileName: 'client-work',
+        );
+        expect(apiBlankDescItem.statusLabel, 'Connecting');
+        expect(apiBlankDescItem.accountSummary, 'Configured');
+
+        final slackStrippedSettings = MessagingPlatform.fromJson({
+          'id': 'slack',
+          'name': 'Slack',
+          'enabled': true,
+          'configured': true,
+          'gateway_running': true,
+          'state': 'connected',
+          'env_vars': [
+            {'key': 'SLACK_BOT_TOKEN', 'required': true, 'is_set': true},
+            {'key': 'SLACK_SIGNING_SECRET', 'required': false, 'is_set': false},
+          ],
+        }, includeSettings: false);
+        expect(slackStrippedSettings.envVars, isEmpty);
+        expect(slackStrippedSettings.configuredEnvCount, 1);
+        final slackItem = AppConnectionItem.fromMessagingPlatform(
+          slackStrippedSettings,
+          profileName: 'client-work',
+        );
+        expect(slackItem.accountSummary, '1 credential configured');
+
+        final relayManaged = MessagingPlatform.fromJson({
+          'id': 'telegram',
+          'name': 'Telegram',
+          'enabled': false,
+          'configured': true,
+          'gateway_running': true,
+          'state': 'disabled',
+          'disabled_by_relay': true,
+        }, includeSettings: false);
+        final relayItem = AppConnectionItem.fromMessagingPlatform(
+          relayManaged,
+          profileName: 'client-work',
+        );
+        expect(relayItem.statusLabel, 'Managed by relay');
+        expect(relayItem.accountSummary, 'Managed by relay');
+
+        final unconfigured = MessagingPlatform.fromJson({
+          'id': 'discord',
+          'name': 'Discord',
+          'enabled': false,
+          'configured': false,
+          'gateway_running': true,
+          'state': 'disabled',
+        }, includeSettings: false);
+        final unconfiguredItem = AppConnectionItem.fromMessagingPlatform(
+          unconfigured,
+          profileName: 'client-work',
+        );
+        expect(unconfiguredItem.statusLabel, 'Not configured');
+        expect(unconfiguredItem.accountSummary, 'Not configured');
+      },
+    );
+
+    testWidgets(
+      'Connections renders configured API server without contradictory Not configured subtitle',
+      (tester) async {
+        final fixture = _MessagingConnectionsFixture();
+        final baseOverride = fixture.http.override!;
+        fixture.http.override = (method, path, query, body) async {
+          if (path == 'messaging/platforms' && method == 'GET') {
+            return {
+              'platforms': [
+                {
+                  'id': 'api_server',
+                  'name': 'API server',
+                  'description': 'OpenAI-compatible HTTP API server',
+                  'enabled': true,
+                  'configured': true,
+                  'gateway_running': true,
+                  'state': 'connecting',
+                  'env_vars': [],
+                },
+                {
+                  'id': 'slack',
+                  'name': 'Slack',
+                  'enabled': false,
+                  'configured': false,
+                  'gateway_running': true,
+                  'state': 'disabled',
+                  'env_vars': [],
+                },
+              ],
+            };
+          }
+          return baseOverride(method, path, query, body);
+        };
+        final profile = fixture.http.server.profile('default');
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: StudioLoadingFrame(
+              child: AdminAppConnectionsPage(
+                createSession: () => AppConnectionsSession(profile),
+                createPairingSession: () => MessagingPairingSession(profile),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final card = find.byKey(
+          const ValueKey('connection-messaging:api_server'),
+        );
+        expect(card, findsOneWidget);
+        expect(
+          find.descendant(of: card, matching: find.text('API server')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: card, matching: find.text('Connecting')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: card,
+            matching: find.text('OpenAI-compatible HTTP API server'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: card, matching: find.text('Not configured')),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
       },
     );
   });

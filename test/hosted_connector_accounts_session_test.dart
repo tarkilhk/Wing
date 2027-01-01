@@ -2,10 +2,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/hosted_connector_accounts.dart';
+import 'package:wing/core/screens/administration/admin_hosted_connector_accounts_page.dart';
 import 'package:wing/core/services/hosted_connector_accounts_session.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/hosted_connection_request_panel.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 import 'support/hosted_connector_fixture.dart';
 
 void main() {
@@ -601,6 +603,203 @@ void main() {
 
         expect(profile.cachedHostedConnectorPolicy?.revision, 'rev-new');
         expect(profile.cachedHostedConnectorStatuses?['calendar']?.enabled, isFalse);
+      },
+    );
+  });
+
+  group('Hosted connector operation card outcomes and recovery', () {
+    test(
+      'not_connected and failed operations never report in-progress or complete and stop polling',
+      () async {
+        await session.refresh();
+        final baseRpc = fixture.rpc;
+        fixture.rpcOverride = (method, params) async {
+          if (method == 'connectors.connect') {
+            return {
+              'op_id': 'reconnect-not-connected',
+              'seq': 1,
+              'deadline_at': 2000000000,
+              'settled': false,
+              'targets': [
+                {
+                  'name': 'calendar',
+                  'kind': 'connector',
+                  'action': 'authorize',
+                  'state': 'not_connected',
+                  'detail': 'That account is not connected here.',
+                  'connect_url': null,
+                },
+              ],
+            };
+          }
+          return baseRpc(method, params);
+        };
+
+        expect(
+          await session.connect(
+            session.catalog.single,
+            reconnect: session.accounts.first,
+          ),
+          isTrue,
+        );
+        final op = session.operation!;
+        expect(op.outcome, HostedOperationOutcome.attention);
+        expect(op.needsPolling, isFalse);
+        expect(op.accountCardTitle, 'Could not authorize');
+        expect(
+          op.accountRecoveryGuidance,
+          'Remove the old entry below and connect a new account.',
+        );
+
+        // checkAuthorization does not poll a non-in-flight operation.
+        await session.checkAuthorization();
+        expect(
+          fixture.calls.where(
+            (call) => call.$1 == 'connectors.operation.status',
+          ),
+          isEmpty,
+        );
+
+        // Removing the stale account clears the non-polling operation card.
+        expect(await session.remove(session.accounts.first), isTrue);
+        expect(session.operation, isNull);
+
+        // A settled failed operation never reports Authorization complete.
+        final settledFailed = HostedConnectionOperation.fromJson({
+          'op_id': 'op-failed',
+          'seq': 2,
+          'deadline_at': 2000000000,
+          'settled': true,
+          'targets': [
+            {
+              'name': 'gmail',
+              'kind': 'connector',
+              'action': 'authorize',
+              'state': 'failed',
+              'detail': 'OAuth handshake failed.',
+            },
+          ],
+        });
+        expect(settledFailed.outcome, HostedOperationOutcome.failed);
+        expect(settledFailed.needsPolling, isFalse);
+        expect(settledFailed.accountCardTitle, 'Authorization failed');
+        expect(settledFailed.accountRecoveryGuidance, isNotNull);
+      },
+    );
+
+    testWidgets(
+      'AdminHostedConnectorAccountsPage shows truthful failure guidance and Dismiss across themes and 2x text',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        for (final brightness in Brightness.values) {
+          for (final scale in [1.0, 2.0]) {
+            final pageFixture = HostedConnectorFixture();
+            pageFixture.accounts
+              ..clear()
+              ..add({
+                'connection_id': 'gmail-1',
+                'connector': 'calendar',
+                'label': 'calendar_areca-tother',
+                'alias': null,
+                'status': 'expired',
+                'status_reason': 'Authorization expired — reconnect.',
+                'active': false,
+                'disabled': false,
+              });
+            final baseRpc = pageFixture.rpc;
+            pageFixture.rpcOverride = (method, params) async {
+              if (method == 'connectors.connect') {
+                return {
+                  'op_id': 'op-not-connected',
+                  'seq': 1,
+                  'deadline_at': 2000000000,
+                  'settled': false,
+                  'targets': [
+                    {
+                      'name': 'calendar',
+                      'kind': 'connector',
+                      'action': 'authorize',
+                      'state': 'not_connected',
+                      'detail': 'That account is not connected here.',
+                      'connect_url': null,
+                    },
+                  ],
+                };
+              }
+              return baseRpc(method, params);
+            };
+
+            final profile = pageFixture.server.profile('personal');
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: wingTheme(brightness),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(scale)),
+                  child: child!,
+                ),
+                home: StudioLoadingFrame(
+                  child: AdminHostedConnectorAccountsPage(
+                    profile: profile,
+                    focusedSlug: 'calendar',
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+
+            final reconnectButton = find.byTooltip(
+              'Reconnect calendar_areca-tother',
+            );
+            await tester.scrollUntilVisible(
+              reconnectButton,
+              160,
+              scrollable: find.byType(Scrollable).first,
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(reconnectButton);
+            await tester.pumpAndSettle();
+
+            final dismissButton = find.byKey(
+              const ValueKey('hosted-connector-dismiss-operation'),
+            );
+            await tester.scrollUntilVisible(
+              dismissButton,
+              -160,
+              scrollable: find.byType(Scrollable).first,
+            );
+            await tester.pumpAndSettle();
+
+            expect(find.text('Could not authorize'), findsOneWidget);
+            expect(find.text('Authorization in progress'), findsNothing);
+            expect(find.text('Authorization complete'), findsNothing);
+            expect(
+              find.text('That account is not connected here.'),
+              findsOneWidget,
+            );
+            expect(
+              find.text('Remove the old entry below and connect a new account.'),
+              findsOneWidget,
+            );
+            expect(
+              find.byKey(const ValueKey('hosted-connector-check-authorization')),
+              findsNothing,
+            );
+
+            expect(dismissButton, findsOneWidget);
+            await tester.tap(dismissButton);
+            await tester.pumpAndSettle();
+
+            expect(find.text('Could not authorize'), findsNothing);
+            expect(tester.takeException(), isNull);
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pumpAndSettle();
+          }
+        }
       },
     );
   });
