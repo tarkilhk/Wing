@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../../models/app_connections.dart';
 import '../../models/messaging_platforms.dart';
 import '../../services/messaging_platforms_session.dart';
-import '../../theme/wing_icons.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/compact_switch.dart';
 import '../../widgets/selection_viewport.dart';
@@ -244,7 +243,7 @@ class _AdminMessagingPlatformPageState
                       height: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(WingIcons.testConnection),
+                  : const Icon(Icons.network_check_outlined),
               onPressed: widget.session.busy
                   ? null
                   : () =>

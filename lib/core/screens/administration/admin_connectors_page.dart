@@ -14,7 +14,6 @@ import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/studio_operation_banner.dart';
 import '../../widgets/compact_switch.dart';
-import '../../theme/wing_icons.dart';
 import '../../theme/wing_theme.dart';
 import 'admin_mcp_tool_access_page.dart';
 import 'admin_widgets.dart';
@@ -347,7 +346,7 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
       'Test $_name?',
       'This connects to the configured service or starts its server process to inspect capabilities.',
       action: 'Test',
-      actionIcon: WingIcons.testConnection,
+      actionIcon: Icons.network_check,
       destructive: false,
     ),
   );
