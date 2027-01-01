@@ -4,15 +4,16 @@ User-facing changes for Wing. Download published APKs from [GitHub Releases](htt
 
 ## Unreleased
 
-## [2.1.0] - 2027-01-01
+## [2.1.0] - 2027-01-02
 
-Wing 2.1 adds live camera and Android screen sharing in GPT-Live 1.2, external
-A2A remote agents with Wing Companion, inline Cite chips, background script
-audits on command approvals, a step-by-step live Focus Stage, and a cleaner
-Connections screen with 642 official icons, custom connection icons, and
-paste-first API key setup.
+Wing 2.1 adds live camera and Android screen sharing in GPT-Live 1.2, a curved
+thinking dial and model brand icons right in the composer, external A2A remote
+agents with Wing Companion, inline Cite chips, background script audits on
+command approvals, a step-by-step live Focus Stage, and a cleaner Connections
+screen with 642 official icons, custom connection icons, and paste-first API
+key setup.
 
-[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2-1.html#shortcuts) · [Browse all 128 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
+[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2-1.html#shortcuts) · [Browse all 137 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ### Before you update
 
@@ -70,6 +71,11 @@ paste-first API key setup.
   removable chip right at your cursor in chats, Bot Chats, and groups. Sent
   citations appear as quote cards. Also adds whole-message **Quote-reply** and
   one-tap **Copy quote** beside any Markdown blockquote.
+- **Composer model icon and curved thinking dial.** The composer model button
+  now shows the active model family's brand icon (falling back to the provider
+  mark or a chip icon). Tap the reasoning badge beside it to open a curved arc
+  with every level offered by the selected model, or press and drag along the
+  arc with live badge preview and release-to-cancel past the top.
 - **Queue jumping, goals, and persistent reasoning.** Tap a queued message to
   **Interrupt and run next** while keeping its original attachments and quote.
   Stale steer errors clear when you resend, edit a draft, or switch chats.
@@ -91,9 +97,12 @@ paste-first API key setup.
   connection** feedback, confirmation dialogs that stay visible until remote
   writes settle, and Back returning to the Connections overview. On
   non-`default` profiles, inherited providers appear on dashed cards with a
-  **Hide inherited** toggle and confirmed pool cleanup. Also adds CLI-backed
-  logins, pooled multi-account OAuth, one-tap recovery for stale logins, and
-  per-agent app toggles.
+  **Hide inherited** toggle, confirmed pool cleanup, and healthy borrowed
+  `default` env stubs ignored instead of flagged incomplete. Messaging platform
+  states and hosted auth errors now reflect stock Hermes status accurately,
+  with profile switching and readback checks restored on messaging editors.
+  Also adds CLI-backed logins, pooled multi-account OAuth, one-tap recovery for
+  stale logins, and per-agent app toggles.
 - **Administration overview.** **Hermes administration** opens with a prominent
   **Connections** hero card under search showing brand badges and counts,
   groups **Models and reasoning** under **Agent setup** and **Skills and

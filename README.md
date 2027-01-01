@@ -8,7 +8,7 @@
 
 Wing is a free, open-source Android app for [Hermes Agent](https://github.com/NousResearch/hermes-agent). Start a task on your phone, put it away, and let Hermes work on your server. When you come back, you can see what it tried, answer a question, or send the finished report.
 
-[**Download the signed APK**](https://github.com/tarkilhk/Wing/releases/latest) · [Explore Wing 2.1](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Read the changelog](CHANGELOG.md) · [All 128 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
+[**Download the signed APK**](https://github.com/tarkilhk/Wing/releases/latest) · [Explore Wing 2.1](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Read the changelog](CHANGELOG.md) · [All 137 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ## Try it in one conversation
 
@@ -53,7 +53,7 @@ Schedule a weekday briefing in **Routines** and send it to **Hermes Inbox**. Ope
 ## Work across conversations
 
 - **Switch chats with two fingers.** Swipe sideways to move between recent conversations. Pinch inward to browse a [stack of chat previews](https://tarkilhk.github.io/Wing/recents.html#switch).
-- **Check the work behind an answer.** Watch live reasoning and tool calls unfold step by step, or open Activity afterward to read tool output and subagent chats. Highlight any snippet to drop a Cite chip into your draft, quote-reply, bump a queued message ahead, or inspect shell commands with a background script audit before approving.
+- **Check the work behind an answer.** Watch live reasoning and tool calls unfold step by step, or open Activity afterward to read tool output and subagent chats. Scrub reasoning depth on the composer's curved thinking dial beside the model brand icon, highlight any snippet to drop a Cite chip into your draft, quote-reply, bump a queued message ahead, or tap a command approval card to read the full script and its background audit.
 - **Talk and show Hermes what you see.** Start a [GPT Live](docs/VOICE.md) call in any chat or Bot Chat with GPT-Live 1.2 regional voices, live call stats, and camera or Android screen sharing on supported calls. Keep talking with the screen locked, or share your screen across apps. Calls use your profile's ChatGPT subscription, OpenAI API key, or paid Nous credits, with no plugin needed.
 - **Get a second opinion or delegate remotely.** Ask one bot to plan and another to poke holes in it in [hosted discussions with 2 to 6 bots](https://tarkilhk.github.io/Wing/bots.html) (cross-server groups need RoomLink and accept text only). With Wing Companion, hand off longer jobs to external [A2A remote agents](https://tarkilhk.github.io/Wing/bots.html#remote) and get their reports back in the same chat.
 - **Take over a bot's desktop.** With [Hermes Bot Screen](https://tarkilhk.github.io/Wing/bots.html#screen) configured, finish a step yourself and hand back control with a note.

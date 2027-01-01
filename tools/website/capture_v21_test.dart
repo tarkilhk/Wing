@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/composer_citation.dart';
 import 'package:wing/core/models/connection.dart';
 import 'package:wing/core/models/gateway_approval.dart';
+import 'package:wing/core/models/model_catalog.dart';
 import 'package:wing/core/models/transcript_message.dart';
 import 'package:wing/core/screens/administration/admin_app_connections_page.dart';
 import 'package:wing/core/screens/bots/bots_content.dart';
@@ -30,6 +31,7 @@ import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/remote_agents_repository.dart';
 import 'package:wing/core/services/remote_agents_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/chat_intelligence_picker.dart';
 import 'package:wing/core/widgets/conversation_composer.dart';
 import 'package:wing/core/widgets/conversation_reading_scope.dart';
 import 'package:wing/core/widgets/gateway_approval_panel.dart';
@@ -1284,6 +1286,237 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     await capture(tester, 'cite-chips-dark');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('export Composer model icon and curved thinking dial GIF', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+
+    final catalog = ModelCatalog.fromOptions({
+      'providers': [
+        {
+          'slug': 'openai-codex',
+          'name': 'OpenAI subscription',
+          'models': ['gpt-6.3-astra'],
+          'capabilities': {
+            'gpt-6.3-astra': {
+              'reasoning': true,
+              'reasoning_efforts': [
+                'minimal',
+                'low',
+                'medium',
+                'high',
+                'xhigh',
+                'max',
+                'ultra',
+                'persistent',
+              ],
+              'persistent_reasoning': true,
+            },
+          },
+        },
+      ],
+    });
+    final observation = catalog.choices.first;
+    final controller = TextEditingController();
+    final focusNode = FocusNode();
+    final effort = ValueNotifier<String>('low');
+    addTearDown(() {
+      controller.dispose();
+      focusNode.dispose();
+      effort.dispose();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: wingTheme(Brightness.dark),
+        builder: (_, child) => RepaintBoundary(key: frame, child: child!),
+        home: ConversationReadingScope(
+          builder: (_) => Scaffold(
+            appBar: AppBar(
+              leading: const Icon(Icons.menu),
+              title: const Text('Migration plan'),
+              actions: const [
+                Padding(
+                  padding: EdgeInsets.only(right: 12),
+                  child: Icon(Icons.more_vert),
+                ),
+              ],
+            ),
+            body: Column(
+              children: [
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    children: [
+                      ProfileMessage(
+                        message: TranscriptMessage.fromRow({
+                          'id': 1,
+                          'role': 'user',
+                          'content':
+                              'Draft a zero-downtime Postgres 17 upgrade plan for the primary billing cluster.',
+                          'timestamp': 1798646400.0,
+                        }),
+                      ),
+                      const SizedBox(height: 12),
+                      ProfileMessage(
+                        message: TranscriptMessage.fromRow({
+                          'id': 2,
+                          'role': 'assistant',
+                          'content':
+                              'Logical replication into a warm Postgres 17 standby keeps write downtime under 30 seconds.\n\n'
+                              '- Verify extensions and sequence sync before cutover.\n'
+                              '- Pause background workers, drain writes, and promote.',
+                          'timestamp': 1798646440.0,
+                        }),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: ValueListenableBuilder<String>(
+                    valueListenable: effort,
+                    builder: (_, currentEffort, _) => ConversationComposer(
+                      focusNode: focusNode,
+                      field: ConversationComposerField(
+                        controller: controller,
+                        focusNode: focusNode,
+                        hintText: 'Message Hermes or type /',
+                      ),
+                      primaryAction: IconButton(
+                        tooltip: 'Send',
+                        onPressed: () {},
+                        icon: const Icon(Icons.arrow_upward),
+                      ),
+                      controls: [
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: ChatIntelligenceButton(
+                              model: 'gpt-6.3-astra',
+                              provider: 'openai-codex',
+                              reasoningEffort: currentEffort,
+                              fastMode: null,
+                              observation: observation,
+                              onPressed: () {},
+                              onReasoningChanged: (next) => effort.value = next,
+                              onFastChanged: null,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.settleMarkdown();
+    await settleSource(tester);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    const framesDir = String.fromEnvironment(
+      'WING_THINKING_FRAMES_DIR',
+      defaultValue: 'build/thinking-dial-frames',
+    );
+    final outDir = Directory(framesDir);
+    if (outDir.existsSync()) outDir.deleteSync(recursive: true);
+    outDir.createSync(recursive: true);
+
+    var frameIndex = 0;
+    Future<void> snap({double pixelRatio = 1, String? stillPath}) async {
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(frame),
+      );
+      await tester.runAsync(() async {
+        final image = await boundary.toImage(pixelRatio: pixelRatio);
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        final target = stillPath ??
+            '$framesDir/frame_${frameIndex.toString().padLeft(4, '0')}.png';
+        final file = File(target);
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(bytes!.buffer.asUint8List());
+        image.dispose();
+      });
+      if (stillPath == null) frameIndex++;
+    }
+
+    // 1. Resting composer showing model brand icon + Low reasoning badge (0.45s)
+    for (var i = 0; i < 9; i++) {
+      await snap();
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    // 2. Press & hold reasoning badge so the curved arc blooms open (0.65s)
+    final control = find.byKey(const Key('composer-reasoning-control'));
+    final held = await tester.startGesture(tester.getCenter(control));
+    for (var i = 0; i < 13; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await snap();
+    }
+
+    // 3. Scrub smoothly along the curved arc from Low through Persistent
+    const sequence = [
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+      'ultra',
+      'persistent',
+    ];
+    final landmarks = <Offset>[
+      for (final level in sequence)
+        tester.getCenter(find.byKey(Key('composer-reasoning-choice-$level'))),
+    ];
+
+    // Glide from the anchor to the first landmark, then step along the arc.
+    var cursor = tester.getCenter(control);
+    for (var s = 0; s < landmarks.length; s++) {
+      final target = landmarks[s];
+      final steps = s == 0 ? 5 : 6;
+      for (var k = 1; k <= steps; k++) {
+        final t = k / steps;
+        final pos = Offset.lerp(cursor, target, t)!;
+        await held.moveTo(pos);
+        await tester.pump(const Duration(milliseconds: 50));
+        await snap();
+      }
+      cursor = target;
+      final dwell = (sequence[s] == 'ultra' || sequence[s] == 'max') ? 7 : 4;
+      for (var d = 0; d < dwell; d++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await snap();
+        if (sequence[s] == 'ultra' && d == 4) {
+          // Capture crisp 2x still poster at the peak Ultra rainbow arc.
+          await snap(
+            pixelRatio: 2,
+            stillPath: 'website/assets/screenshots/thinking-dial-dark.png',
+          );
+        }
+      }
+    }
+
+    // 4. Release on Persistent and watch the arc settle into the updated badge
+    await held.up();
+    for (var i = 0; i < 14; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await snap();
+    }
+
+    expect(effort.value, 'persistent');
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
