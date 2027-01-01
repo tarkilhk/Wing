@@ -352,23 +352,30 @@ class _AdminMessagingPlatformPageState
                           tapToCustomize: true,
                         ),
                         title: platform.statusLabel,
-                        titleColor: platform.errorMessage != null
-                            ? tokens.danger
-                            : platform.isConnected
-                            ? tokens.success
-                            : null,
-                        statusLabel: platform.disabledByRelay
+                        titleColor: switch (platform.statusTone) {
+                          MessagingPlatformStatusTone.error => tokens.danger,
+                          MessagingPlatformStatusTone.attention =>
+                            tokens.warning,
+                          MessagingPlatformStatusTone.ready => tokens.success,
+                          MessagingPlatformStatusTone.muted => null,
+                        },
+                        statusLabel: platform.relayExclusive
+                            ? 'Team Gateway'
+                            : platform.disabledByRelay
                             ? 'Relay managed'
-                            : platform.isConnected
+                            : platform.isReady
                             ? 'Active'
                             : null,
-                        statusColor: platform.isConnected
+                        statusColor: platform.isReady
                             ? tokens.success
                             : tokens.muted,
-                        statusFilled: platform.isConnected,
-                        highlightColor: platform.errorMessage != null
-                            ? tokens.danger
-                            : null,
+                        statusFilled: platform.isReady,
+                        highlightColor: switch (platform.statusTone) {
+                          MessagingPlatformStatusTone.error => tokens.danger,
+                          MessagingPlatformStatusTone.attention =>
+                            tokens.warning,
+                          _ => null,
+                        },
                         subtitle: platform.description.isNotEmpty
                             ? platform.description
                             : null,
@@ -505,7 +512,9 @@ class _AdminMessagingPlatformPageState
       children: [
         if (hasContext)
           ConnectionDetailInset(
-            accentColor: platform.errorMessage != null ? tokens.danger : null,
+            accentColor: platform.errorMessage != null
+                ? (platform.hasError ? tokens.danger : tokens.warning)
+                : null,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -530,9 +539,11 @@ class _AdminMessagingPlatformPageState
                     ),
                     child: Text(
                       err,
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodySmall?.copyWith(color: tokens.danger),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: platform.hasError
+                            ? tokens.danger
+                            : tokens.warning,
+                      ),
                     ),
                   ),
               ],

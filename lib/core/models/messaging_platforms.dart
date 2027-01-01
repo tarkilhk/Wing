@@ -95,6 +95,9 @@ final class MessagingHomeChannel {
   }
 }
 
+/// Visual tone for a [MessagingPlatform] status label.
+enum MessagingPlatformStatusTone { ready, attention, error, muted }
+
 /// Stock Hermes messaging platform status and configuration summary from
 /// `GET /api/messaging/platforms`.
 @immutable
@@ -113,6 +116,7 @@ final class MessagingPlatform {
     this.envVars = const [],
     this.disabledByRelay = false,
     this.relayFronted = false,
+    this.relayExclusive = false,
   }) : _configuredEnvCount = null;
 
   const MessagingPlatform._(
@@ -130,6 +134,7 @@ final class MessagingPlatform {
     this.envVars = const [],
     this.disabledByRelay = false,
     this.relayFronted = false,
+    this.relayExclusive = false,
   });
 
   final String id;
@@ -146,6 +151,7 @@ final class MessagingPlatform {
   final int? _configuredEnvCount;
   final bool disabledByRelay;
   final bool relayFronted;
+  final bool relayExclusive;
 
   /// Count of set environment variables reported by Hermes, preserved even
   /// when overview snapshots omit `envVars` (`includeSettings: false`).
@@ -154,22 +160,121 @@ final class MessagingPlatform {
 
   String get normalizedState => state.trim().toLowerCase();
   bool get isConnected => normalizedState == 'connected';
-  bool get hasError =>
-      (errorMessage != null && errorMessage!.trim().isNotEmpty) ||
-      normalizedState == 'error' ||
-      normalizedState == 'failed';
-  bool get isConfiguredOrActive => configured || isConnected || hasError;
+  bool get isSharedListener => normalizedState == 'shared';
+  bool get isReady => isConnected || isSharedListener || relayExclusive;
 
-  String get statusLabel {
-    if (isConnected) return 'Connected';
-    if (hasError) return 'Attention needed';
-    if (disabledByRelay) return 'Managed by relay';
-    if (configured && !enabled) return 'Disabled';
-    if (configured && enabled) {
-      return gatewayRunning ? 'Connecting' : 'Gateway stopped';
+  bool get hasError {
+    if (relayExclusive || disabledByRelay) return false;
+    switch (normalizedState) {
+      case 'fatal':
+      case 'startup_failed':
+      case 'error':
+      case 'failed':
+        return true;
+      case 'connected':
+      case 'shared':
+      case 'connecting':
+      case 'retrying':
+      case 'paused':
+      case 'pending_restart':
+      case 'gateway_stopped':
+      case 'disconnected':
+      case 'unavailable':
+      case 'disabled':
+      case 'not_configured':
+        return false;
+      default:
+        return errorMessage != null && errorMessage!.trim().isNotEmpty;
     }
-    return 'Not configured';
   }
+
+  bool get isConfiguredOrActive =>
+      configured ||
+      isReady ||
+      hasError ||
+      (normalizedState.isNotEmpty &&
+          normalizedState != 'not_configured' &&
+          normalizedState != 'disabled');
+
+  static String _humanizeState(String raw) {
+    final cleaned = raw.trim().replaceAll('_', ' ').replaceAll('-', ' ');
+    if (cleaned.isEmpty) return 'Unknown';
+    return '${cleaned[0].toUpperCase()}${cleaned.substring(1)}';
+  }
+
+  /// Authoritative status label and tone mapped directly from stock Hermes
+  /// `GET /api/messaging/platforms` states (`connected`, `connecting`,
+  /// `retrying`, `pending_restart`, `gateway_stopped`, `disconnected`,
+  /// `paused`, `unavailable`, `startup_failed`, `fatal`, `error`, `failed`,
+  /// `shared`, `disabled`, `not_configured`) plus relay overrides.
+  (String label, MessagingPlatformStatusTone tone) get _resolvedStatus {
+    if (relayExclusive) {
+      return ('Via Team Gateway', MessagingPlatformStatusTone.ready);
+    }
+    if (disabledByRelay) {
+      return ('Managed by relay', MessagingPlatformStatusTone.muted);
+    }
+    switch (normalizedState) {
+      case 'connected':
+        return ('Connected', MessagingPlatformStatusTone.ready);
+      case 'shared':
+        return ('Shared listener', MessagingPlatformStatusTone.ready);
+      case 'connecting':
+        return ('Connecting', MessagingPlatformStatusTone.muted);
+      case 'retrying':
+        return ('Retrying', MessagingPlatformStatusTone.attention);
+      case 'pending_restart':
+        return ('Restart needed', MessagingPlatformStatusTone.attention);
+      case 'gateway_stopped':
+        return ('Gateway stopped', MessagingPlatformStatusTone.attention);
+      case 'disconnected':
+        return ('Disconnected', MessagingPlatformStatusTone.attention);
+      case 'paused':
+        return ('Paused', MessagingPlatformStatusTone.attention);
+      case 'unavailable':
+        return ('Unavailable', MessagingPlatformStatusTone.attention);
+      case 'startup_failed':
+        return ('Startup failed', MessagingPlatformStatusTone.error);
+      case 'fatal':
+        return ('Error', MessagingPlatformStatusTone.error);
+      case 'error':
+      case 'failed':
+        return ('Connection failed', MessagingPlatformStatusTone.error);
+      case 'disabled':
+        return configured
+            ? ('Disabled', MessagingPlatformStatusTone.muted)
+            : ('Not configured', MessagingPlatformStatusTone.muted);
+      case 'not_configured':
+        return ('Not configured', MessagingPlatformStatusTone.muted);
+      case '':
+        if (errorMessage != null && errorMessage!.trim().isNotEmpty) {
+          return ('Connection failed', MessagingPlatformStatusTone.error);
+        }
+        if (configured && enabled && !gatewayRunning) {
+          return ('Gateway stopped', MessagingPlatformStatusTone.attention);
+        }
+        if (configured && !enabled) {
+          return ('Disabled', MessagingPlatformStatusTone.muted);
+        }
+        if (configured && enabled) {
+          return ('Connecting', MessagingPlatformStatusTone.muted);
+        }
+        return ('Not configured', MessagingPlatformStatusTone.muted);
+      default:
+        return (
+          _humanizeState(normalizedState),
+          hasError
+              ? MessagingPlatformStatusTone.error
+              : MessagingPlatformStatusTone.muted,
+        );
+    }
+  }
+
+  String get statusLabel => _resolvedStatus.$1;
+  MessagingPlatformStatusTone get statusTone => _resolvedStatus.$2;
+  bool get needsAttention =>
+      statusTone == MessagingPlatformStatusTone.attention ||
+      statusTone == MessagingPlatformStatusTone.error;
 
   factory MessagingPlatform.fromJson(
     Map<String, dynamic> json, {
@@ -210,6 +315,7 @@ final class MessagingPlatform {
       envVars: List.unmodifiable(envVars),
       disabledByRelay: json['disabled_by_relay'] == true,
       relayFronted: json['relay_fronted'] == true,
+      relayExclusive: json['relay_exclusive'] == true,
     );
   }
 }

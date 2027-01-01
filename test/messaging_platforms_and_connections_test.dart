@@ -737,5 +737,329 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    test(
+      'maps every stock Hermes messaging platform state truthfully instead of defaulting to Connecting',
+      () {
+        MessagingPlatform make({
+          required String state,
+          bool enabled = true,
+          bool configured = true,
+          bool gatewayRunning = true,
+          String? errorMessage,
+          bool disabledByRelay = false,
+          bool relayExclusive = false,
+        }) => MessagingPlatform.fromJson({
+          'id': 'api_server',
+          'name': 'API server',
+          'enabled': enabled,
+          'configured': configured,
+          'gateway_running': gatewayRunning,
+          'state': state,
+          'error_message': ?errorMessage,
+          'disabled_by_relay': disabledByRelay,
+          'relay_exclusive': relayExclusive,
+          'env_vars': [
+            {'key': 'API_SERVER_KEY', 'required': false, 'is_set': true},
+          ],
+        }, includeSettings: false);
+
+        final cases = <(String, MessagingPlatform, String, AppConnectionStatusTone, bool, bool)>[
+          (
+            'connected',
+            make(state: 'connected'),
+            'Connected',
+            AppConnectionStatusTone.ready,
+            true,
+            false,
+          ),
+          (
+            'shared',
+            make(state: 'shared'),
+            'Shared listener',
+            AppConnectionStatusTone.ready,
+            true,
+            false,
+          ),
+          (
+            'connecting',
+            make(state: 'connecting'),
+            'Connecting',
+            AppConnectionStatusTone.muted,
+            false,
+            false,
+          ),
+          (
+            'retrying',
+            make(
+              state: 'retrying',
+              errorMessage: 'The connection dropped; reconnecting',
+            ),
+            'Retrying',
+            AppConnectionStatusTone.attention,
+            false,
+            true,
+          ),
+          (
+            'pending_restart',
+            make(state: 'pending_restart'),
+            'Restart needed',
+            AppConnectionStatusTone.attention,
+            false,
+            true,
+          ),
+          (
+            'gateway_stopped',
+            make(state: 'gateway_stopped', gatewayRunning: false),
+            'Gateway stopped',
+            AppConnectionStatusTone.attention,
+            false,
+            true,
+          ),
+          (
+            'disconnected',
+            make(state: 'disconnected'),
+            'Disconnected',
+            AppConnectionStatusTone.attention,
+            false,
+            true,
+          ),
+          (
+            'paused',
+            make(
+              state: 'paused',
+              errorMessage: 'auto-paused after repeated failures',
+            ),
+            'Paused',
+            AppConnectionStatusTone.attention,
+            false,
+            true,
+          ),
+          (
+            'unavailable',
+            make(state: 'unavailable'),
+            'Unavailable',
+            AppConnectionStatusTone.attention,
+            false,
+            true,
+          ),
+          (
+            'startup_failed',
+            make(state: 'startup_failed', errorMessage: 'Port 8642 in use'),
+            'Startup failed',
+            AppConnectionStatusTone.error,
+            false,
+            true,
+          ),
+          (
+            'fatal',
+            make(state: 'fatal', errorMessage: 'No bot token configured'),
+            'Error',
+            AppConnectionStatusTone.error,
+            false,
+            true,
+          ),
+          (
+            'error',
+            make(state: 'error'),
+            'Connection failed',
+            AppConnectionStatusTone.error,
+            false,
+            true,
+          ),
+          (
+            'failed',
+            make(state: 'failed'),
+            'Connection failed',
+            AppConnectionStatusTone.error,
+            false,
+            true,
+          ),
+          (
+            'disabled configured',
+            make(state: 'disabled', enabled: false, configured: true),
+            'Disabled',
+            AppConnectionStatusTone.muted,
+            false,
+            false,
+          ),
+          (
+            'disabled unconfigured',
+            make(state: 'disabled', enabled: false, configured: false),
+            'Not configured',
+            AppConnectionStatusTone.muted,
+            false,
+            false,
+          ),
+          (
+            'not_configured',
+            make(state: 'not_configured', enabled: true, configured: false),
+            'Not configured',
+            AppConnectionStatusTone.muted,
+            false,
+            false,
+          ),
+          (
+            'relay_exclusive',
+            make(
+              state: 'disabled',
+              enabled: false,
+              configured: false,
+              relayExclusive: true,
+            ),
+            'Via Team Gateway',
+            AppConnectionStatusTone.ready,
+            true,
+            false,
+          ),
+          (
+            'disabled_by_relay',
+            make(
+              state: 'disabled',
+              enabled: false,
+              configured: true,
+              disabledByRelay: true,
+            ),
+            'Managed by relay',
+            AppConnectionStatusTone.muted,
+            false,
+            false,
+          ),
+          (
+            'unknown future state',
+            make(state: 'waiting_approval'),
+            'Waiting approval',
+            AppConnectionStatusTone.muted,
+            false,
+            false,
+          ),
+          (
+            'empty state fallback stopped',
+            make(state: '', gatewayRunning: false),
+            'Gateway stopped',
+            AppConnectionStatusTone.attention,
+            false,
+            true,
+          ),
+          (
+            'empty state fallback running',
+            make(state: '', gatewayRunning: true),
+            'Connecting',
+            AppConnectionStatusTone.muted,
+            false,
+            false,
+          ),
+        ];
+
+        for (final (name, platform, expectedLabel, expectedTone, expectedConnected, expectedAttention)
+            in cases) {
+          expect(platform.statusLabel, expectedLabel, reason: name);
+          final item = AppConnectionItem.fromMessagingPlatform(
+            platform,
+            profileName: 'client-work',
+          );
+          expect(item.statusLabel, expectedLabel, reason: '$name item label');
+          expect(item.statusTone, expectedTone, reason: '$name item tone');
+          expect(item.connected, expectedConnected, reason: '$name connected');
+          expect(
+            item.needsAttention,
+            expectedAttention,
+            reason: '$name needsAttention',
+          );
+        }
+
+        // Error/reason message surfaces in accountSummary without overflowing the pill.
+        final startupFailed = AppConnectionItem.fromMessagingPlatform(
+          make(state: 'startup_failed', errorMessage: 'Port 8642 in use'),
+          profileName: 'client-work',
+        );
+        expect(startupFailed.statusLabel, 'Startup failed');
+        expect(
+          startupFailed.accountSummary,
+          '1 credential configured · Port 8642 in use',
+        );
+        final retrying = AppConnectionItem.fromMessagingPlatform(
+          make(
+            state: 'retrying',
+            errorMessage: 'The connection dropped; reconnecting',
+          ),
+          profileName: 'client-work',
+        );
+        expect(retrying.statusLabel, 'Retrying');
+        expect(
+          retrying.accountSummary,
+          '1 credential configured · The connection dropped; reconnecting',
+        );
+      },
+    );
+
+    testWidgets(
+      'Connections renders pending_restart API server as Restart needed under Needs attention instead of Connecting',
+      (tester) async {
+        final fixture = _MessagingConnectionsFixture();
+        final baseOverride = fixture.http.override!;
+        fixture.http.override = (method, path, query, body) async {
+          if (path == 'messaging/platforms' && method == 'GET') {
+            return {
+              'platforms': [
+                {
+                  'id': 'api_server',
+                  'name': 'API server',
+                  'description':
+                      'Expose Hermes as an OpenAI-compatible HTTP API for tools like Open WebUI.',
+                  'enabled': true,
+                  'configured': true,
+                  'gateway_running': true,
+                  'state': 'pending_restart',
+                  'env_vars': [
+                    {'key': 'API_SERVER_ENABLED', 'required': false, 'is_set': true},
+                    {'key': 'API_SERVER_KEY', 'required': false, 'is_set': true},
+                    {'key': 'API_SERVER_PORT', 'required': false, 'is_set': true},
+                    {'key': 'API_SERVER_HOST', 'required': false, 'is_set': true},
+                  ],
+                },
+              ],
+            };
+          }
+          return baseOverride(method, path, query, body);
+        };
+        final profile = fixture.http.server.profile('client-work');
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: StudioLoadingFrame(
+              child: AdminAppConnectionsPage(
+                createSession: () => AppConnectionsSession(profile),
+                createPairingSession: () => MessagingPairingSession(profile),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final card = find.byKey(
+          const ValueKey('connection-messaging:api_server'),
+        );
+        expect(card, findsOneWidget);
+        expect(
+          find.descendant(of: card, matching: find.text('Restart needed')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: card, matching: find.text('Connecting')),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: card,
+            matching: find.text('4 credentials configured'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Needs attention'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

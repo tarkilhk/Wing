@@ -579,10 +579,13 @@ final class AppConnectionItem {
   }) {
     final home = platform.homeChannel?.displayLabel;
     final setCount = platform.configuredEnvCount;
-    final accountSummary = home != null && home.isNotEmpty
+    final err = platform.errorMessage?.trim();
+    final baseSummary = home != null && home.isNotEmpty
         ? 'Home channel · $home'
         : setCount > 0
         ? '$setCount ${setCount == 1 ? 'credential' : 'credentials'} configured'
+        : platform.relayExclusive
+        ? 'Via Team Gateway'
         : platform.disabledByRelay
         ? 'Managed by relay'
         : platform.description.isNotEmpty
@@ -590,35 +593,27 @@ final class AppConnectionItem {
         : platform.isConfiguredOrActive
         ? 'Configured'
         : 'Not configured';
-    final agentAccessSummary = platform.disabledByRelay
+    final accountSummary =
+        err != null && err.isNotEmpty && !platform.isReady
+        ? (baseSummary == 'Not configured' || baseSummary == 'Configured'
+              ? err
+              : '$baseSummary · $err')
+        : baseSummary;
+    final agentAccessSummary = platform.relayExclusive
+        ? 'Via Team Gateway for $profileName'
+        : platform.disabledByRelay
         ? 'Managed by relay for $profileName'
         : platform.enabled
         ? 'Enabled for $profileName'
         : 'Disabled for $profileName';
-    final (String statusLabel, AppConnectionStatusTone statusTone) = () {
-      if (platform.isConnected) {
-        return ('Connected', AppConnectionStatusTone.ready);
-      }
-      if (platform.hasError) {
-        return (
-          platform.errorMessage ?? 'Connection failed',
-          AppConnectionStatusTone.error,
-        );
-      }
-      if (platform.disabledByRelay) {
-        return ('Managed by relay', AppConnectionStatusTone.muted);
-      }
-      if (platform.configured && platform.enabled && !platform.gatewayRunning) {
-        return ('Gateway stopped', AppConnectionStatusTone.attention);
-      }
-      if (platform.configured && !platform.enabled) {
-        return ('Disabled', AppConnectionStatusTone.muted);
-      }
-      if (platform.configured && platform.enabled) {
-        return ('Connecting', AppConnectionStatusTone.muted);
-      }
-      return ('Not configured', AppConnectionStatusTone.muted);
-    }();
+    final statusLabel = platform.statusLabel;
+    final statusTone = switch (platform.statusTone) {
+      MessagingPlatformStatusTone.ready => AppConnectionStatusTone.ready,
+      MessagingPlatformStatusTone.attention =>
+        AppConnectionStatusTone.attention,
+      MessagingPlatformStatusTone.error => AppConnectionStatusTone.error,
+      MessagingPlatformStatusTone.muted => AppConnectionStatusTone.muted,
+    };
     return AppConnectionItem(
       id: 'messaging:${platform.id}',
       targetId: platform.id,
@@ -628,10 +623,8 @@ final class AppConnectionItem {
       agentAccessSummary: agentAccessSummary,
       statusLabel: statusLabel,
       statusTone: statusTone,
-      connected: platform.isConnected,
-      needsAttention:
-          platform.hasError ||
-          (platform.configured && platform.enabled && !platform.gatewayRunning),
+      connected: platform.isReady,
+      needsAttention: platform.needsAttention,
       description: platform.description.isEmpty ? null : platform.description,
     );
   }
