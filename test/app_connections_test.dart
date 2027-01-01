@@ -3726,6 +3726,799 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'deduplicates provider aliases across incomplete/configured/available/search, gates shared-with-default removal, and confirms self-owned removal with held progress and retry',
+    (tester) async {
+      final f = _ConnectionsFixture();
+      final baseSend = f.http.override!;
+      final defaultPool = <String, List<Map<String, dynamic>>>{
+        'anthropic': [
+          {
+            'index': 1,
+            'id': 'def-anth-1',
+            'label': 'ANTHROPIC_API_KEY',
+            'source': 'env:ANTHROPIC_API_KEY',
+            'auth_type': 'api_key',
+            'token_preview': '',
+          },
+        ],
+      };
+      final workPool = <String, List<Map<String, dynamic>>>{
+        'openai-api': [
+          {
+            'index': 1,
+            'id': 'work-oai-1',
+            'label': 'OPENAI_API_KEY',
+            'source': 'env:OPENAI_API_KEY',
+            'auth_type': 'api_key',
+            'token_preview': '',
+          },
+          {
+            'index': 2,
+            'id': 'work-oai-2',
+            'label': 'Backup OpenAI',
+            'source': 'manual',
+            'auth_type': 'api_key',
+            'token_preview': '',
+          },
+        ],
+        // OAuth-only empty-preview entry must NOT appear as Key needed.
+        'xai': [
+          {
+            'index': 1,
+            'id': 'work-xai-oauth',
+            'label': 'xAI OAuth',
+            'source': 'oauth',
+            'auth_type': 'oauth',
+            'has_refresh': true,
+            'token_preview': '',
+          },
+        ],
+      };
+      final openedKeys = <String>[];
+      final deleteRequests = <(String, String)>[];
+      Completer<void>? heldDelete;
+      var failNextDelete = false;
+
+      f.http.override = (method, path, query, body) async {
+        if (path == 'config' && method == 'GET') {
+          return {
+            'auth': {'inherit_default_logins': true},
+          };
+        }
+        if (path == 'env' && method == 'GET') {
+          return {
+            'ANTHROPIC_API_KEY': {
+              'is_set': false,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'anthropic',
+              'provider_label': 'Anthropic',
+              'is_password': true,
+              'provider_primary': true,
+            },
+            'ANTHROPIC_TOKEN': {
+              'is_set': false,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'anthropic',
+              'provider_label': 'Anthropic',
+              'is_password': true,
+              'provider_primary': false,
+            },
+            'CLAUDE_CODE_OAUTH_TOKEN': {
+              'is_set': false,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'anthropic',
+              'provider_label': 'Anthropic',
+              'is_password': true,
+              'provider_primary': false,
+            },
+            'OPENAI_API_KEY': {
+              'is_set': false,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'openai-api',
+              'provider_label': 'OpenAI API',
+              'is_password': true,
+              'provider_primary': true,
+            },
+            'GEMINI_API_KEY': {
+              'is_set': true,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'gemini',
+              'provider_label': 'Google Gemini',
+              'is_password': true,
+              'provider_primary': true,
+            },
+            'GOOGLE_API_KEY': {
+              'is_set': true,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'gemini',
+              'provider_label': 'Google Gemini',
+              'is_password': true,
+              'provider_primary': false,
+            },
+            'KIMI_API_KEY': {
+              'is_set': false,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'kimi-coding',
+              'provider_label': 'Kimi',
+              'is_password': true,
+              'provider_primary': true,
+            },
+            'MOONSHOT_API_KEY': {
+              'is_set': false,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'kimi-coding',
+              'provider_label': 'Kimi',
+              'is_password': true,
+              'provider_primary': false,
+            },
+            'XAI_API_KEY': {
+              'is_set': false,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'xai',
+              'provider_label': 'xAI',
+              'is_password': true,
+              'provider_primary': true,
+            },
+          };
+        }
+        if (path == 'credentials/pool' && method == 'GET') {
+          final targetProfile = query['profile'] ?? 'default';
+          final merged = <String, List<Map<String, dynamic>>>{};
+          if (targetProfile == 'default') {
+            for (final entry in defaultPool.entries) {
+              if (entry.value.isNotEmpty) merged[entry.key] = entry.value;
+            }
+          } else {
+            for (final entry in workPool.entries) {
+              if (entry.value.isNotEmpty) merged[entry.key] = entry.value;
+            }
+            for (final entry in defaultPool.entries) {
+              if (!merged.containsKey(entry.key) && entry.value.isNotEmpty) {
+                merged[entry.key] = entry.value;
+              }
+            }
+          }
+          return {
+            'providers': [
+              for (final entry in merged.entries)
+                {'provider': entry.key, 'entries': entry.value},
+            ],
+          };
+        }
+        if (path.startsWith('credentials/pool/') && method == 'DELETE') {
+          final targetProfile = query['profile'] ?? '';
+          deleteRequests.add((targetProfile, path));
+          if (heldDelete case final gate?) {
+            await gate.future;
+          }
+          if (failNextDelete) {
+            failNextDelete = false;
+            throw const DashboardHttpException(
+              409,
+              'credentials/pool',
+              responseDetail: 'Pool write temporarily unavailable',
+            );
+          }
+          final parts = path.split('/');
+          final provider = parts[2];
+          final idx = int.parse(parts[3]);
+          final targetMap = targetProfile == 'default' ? defaultPool : workPool;
+          targetMap[provider]?.removeAt(idx - 1);
+          return {'ok': true, 'provider': provider, 'count': 0};
+        }
+        return baseSend(method, path, query, body);
+      };
+
+      final profile = f.http.server.profile('client-work');
+      addTearDown(f.http.server.close);
+
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: AdminAppConnectionsPage(
+            createSession: () => AppConnectionsSession(profile),
+            createServiceKeysSession: () => ProviderInventorySession(
+              profile,
+              scope: ProviderInventoryScope.serviceKeys,
+            ),
+            createCredentialPoolSession: () => CredentialPoolSession(profile),
+            onOpenServiceKey: (_, key) async => openedKeys.add(key),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. All 3 Anthropic aliases collapse to ONE card keyed on the primary env var.
+      expect(
+        find.byKey(const ValueKey('attention-api-key-ANTHROPIC_API_KEY')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('attention-api-key-ANTHROPIC_TOKEN')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('attention-api-key-CLAUDE_CODE_OAUTH_TOKEN')),
+        findsNothing,
+      );
+      expect(find.text('Anthropic'), findsOneWidget);
+
+      // Shared-with-default entry clearly labels ownership and offers confirmed removal from default.
+      expect(find.text('Shared with default'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('attention-api-key-remove-ANTHROPIC_API_KEY')),
+        findsOneWidget,
+      );
+      expect(
+        find.byTooltip('Remove Anthropic from default'),
+        findsOneWidget,
+      );
+
+      // OAuth-only empty-preview pool entry (xAI) must NOT surface as Key needed.
+      expect(
+        find.byKey(const ValueKey('attention-api-key-XAI_API_KEY')),
+        findsNothing,
+      );
+
+      // Self-owned OpenAI API card shows Saved in client-work and offers remove.
+      expect(
+        find.byKey(const ValueKey('attention-api-key-OPENAI_API_KEY')),
+        findsOneWidget,
+      );
+      expect(find.text('Saved in client-work'), findsOneWidget);
+      final oaiRemove = find.byKey(
+        const ValueKey('attention-api-key-remove-OPENAI_API_KEY'),
+      );
+      final removeSize = tester.getSize(oaiRemove);
+      expect(removeSize.width, greaterThanOrEqualTo(48));
+      expect(removeSize.height, greaterThanOrEqualTo(48));
+      expect(
+        find.byTooltip('Remove OpenAI API from client-work'),
+        findsOneWidget,
+      );
+
+      // 2. Configured aliases (GEMINI_API_KEY + GOOGLE_API_KEY) and available
+      // aliases (KIMI_API_KEY + MOONSHOT_API_KEY) each collapse to ONE entry.
+      await tester.tap(
+        find.byKey(const ValueKey('connections-filter-providers')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('service-key-GEMINI_API_KEY')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('service-key-GOOGLE_API_KEY')),
+        findsNothing,
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('service-key-KIMI_API_KEY')),
+        120,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(
+        find.byKey(const ValueKey('service-key-KIMI_API_KEY')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('service-key-MOONSHOT_API_KEY')),
+        findsNothing,
+      );
+
+      // 3. Alias-specific search finds the canonical card without duplicates.
+      await tester.drag(find.byType(ListView).first, const Offset(0, 600));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'MOONSHOT_API_KEY');
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('service-key-KIMI_API_KEY')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('service-key-MOONSHOT_API_KEY')),
+        findsNothing,
+      );
+      await tester.enterText(find.byType(TextField).first, 'ANTHROPIC_TOKEN');
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('attention-api-key-ANTHROPIC_API_KEY')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Clear search'));
+      await tester.pumpAndSettle();
+
+      // 4. Tap remove on self-owned OpenAI API (2 entries): opens confirmation
+      // stating the exact confirmed entry count (not key editor).
+      await tester.tap(oaiRemove);
+      await tester.pumpAndSettle();
+      expect(openedKeys, isEmpty);
+      expect(find.text('Remove OpenAI API?'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'Removes 2 incomplete OpenAI API entries from client-work.',
+        ),
+        findsOneWidget,
+      );
+
+      // 5. Hold DELETE and confirm: dialog stays open with static reduced-motion
+      // progress ring, and repeat taps / Back are blocked.
+      heldDelete = Completer<void>();
+      failNextDelete = true;
+      final confirmButton = find.byTooltip('Remove from client-work');
+      await tester.tap(confirmButton);
+      await tester.pump();
+      // Let preflight GET complete so DELETE is held on highest index (2).
+      await tester.pump(const Duration(milliseconds: 20));
+
+      expect(find.text('Remove OpenAI API?'), findsOneWidget);
+      final progress = tester.widget<CircularProgressIndicator>(
+        find.byType(CircularProgressIndicator),
+      );
+      expect(progress.value, 0.75);
+      await tester.tap(confirmButton, warnIfMissed: false);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(find.text('Remove OpenAI API?'), findsOneWidget);
+      expect(deleteRequests, hasLength(1));
+      expect(deleteRequests.single, (
+        'client-work',
+        'credentials/pool/openai-api/2',
+      ));
+
+      // 6. Release with 409 failure: dialog stays open with inline error for retry.
+      heldDelete.complete();
+      heldDelete = null;
+      await tester.pumpAndSettle();
+      expect(find.text('Remove OpenAI API?'), findsOneWidget);
+      expect(
+        find.textContaining('Pool write temporarily unavailable'),
+        findsOneWidget,
+      );
+
+      // 7. Retry succeeds: dialog closes, snackbar confirms, card disappears.
+      await tester.tap(find.byTooltip('Remove from client-work'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove OpenAI API?'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('attention-api-key-OPENAI_API_KEY')),
+        findsNothing,
+      );
+      expect(find.text('OpenAI API removed from client-work.'), findsOneWidget);
+      // Let the first snackbar finish before triggering the second removal snackbar.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      // 8. Remove shared Anthropic directly from client-work via explicit default confirmation.
+      final anthRemove = find.byKey(
+        const ValueKey('attention-api-key-remove-ANTHROPIC_API_KEY'),
+      );
+      expect(anthRemove, findsOneWidget);
+      await tester.tap(anthRemove);
+      await tester.pumpAndSettle();
+      expect(find.text('Remove Anthropic from default?'), findsOneWidget);
+      expect(
+        find.textContaining('Any profiles that inherit from default'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Remove from default'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('attention-api-key-ANTHROPIC_API_KEY')),
+        findsNothing,
+      );
+      expect(find.text('Anthropic removed from default.'), findsOneWidget);
+      expect(deleteRequests.last, (
+        'default',
+        'credentials/pool/anthropic/1',
+      ));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'incomplete provider attention cards and confirmation dialog render cleanly at 320 dp / 200% text (${brightness.name})',
+      (tester) async {
+        final f = _ConnectionsFixture();
+        final baseSend = f.http.override!;
+        f.http.override = (method, path, query, body) async {
+          if (path == 'config' && method == 'GET') {
+            return {
+              'auth': {'inherit_default_logins': true},
+            };
+          }
+          if (path == 'env' && method == 'GET') {
+            return {
+              'ANTHROPIC_API_KEY': {
+                'is_set': false,
+                'channel_managed': false,
+                'category': 'provider',
+                'provider': 'anthropic',
+                'provider_label': 'Anthropic',
+                'is_password': true,
+                'provider_primary': true,
+              },
+              'OPENAI_API_KEY': {
+                'is_set': false,
+                'channel_managed': false,
+                'category': 'provider',
+                'provider': 'openai-api',
+                'provider_label': 'OpenAI API',
+                'is_password': true,
+                'provider_primary': true,
+              },
+            };
+          }
+          if (path == 'credentials/pool' && method == 'GET') {
+            final isDefault = (query['profile'] ?? 'default') == 'default';
+            return {
+              'providers': [
+                {
+                  'provider': 'anthropic',
+                  'entries': [
+                    {
+                      'index': 1,
+                      'id': 'def-anth',
+                      'label': 'ANTHROPIC_API_KEY',
+                      'token_preview': '',
+                    },
+                  ],
+                },
+                if (!isDefault)
+                  {
+                    'provider': 'openai-api',
+                    'entries': [
+                      {
+                        'index': 1,
+                        'id': 'own-oai',
+                        'label': 'OPENAI_API_KEY',
+                        'token_preview': '',
+                      },
+                    ],
+                  },
+              ],
+            };
+          }
+          return baseSend(method, path, query, body);
+        };
+
+        final profile = f.http.server.profile('client-work');
+        addTearDown(f.http.server.close);
+        await tester.binding.setSurfaceSize(const Size(320, 720));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(brightness),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(2.0)),
+              child: child!,
+            ),
+            home: AdminAppConnectionsPage(
+              createSession: () => AppConnectionsSession(profile),
+              createServiceKeysSession: () => ProviderInventorySession(
+                profile,
+                scope: ProviderInventoryScope.serviceKeys,
+              ),
+              createCredentialPoolSession: () => CredentialPoolSession(profile),
+              onOpenServiceKey: (_, _) async {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Shared with default'), findsOneWidget);
+        expect(
+          find.byKey(
+            const ValueKey('attention-api-key-remove-ANTHROPIC_API_KEY'),
+          ),
+          findsOneWidget,
+        );
+        await tester.scrollUntilVisible(
+          find.text('Saved in client-work'),
+          120,
+          scrollable: find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        expect(find.text('Saved in client-work'), findsOneWidget);
+        final oaiRemove = find.byKey(
+          const ValueKey('attention-api-key-remove-OPENAI_API_KEY'),
+        );
+        expect(oaiRemove, findsOneWidget);
+        await tester.ensureVisible(oaiRemove);
+        await tester.pumpAndSettle();
+        await tester.tap(oaiRemove);
+        await tester.pumpAndSettle();
+        expect(find.text('Remove OpenAI API?'), findsOneWidget);
+        expect(find.byTooltip('Remove from client-work'), findsOneWidget);
+        expect(find.byTooltip('Cancel'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'marks inherited OAuth and shared pool rows with 7/9 dashed borders and toggles visibility from the subheader without hiding hosted apps',
+    (tester) async {
+      final f = _ConnectionsFixture();
+      final baseSend = f.http.override!;
+      f.http.override = (method, path, query, body) async {
+        if (path == 'config' && method == 'GET') {
+          return {
+            'auth': {'inherit_default_logins': true},
+          };
+        }
+        if (path == 'providers/oauth' && method == 'GET') {
+          final isDefault = (query['profile'] ?? 'default') == 'default';
+          return {
+            'providers': [
+              {
+                'id': 'openai-codex',
+                'name': 'ChatGPT / Codex',
+                'flow': 'device_code',
+                'status': {
+                  'logged_in': true,
+                  'source_label': 'Codex',
+                  'inherited': !isDefault,
+                },
+              },
+              {
+                'id': 'claude-code',
+                'name': 'Claude Code',
+                'flow': 'external',
+                'status': {
+                  'logged_in': true,
+                  'source_label': 'Managed via CLI',
+                  'inherited': false,
+                },
+              },
+            ],
+          };
+        }
+        if (path == 'env' && method == 'GET') {
+          return {
+            'ANTHROPIC_API_KEY': {
+              'is_set': false,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'anthropic',
+              'provider_label': 'Anthropic',
+              'is_password': true,
+              'provider_primary': true,
+            },
+            'OPENAI_API_KEY': {
+              'is_set': false,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'openai-api',
+              'provider_label': 'OpenAI API',
+              'is_password': true,
+              'provider_primary': true,
+            },
+          };
+        }
+        if (path == 'credentials/pool' && method == 'GET') {
+          final isDefault = (query['profile'] ?? 'default') == 'default';
+          return {
+            'providers': [
+              {
+                'provider': 'anthropic',
+                'entries': [
+                  {
+                    'index': 1,
+                    'id': 'def-anth-1',
+                    'label': 'ANTHROPIC_API_KEY',
+                    'token_preview': '',
+                  },
+                ],
+              },
+              if (!isDefault)
+                {
+                  'provider': 'openai-api',
+                  'entries': [
+                    {
+                      'index': 1,
+                      'id': 'own-oai-1',
+                      'label': 'OPENAI_API_KEY',
+                      'token_preview': '',
+                    },
+                  ],
+                },
+            ],
+          };
+        }
+        return baseSend(method, path, query, body);
+      };
+
+      final profile = f.http.server.profile('client-work');
+      addTearDown(f.http.server.close);
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminAppConnectionsPage(
+            createSession: () => AppConnectionsSession(profile),
+            createServiceKeysSession: () => ProviderInventorySession(
+              profile,
+              scope: ProviderInventoryScope.serviceKeys,
+            ),
+            createCredentialPoolSession: () => CredentialPoolSession(profile),
+            onOpenServiceKey: (_, _) async {},
+            onOpenProvider: (_, _) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Subheader toggle appears in the AppBar with exact inherited count (2: Codex + Anthropic).
+      final toggle = find.byKey(
+        const ValueKey('connections-hide-inherited-toggle'),
+      );
+      expect(toggle, findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: toggle),
+        findsOneWidget,
+      );
+      expect(find.text('Hide inherited (2)'), findsOneWidget);
+
+      // Inherited cards show origin labels and dashed foreground painters; local cards do not.
+      expect(find.text('Shared with default'), findsOneWidget);
+      final codexCard = find.byKey(
+        const ValueKey('connection-provider:openai-codex'),
+      );
+      final claudeCard = find.byKey(
+        const ValueKey('connection-provider:claude-code'),
+      );
+      final anthCard = find.byKey(
+        const ValueKey('attention-api-key-ANTHROPIC_API_KEY'),
+      );
+      final oaiCard = find.byKey(
+        const ValueKey('attention-api-key-OPENAI_API_KEY'),
+      );
+      final dashedFrame = find.byKey(const ValueKey('inherited-dashed-frame'));
+      expect(anthCard, findsOneWidget);
+      expect(oaiCard, findsOneWidget);
+      expect(
+        find.ancestor(of: anthCard, matching: dashedFrame),
+        findsOneWidget,
+      );
+      expect(
+        find.ancestor(of: oaiCard, matching: dashedFrame),
+        findsNothing,
+      );
+      await tester.scrollUntilVisible(
+        codexCard,
+        140,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(find.text('Inherited from default'), findsOneWidget);
+      expect(codexCard, findsOneWidget);
+      expect(
+        find.ancestor(of: codexCard, matching: dashedFrame),
+        findsOneWidget,
+      );
+      await tester.scrollUntilVisible(
+        claudeCard,
+        140,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(claudeCard, findsOneWidget);
+      expect(
+        find.ancestor(of: claudeCard, matching: dashedFrame),
+        findsNothing,
+      );
+
+      // 2. Toggle Hide inherited: hides Codex & Anthropic, keeps Claude Code, OpenAI API & Gmail,
+      // and shows the quiet hidden banner with Show recovery.
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.text('client-work only'), findsOneWidget);
+      expect(codexCard, findsNothing);
+      expect(anthCard, findsNothing);
+      await tester.scrollUntilVisible(
+        claudeCard,
+        140,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(claudeCard, findsOneWidget);
+      await tester.drag(find.byType(ListView).first, const Offset(0, 600));
+      await tester.pumpAndSettle();
+      expect(oaiCard, findsOneWidget);
+
+      final showBtn = find.byKey(
+        const ValueKey('connections-show-inherited-button'),
+      );
+      await tester.scrollUntilVisible(
+        showBtn,
+        140,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(find.text('2 inherited connections hidden'), findsOneWidget);
+
+      // 3. Tapping Show restores inherited rows cleanly.
+      await tester.ensureVisible(showBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(showBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('Hide inherited (2)'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('connections-hidden-inherited-banner')),
+        findsNothing,
+      );
+
+      // 4. On default profile, the inherited toggle is omitted completely.
+      final defaultProfile = f.http.server.profile('default');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminAppConnectionsPage(
+            key: const ValueKey('default-no-inherited-toggle'),
+            createSession: () => AppConnectionsSession(defaultProfile),
+            createServiceKeysSession: () => ProviderInventorySession(
+              defaultProfile,
+              scope: ProviderInventoryScope.serviceKeys,
+            ),
+            createCredentialPoolSession: () =>
+                CredentialPoolSession(defaultProfile),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(toggle, findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _RaceIconServer implements ConnectionIconServer {

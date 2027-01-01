@@ -67,9 +67,14 @@ changed, review the latest settings with your draft still in place. Use
 
 Open **Connections** directly below search in Administration. **All** organizes
 your profile into uniform sections: **Needs attention** first (expired OAuth,
-incomplete API keys, failing MCP, or pending apps), the illustrated **Ready to
+incomplete API keys — collapsed once per provider with self-owned vs
+shared-with-default attribution and preflight-checked confirmed removal against
+their owning profile — failing MCP, or pending apps), the illustrated **Ready to
 try** carousel, **AI providers** (connected OAuth plans with inline quota bars
-alongside configured API-key providers), **Apps** (connected apps with
+alongside configured API-key providers; on non-`default` profiles, inherited
+OAuth providers and shared-with-`default` incomplete keys use a 7/9 dashed card
+outline with origin labels and can be toggled on/off via the subheader **Hide
+inherited** / **\<profile\> only** chip while keeping Hosted apps visible), **Apps** (connected apps with
 per-agent switches), **Messaging** (active channels as full-width cards), and
 **MCP & Tool keys** (configured MCP servers and stored tool keys). Every
 category header uses **See all** to open its dedicated tab, summarizes

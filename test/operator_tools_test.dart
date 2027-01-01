@@ -572,6 +572,760 @@ void main() {
       session.dispose();
       repo.close();
     });
+
+    test(
+      'distinguishes self-owned, shared-with-default (inherited/cloned), inherit_default_logins=false, and unknown ownership',
+      () async {
+        var inheritDefaultLogins = true;
+        var failDefaultRead = false;
+        var failConfigRead = false;
+        final defaultPool = <String, List<Map<String, dynamic>>>{
+          'anthropic': [
+            {
+              'index': 1,
+              'id': 'def111',
+              'label': 'ANTHROPIC_API_KEY',
+              'source': 'env:ANTHROPIC_API_KEY',
+              'auth_type': 'api_key',
+              'token_preview': '',
+            },
+          ],
+        };
+        final workOwnPool = <String, List<Map<String, dynamic>>>{
+          'openai-api': [
+            {
+              'index': 1,
+              'id': 'wrk111',
+              'label': 'OPENAI_API_KEY',
+              'source': 'env:OPENAI_API_KEY',
+              'auth_type': 'api_key',
+              'token_preview': '',
+            },
+            {
+              'index': 2,
+              'id': 'wrk222',
+              'label': 'Backup OpenAI',
+              'source': 'manual',
+              'auth_type': 'api_key',
+              'token_preview': '',
+            },
+          ],
+        };
+        final deleteCalls = <(String, String)>[];
+
+        Map<String, dynamic> buildPayload(String profile) {
+          final merged = <String, List<Map<String, dynamic>>>{};
+          if (profile == 'default') {
+            for (final entry in defaultPool.entries) {
+              if (entry.value.isNotEmpty) merged[entry.key] = entry.value;
+            }
+          } else {
+            for (final entry in workOwnPool.entries) {
+              if (entry.value.isNotEmpty) merged[entry.key] = entry.value;
+            }
+            if (inheritDefaultLogins) {
+              for (final entry in defaultPool.entries) {
+                if (!merged.containsKey(entry.key) && entry.value.isNotEmpty) {
+                  merged[entry.key] = entry.value;
+                }
+              }
+            }
+          }
+          return {
+            'providers': [
+              for (final entry in merged.entries)
+                {
+                  'provider': entry.key,
+                  'entries': [
+                    for (var i = 0; i < entry.value.length; i++)
+                      {...entry.value[i], 'index': i + 1},
+                  ],
+                },
+            ],
+          };
+        }
+
+        final repo = _buildRepo(
+          onRequest: (method, endpoint, query, body) async {
+            if (endpoint == 'config') {
+              if (failConfigRead) {
+                throw const DashboardHttpException(500, 'config');
+              }
+              return {
+                'auth': {'inherit_default_logins': inheritDefaultLogins},
+              };
+            }
+            expect(endpoint, 'credentials/pool');
+            final profile = query['profile'] ?? 'default';
+            if (profile == 'default' && failDefaultRead) {
+              throw const DashboardHttpException(500, 'credentials/pool');
+            }
+            return buildPayload(profile);
+          },
+          onMutation:
+              (method, endpoint, query, body, canDispatch, onDispatched) async {
+                onDispatched();
+                expect(method, 'DELETE');
+                final profile = query['profile']!;
+                deleteCalls.add((profile, endpoint));
+                final parts = endpoint.split('/');
+                final provider = parts[2];
+                final idx = int.parse(parts[3]);
+                final targetMap = profile == 'default'
+                    ? defaultPool
+                    : workOwnPool;
+                final list = targetMap[provider];
+                if (list == null || idx < 1 || idx > list.length) {
+                  throw const DashboardHttpException(404, 'credentials/pool');
+                }
+                list.removeAt(idx - 1);
+                return {'ok': true, 'provider': provider, 'count': list.length};
+              },
+        );
+
+        final session = CredentialPoolSession(repo.profile('client-work'));
+        await session.refresh();
+
+        // Matching default entry while inheritance is enabled -> sharedWithDefault.
+        // Targeting client-work is refused, while explicitly targeting default succeeds!
+        expect(
+          session.ownershipFor('anthropic'),
+          CredentialPoolOwnership.sharedWithDefault,
+        );
+        expect(session.canRemoveIncompleteProvider('anthropic'), isTrue);
+        expect(session.removalTargetProfileFor('anthropic'), 'default');
+        final wrongTargetRefusal = await session.removeIncompleteProvider(
+          'anthropic',
+          expectedEntries: session.snapshot.entriesFor('anthropic'),
+        );
+        expect(wrongTargetRefusal.succeeded, isFalse);
+        expect(wrongTargetRefusal.message, contains('default'));
+        expect(deleteCalls, isEmpty);
+
+        // Explicitly removing shared Anthropic from default clears both default and client-work.
+        final sharedRemoved = await session.removeIncompleteProvider(
+          'anthropic',
+          expectedEntries: session.snapshot.entriesFor('anthropic'),
+          targetProfile: 'default',
+        );
+        expect(sharedRemoved.status, IncompleteProviderRemovalStatus.removed);
+        expect(deleteCalls, [('default', 'credentials/pool/anthropic/1')]);
+        expect(defaultPool['anthropic'], isEmpty);
+        expect(session.snapshot.entriesFor('anthropic'), isEmpty);
+
+        // Re-seed default Anthropic for the remaining clone/unknown assertions.
+        defaultPool['anthropic'] = [
+          {
+            'index': 1,
+            'id': 'def111',
+            'label': 'ANTHROPIC_API_KEY',
+            'source': 'env:ANTHROPIC_API_KEY',
+            'auth_type': 'api_key',
+            'token_preview': '',
+          },
+        ];
+        deleteCalls.clear();
+
+        // Self-owned OpenAI API on client-work -> deletes highest index first.
+        expect(
+          session.ownershipFor('openai-api'),
+          CredentialPoolOwnership.selfOwned,
+        );
+        expect(session.canRemoveIncompleteProvider('openai-api'), isTrue);
+        final oaiResult = await session.removeIncompleteProvider(
+          'openai-api',
+          expectedEntries: session.snapshot.entriesFor('openai-api'),
+        );
+        expect(oaiResult.status, IncompleteProviderRemovalStatus.removed);
+        expect(deleteCalls, [
+          ('client-work', 'credentials/pool/openai-api/2'),
+          ('client-work', 'credentials/pool/openai-api/1'),
+        ]);
+        expect(session.snapshot.entriesFor('openai-api'), isEmpty);
+
+        // Cloned profile (same entry ID as default) with inherit_default_logins=false -> selfOwned!
+        deleteCalls.clear();
+        workOwnPool['anthropic'] = [
+          Map<String, dynamic>.of(defaultPool['anthropic']!.single),
+        ];
+        inheritDefaultLogins = false;
+        await session.refresh();
+        expect(
+          session.ownershipFor('anthropic'),
+          CredentialPoolOwnership.selfOwned,
+        );
+        expect(session.canRemoveIncompleteProvider('anthropic'), isTrue);
+        final cloneResult = await session.removeIncompleteProvider(
+          'anthropic',
+          expectedEntries: session.snapshot.entriesFor('anthropic'),
+        );
+        expect(cloneResult.status, IncompleteProviderRemovalStatus.removed);
+        expect(deleteCalls, [('client-work', 'credentials/pool/anthropic/1')]);
+        // Default pool was untouched!
+        expect(defaultPool['anthropic'], hasLength(1));
+
+        // Failed default pool or config read while entries match default -> unknown (withheld).
+        deleteCalls.clear();
+        inheritDefaultLogins = true;
+        failDefaultRead = true;
+        await session.refresh();
+        expect(
+          session.ownershipFor('anthropic'),
+          CredentialPoolOwnership.unknown,
+        );
+        expect(session.canRemoveIncompleteProvider('anthropic'), isFalse);
+        final unknownRefusal = await session.removeIncompleteProvider(
+          'anthropic',
+          expectedEntries: session.snapshot.entriesFor('anthropic'),
+        );
+        expect(unknownRefusal.succeeded, isFalse);
+        expect(deleteCalls, isEmpty);
+
+        failDefaultRead = false;
+        failConfigRead = true;
+        await session.refresh();
+        expect(
+          session.ownershipFor('anthropic'),
+          CredentialPoolOwnership.unknown,
+        );
+        expect(session.canRemoveIncompleteProvider('anthropic'), isFalse);
+
+        session.dispose();
+        repo.close();
+      },
+    );
+
+    test(
+      'preflight aborts if a valid key or unexpected entry appears, handles partial delete retry, and reports local shadow exposure cleanly',
+      () async {
+        final defaultPool = <String, List<Map<String, dynamic>>>{
+          'anthropic': [
+            {
+              'index': 1,
+              'id': 'def111',
+              'label': 'ANTHROPIC_API_KEY',
+              'source': 'env:ANTHROPIC_API_KEY',
+              'auth_type': 'api_key',
+              'token_preview': '',
+            },
+          ],
+        };
+        final workOwnPool = <String, List<Map<String, dynamic>>>{
+          'anthropic': [
+            {
+              'index': 1,
+              'id': 'wrk-shadow-1',
+              'label': 'ANTHROPIC_API_KEY',
+              'source': 'env:ANTHROPIC_API_KEY',
+              'auth_type': 'api_key',
+              'token_preview': '',
+            },
+          ],
+          'openai-api': [
+            {
+              'index': 1,
+              'id': 'wrk-oai-1',
+              'label': 'OPENAI_API_KEY',
+              'source': 'env:OPENAI_API_KEY',
+              'auth_type': 'api_key',
+              'token_preview': '',
+            },
+            {
+              'index': 2,
+              'id': 'wrk-oai-2',
+              'label': 'Backup OpenAI',
+              'source': 'manual',
+              'auth_type': 'api_key',
+              'token_preview': '',
+            },
+          ],
+        };
+        final deleteCalls = <(String, String)>[];
+        var failIndex1Once = true;
+
+        final repo = _buildRepo(
+          onRequest: (method, endpoint, query, body) async {
+            if (endpoint == 'config') {
+              return {
+                'auth': {'inherit_default_logins': true},
+              };
+            }
+            final profile = query['profile'] ?? 'default';
+            final merged = <String, List<Map<String, dynamic>>>{};
+            if (profile == 'default') {
+              for (final e in defaultPool.entries) {
+                if (e.value.isNotEmpty) merged[e.key] = e.value;
+              }
+            } else {
+              for (final e in workOwnPool.entries) {
+                if (e.value.isNotEmpty) merged[e.key] = e.value;
+              }
+              for (final e in defaultPool.entries) {
+                if (!merged.containsKey(e.key) && e.value.isNotEmpty) {
+                  merged[e.key] = e.value;
+                }
+              }
+            }
+            return {
+              'providers': [
+                for (final e in merged.entries)
+                  {
+                    'provider': e.key,
+                    'entries': [
+                      for (var i = 0; i < e.value.length; i++)
+                        {...e.value[i], 'index': i + 1},
+                    ],
+                  },
+              ],
+            };
+          },
+          onMutation:
+              (method, endpoint, query, body, canDispatch, onDispatched) async {
+                onDispatched();
+                final profile = query['profile']!;
+                deleteCalls.add((profile, endpoint));
+                final parts = endpoint.split('/');
+                final provider = parts[2];
+                final idx = int.parse(parts[3]);
+                if (provider == 'openai-api' && idx == 1 && failIndex1Once) {
+                  failIndex1Once = false;
+                  throw const DashboardHttpException(
+                    409,
+                    'credentials/pool',
+                    responseDetail: 'Pool locked; retry shortly',
+                  );
+                }
+                workOwnPool[provider]?.removeAt(idx - 1);
+                return {'ok': true, 'provider': provider};
+              },
+        );
+
+        final session = CredentialPoolSession(repo.profile('client-work'));
+        await session.refresh();
+
+        // 1. Local shadow removal exposes default's entry -> removedLocalShadow (not a failure).
+        expect(
+          session.ownershipFor('anthropic'),
+          CredentialPoolOwnership.selfOwned,
+        );
+        final shadowRes = await session.removeIncompleteProvider(
+          'anthropic',
+          expectedEntries: session.snapshot.entriesFor('anthropic'),
+        );
+        expect(
+          shadowRes.status,
+          IncompleteProviderRemovalStatus.removedLocalShadow,
+        );
+        expect(shadowRes.message, contains('Removed from client-work'));
+        expect(
+          session.ownershipFor('anthropic'),
+          CredentialPoolOwnership.sharedWithDefault,
+        );
+
+        // 2. Partial deletion followed by retry re-reads live pool and deletes only remaining index 1.
+        deleteCalls.clear();
+        final confirmedOai = session.snapshot.entriesFor('openai-api');
+        final firstTry = await session.removeIncompleteProvider(
+          'openai-api',
+          expectedEntries: confirmedOai,
+        );
+        expect(firstTry.status, IncompleteProviderRemovalStatus.failed);
+        expect(deleteCalls, [
+          ('client-work', 'credentials/pool/openai-api/2'),
+          ('client-work', 'credentials/pool/openai-api/1'),
+        ]);
+        deleteCalls.clear();
+        final retryTry = await session.removeIncompleteProvider(
+          'openai-api',
+          expectedEntries: confirmedOai,
+        );
+        expect(retryTry.status, IncompleteProviderRemovalStatus.removed);
+        expect(deleteCalls, [('client-work', 'credentials/pool/openai-api/1')]);
+
+        // 3. Preflight aborts before DELETE if a newly valid key replaces the stale entry.
+        deleteCalls.clear();
+        workOwnPool['deepseek'] = [
+          {
+            'index': 1,
+            'id': 'ds-1',
+            'label': 'DEEPSEEK_API_KEY',
+            'source': 'env:DEEPSEEK_API_KEY',
+            'auth_type': 'api_key',
+            'token_preview': '',
+          },
+        ];
+        await session.refresh();
+        final staleDeepseek = session.snapshot.entriesFor('deepseek');
+        // Concurrently, user saves a real key on another device!
+        workOwnPool['deepseek'] = [
+          {
+            'index': 1,
+            'id': 'ds-1',
+            'label': 'DEEPSEEK_API_KEY',
+            'source': 'env:DEEPSEEK_API_KEY',
+            'auth_type': 'api_key',
+            'token_preview': 'sk-ds…9999',
+          },
+        ];
+        final aborted = await session.removeIncompleteProvider(
+          'deepseek',
+          expectedEntries: staleDeepseek,
+        );
+        expect(aborted.status, IncompleteProviderRemovalStatus.failed);
+        expect(aborted.message, contains('changed'));
+        expect(deleteCalls, isEmpty);
+
+        session.dispose();
+        repo.close();
+      },
+    );
+
+    test(
+      'excludes OAuth and refresh-token entries in mixed pools and revalidates between multi-entry DELETE calls',
+      () async {
+        final workOwnPool = <String, List<Map<String, dynamic>>>{
+          'anthropic': [
+            {
+              'index': 1,
+              'id': 'oauth-1',
+              'label': 'Anthropic OAuth',
+              'source': 'hermes_pkce',
+              'auth_type': 'oauth',
+              'has_refresh': true,
+              'token_preview': '',
+            },
+            {
+              'index': 2,
+              'id': 'api-stale-2',
+              'label': 'ANTHROPIC_API_KEY',
+              'source': 'env:ANTHROPIC_API_KEY',
+              'auth_type': 'api_key',
+              'has_refresh': false,
+              'token_preview': '',
+            },
+          ],
+          'openai-api': [
+            {
+              'index': 1,
+              'id': 'oai-1',
+              'label': 'OPENAI_API_KEY',
+              'source': 'env:OPENAI_API_KEY',
+              'auth_type': 'api_key',
+              'token_preview': '',
+            },
+            {
+              'index': 2,
+              'id': 'oai-2',
+              'label': 'Backup OpenAI',
+              'source': 'manual',
+              'auth_type': 'api_key',
+              'token_preview': '',
+            },
+          ],
+        };
+        final deleteCalls = <(String, String)>[];
+
+        final repo = _buildRepo(
+          onRequest: (method, endpoint, query, body) async {
+            if (endpoint == 'config') {
+              return {
+                'auth': {'inherit_default_logins': false},
+              };
+            }
+            return {
+              'providers': [
+                for (final e in workOwnPool.entries)
+                  if (e.value.isNotEmpty)
+                    {
+                      'provider': e.key,
+                      'entries': [
+                        for (var i = 0; i < e.value.length; i++)
+                          {...e.value[i], 'index': i + 1},
+                      ],
+                    },
+              ],
+            };
+          },
+          onMutation:
+              (method, endpoint, query, body, canDispatch, onDispatched) async {
+                onDispatched();
+                final profile = query['profile']!;
+                deleteCalls.add((profile, endpoint));
+                final parts = endpoint.split('/');
+                final provider = parts[2];
+                final idx = int.parse(parts[3]);
+                workOwnPool[provider]!.removeAt(idx - 1);
+                // Simulate another client saving a valid key at index 1 while
+                // index 2 was being deleted!
+                if (provider == 'openai-api' && idx == 2) {
+                  workOwnPool['openai-api']![0] = {
+                    'index': 1,
+                    'id': 'oai-1',
+                    'label': 'OPENAI_API_KEY',
+                    'source': 'env:OPENAI_API_KEY',
+                    'auth_type': 'api_key',
+                    'token_preview': 'sk-proj…9999',
+                  };
+                }
+                return {'ok': true, 'provider': provider};
+              },
+        );
+
+        final session = CredentialPoolSession(repo.profile('client-work'));
+        await session.refresh();
+
+        // 1. Passing an OAuth/refresh entry is refused without dispatching DELETE.
+        final allAnth = session.snapshot.entriesFor('anthropic');
+        final oauthRefused = await session.removeIncompleteProvider(
+          'anthropic',
+          expectedEntries: allAnth,
+        );
+        expect(oauthRefused.status, IncompleteProviderRemovalStatus.failed);
+        expect(deleteCalls, isEmpty);
+
+        // 2. Passing only the incomplete API-key entry deletes index 2 and preserves OAuth index 1.
+        final apiOnly = allAnth.where((e) => e.isIncompleteApiKey).toList();
+        expect(apiOnly, hasLength(1));
+        final mixedOk = await session.removeIncompleteProvider(
+          'anthropic',
+          expectedEntries: apiOnly,
+        );
+        expect(mixedOk.status, IncompleteProviderRemovalStatus.removed);
+        expect(deleteCalls, [('client-work', 'credentials/pool/anthropic/2')]);
+        expect(workOwnPool['anthropic'], hasLength(1));
+        expect(workOwnPool['anthropic']!.single['id'], 'oauth-1');
+
+        // 3. Multi-entry batch revalidates BEFORE the second DELETE and aborts
+        // when index 1 is concurrently replaced with a valid key.
+        deleteCalls.clear();
+        final confirmedOai = session.snapshot.entriesFor('openai-api');
+        expect(confirmedOai, hasLength(2));
+        final midBatchAbort = await session.removeIncompleteProvider(
+          'openai-api',
+          expectedEntries: confirmedOai,
+        );
+        expect(midBatchAbort.status, IncompleteProviderRemovalStatus.failed);
+        expect(midBatchAbort.message, contains('changed'));
+        // Only index 2 was deleted; index 1 (now valid) was NEVER deleted!
+        expect(deleteCalls, [('client-work', 'credentials/pool/openai-api/2')]);
+        expect(workOwnPool['openai-api'], hasLength(1));
+        expect(
+          workOwnPool['openai-api']!.single['token_preview'],
+          'sk-proj…9999',
+        );
+
+        session.dispose();
+        repo.close();
+      },
+    );
+
+    test(
+      'routes shared API key in a mixed pool (with extra profile-local OAuth row) to default without touching OAuth',
+      () async {
+        final defaultPool = <String, List<Map<String, dynamic>>>{
+          'anthropic': [
+            {
+              'index': 1,
+              'id': 'shared-api-1',
+              'label': 'ANTHROPIC_API_KEY',
+              'source': 'env:ANTHROPIC_API_KEY',
+              'auth_type': 'api_key',
+              'has_refresh': false,
+              'token_preview': '',
+            },
+          ],
+        };
+        final workEffectivePool = <String, List<Map<String, dynamic>>>{
+          'anthropic': [
+            // Shared incomplete API key also in default
+            {
+              'index': 1,
+              'id': 'shared-api-1',
+              'label': 'ANTHROPIC_API_KEY',
+              'source': 'env:ANTHROPIC_API_KEY',
+              'auth_type': 'api_key',
+              'has_refresh': false,
+              'token_preview': '',
+            },
+            // Extra profile-hydrated OAuth credential makes counts differ (2 vs 1)
+            {
+              'index': 2,
+              'id': 'work-oauth-2',
+              'label': 'Claude OAuth',
+              'source': 'hermes_pkce',
+              'auth_type': 'oauth',
+              'has_refresh': true,
+              'token_preview': '',
+            },
+          ],
+        };
+        final deleteCalls = <(String, String)>[];
+
+        final repo = _buildRepo(
+          onRequest: (method, endpoint, query, body) async {
+            if (endpoint == 'config') {
+              return {
+                'auth': {'inherit_default_logins': true},
+              };
+            }
+            final profile = query['profile'] ?? 'default';
+            final source = profile == 'default'
+                ? defaultPool
+                : workEffectivePool;
+            return {
+              'providers': [
+                for (final e in source.entries)
+                  if (e.value.isNotEmpty)
+                    {'provider': e.key, 'entries': e.value},
+              ],
+            };
+          },
+          onMutation:
+              (method, endpoint, query, body, canDispatch, onDispatched) async {
+                onDispatched();
+                final profile = query['profile']!;
+                deleteCalls.add((profile, endpoint));
+                if (profile == 'default') {
+                  defaultPool['anthropic']!.clear();
+                  // Simulate inherited entry disappearing while profile-local OAuth remains.
+                  workEffectivePool['anthropic'] = [
+                    workEffectivePool['anthropic']![1],
+                  ];
+                }
+                return {'ok': true};
+              },
+        );
+
+        final session = CredentialPoolSession(repo.profile('client-work'));
+        await session.refresh();
+
+        final apiCandidates = session.snapshot
+            .entriesFor('anthropic')
+            .where((e) => !e.isOAuth && !e.hasRefresh)
+            .toList();
+        expect(apiCandidates, hasLength(1));
+        expect(
+          session.ownershipFor('anthropic', candidates: apiCandidates),
+          CredentialPoolOwnership.sharedWithDefault,
+        );
+        expect(
+          session.removalTargetProfileFor('anthropic', candidates: apiCandidates),
+          'default',
+        );
+
+        // Targeting client-work is refused (never deletes shared entry locally).
+        final refused = await session.removeIncompleteProvider(
+          'anthropic',
+          expectedEntries: apiCandidates,
+        );
+        expect(refused.status, IncompleteProviderRemovalStatus.failed);
+        expect(deleteCalls, isEmpty);
+
+        // Explicitly targeting default removes only default's API key and preserves work's OAuth row.
+        final removed = await session.removeIncompleteProvider(
+          'anthropic',
+          expectedEntries: apiCandidates,
+          targetProfile: 'default',
+        );
+        expect(removed.status, IncompleteProviderRemovalStatus.removed);
+        expect(deleteCalls, [('default', 'credentials/pool/anthropic/1')]);
+        expect(workEffectivePool['anthropic'], hasLength(1));
+        expect(workEffectivePool['anthropic']!.single['id'], 'work-oauth-2');
+
+        session.dispose();
+        repo.close();
+      },
+    );
+
+    test(
+      'fails truthfully when a shared default row appears alongside a still-present confirmed local row mid-batch',
+      () async {
+        final defaultPool = <String, List<Map<String, dynamic>>>{
+          'openai-api': [
+            {
+              'index': 1,
+              'id': 'def-shared-1',
+              'label': 'OPENAI_API_KEY',
+              'source': 'env:OPENAI_API_KEY',
+              'auth_type': 'api_key',
+              'token_preview': '',
+            },
+          ],
+        };
+        final workPool = <String, List<Map<String, dynamic>>>{
+          'openai-api': [
+            {
+              'index': 1,
+              'id': 'wrk-local-1',
+              'label': 'OPENAI_API_KEY',
+              'source': 'env:OPENAI_API_KEY',
+              'auth_type': 'api_key',
+              'token_preview': '',
+            },
+            {
+              'index': 2,
+              'id': 'wrk-local-2',
+              'label': 'Backup OpenAI',
+              'source': 'manual',
+              'auth_type': 'api_key',
+              'token_preview': '',
+            },
+          ],
+        };
+        final deleteCalls = <(String, String)>[];
+
+        final repo = _buildRepo(
+          onRequest: (method, endpoint, query, body) async {
+            if (endpoint == 'config') {
+              return {
+                'auth': {'inherit_default_logins': true},
+              };
+            }
+            final profile = query['profile'] ?? 'default';
+            final source = profile == 'default' ? defaultPool : workPool;
+            return {
+              'providers': [
+                for (final e in source.entries)
+                  {
+                    'provider': e.key,
+                    'entries': [
+                      for (var i = 0; i < e.value.length; i++)
+                        {...e.value[i], 'index': i + 1},
+                    ],
+                  },
+              ],
+            };
+          },
+          onMutation:
+              (method, endpoint, query, body, canDispatch, onDispatched) async {
+                onDispatched();
+                deleteCalls.add((query['profile']!, endpoint));
+                // Delete wrk-local-2, and concurrently a shared default entry
+                // appears alongside the still-present confirmed wrk-local-1.
+                workPool['openai-api'] = [
+                  workPool['openai-api']![0],
+                  defaultPool['openai-api']![0],
+                ];
+                return {'ok': true};
+              },
+        );
+
+        final session = CredentialPoolSession(repo.profile('client-work'));
+        await session.refresh();
+        final confirmed = session.snapshot.entriesFor('openai-api');
+        expect(confirmed, hasLength(2));
+
+        final res = await session.removeIncompleteProvider(
+          'openai-api',
+          expectedEntries: confirmed,
+        );
+        expect(res.status, IncompleteProviderRemovalStatus.failed);
+        expect(deleteCalls, [('client-work', 'credentials/pool/openai-api/2')]);
+
+        session.dispose();
+        repo.close();
+      },
+    );
   });
 
   group('ProfileArchiveSession', () {

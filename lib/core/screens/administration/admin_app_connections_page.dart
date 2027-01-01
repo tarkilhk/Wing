@@ -120,6 +120,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     for (final filter in AppConnectionsFilter.values) filter: GlobalKey(),
   };
   double? _overviewScrollOffset;
+  bool _hideInherited = false;
   late final ValueNotifier<DateTime> _clock = ValueNotifier(widget.now());
   Timer? _countdownTimer;
 
@@ -524,39 +525,175 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
       }
     }
 
-    final setModelProviders = modelFields.where((f) => f.isSet).toList();
-    final unsetModelProviders = modelFields.where((f) => !f.isSet).toList();
     final setToolKeys = toolFields.where((f) => f.isSet).toList();
     final unsetToolKeys = toolFields.where((f) => !f.isSet).toList();
 
-    // Detect stale/incomplete pool entries (e.g., OPENAI_API_KEY listed in the
-    // pool with empty preview while OPENAI_API_KEY env var is not set).
-    final incompleteApiProviders = <ProviderEnvironmentField>[];
-    for (final field in unsetModelProviders) {
+    // Collapse alias env vars (e.g. ANTHROPIC_API_KEY / ANTHROPIC_TOKEN /
+    // CLAUDE_CODE_OAUTH_TOKEN) once per canonical provider slug across
+    // configured, incomplete, available, and search views while retaining
+    // every alias for search matching.
+    final groupedBySlug = <String, List<ProviderEnvironmentField>>{};
+    final fieldsWithoutSlug = <ProviderEnvironmentField>[];
+    for (final field in modelFields) {
       final slug = field.canonicalProviderSlug;
-      if (slug.isEmpty) continue;
-      final pooled = poolByProvider[slug];
-      if (pooled != null &&
-          pooled.isNotEmpty &&
-          pooled.every((e) => e.keyPreview.isEmpty)) {
-        incompleteApiProviders.add(field);
+      if (slug.isEmpty) {
+        fieldsWithoutSlug.add(field);
+      } else {
+        (groupedBySlug[slug] ??= []).add(field);
       }
     }
-    final incompleteKeys = {for (final f in incompleteApiProviders) f.key};
+
+    ProviderEnvironmentField pickRepresentative(
+      List<ProviderEnvironmentField> group,
+    ) {
+      final setFields = group.where((f) => f.isSet).toList();
+      if (setFields.isNotEmpty) {
+        return setFields.where((f) => f.providerPrimary).firstOrNull ??
+            setFields.first;
+      }
+      return group.where((f) => f.providerPrimary).firstOrNull ?? group.first;
+    }
+
+    final canonicalModelProviders = <_CanonicalModelProvider>[];
+    final setModelProviders = <ProviderEnvironmentField>[];
+    final unsetModelProviders = <ProviderEnvironmentField>[];
+    final incompleteApiProviders = <_IncompleteApiProvider>[];
+
+    for (final entry in groupedBySlug.entries) {
+      final slug = entry.key;
+      final group = entry.value;
+      final representative = pickRepresentative(group);
+      canonicalModelProviders.add(
+        _CanonicalModelProvider(field: representative, aliases: group),
+      );
+      if (representative.isSet) {
+        setModelProviders.add(representative);
+        continue;
+      }
+      final pooled = poolByProvider[slug];
+      final apiKeyEntries = pooled == null
+          ? const <CredentialPoolEntry>[]
+          : pooled.where((e) => !e.isOAuth && !e.hasRefresh).toList();
+      if (apiKeyEntries.isNotEmpty &&
+          apiKeyEntries.every((e) => e.isIncompleteApiKey)) {
+        final ownership =
+            _poolSession?.ownershipFor(slug, candidates: apiKeyEntries) ??
+            CredentialPoolOwnership.unknown;
+        final ownerProfile =
+            _poolSession?.removalTargetProfileFor(
+              slug,
+              candidates: apiKeyEntries,
+            ) ??
+            _session.profileName;
+        incompleteApiProviders.add(
+          _IncompleteApiProvider(
+            field: representative,
+            providerSlug: slug,
+            entries: List<CredentialPoolEntry>.unmodifiable(apiKeyEntries),
+            ownership: ownership,
+            ownerProfile: ownerProfile,
+          ),
+        );
+      } else {
+        unsetModelProviders.add(representative);
+      }
+    }
+
+    for (final field in fieldsWithoutSlug) {
+      canonicalModelProviders.add(
+        _CanonicalModelProvider(field: field, aliases: [field]),
+      );
+      if (field.isSet) {
+        setModelProviders.add(field);
+      } else {
+        unsetModelProviders.add(field);
+      }
+    }
 
     return _ConnectionCatalogView(
       poolByProvider: poolByProvider,
       setModelProviders: setModelProviders,
-      unsetModelProviders: unsetModelProviders
-          .where((f) => !incompleteKeys.contains(f.key))
-          .toList(),
+      unsetModelProviders: unsetModelProviders,
       incompleteApiProviders: incompleteApiProviders,
       setToolKeys: setToolKeys,
       unsetToolKeys: unsetToolKeys,
-      allModelProviders: modelFields,
+      canonicalModelProviders: canonicalModelProviders,
       allToolKeys: toolFields,
     );
   }
+
+  Future<void> _removeIncompleteApiProvider(
+    _IncompleteApiProvider item,
+  ) async {
+    final pool = _poolSession;
+    if (pool == null || pool.mutating || !item.canRemove) return;
+    final name = item.field.displayName;
+    final target = item.ownerProfile;
+    final count = item.entries.length;
+    final entryPhrase = count == 1
+        ? 'this incomplete $name entry'
+        : '$count incomplete $name entries';
+    final pronoun = count == 1 ? 'it' : 'them';
+    final String title;
+    final String detail;
+    final String progressLabel;
+    if (item.isSharedWithDefault) {
+      title = 'Remove $name from default?';
+      detail =
+          'Removes $entryPhrase from default (shared with ${_session.profileName}). Any profiles that inherit from default will also stop showing $pronoun. You can add a key again later.';
+      progressLabel = 'Removing $name from default';
+    } else if (target == 'default') {
+      title = 'Remove $name?';
+      detail =
+          'Removes $entryPhrase from default. Profiles that inherit from default will also stop showing $pronoun. You can add a key again later.';
+      progressLabel = 'Removing $name';
+    } else {
+      title = 'Remove $name?';
+      detail =
+          'Removes $entryPhrase from $target. You can add a key again later.';
+      progressLabel = 'Removing $name';
+    }
+    final outcome = await adminConfirmAction<IncompleteProviderRemovalResult>(
+      context,
+      title,
+      detail,
+      action: 'Remove from $target',
+      actionIcon: Icons.delete_outline,
+      destructive: true,
+      progressLabel: progressLabel,
+      onConfirm: () async {
+        final result = await pool.removeIncompleteProvider(
+          item.providerSlug,
+          expectedEntries: item.entries,
+          targetProfile: target,
+        );
+        return result.succeeded
+            ? AdminActionResult.completed(result)
+            : AdminActionResult.failed(
+                result.message ?? 'Could not remove incomplete entry.',
+              );
+      },
+    );
+    if (outcome != null && outcome.succeeded && mounted) {
+      adminMessage(
+        context,
+        outcome.message ?? '$name removed from $target.',
+      );
+    }
+  }
+
+  Widget _buildApiKeyAttentionCard(_IncompleteApiProvider item) =>
+      _ApiKeyAttentionCard(
+        item: item,
+        profileName: _session.profileName,
+        onTap: widget.onOpenServiceKey == null
+            ? null
+            : () => unawaited(_openServiceKey(item.field.key)),
+        onRemove:
+            _poolSession == null || _poolSession!.mutating || !item.canRemove
+            ? null
+            : () => unawaited(_removeIncompleteApiProvider(item)),
+      );
 
   @override
   Widget build(BuildContext context) => ConnectionCustomIconScope(
@@ -574,15 +711,78 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
       final onAccent = Theme.of(context).colorScheme.onPrimary;
       final query = state.query.trim();
       final isSearching = query.isNotEmpty;
+      final isDefaultProfile = _session.profileName == 'default';
+      final totalInheritedCount = isDefaultProfile
+          ? 0
+          : state.items.where((i) => i.inheritedFromDefault).length +
+                catalog.incompleteApiProviders
+                    .where((i) => i.isSharedWithDefault)
+                    .length;
+      final hideInherited = !isDefaultProfile && _hideInherited;
+      final showInheritedToggle =
+          !isDefaultProfile && (totalInheritedCount > 0 || _hideInherited);
+      final visibleItems = hideInherited
+          ? state.items.where((i) => !i.inheritedFromDefault).toList()
+          : state.items;
+      final visibleIncompleteApiProviders = hideInherited
+          ? catalog.incompleteApiProviders
+                .where((i) => !i.isSharedWithDefault)
+                .toList()
+          : catalog.incompleteApiProviders;
 
-      final attentionItems = state.items.where((i) => i.needsAttention).toList();
+      final attentionItems = visibleItems
+          .where((i) => i.needsAttention)
+          .toList();
       final totalAttentionCount =
-          attentionItems.length + catalog.incompleteApiProviders.length;
+          attentionItems.length + visibleIncompleteApiProviders.length;
       final providersAttention =
-          state.items.any(
+          visibleItems.any(
             (i) => i.kind == AppConnectionKind.provider && i.needsAttention,
           ) ||
-          catalog.incompleteApiProviders.isNotEmpty;
+          visibleIncompleteApiProviders.isNotEmpty;
+
+      final hiddenInCurrentView = !hideInherited
+          ? 0
+          : isSearching
+          ? _countHiddenInheritedInSearch(state, catalog)
+          : switch (state.filter) {
+              AppConnectionsFilter.all => totalInheritedCount,
+              AppConnectionsFilter.providers =>
+                state.items
+                        .where(
+                          (i) =>
+                              i.kind == AppConnectionKind.provider &&
+                              i.inheritedFromDefault,
+                        )
+                        .length +
+                    catalog.incompleteApiProviders
+                        .where((i) => i.isSharedWithDefault)
+                        .length,
+              AppConnectionsFilter.needsAttention =>
+                state.items
+                        .where(
+                          (i) => i.needsAttention && i.inheritedFromDefault,
+                        )
+                        .length +
+                    catalog.incompleteApiProviders
+                        .where((i) => i.isSharedWithDefault)
+                        .length,
+              AppConnectionsFilter.hostedApps ||
+              AppConnectionsFilter.messaging ||
+              AppConnectionsFilter.mcpServers => 0,
+            };
+
+      final placeToggleInSubheader =
+          showInheritedToggle &&
+          MediaQuery.textScalerOf(context).scale(16) < 24 &&
+          MediaQuery.sizeOf(context).width >= 340;
+      final inheritedToggleWidget = showInheritedToggle
+          ? _buildHideInheritedToggle(
+              context,
+              hideInherited: hideInherited,
+              inheritedCount: totalInheritedCount,
+            )
+          : null;
 
       final switchingProfile =
           ServerConnectionScope.scopeOf(
@@ -601,6 +801,14 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
         child: AdminPage(
           title: 'Connections',
           scope: _session.scopeLabel,
+          contextActions: placeToggleInSubheader && inheritedToggleWidget != null
+              ? [
+                  Padding(
+                    padding: const EdgeInsets.only(left: WingSpacing.sm),
+                    child: inheritedToggleWidget,
+                  ),
+                ]
+              : const [],
           floatingActionButton: _canShowFab
               ? StudioButtonPress(
                   child: FloatingActionButton(
@@ -681,6 +889,14 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                   WingSpacing.lg + (_canShowFab ? 76 : 0),
                 ),
                 children: [
+                  if (!placeToggleInSubheader &&
+                      inheritedToggleWidget != null) ...[
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: inheritedToggleWidget,
+                    ),
+                    const SizedBox(height: WingSpacing.sm),
+                  ],
                   _buildSearchBar(context, state, onProviders: onProviders),
                   const SizedBox(height: WingSpacing.sm),
                   _buildFilterStrip(
@@ -723,6 +939,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                       state,
                       catalog: catalog,
                       keysLoading: keysLoading,
+                      hideInherited: hideInherited,
                     )
                   else
                     ...switch (state.filter) {
@@ -731,18 +948,25 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                         state,
                         catalog: catalog,
                         attentionItems: attentionItems,
+                        visibleItems: visibleItems,
+                        visibleIncompleteApiProviders:
+                            visibleIncompleteApiProviders,
                       ),
                       AppConnectionsFilter.needsAttention =>
                         _buildNeedsAttentionView(
                           context,
                           state,
-                          catalog: catalog,
                           attentionItems: attentionItems,
+                          visibleIncompleteApiProviders:
+                              visibleIncompleteApiProviders,
                         ),
                       AppConnectionsFilter.providers => _buildProvidersView(
                         context,
                         state,
                         catalog: catalog,
+                        hideInherited: hideInherited,
+                        visibleIncompleteApiProviders:
+                            visibleIncompleteApiProviders,
                       ),
                       AppConnectionsFilter.hostedApps => _buildAppsView(
                         context,
@@ -758,6 +982,13 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                         catalog: catalog,
                       ),
                     },
+                  if (hiddenInCurrentView > 0) ...[
+                    const SizedBox(height: WingSpacing.sm),
+                    _HiddenInheritedBanner(
+                      count: hiddenInCurrentView,
+                      onShow: () => setState(() => _hideInherited = false),
+                    ),
+                  ],
                   ],
                 ),
               ),
@@ -932,13 +1163,68 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
         },
       );
 
+  Widget _buildHideInheritedToggle(
+    BuildContext context, {
+    required bool hideInherited,
+    required int inheritedCount,
+  }) {
+    final tokens = WingTokens.of(context);
+    final label = hideInherited
+        ? '${_session.profileName} only'
+        : 'Hide inherited ($inheritedCount)';
+    return StudioButtonPress(
+      child: FilterChip(
+        key: const ValueKey('connections-hide-inherited-toggle'),
+        showCheckmark: false,
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        selected: hideInherited,
+        avatar: Icon(
+          Icons.filter_list_rounded,
+          size: 16,
+          color: hideInherited ? tokens.accent : tokens.muted,
+        ),
+        label: Text(label),
+        onSelected: (_) => setState(() => _hideInherited = !_hideInherited),
+      ),
+    );
+  }
+
+  int _countHiddenInheritedInSearch(
+    AppConnectionsState state,
+    _ConnectionCatalogView catalog,
+  ) {
+    final normalized = state.query.trim().toLowerCase();
+    final hiddenOAuth = state.visibleItems
+        .where((i) => i.inheritedFromDefault)
+        .length;
+    final includeProviders =
+        state.filter == AppConnectionsFilter.all ||
+        state.filter == AppConnectionsFilter.providers;
+    if (!includeProviders) return hiddenOAuth;
+    final sharedBySlug = {
+      for (final item in catalog.incompleteApiProviders)
+        if (item.isSharedWithDefault) item.providerSlug: item,
+    };
+    final hiddenShared = catalog.canonicalModelProviders
+        .where(
+          (p) =>
+              p.matches(normalized) &&
+              sharedBySlug.containsKey(p.field.canonicalProviderSlug),
+        )
+        .length;
+    return hiddenOAuth + hiddenShared;
+  }
+
   List<Widget> _buildAllOverview(
     BuildContext context,
     AppConnectionsState state, {
     required _ConnectionCatalogView catalog,
     required List<AppConnectionItem> attentionItems,
+    required List<AppConnectionItem> visibleItems,
+    required List<_IncompleteApiProvider> visibleIncompleteApiProviders,
   }) {
-    final oauthProviders = state.items
+    final oauthProviders = visibleItems
         .where((i) => i.kind == AppConnectionKind.provider && !i.needsAttention)
         .toList();
     final connectedOAuthProviders = oauthProviders
@@ -948,7 +1234,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
         .where((i) => !i.connected)
         .toList();
 
-    final hostedApps = state.items
+    final hostedApps = visibleItems
         .where(
           (i) => i.kind == AppConnectionKind.hostedApp && !i.needsAttention,
         )
@@ -956,14 +1242,14 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     final connectedApps = hostedApps.where((i) => i.connected).toList();
     final availableApps = hostedApps.where((i) => !i.connected).toList();
 
-    final messagingItems = state.items
+    final messagingItems = visibleItems
         .where(
           (i) => i.kind == AppConnectionKind.messaging && !i.needsAttention,
         )
         .toList();
     final availableMessaging = _session.availableMessagingPlatforms;
 
-    final mcpItems = state.items
+    final mcpItems = visibleItems
         .where(
           (i) => i.kind == AppConnectionKind.mcpServer && !i.needsAttention,
         )
@@ -972,10 +1258,10 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     final allLoadedEmpty =
         !state.loading &&
         state.knownSources.length == AppConnectionKind.values.length &&
-        state.items.isEmpty &&
+        visibleItems.isEmpty &&
         availableMessaging.isEmpty &&
         catalog.setModelProviders.isEmpty &&
-        catalog.incompleteApiProviders.isEmpty &&
+        visibleIncompleteApiProviders.isEmpty &&
         catalog.unsetModelProviders.isEmpty &&
         catalog.setToolKeys.isEmpty &&
         catalog.unsetToolKeys.isEmpty &&
@@ -984,7 +1270,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     final widgets = <Widget>[];
 
     // 1. Needs attention (actionable issues first, warm amber surface).
-    if (catalog.incompleteApiProviders.isNotEmpty ||
+    if (visibleIncompleteApiProviders.isNotEmpty ||
         attentionItems.isNotEmpty) {
       widgets.add(
         _SectionHeading(
@@ -992,15 +1278,8 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
           accentColor: WingTokens.of(context).warning,
         ),
       );
-      for (final field in catalog.incompleteApiProviders) {
-        widgets.add(
-          _ApiKeyAttentionCard(
-            field: field,
-            onTap: widget.onOpenServiceKey == null
-                ? null
-                : () => unawaited(_openServiceKey(field.key)),
-          ),
-        );
+      for (final incomplete in visibleIncompleteApiProviders) {
+        widgets.add(_buildApiKeyAttentionCard(incomplete));
         widgets.add(const SizedBox(height: WingSpacing.sm));
       }
       for (final item in attentionItems) {
@@ -1333,22 +1612,17 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   List<Widget> _buildNeedsAttentionView(
     BuildContext context,
     AppConnectionsState state, {
-    required _ConnectionCatalogView catalog,
     required List<AppConnectionItem> attentionItems,
+    required List<_IncompleteApiProvider> visibleIncompleteApiProviders,
   }) {
     if (!state.loading &&
         attentionItems.isEmpty &&
-        catalog.incompleteApiProviders.isEmpty) {
+        visibleIncompleteApiProviders.isEmpty) {
       return const [AdminNotice('All configured connections look healthy.')];
     }
     return [
-      for (final field in catalog.incompleteApiProviders) ...[
-        _ApiKeyAttentionCard(
-          field: field,
-          onTap: widget.onOpenServiceKey == null
-              ? null
-              : () => unawaited(_openServiceKey(field.key)),
-        ),
+      for (final incomplete in visibleIncompleteApiProviders) ...[
+        _buildApiKeyAttentionCard(incomplete),
         const SizedBox(height: WingSpacing.sm),
       ],
       for (final item in attentionItems) ...[
@@ -1362,19 +1636,16 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     BuildContext context,
     AppConnectionsState state, {
     required _ConnectionCatalogView catalog,
+    required bool hideInherited,
+    required List<_IncompleteApiProvider> visibleIncompleteApiProviders,
   }) {
-    final oauthItems = state.visibleItems;
+    final oauthItems = hideInherited
+        ? state.visibleItems.where((i) => !i.inheritedFromDefault).toList()
+        : state.visibleItems;
     final widgets = <Widget>[];
 
-    for (final field in catalog.incompleteApiProviders) {
-      widgets.add(
-        _ApiKeyAttentionCard(
-          field: field,
-          onTap: widget.onOpenServiceKey == null
-              ? null
-              : () => unawaited(_openServiceKey(field.key)),
-        ),
-      );
+    for (final incomplete in visibleIncompleteApiProviders) {
+      widgets.add(_buildApiKeyAttentionCard(incomplete));
       widgets.add(const SizedBox(height: WingSpacing.sm));
     }
 
@@ -1413,7 +1684,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
         oauthItems.isEmpty &&
         catalog.setModelProviders.isEmpty &&
         catalog.unsetModelProviders.isEmpty &&
-        catalog.incompleteApiProviders.isEmpty) {
+        visibleIncompleteApiProviders.isEmpty) {
       widgets.add(
         const AdminNotice('No AI providers found for this profile.'),
       );
@@ -1589,9 +1860,12 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     AppConnectionsState state, {
     required _ConnectionCatalogView catalog,
     required bool keysLoading,
+    required bool hideInherited,
   }) {
     final normalized = state.query.trim().toLowerCase();
-    final visible = state.visibleItems;
+    final visible = hideInherited
+        ? state.visibleItems.where((i) => !i.inheritedFromDefault).toList()
+        : state.visibleItems;
 
     final includeProviders =
         state.filter == AppConnectionsFilter.all ||
@@ -1601,11 +1875,19 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
         state.filter == AppConnectionsFilter.providers ||
         state.filter == AppConnectionsFilter.mcpServers;
 
-    final matchingModelFields = includeProviders
-        ? catalog.allModelProviders
-              .where((f) => f.matches(normalized, catalog: true))
-              .toList()
-        : const <ProviderEnvironmentField>[];
+    final incompleteBySlug = {
+      for (final item in catalog.incompleteApiProviders)
+        item.providerSlug: item,
+    };
+    final matchingModelProviders = includeProviders
+        ? catalog.canonicalModelProviders.where((p) {
+            if (!p.matches(normalized)) return false;
+            if (!hideInherited) return true;
+            final slug = p.field.canonicalProviderSlug;
+            final incomplete = slug.isEmpty ? null : incompleteBySlug[slug];
+            return incomplete == null || !incomplete.isSharedWithDefault;
+          }).toList()
+        : const <_CanonicalModelProvider>[];
     final matchingToolFields = includeTools
         ? catalog.allToolKeys
               .where((f) => f.matches(normalized, catalog: true))
@@ -1627,7 +1909,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
         widget.onOpenDraft != null && _session.suggestions.isNotEmpty;
     final hasAny =
         visible.isNotEmpty ||
-        matchingModelFields.isNotEmpty ||
+        matchingModelProviders.isNotEmpty ||
         matchingToolFields.isNotEmpty ||
         matchingAvailableMessaging.isNotEmpty ||
         hasIdeas;
@@ -1661,8 +1943,14 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
       );
       widgets.add(const SizedBox(height: WingSpacing.sm));
     }
-    for (final field in matchingModelFields) {
-      widgets.add(_buildApiKeyCard(field, catalog: catalog));
+    for (final provider in matchingModelProviders) {
+      final slug = provider.field.canonicalProviderSlug;
+      final incomplete = slug.isEmpty ? null : incompleteBySlug[slug];
+      if (incomplete != null) {
+        widgets.add(_buildApiKeyAttentionCard(incomplete));
+      } else {
+        widgets.add(_buildApiKeyCard(provider.field, catalog: catalog));
+      }
       widgets.add(const SizedBox(height: WingSpacing.sm));
     }
     for (final field in matchingToolFields) {
@@ -1780,6 +2068,39 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   );
 }
 
+final class _CanonicalModelProvider {
+  const _CanonicalModelProvider({required this.field, required this.aliases});
+
+  final ProviderEnvironmentField field;
+  final List<ProviderEnvironmentField> aliases;
+
+  bool matches(String query) =>
+      field.matches(query, catalog: true) ||
+      aliases.any((alias) => alias.matches(query, catalog: true));
+}
+
+final class _IncompleteApiProvider {
+  const _IncompleteApiProvider({
+    required this.field,
+    required this.providerSlug,
+    required this.entries,
+    required this.ownership,
+    required this.ownerProfile,
+  });
+
+  final ProviderEnvironmentField field;
+  final String providerSlug;
+  final List<CredentialPoolEntry> entries;
+  final CredentialPoolOwnership ownership;
+  final String ownerProfile;
+
+  bool get canRemove =>
+      ownership == CredentialPoolOwnership.selfOwned ||
+      ownership == CredentialPoolOwnership.sharedWithDefault;
+  bool get isSharedWithDefault =>
+      ownership == CredentialPoolOwnership.sharedWithDefault;
+}
+
 final class _ConnectionCatalogView {
   const _ConnectionCatalogView({
     required this.poolByProvider,
@@ -1788,17 +2109,17 @@ final class _ConnectionCatalogView {
     required this.incompleteApiProviders,
     required this.setToolKeys,
     required this.unsetToolKeys,
-    required this.allModelProviders,
+    required this.canonicalModelProviders,
     required this.allToolKeys,
   });
 
   final Map<String, List<CredentialPoolEntry>> poolByProvider;
   final List<ProviderEnvironmentField> setModelProviders;
   final List<ProviderEnvironmentField> unsetModelProviders;
-  final List<ProviderEnvironmentField> incompleteApiProviders;
+  final List<_IncompleteApiProvider> incompleteApiProviders;
   final List<ProviderEnvironmentField> setToolKeys;
   final List<ProviderEnvironmentField> unsetToolKeys;
-  final List<ProviderEnvironmentField> allModelProviders;
+  final List<_CanonicalModelProvider> canonicalModelProviders;
   final List<ProviderEnvironmentField> allToolKeys;
 }
 
@@ -1912,77 +2233,157 @@ class _SectionHeading extends StatelessWidget {
 }
 
 class _ApiKeyAttentionCard extends StatelessWidget {
-  const _ApiKeyAttentionCard({required this.field, required this.onTap});
+  const _ApiKeyAttentionCard({
+    required this.item,
+    required this.profileName,
+    required this.onTap,
+    required this.onRemove,
+  });
 
-  final ProviderEnvironmentField field;
+  final _IncompleteApiProvider item;
+  final String profileName;
   final VoidCallback? onTap;
+  final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
+    final field = item.field;
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
-    return Card(
+    final String? ownershipLabel = switch (item.ownership) {
+      CredentialPoolOwnership.sharedWithDefault => 'Shared with default',
+      CredentialPoolOwnership.selfOwned when profileName != 'default' =>
+        'Saved in $profileName',
+      CredentialPoolOwnership.unknown when profileName != 'default' =>
+        'Profile ownership unavailable · pull to refresh',
+      _ => null,
+    };
+    final isInheritedCard =
+        item.isSharedWithDefault && profileName != 'default';
+    final card = Card(
       key: ValueKey('attention-api-key-${field.key}'),
       margin: EdgeInsets.zero,
       color: tokens.warningSurface,
       shape: RoundedRectangleBorder(
         borderRadius: WingRadius.card,
-        side: BorderSide(color: tokens.warning.withValues(alpha: 0.4)),
+        side: isInheritedCard
+            ? BorderSide.none
+            : BorderSide(color: tokens.warning.withValues(alpha: 0.4)),
       ),
       child: StudioButtonPress(
         child: InkWell(
           borderRadius: WingRadius.card,
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.all(WingSpacing.md),
-            child: Row(
+            padding: EdgeInsets.fromLTRB(
+              WingSpacing.md,
+              WingSpacing.md,
+              onRemove != null ? WingSpacing.sm : WingSpacing.md,
+              WingSpacing.md,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ConnectionBrandMark(
-                  id: field.canonicalProviderSlug.isNotEmpty
-                      ? field.canonicalProviderSlug
-                      : field.key,
-                  label: field.displayName,
-                  kind: AppConnectionKind.provider,
-                  size: 38,
-                ),
-                const SizedBox(width: WingSpacing.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: WingSpacing.sm,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+                Row(
+                  children: [
+                    ConnectionBrandMark(
+                      id: field.canonicalProviderSlug.isNotEmpty
+                          ? field.canonicalProviderSlug
+                          : field.key,
+                      label: field.displayName,
+                      kind: AppConnectionKind.provider,
+                      size: 38,
+                    ),
+                    const SizedBox(width: WingSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            field.displayName,
-                            style: theme.textTheme.titleMedium,
+                          Wrap(
+                            spacing: WingSpacing.sm,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                field.displayName,
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              AdminStatusPill(
+                                label: 'Key needed',
+                                color: tokens.warning,
+                                filled: true,
+                              ),
+                            ],
                           ),
-                          AdminStatusPill(
-                            label: 'Key needed',
-                            color: tokens.warning,
-                            filled: true,
+                          const SizedBox(height: 2),
+                          Text(
+                            'Paste your ${field.displayName} key to finish setup',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: tokens.muted,
+                            ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Paste your ${field.displayName} key to finish setup',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: tokens.muted,
+                    ),
+                    if (onRemove != null)
+                      StudioButtonPress(
+                        child: IconButton(
+                          key: ValueKey('attention-api-key-remove-${field.key}'),
+                          tooltip:
+                              'Remove ${field.displayName} from ${item.ownerProfile}',
+                          onPressed: onRemove,
+                          icon: Icon(
+                            Icons.delete_outline,
+                            size: 20,
+                            color: tokens.muted,
+                          ),
+                        ),
+                      ),
+                    if (onTap != null)
+                      Icon(Icons.chevron_right, size: 20, color: tokens.warning),
+                  ],
+                ),
+                if (ownershipLabel != null) ...[
+                  const SizedBox(height: WingSpacing.xs),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isInheritedCard) ...[
+                        Icon(
+                          Icons.link_rounded,
+                          size: 14,
+                          color: tokens.warning,
+                        ),
+                        const SizedBox(width: 5),
+                      ],
+                      Flexible(
+                        child: Text(
+                          ownershipLabel,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: item.isSharedWithDefault
+                                ? tokens.warning
+                                : tokens.muted,
+                            fontWeight: item.isSharedWithDefault
+                                ? FontWeight.w600
+                                : FontWeight.normal,
+                          ),
                         ),
                       ),
                     ],
                   ),
-                ),
-                if (onTap != null)
-                  Icon(Icons.chevron_right, size: 20, color: tokens.warning),
+                ],
               ],
             ),
           ),
         ),
       ),
+    );
+    if (!isInheritedCard) return card;
+    return _DashedCardFrame(
+      color: tokens.warning.withValues(
+        alpha: tokens.brightness == Brightness.dark ? 0.62 : 0.55,
+      ),
+      child: card,
     );
   }
 }
@@ -2497,19 +2898,25 @@ class _AppConnectionCard extends StatelessWidget {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
     final statusColor = _statusColor(context, item.statusTone);
-    final surfaceColor = !highlightAttention
-        ? null
-        : item.statusTone == AppConnectionStatusTone.error
-        ? tokens.dangerSurface
-        : tokens.warningSurface;
-    final borderSide = !highlightAttention
+    final isInheritedCard =
+        item.inheritedFromDefault && profileName != 'default';
+    final surfaceColor = highlightAttention
+        ? (item.statusTone == AppConnectionStatusTone.error
+              ? tokens.dangerSurface
+              : tokens.warningSurface)
+        : isInheritedCard
+        ? Color.lerp(tokens.surface, tokens.raised, 0.55)
+        : null;
+    final borderSide = isInheritedCard
+        ? BorderSide.none
+        : !highlightAttention
         ? null
         : BorderSide(color: statusColor.withValues(alpha: 0.38));
 
     final showCompactSwitch =
         onToggleAgentAccess != null && item.enabledForAgent != null;
 
-    return Card(
+    final card = Card(
       key: ValueKey('connection-${item.id}'),
       margin: EdgeInsets.zero,
       color: surfaceColor,
@@ -2619,6 +3026,35 @@ class _AppConnectionCard extends StatelessWidget {
                       quota: quota,
                       now: now,
                     ),
+                  ),
+                ],
+                if (isInheritedCard) ...[
+                  const SizedBox(height: WingSpacing.xs),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.link_rounded,
+                        size: 14,
+                        color: highlightAttention
+                            ? statusColor
+                            : tokens.muted,
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          'Inherited from default',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: highlightAttention
+                                ? statusColor
+                                : tokens.muted,
+                            fontWeight: highlightAttention
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
                 if (item.cliMissing case final missing?) ...[
@@ -2758,6 +3194,15 @@ class _AppConnectionCard extends StatelessWidget {
         ),
       ),
     );
+    if (!isInheritedCard) return card;
+    final dashColor = highlightAttention
+        ? statusColor.withValues(
+            alpha: tokens.brightness == Brightness.dark ? 0.62 : 0.55,
+          )
+        : tokens.muted.withValues(
+            alpha: tokens.brightness == Brightness.dark ? 0.56 : 0.50,
+          );
+    return _DashedCardFrame(color: dashColor, child: card);
   }
 }
 
@@ -3074,6 +3519,132 @@ class _MessagingCatalogSection extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Paints a crisp 7/9 rounded-rect dashed outline around an inherited card,
+/// fitting an integer number of dash cycles to the perimeter so corners and
+/// the seam join cleanly.
+class _DashedCardFrame extends StatelessWidget {
+  const _DashedCardFrame({
+    required this.color,
+    required this.child,
+  });
+
+  final Color color;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    key: const ValueKey('inherited-dashed-frame'),
+    foregroundPainter: _DashedRRectPainter(
+      color: color,
+      borderRadius: WingRadius.card,
+    ),
+    child: child,
+  );
+}
+
+class _DashedRRectPainter extends CustomPainter {
+  const _DashedRRectPainter({
+    required this.color,
+    required this.borderRadius,
+  });
+
+  static const double _strokeWidth = 1.5;
+  static const double _dashLength = 7.0;
+  static const double _gapLength = 9.0;
+
+  final Color color;
+  final BorderRadius borderRadius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const inset = _strokeWidth / 2;
+    final width = size.width - _strokeWidth;
+    final height = size.height - _strokeWidth;
+    if (width <= 0 || height <= 0) return;
+    final rrect = borderRadius.toRRect(
+      Rect.fromLTWH(inset, inset, width, height),
+    );
+    final path = Path()..addRRect(rrect);
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = _strokeWidth
+      ..strokeCap = StrokeCap.round;
+
+    const targetPeriod = _dashLength + _gapLength;
+    for (final metric in path.computeMetrics()) {
+      final total = metric.length;
+      if (total <= 0) continue;
+      final cycles = (total / targetPeriod).round().clamp(4, 10000);
+      final period = total / cycles;
+      final dash = period * (_dashLength / targetPeriod);
+      var distance = 0.0;
+      while (distance < total) {
+        final end = (distance + dash).clamp(0.0, total);
+        canvas.drawPath(metric.extractPath(distance, end), paint);
+        distance += period;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedRRectPainter oldDelegate) =>
+      color != oldDelegate.color || borderRadius != oldDelegate.borderRadius;
+}
+
+class _HiddenInheritedBanner extends StatelessWidget {
+  const _HiddenInheritedBanner({
+    required this.count,
+    required this.onShow,
+  });
+
+  final int count;
+  final VoidCallback onShow;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    return _DashedCardFrame(
+      color: tokens.border,
+      child: Card(
+        key: const ValueKey('connections-hidden-inherited-banner'),
+        margin: EdgeInsets.zero,
+        color: Color.lerp(tokens.surface, tokens.raised, 0.55),
+        shape: const RoundedRectangleBorder(
+          borderRadius: WingRadius.card,
+          side: BorderSide.none,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: WingSpacing.md,
+            vertical: WingSpacing.xs,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$count inherited ${count == 1 ? 'connection' : 'connections'} hidden',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: tokens.muted,
+                  ),
+                ),
+              ),
+              StudioButtonPress(
+                child: TextButton(
+                  key: const ValueKey('connections-show-inherited-button'),
+                  onPressed: onShow,
+                  child: const Text('Show'),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

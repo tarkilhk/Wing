@@ -127,6 +127,7 @@ final class ProfileInventory {
             if (status['expired'] is bool) 'expired': status['expired'],
             if (status['has_refresh_token'] is bool)
               'has_refresh_token': status['has_refresh_token'],
+            if (status['inherited'] is bool) 'inherited': status['inherited'],
             if (status['error'] != null) 'error': true,
             if (status['source_label'] is String)
               'source_label': status['source_label'],

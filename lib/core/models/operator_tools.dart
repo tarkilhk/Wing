@@ -357,6 +357,64 @@ class CredentialPoolEntry {
   /// True when this pool entry is an additional manually-added API key for
   /// rotation/fallback rather than the primary `.env` key or an OAuth login.
   bool get isManualBackup => !isEnvPrimary && !isOAuth;
+
+  /// True when this pool entry is an incomplete static API-key row (never an
+  /// OAuth or refresh-token credential) with no key preview stored.
+  bool get isIncompleteApiKey => !isOAuth && !hasRefresh && keyPreview.isEmpty;
+}
+
+/// Whether a provider's credential-pool entries belong exclusively to the
+/// viewed profile, also appear in `default` while inheritance is enabled, or
+/// could not be verified.
+enum CredentialPoolOwnership {
+  /// Provably owned by the viewed profile (viewing `default`, inheritance
+  /// disabled via `auth.inherit_default_logins: false`, or entries do not
+  /// match `default`).
+  selfOwned,
+
+  /// Matching entries also exist in `default` while
+  /// `auth.inherit_default_logins` is enabled. Stock `GET /api/credentials/pool`
+  /// cannot distinguish a borrowed `default` entry from a `--clone-all` copy,
+  /// so removal is withheld on the non-default profile and directed to
+  /// `default`.
+  sharedWithDefault,
+
+  /// Ownership could not be verified (for example, the `default` pool or
+  /// profile config read failed). Destructive removal is withheld.
+  unknown,
+}
+
+/// Outcome of removing confirmed incomplete (empty-preview) credential-pool
+/// entries from a profile.
+enum IncompleteProviderRemovalStatus {
+  /// All confirmed incomplete entries were removed and no incomplete entry
+  /// remains visible for the provider.
+  removed,
+
+  /// Confirmed self-owned shadow entries were removed from the active profile,
+  /// exposing a separate matching entry in `default`.
+  removedLocalShadow,
+
+  /// Removal was refused, aborted during preflight, or failed on the server.
+  failed,
+}
+
+/// Result returned by [CredentialPoolSession.removeIncompleteProvider].
+final class IncompleteProviderRemovalResult {
+  const IncompleteProviderRemovalResult.removed()
+    : status = IncompleteProviderRemovalStatus.removed,
+      message = null;
+
+  const IncompleteProviderRemovalResult.removedLocalShadow(String this.message)
+    : status = IncompleteProviderRemovalStatus.removedLocalShadow;
+
+  const IncompleteProviderRemovalResult.failed(String this.message)
+    : status = IncompleteProviderRemovalStatus.failed;
+
+  final IncompleteProviderRemovalStatus status;
+  final String? message;
+
+  bool get succeeded => status != IncompleteProviderRemovalStatus.failed;
 }
 
 /// Flattened snapshot of all pooled credentials from `GET /api/credentials/pool`.
@@ -403,6 +461,65 @@ class CredentialPoolSnapshot {
   List<String> get providers {
     final names = <String>{for (final entry in entries) entry.provider};
     return List<String>.unmodifiable(names.toList()..sort());
+  }
+
+  List<CredentialPoolEntry> entriesFor(String provider) {
+    final normalized = provider.trim().toLowerCase();
+    if (normalized.isEmpty) return const [];
+    return List<CredentialPoolEntry>.unmodifiable(
+      entries.where((entry) => entry.provider == normalized),
+    );
+  }
+
+  static bool entriesMatchIdentity(
+    CredentialPoolEntry a,
+    CredentialPoolEntry b,
+  ) {
+    if (a.provider != b.provider) return false;
+    if (a.id.isNotEmpty || b.id.isNotEmpty) {
+      return a.id == b.id;
+    }
+    return a.source == b.source &&
+        a.label == b.label &&
+        a.authType == b.authType &&
+        a.keyPreview == b.keyPreview;
+  }
+
+  /// Determines whether [candidates] (or all [provider] entries on
+  /// [profileName] when omitted) are provably self-owned, overlap with entries
+  /// in `default` while inheritance is enabled, or cannot be verified.
+  static CredentialPoolOwnership resolveOwnership({
+    required String profileName,
+    required String provider,
+    required CredentialPoolSnapshot profileSnapshot,
+    CredentialPoolSnapshot? defaultSnapshot,
+    bool? inheritsDefaultLogins,
+    List<CredentialPoolEntry>? candidates,
+  }) {
+    if (profileName.trim().toLowerCase() == 'default') {
+      return CredentialPoolOwnership.selfOwned;
+    }
+    if (inheritsDefaultLogins == false) {
+      return CredentialPoolOwnership.selfOwned;
+    }
+    if (defaultSnapshot == null) {
+      return CredentialPoolOwnership.unknown;
+    }
+    final checked = candidates ?? profileSnapshot.entriesFor(provider);
+    final def = defaultSnapshot.entriesFor(provider);
+    if (checked.isEmpty || def.isEmpty) {
+      return CredentialPoolOwnership.selfOwned;
+    }
+    final hasSharedCandidate = checked.any(
+      (entry) =>
+          def.any((defEntry) => entriesMatchIdentity(entry, defEntry)),
+    );
+    if (!hasSharedCandidate) {
+      return CredentialPoolOwnership.selfOwned;
+    }
+    return inheritsDefaultLogins == true
+        ? CredentialPoolOwnership.sharedWithDefault
+        : CredentialPoolOwnership.unknown;
   }
 }
 

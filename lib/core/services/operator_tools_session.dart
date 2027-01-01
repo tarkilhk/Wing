@@ -774,6 +774,8 @@ class CredentialPoolSession extends ChangeNotifier {
   final ProfileAdministration _profile;
 
   CredentialPoolSnapshot _snapshot = CredentialPoolSnapshot();
+  CredentialPoolSnapshot? _defaultSnapshot;
+  bool? _inheritsDefaultLogins;
   bool _loading = false;
   bool _mutating = false;
   bool _checked = false;
@@ -795,6 +797,70 @@ class CredentialPoolSession extends ChangeNotifier {
   String? get removingKey => _removingKey;
   String? get error => _error;
   String? get notice => _notice;
+
+  CredentialPoolOwnership ownershipFor(
+    String provider, {
+    List<CredentialPoolEntry>? candidates,
+  }) => CredentialPoolSnapshot.resolveOwnership(
+    profileName: _profile.name,
+    provider: provider,
+    profileSnapshot: _snapshot,
+    defaultSnapshot: _defaultSnapshot,
+    inheritsDefaultLogins: _inheritsDefaultLogins,
+    candidates: candidates,
+  );
+
+  bool canRemoveIncompleteProvider(
+    String provider, {
+    List<CredentialPoolEntry>? candidates,
+  }) {
+    if (_mutating) return false;
+    final ownership = ownershipFor(provider, candidates: candidates);
+    return ownership == CredentialPoolOwnership.selfOwned ||
+        ownership == CredentialPoolOwnership.sharedWithDefault;
+  }
+
+  String removalTargetProfileFor(
+    String provider, {
+    List<CredentialPoolEntry>? candidates,
+  }) =>
+      ownershipFor(provider, candidates: candidates) ==
+          CredentialPoolOwnership.sharedWithDefault
+      ? 'default'
+      : _profile.name;
+
+  static bool? _parseInheritDefaultLogins(Map<String, dynamic> config) {
+    final auth = config['auth'];
+    if (auth is! Map) return true;
+    final raw = auth['inherit_default_logins'];
+    if (raw == null) return true;
+    if (raw is bool) return raw;
+    if (raw is num) return raw != 0;
+    if (raw is String) {
+      final normalized = raw.trim().toLowerCase();
+      if (const {'false', '0', 'no', 'off'}.contains(normalized)) return false;
+      if (const {'true', '1', 'yes', 'on'}.contains(normalized)) return true;
+    }
+    return true;
+  }
+
+  Future<({CredentialPoolSnapshot? defaultPool, bool? inheritsDefaultLogins})>
+  _readOwnershipContextBestEffort(CredentialPoolSnapshot next) async {
+    if (_profile.name == 'default' || next.entries.isEmpty) {
+      return (defaultPool: null, inheritsDefaultLogins: null);
+    }
+    final defaultFuture = _profile.server
+        .profile('default')
+        .read('credentials/pool')
+        .then<CredentialPoolSnapshot?>(CredentialPoolSnapshot.fromJson)
+        .catchError((_) => null);
+    final configFuture = _profile
+        .read('config')
+        .then<bool?>(_parseInheritDefaultLogins)
+        .catchError((_) => null);
+    final (defaultPool, inherits) = await (defaultFuture, configFuture).wait;
+    return (defaultPool: defaultPool, inheritsDefaultLogins: inherits);
+  }
 
   bool _live(int generation) => !_disposed && generation == _generation;
 
@@ -820,7 +886,12 @@ class CredentialPoolSession extends ChangeNotifier {
       if (!_live(generation)) return;
       final response = await _profile.read('credentials/pool');
       if (!_live(generation)) return;
-      _snapshot = CredentialPoolSnapshot.fromJson(response);
+      final next = CredentialPoolSnapshot.fromJson(response);
+      final ownership = await _readOwnershipContextBestEffort(next);
+      if (!_live(generation)) return;
+      _snapshot = next;
+      _defaultSnapshot = ownership.defaultPool;
+      _inheritsDefaultLogins = ownership.inheritsDefaultLogins;
       _checked = true;
       _error = null;
     } catch (error) {
@@ -883,8 +954,14 @@ class CredentialPoolSession extends ChangeNotifier {
       try {
         final refreshed = await _profile.read('credentials/pool');
         if (active()) {
-          _snapshot = CredentialPoolSnapshot.fromJson(refreshed);
-          _checked = true;
+          final next = CredentialPoolSnapshot.fromJson(refreshed);
+          final ownership = await _readOwnershipContextBestEffort(next);
+          if (active()) {
+            _snapshot = next;
+            _defaultSnapshot = ownership.defaultPool;
+            _inheritsDefaultLogins = ownership.inheritsDefaultLogins;
+            _checked = true;
+          }
         }
       } catch (_) {
         // Keep the confirmed notice if follow-up read fails transiently.
@@ -942,8 +1019,14 @@ class CredentialPoolSession extends ChangeNotifier {
       try {
         final refreshed = await _profile.read('credentials/pool');
         if (active()) {
-          _snapshot = CredentialPoolSnapshot.fromJson(refreshed);
-          _checked = true;
+          final next = CredentialPoolSnapshot.fromJson(refreshed);
+          final ownership = await _readOwnershipContextBestEffort(next);
+          if (active()) {
+            _snapshot = next;
+            _defaultSnapshot = ownership.defaultPool;
+            _inheritsDefaultLogins = ownership.inheritsDefaultLogins;
+            _checked = true;
+          }
         }
       } catch (_) {
         // Keep the confirmed notice if follow-up read fails transiently.
@@ -955,6 +1038,360 @@ class CredentialPoolSession extends ChangeNotifier {
       }
       return false;
     } finally {
+      _profile.server.release();
+      if (_live(generation)) {
+        _mutating = false;
+        _removingKey = null;
+        _loading = false;
+        _emit();
+      }
+    }
+  }
+
+  static bool _allMatchedDistinct(
+    List<CredentialPoolEntry> live,
+    List<CredentialPoolEntry> confirmed,
+  ) {
+    if (live.length > confirmed.length) return false;
+    final used = List<bool>.filled(confirmed.length, false);
+    for (final candidate in live) {
+      var found = false;
+      for (var j = 0; j < confirmed.length; j++) {
+        if (!used[j] &&
+            CredentialPoolSnapshot.entriesMatchIdentity(
+              candidate,
+              confirmed[j],
+            )) {
+          used[j] = true;
+          found = true;
+          break;
+        }
+      }
+      if (!found) return false;
+    }
+    return true;
+  }
+
+  static bool _matchesAnyEntry(
+    CredentialPoolEntry candidate,
+    List<CredentialPoolEntry> expected,
+  ) => expected.any(
+    (entry) => CredentialPoolSnapshot.entriesMatchIdentity(candidate, entry),
+  );
+
+  /// Re-reads the live pool on [targetProfile] (defaults to [_profile.name], or
+  /// `'default'` when explicitly confirmed for a [CredentialPoolOwnership.sharedWithDefault]
+  /// row) before EVERY positional `DELETE`, validating that its non-OAuth
+  /// API-key entries still consist solely of confirmed empty-preview entries in
+  /// [expectedEntries]. Deletes verified entries one by one (highest 1-based
+  /// index first), never touching OAuth/refresh credentials, and verifies
+  /// readback against both [targetProfile] and [_profile].
+  ///
+  /// Never deletes when ownership is [CredentialPoolOwnership.unknown], and
+  /// aborts before the next dispatch if a valid key or unexpected entry appears
+  /// before or between deletes.
+  Future<IncompleteProviderRemovalResult> removeIncompleteProvider(
+    String provider, {
+    required List<CredentialPoolEntry> expectedEntries,
+    String? targetProfile,
+  }) async {
+    if (_disposed) {
+      return const IncompleteProviderRemovalResult.failed(
+        'This screen is no longer active.',
+      );
+    }
+    if (_mutating) {
+      return const IncompleteProviderRemovalResult.failed(
+        'Another credential change is already in progress.',
+      );
+    }
+    final cleanProvider = provider.trim().toLowerCase();
+    final cleanTarget = (targetProfile ?? _profile.name).trim();
+    if (cleanProvider.isEmpty || cleanTarget.isEmpty) {
+      return const IncompleteProviderRemovalResult.failed(
+        'Provider is required.',
+      );
+    }
+    final deletingFromDefault =
+        cleanTarget == 'default' && _profile.name != 'default';
+    if (cleanTarget != _profile.name && !deletingFromDefault) {
+      return const IncompleteProviderRemovalResult.failed(
+        'Invalid target profile for removal.',
+      );
+    }
+    if (expectedEntries.isEmpty ||
+        expectedEntries.any(
+          (e) => e.provider != cleanProvider || !e.isIncompleteApiKey,
+        )) {
+      return const IncompleteProviderRemovalResult.failed(
+        'Only confirmed incomplete API-key entries can be removed here.',
+      );
+    }
+    final confirmed = List<CredentialPoolEntry>.unmodifiable(expectedEntries);
+
+    final generation = ++_generation;
+    bool active() => _live(generation);
+    _mutating = true;
+    _error = null;
+    _notice = null;
+    _profile.server.retain();
+    _emit();
+    var deletedAny = false;
+    try {
+      if (!active()) {
+        return const IncompleteProviderRemovalResult.failed(
+          'This screen is no longer active.',
+        );
+      }
+
+      // Re-read and revalidate ownership, previews, and identities before EACH
+      // positional DELETE so concurrent edits between requests cannot shift a
+      // valid key or OAuth credential into the target index.
+      for (var step = 0; step < confirmed.length; step++) {
+        final preflightRaw = await _profile.read('credentials/pool');
+        if (!active()) {
+          return const IncompleteProviderRemovalResult.failed(
+            'This screen is no longer active.',
+          );
+        }
+        final preflightSnapshot = CredentialPoolSnapshot.fromJson(preflightRaw);
+        final preflightOwnership = await _readOwnershipContextBestEffort(
+          preflightSnapshot,
+        );
+        if (!active()) {
+          return const IncompleteProviderRemovalResult.failed(
+            'This screen is no longer active.',
+          );
+        }
+        _snapshot = preflightSnapshot;
+        _defaultSnapshot = preflightOwnership.defaultPool;
+        _inheritsDefaultLogins = preflightOwnership.inheritsDefaultLogins;
+        _checked = true;
+
+        if (deletingFromDefault) {
+          final defaultPool = _defaultSnapshot;
+          if (defaultPool == null) {
+            return const IncompleteProviderRemovalResult.failed(
+              'Could not verify the default profile pool. Refresh and try again.',
+            );
+          }
+          final defaultApiEntries = defaultPool
+              .entriesFor(cleanProvider)
+              .where((entry) => !entry.isOAuth && !entry.hasRefresh)
+              .toList();
+          if (defaultApiEntries.isEmpty) {
+            break;
+          }
+          // Only delete confirmed entries on default; abort if a valid key or
+          // unexpected API-key entry appeared on default.
+          if (defaultApiEntries.any((entry) => !entry.isIncompleteApiKey) ||
+              !_allMatchedDistinct(defaultApiEntries, confirmed)) {
+            return const IncompleteProviderRemovalResult.failed(
+              'Credentials for this provider changed on default since you opened this dialog. Close and review before removing.',
+            );
+          }
+          defaultApiEntries.sort((a, b) => b.index.compareTo(a.index));
+          final target = defaultApiEntries.first;
+          final response = await _profile.server.ownedMutation(
+            'DELETE',
+            'credentials/pool/${Uri.encodeComponent(cleanProvider)}/${target.index}',
+            const {'profile': 'default'},
+            const {},
+            active,
+            _noop,
+          );
+          if (!active()) {
+            return const IncompleteProviderRemovalResult.failed(
+              'This screen is no longer active.',
+            );
+          }
+          if (response['ok'] != true) {
+            throw AdministrationFailure(
+              _extractDetail(response) ?? 'Could not remove incomplete entry.',
+            );
+          }
+          deletedAny = true;
+          continue;
+        }
+
+        final liveApiEntries = _snapshot
+            .entriesFor(cleanProvider)
+            .where((entry) => !entry.isOAuth && !entry.hasRefresh)
+            .toList();
+        if (liveApiEntries.isEmpty) {
+          break;
+        }
+        final liveOwnership = ownershipFor(
+          cleanProvider,
+          candidates: liveApiEntries,
+        );
+        if (liveOwnership == CredentialPoolOwnership.sharedWithDefault) {
+          final confirmedStillLocal = liveApiEntries.any(
+            (entry) =>
+                entry.isIncompleteApiKey &&
+                _matchesAnyEntry(entry, confirmed) &&
+                ownershipFor(cleanProvider, candidates: [entry]) !=
+                    CredentialPoolOwnership.sharedWithDefault,
+          );
+          if (deletedAny && !confirmedStillLocal) {
+            return IncompleteProviderRemovalResult.removedLocalShadow(
+              'Removed from ${_profile.name}. A matching entry also exists in default.',
+            );
+          }
+          return const IncompleteProviderRemovalResult.failed(
+            'This entry is shared with default. Close and choose Remove from default.',
+          );
+        }
+        if (liveOwnership != CredentialPoolOwnership.selfOwned) {
+          return const IncompleteProviderRemovalResult.failed(
+            'Could not verify which profile owns this entry. Refresh and try again.',
+          );
+        }
+        // Abort if any live API-key entry now has a real key or does not match
+        // a distinct entry in the confirmed set.
+        if (liveApiEntries.any((entry) => !entry.isIncompleteApiKey) ||
+            !_allMatchedDistinct(liveApiEntries, confirmed)) {
+          return const IncompleteProviderRemovalResult.failed(
+            'Credentials for this provider changed since you opened this dialog. Close and review before removing.',
+          );
+        }
+
+        liveApiEntries.sort((a, b) => b.index.compareTo(a.index));
+        final target = liveApiEntries.first;
+        final response = await _profile.server.ownedMutation(
+          'DELETE',
+          'credentials/pool/${Uri.encodeComponent(cleanProvider)}/${target.index}',
+          {'profile': _profile.name},
+          const {},
+          active,
+          _noop,
+        );
+        if (!active()) {
+          return const IncompleteProviderRemovalResult.failed(
+            'This screen is no longer active.',
+          );
+        }
+        if (response['ok'] != true) {
+          throw AdministrationFailure(
+            _extractDetail(response) ?? 'Could not remove incomplete entry.',
+          );
+        }
+        deletedAny = true;
+      }
+
+      // Final readback verification against the actual deletion target and the
+      // viewed profile.
+      final postRaw = await _profile.read('credentials/pool');
+      if (!active()) {
+        return const IncompleteProviderRemovalResult.failed(
+          'This screen is no longer active.',
+        );
+      }
+      final postSnapshot = CredentialPoolSnapshot.fromJson(postRaw);
+      final postOwnership = await _readOwnershipContextBestEffort(postSnapshot);
+      if (!active()) {
+        return const IncompleteProviderRemovalResult.failed(
+          'This screen is no longer active.',
+        );
+      }
+      _snapshot = postSnapshot;
+      _defaultSnapshot = postOwnership.defaultPool;
+      _inheritsDefaultLogins = postOwnership.inheritsDefaultLogins;
+      _checked = true;
+
+      if (deletingFromDefault) {
+        final defaultRemainingApi =
+            (_defaultSnapshot?.entriesFor(cleanProvider) ??
+                    const <CredentialPoolEntry>[])
+                .where((entry) => !entry.isOAuth && !entry.hasRefresh)
+                .toList();
+        if (defaultRemainingApi.any(
+          (entry) =>
+              entry.isIncompleteApiKey && _matchesAnyEntry(entry, confirmed),
+        )) {
+          return const IncompleteProviderRemovalResult.failed(
+            'Could not clear this incomplete entry from default.',
+          );
+        }
+        final profileRemainingApi = _snapshot
+            .entriesFor(cleanProvider)
+            .where((entry) => !entry.isOAuth && !entry.hasRefresh)
+            .toList();
+        if (profileRemainingApi.any((entry) => entry.isIncompleteApiKey)) {
+          return IncompleteProviderRemovalResult.removedLocalShadow(
+            'Removed from default. ${_profile.name} still has its own local copy.',
+          );
+        }
+        return const IncompleteProviderRemovalResult.removed();
+      }
+
+      final remainingApiEntries = _snapshot
+          .entriesFor(cleanProvider)
+          .where((entry) => !entry.isOAuth && !entry.hasRefresh)
+          .toList();
+      if (remainingApiEntries.isEmpty) {
+        return const IncompleteProviderRemovalResult.removed();
+      }
+      final confirmedStillSelfOwned = remainingApiEntries.any(
+        (entry) =>
+            entry.isIncompleteApiKey &&
+            _matchesAnyEntry(entry, confirmed) &&
+            ownershipFor(cleanProvider, candidates: [entry]) !=
+                CredentialPoolOwnership.sharedWithDefault,
+      );
+      if (confirmedStillSelfOwned) {
+        return IncompleteProviderRemovalResult.failed(
+          'Could not clear this incomplete entry from ${_profile.name}.',
+        );
+      }
+      final remainingOwnership = ownershipFor(
+        cleanProvider,
+        candidates: remainingApiEntries,
+      );
+      if (remainingOwnership == CredentialPoolOwnership.sharedWithDefault) {
+        return IncompleteProviderRemovalResult.removedLocalShadow(
+          'Removed from ${_profile.name}. A matching entry also exists in default.',
+        );
+      }
+      if (remainingApiEntries.any((entry) => entry.isIncompleteApiKey)) {
+        return IncompleteProviderRemovalResult.removedLocalShadow(
+          'Removed from ${_profile.name}. Another incomplete entry is still present.',
+        );
+      }
+      // All confirmed entries are gone (e.g. a separate valid key exists now).
+      return const IncompleteProviderRemovalResult.removed();
+    } catch (error) {
+      if (deletedAny && active()) {
+        try {
+          final refreshed = await _profile.read('credentials/pool');
+          if (active()) {
+            final next = CredentialPoolSnapshot.fromJson(refreshed);
+            final ownership = await _readOwnershipContextBestEffort(next);
+            if (active()) {
+              _snapshot = next;
+              _defaultSnapshot = ownership.defaultPool;
+              _inheritsDefaultLogins = ownership.inheritsDefaultLogins;
+              _checked = true;
+            }
+          }
+        } catch (_) {}
+      }
+      final message = _operatorError(error, writing: true);
+      if (active()) {
+        _error = message;
+      }
+      return IncompleteProviderRemovalResult.failed(message);
+    } finally {
+      if (deletedAny) {
+        _profile.server.notifyProfileMutation(cleanTarget, const {
+          ProfileHealthMutation.providerAccess,
+        });
+        if (cleanTarget != _profile.name) {
+          _profile.server.notifyProfileMutation(_profile.name, const {
+            ProfileHealthMutation.providerAccess,
+          });
+        }
+      }
       _profile.server.release();
       if (_live(generation)) {
         _mutating = false;

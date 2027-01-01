@@ -188,6 +188,7 @@ final class AppConnectionItem {
     this.cliMissing,
     this.cliLoginTarget,
     this.cliLoginAccounts = false,
+    this.inheritedFromDefault = false,
   });
 
   final String id;
@@ -207,6 +208,7 @@ final class AppConnectionItem {
   final String? cliMissing;
   final ProviderSignInTarget? cliLoginTarget;
   final bool cliLoginAccounts;
+  final bool inheritedFromDefault;
 
   bool get hasActiveAccount => kind == AppConnectionKind.hostedApp && connected;
 
@@ -339,6 +341,7 @@ final class AppConnectionItem {
       cliMissing: cliMissing,
       cliLoginTarget: cliTarget,
       cliLoginAccounts: entry.supportsCliLoginAccounts,
+      inheritedFromDefault: entry.inherited,
     );
   }
 

@@ -153,6 +153,7 @@ class ProviderInventoryEntry {
       sortOrder = access.sortOrder,
       cliMissing = access.cliMissing,
       supportsCliLoginAccounts = access.supportsCliLoginAccounts,
+      inherited = access.inherited,
       signIn = ProviderSignInTarget.tryFromAccess(access);
   final String id, name, statusLabel, sourceLabel;
   final ProviderAccessState state;
@@ -161,6 +162,7 @@ class ProviderInventoryEntry {
   final int sortOrder;
   final String? cliMissing;
   final bool supportsCliLoginAccounts;
+  final bool inherited;
   final ProviderSignInTarget? signIn;
   bool get needsAttention =>
       state == ProviderAccessState.expired ||

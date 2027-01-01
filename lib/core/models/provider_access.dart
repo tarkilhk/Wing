@@ -42,6 +42,7 @@ class ProviderAccess {
   DateTime? get expiresAt =>
       canRefresh && refreshExpiresAt != null ? refreshExpiresAt : accessExpiresAt;
   bool get canRefresh => status['has_refresh_token'] == true;
+  bool get inherited => status['inherited'] == true;
   bool get hasCredential =>
       status['logged_in'] == true ||
       expiresAt != null ||

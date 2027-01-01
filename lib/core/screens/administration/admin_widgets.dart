@@ -18,6 +18,7 @@ class AdminPage extends StatelessWidget {
   final WorkspacePickerMode? pickerMode;
   final Widget child;
   final List<Widget> actions;
+  final List<Widget> contextActions;
   final Widget? bottomNavigationBar;
   final Widget? floatingActionButton;
   const AdminPage({
@@ -27,6 +28,7 @@ class AdminPage extends StatelessWidget {
     this.pickerMode,
     required this.child,
     this.actions = const [],
+    this.contextActions = const [],
     this.bottomNavigationBar,
     this.floatingActionButton,
   });
@@ -37,6 +39,7 @@ class AdminPage extends StatelessWidget {
 
       title: Text(title, maxLines: 6, softWrap: true),
       actions: actions,
+      contextActions: contextActions,
       contextRow: ServerConnectionScope.of(context) == null
           ? Text(scope, style: Theme.of(context).textTheme.bodySmall)
           : ServerConnectionLabel(
