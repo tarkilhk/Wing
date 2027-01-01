@@ -7,20 +7,22 @@ User-facing changes for Wing. Download published APKs from [GitHub Releases](htt
 ## [2.1.0] - 2027-01-01
 
 Wing 2.1 adds live camera and Android screen sharing in GPT-Live 1.2, external
-A2A remote agents with Wing Companion, inline Cite chips, background script
-audits on command approvals, a step-by-step live Focus Stage, and a cleaner
-Connections screen with 139 official icons and paste-first API key setup.
+A2A remote agents with Wing Companion, inline Cite chips and `@url:` link
+chips, background script audits on command approvals, a step-by-step live Focus
+Stage, auto-saving profile settings, and a cleaner Connections screen with 642
+official icons, custom connection icons, and paste-first API key setup.
 
-[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2-1.html#shortcuts) · [Browse all 103 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
+[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2-1.html#shortcuts) · [Browse all 127 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ### Before you update
 
 - **Install the signed APK** for Android 10 or newer. Choose **arm64-v8a** for
   most phones.
 - **Update [Wing Companion](https://github.com/tarkilhk/wing-hermes-plugin) to
-  `0.8.2+`** on Hermes 1.1.2+ if you want **Remote agents (Async A2A)**.
-  Polling works right away with no callback URL. Adding a Callback base URL on
-  `default` is optional and turns on instant push for peers that support it.
+  `0.9.0+`** on Hermes 1.1.2+ if you want **Remote agents (Async A2A)** or
+  **cross-device custom connection icons**. Polling works right away with no
+  callback URL. Adding a Callback base URL on `default` is optional and turns
+  on instant push for peers that support it.
 
 ### Remote agents (Async A2A)
 
@@ -63,11 +65,13 @@ Connections screen with 139 official icons and paste-first API key setup.
   approval, question, password, or secret prompt is waiting, a floating chip
   shows what needs you and jumps straight back to it. Sending a message snaps
   to the bottom, and opening the keyboard keeps card footers visible.
-- **Inline Cite chips and quote-reply.** Select text in prose, tables, user
-  messages, or code blocks and tap **Cite** (Cite selection in code) to drop a
-  removable chip right at your cursor in chats, Bot Chats, and groups. Sent
-  citations appear as quote cards. Also adds whole-message **Quote-reply** and
-  one-tap **Copy quote** beside any Markdown blockquote.
+- **Inline Cite chips, `@url:` link chips, and quote-reply.** Select text in
+  prose, tables, user messages, or code blocks and tap **Cite** (Cite selection
+  in code) to drop a removable chip right at your cursor in chats, Bot Chats,
+  and groups. Sent citations appear as quote cards. `@url:` directives render
+  as compact inline link chips in user bubbles (tap to open, long-press for
+  Copy URL). Also adds whole-message **Quote-reply** and one-tap **Copy quote**
+  beside any Markdown blockquote.
 - **Queue jumping, goals, and persistent reasoning.** Tap a queued message to
   **Interrupt and run next** while keeping its original attachments and quote.
   Stale steer errors clear when you resend, edit a draft, or switch chats.
@@ -77,24 +81,42 @@ Connections screen with 139 official icons and paste-first API key setup.
 
 ### Connections, voice, and administration
 
-- **Connections and paste-first API keys.** **Connections** puts **Needs
-  attention** at the top above AI providers, Apps, Messaging, and MCP & Tool
-  keys, with single-row filters, search, and 139 official brand icons. Tap the
-  floating `+ / Key+` button to paste an API key: Wing guesses the provider
-  from the prefix, lets you reveal the input, runs a live key check, and stores
-  per-provider backup keys in the same editor. Also adds CLI-backed logins,
-  pooled multi-account OAuth, one-tap recovery for stale logins, per-agent app
-  toggles, and cleaner MCP sign-in recovery with explicit sign-out.
-- **GPT-Live 1.2 voice, camera, and Android screen sharing.** Adds GPT-Live 1.2
-  regional voices (resetting to the default voice if you switch to an account
-  that does not support the old one), call duration and a live spend estimate
-  on OpenAI API key calls, and WebRTC transport with audio-only fallback. On
-  `gpt-live-1.2` non-Nous calls that negotiate H.264 video, the call card adds
-  Camera (front/rear switch, collapsible preview, auto-pause on background or
-  lock) and Screen sharing (fresh Android 14+ capture consent, stays live
-  across apps, compact sharing banner, and Stop sharing in the notification).
-  Stopping video sends a quiet note on your next turn so Hermes knows the feed
-  ended, and call stats combine voice and video time with the blended API spend
+- **Connections, 642 official icons, and custom icons.** **Connections** puts
+  **Needs attention** at the top above AI providers, Apps, Messaging, and MCP &
+  Tool keys, with single-row filters, search, and 642 built-in brand icons
+  wired across Connections, Administration, and secondary screens. With Wing
+  Companion `0.9.0+`, upload custom connection icons that sync across devices.
+  Tap the floating `+ / Key+` button to paste an API key: Wing guesses the
+  provider from the prefix, lets you reveal the input, runs a live key check,
+  and stores per-provider backup keys in the same editor. Provider and
+  connector sign-in now run on single screens with unified 1-tap **Test
+  connection** feedback, confirmation dialogs that stay visible until remote
+  writes settle, and Back returning to the Connections overview. On
+  non-`default` profiles, inherited providers appear on dashed cards with a
+  **Hide inherited** toggle and confirmed pool cleanup. Also adds CLI-backed
+  logins, pooled multi-account OAuth, one-tap recovery for stale logins, and
+  per-agent app toggles.
+- **Administration overview and auto-saving settings.** **Hermes
+  administration** opens with a prominent **Connections** hero card under
+  search showing brand badges and counts, groups **Models and reasoning** under
+  **Agent setup** and **Skills and tools** / **Agent plugins** under
+  **Capabilities**, and moves **Scheduled tasks** to **Routines** in the main
+  menu (still reachable from Administration search and Health alerts). Profile
+  settings pages (Live voice, Speech defaults, Execution, Approval policy,
+  Compression, Reach and recovery, Reasoning and speed, and Memory settings)
+  now save automatically without a bottom Save footer; Identity (`SOUL.md`) and
+  Memory provider config keep Save and Close.
+- **GPT-Live 1.2 voice, camera, and Android screen sharing.** Uses an outlined
+  phone icon for GPT-Live entry points and adds GPT-Live 1.2 regional voices
+  (resetting to the default voice if you switch to an account that does not
+  support the old one), call duration and a live spend estimate on OpenAI API
+  key calls, and WebRTC transport with audio-only fallback. On `gpt-live-1.2`
+  non-Nous calls that negotiate H.264 video, the call card adds Camera
+  (front/rear switch, collapsible preview, auto-pause on background or lock)
+  and Screen sharing (fresh Android 14+ capture consent, stays live across
+  apps, compact sharing banner, and Stop sharing in the notification). Stopping
+  video sends a quiet note on your next turn so Hermes knows the feed ended,
+  and call stats combine voice and video time with the blended API spend
   estimate.
 - **Skills, plugins, and pending memory.** Revoked skills now show full notices
   and cannot be edited or enabled. **Skill Hub** shows pre-install security
@@ -119,13 +141,15 @@ Connections screen with 139 official icons and paste-first API key setup.
   and a 4-column thumbnail mosaic (`+N` expansion and swipeable preview).
   Library loads allowed external image thumbnails and retries failed tiles when
   you pull to refresh.
-- **Notifications and reliability.** Reconciles short and finished turns via
-  `sessions.changed` deltas for more reliable notifications on unopened chats.
-  Adds abortable deadlines on dashboard HTTP writes and multipart uploads,
-  keeps workspace actions responsive during background pending-chat recovery,
-  and handles coalesced WebSocket replay jumps. Fixes grouped alert counts in
-  Health, wrapped scroll anchors in source viewers, user timestamp spacing, and
-  delegation status header bounds.
+- **Notifications, Fleet, and reliability.** Reconciles short and finished
+  turns via `sessions.changed` deltas for more reliable notifications on
+  unopened chats. Fleet now auto-refreshes when opened after cold start or
+  navigation. Adds abortable deadlines on dashboard HTTP writes and multipart
+  uploads, keeps workspace actions responsive during background pending-chat
+  recovery, and handles coalesced WebSocket replay jumps. Fixes grouped alert
+  counts in Health, draft status pips on chat source icons, wrapped scroll
+  anchors in source viewers, user timestamp spacing, and delegation status
+  header bounds.
 
 ## [2.0.0] - 2026-12-24
 

@@ -8,7 +8,7 @@
 
 Wing is a free, open-source Android app for [Hermes Agent](https://github.com/NousResearch/hermes-agent). Start a task on your phone, put it away, and let Hermes work on your server. When you come back, you can see what it tried, answer a question, or send the finished report.
 
-[**Download the signed APK**](https://github.com/tarkilhk/Wing/releases/latest) · [Explore Wing 2.1](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Read the changelog](CHANGELOG.md) · [All 103 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
+[**Download the signed APK**](https://github.com/tarkilhk/Wing/releases/latest) · [Explore Wing 2.1](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Read the changelog](CHANGELOG.md) · [All 127 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ## Try it in one conversation
 
@@ -28,7 +28,7 @@ With **Wing Companion**, Hermes can build an interactive **A2UI** card inside a 
   <a href="https://tarkilhk.github.io/Wing/#a2ui-examples"><img src="website/assets/screenshots/a2ui-event-dark.png" width="31%" alt="A2UI surprise dinner organizer with date-and-time picker, searchable guest checklist, and multi-line invite editor"></a>
 </p>
 
-[Wing Companion](https://github.com/tarkilhk/wing-hermes-plugin) is a free plugin you install on Hermes from **Hermes administration → Agent plugins**. Alongside **interactive cards**, it adds **email drafts** you review and send in your Android mail app, **seven days of quota history** for supported providers, and **async A2A remote agents** you manage in **Bots → Remote**. [Set it up for your profiles](docs/WING_PLUGIN.md).
+[Wing Companion](https://github.com/tarkilhk/wing-hermes-plugin) is a free plugin you install on Hermes from **Hermes administration → Agent plugins**. Alongside **interactive cards**, it adds **email drafts** you review and send in your Android mail app, **seven days of quota history** for supported providers, **async A2A remote agents** in **Bots → Remote**, and **custom connection icons** synced across your devices. [Set it up for your profiles](docs/WING_PLUGIN.md).
 
 ## Delegate to remote A2A agents
 
@@ -66,7 +66,7 @@ Schedule a weekday briefing in **Routines** and send it to **Hermes Inbox**. Ope
 
 ## Know which account or server needs attention
 
-Tap the quota indicator above your message to check the account you're using and when its limits reset. In **Connections**, see what needs attention first, browse 139 official icons, paste an API key to auto-detect the provider and test it live, and choose which apps and MCP tools each profile can use. Update **Agent plugins** across several profiles at once. Open [Fleet](https://tarkilhk.github.io/Wing/health.html) to see which server needs an update or is running low on disk.
+Tap the quota indicator above your message to check the account you're using and when its limits reset. In **Connections**, see what needs attention first, browse 642 built-in icons (or sync custom icons with Wing Companion), paste an API key to auto-detect the provider and test it live, and choose which apps and MCP tools each profile can use. Update **Agent plugins** across several profiles at once. Open [Fleet](https://tarkilhk.github.io/Wing/health.html) to see which server needs an update or is running low on disk.
 
 <p align="center">
   <a href="https://tarkilhk.github.io/Wing/usage.html"><img src="website/assets/screenshots/account-dark.png" width="30%" alt="Account usage with live quotas, burn pace, credits, and 7-day trends"></a>

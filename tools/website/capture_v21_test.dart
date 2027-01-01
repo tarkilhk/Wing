@@ -813,7 +813,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('export Connections hub with 139 brand icons and Key+ FAB', (
+  testWidgets('export Connections hub with 642 brand icons and Key+ FAB', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;

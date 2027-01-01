@@ -1,8 +1,8 @@
 # Set up Wing Companion for Hermes
 
 Wing Companion (`wing`) adds interactive forms,
-email draft cards, seven-day provider quota history, Wing chat origin tags and
-opt-in asynchronous A2A remote agents
+email draft cards, seven-day provider quota history, Wing chat origin tags,
+opt-in asynchronous A2A remote agents, and cross-device custom connection icons
 through your Hermes server. It is a separate, optional server plugin.
 Installing or updating the Android app does not install it on Hermes. Ordinary
 text chats, live GPT-Live voice conversations, dictation and read-aloud work without it.
@@ -107,9 +107,11 @@ samples arrive.
 
 ## Connect remote A2A agents
 
-On Hermes 1.1.2+, Wing Companion `0.8.2+` adds an opt-in **Remote agents**
+On Hermes 1.1.2+, Wing Companion `0.9.0+` includes the opt-in **Remote agents**
 module (`wing_a2a` toolset and `wing:async` skill) using Hermes's existing
-`a2a_agents` config to hand off long tasks to external A2A v1.0 and v0.3 agents:
+`a2a_agents` config to hand off long tasks to external A2A v1.0 and v0.3 agents,
+along with host-synced **custom connection icons** for services that do not
+have a built-in brand icon:
 
 1. Add remote agents in **Bots → Remote** on Android (or **Settings → Plugins →
    Wing Companion** in Hermes Desktop). Run **Test connection** before saving

@@ -50,7 +50,7 @@
 <h1>What's new in <span>Wing 2.1</span></h1>
 <div>
 <p>Show Hermes your camera or Android screen during a GPT-Live 1.2 call. Hand off long jobs to external A2A agents without setting up webhooks. Cite any snippet straight into your draft, read a background script audit before approving a command, and follow live tool calls in order.</p>
-<nav aria-label="Skip ahead"><a href="#upgrade">Before you update</a><a href="#shortcuts">18 shortcuts</a><a href="https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0">All 103 commits since 2.0.0</a></nav>
+<nav aria-label="Skip ahead"><a href="#upgrade">Before you update</a><a href="#shortcuts">18 shortcuts</a><a href="https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0">All 127 commits since 2.0.0</a></nav>
 </div>
 </div>
 </div>
@@ -66,7 +66,7 @@
 <a href="#shortcuts">Shortcuts</a>
 </nav>
 <div>
-<p><strong>Update Wing Companion for remote A2A agents.</strong> Install <a href="wing-plugin.html#remote-agents">Wing Companion 0.8.2+</a> on Hermes 1.1.2+ to connect external A2A agents. Polling works right away without a callback URL, and you can add one on <code>default</code> later if you want instant push.</p>
+<p><strong>Update Wing Companion for remote A2A agents and custom icons.</strong> Install <a href="wing-plugin.html#remote-agents">Wing Companion 0.9.0+</a> on Hermes 1.1.2+ to connect external A2A agents and sync custom connection icons across devices. Polling works right away without a callback URL, and you can add one on <code>default</code> later if you want instant push.</p>
 <p>You need Android 10 or newer and a current Hermes gateway Webapp. GPT Live runs directly on stock Hermes with no plugin. Check your <a href="voice.html#voices">profile's voice settings</a> before your first call so you know which account pays for it.</p>
 </div>
 </section>
@@ -133,8 +133,8 @@
 </section>
 <article class="tour-story" id="connections">
 <div><h2>Give each profile the tools it needs</h2>
-<p><strong>Connections</strong> puts anything broken or expiring at the top, followed by Providers, Apps, Messaging, and MCP tools with 139 official icons, category filters, and search. Tap the floating <strong>+ / Key+</strong> button to paste an API key: Wing detects the provider, lets you test the key live, and stores backup keys in the same screen.</p>
-<p>In an MCP connector, open <strong>Tool access</strong> and pick which tools this profile can use. For example, let a research agent search your notes while keeping editing tools off.</p>
+<p><strong>Connections</strong> is now the top hero card in Administration, putting anything broken or expiring first above Providers, Apps, Messaging, and MCP tools with 642 built-in brand icons (plus cross-device custom icons via Wing Companion). Sign in or paste an API key from <strong>+ / Key+</strong> on a single screen, run a 1-tap live connection check, and store backup keys in the same place.</p>
+<p>On non-default profiles, inherited providers show dashed cards with a <strong>Hide inherited</strong> toggle so you can tell at a glance what belongs to this agent. Open <strong>Tool access</strong> on any MCP connector to limit which tools a profile can use.</p>
 <a class="text-link" href="administration.html#connections">Configure Connections</a></div>
 <figure class="guide-shot">
   <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/connections-dark.png" aria-label="Enlarge screenshot: Unified Connections screen with OAuth providers, connected MCP servers, and messaging status"><img src="assets/screenshots/connections-dark.png" width="780" height="1688" alt="Unified Connections screen with OAuth providers, connected MCP servers, and messaging status" loading="lazy"></a>
@@ -147,21 +147,21 @@
 </div>
 <div class="shortcut-grid">
 <div class="shortcut-group">
-<h3>Queues, files, and sharing</h3>
+<h3>Queues, files, and chat</h3>
 <dl>
 <dt>Interrupt and run next</dt><dd>Tap any queued message to interrupt the current turn and run that message ahead of the rest with its original attachments and quote.</dd>
+<dt>Inline @url: link chips</dt><dd>URL directives in user messages render as compact link chips: tap to open or long-press to copy the raw URL.</dd>
 <dt>Single-file checkpoint History</dt><dd>Open a file's History icon in Chat items to compare checkpoints against disk and restore that one file without rewinding the chat.</dd>
-<dt>In-place server file rename</dt><dd>Rename files and folders directly in Files when your Hermes server supports it.</dd>
-<dt>Multi-photo share mosaics</dt><dd>Pick multiple items in Photo library or Files, or share a batch of photos from another app into a 4-column thumbnail mosaic with swipeable preview.</dd>
+<dt>In-place server file rename &amp; photo mosaics</dt><dd>Rename server files and folders directly in Files, pick multiple items in Photo library or Files, or share a photo batch into a 4-column mosaic.</dd>
 </dl>
 </div>
 <div class="shortcut-group">
-<h3>Memory, plugins, and server updates</h3>
+<h3>Settings, memory, plugins, and Fleet</h3>
 <dl>
+<dt>Auto-saving profile settings</dt><dd>Voice, execution, approval, compression, reasoning, and memory settings save automatically without a bottom Save bar. Identity and Memory provider config keep Save and Close.</dd>
 <dt>Pending memory review</dt><dd>Inspect, approve, or discard pending memory changes one by one under Administration → Memory.</dd>
 <dt>Inline plugin Update buttons</dt><dd>Update plugins and Wing Companion directly from their rows, with capability consent and Skill Hub pre-install security scans.</dd>
-<dt>Stable, Canary, and Main channels</dt><dd>Choose which Hermes update channel to track under Versions &amp; updates, with GitHub comparison fallback on large diffs.</dd>
-<dt>Paused Routine drafts</dt><dd>Save a scheduled task as paused before turning its schedule on.</dd>
+<dt>Update channels, paused routines, and Fleet</dt><dd>Track Stable, Canary, or Main Hermes channels, save paused Routine drafts, and let Fleet refresh automatically when you open it.</dd>
 </dl>
 </div>
 </div>
