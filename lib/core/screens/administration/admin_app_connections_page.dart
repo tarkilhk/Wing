@@ -574,8 +574,11 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
       final apiKeyEntries = pooled == null
           ? const <CredentialPoolEntry>[]
           : pooled.where((e) => !e.isOAuth && !e.hasRefresh).toList();
+      final isEffectivelyIncomplete =
+          _poolSession?.isEffectivelyIncompleteApiKey ??
+          (CredentialPoolEntry e) => e.isIncompleteApiKey;
       if (apiKeyEntries.isNotEmpty &&
-          apiKeyEntries.every((e) => e.isIncompleteApiKey)) {
+          apiKeyEntries.every(isEffectivelyIncomplete)) {
         final ownership =
             _poolSession?.ownershipFor(slug, candidates: apiKeyEntries) ??
             CredentialPoolOwnership.unknown;

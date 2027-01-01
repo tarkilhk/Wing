@@ -485,6 +485,42 @@ class CredentialPoolSnapshot {
         a.keyPreview == b.keyPreview;
   }
 
+  /// True when [entry] is an empty-preview `env:*` pool row on a non-`default`
+  /// profile with login inheritance enabled whose matching row in `default`
+  /// has a non-empty static API-key preview.
+  ///
+  /// Stock Hermes persists `env:*` pool references in `auth.json` without their
+  /// secret and re-hydrates them from the active profile's `.env` on each load.
+  /// When a named profile falls back to `default`'s `auth.json` without setting
+  /// the same `.env` variable locally, `GET /api/credentials/pool` returns
+  /// `default`'s `env:*` stub with an empty preview even though `default`'s key
+  /// is valid.
+  static bool isBorrowedHealthyDefaultEnvEntry({
+    required String profileName,
+    required CredentialPoolEntry entry,
+    CredentialPoolSnapshot? defaultSnapshot,
+    bool? inheritsDefaultLogins,
+  }) {
+    if (profileName.trim().toLowerCase() == 'default') return false;
+    if (inheritsDefaultLogins != true || defaultSnapshot == null) return false;
+    if (!entry.isEnvPrimary || !entry.isIncompleteApiKey) return false;
+    final entrySource = (entry.source ?? '').trim().toLowerCase();
+    return defaultSnapshot.entriesFor(entry.provider).any((defEntry) {
+      if (!defEntry.isEnvPrimary ||
+          defEntry.isOAuth ||
+          defEntry.hasRefresh ||
+          defEntry.keyPreview.isEmpty) {
+        return false;
+      }
+      if (entry.id.isNotEmpty || defEntry.id.isNotEmpty) {
+        return entry.id == defEntry.id;
+      }
+      return entrySource == (defEntry.source ?? '').trim().toLowerCase() &&
+          entry.label == defEntry.label &&
+          entry.authType == defEntry.authType;
+    });
+  }
+
   /// Determines whether [candidates] (or all [provider] entries on
   /// [profileName] when omitted) are provably self-owned, overlap with entries
   /// in `default` while inheritance is enabled, or cannot be verified.

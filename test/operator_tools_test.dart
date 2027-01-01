@@ -1209,7 +1209,10 @@ void main() {
           CredentialPoolOwnership.sharedWithDefault,
         );
         expect(
-          session.removalTargetProfileFor('anthropic', candidates: apiCandidates),
+          session.removalTargetProfileFor(
+            'anthropic',
+            candidates: apiCandidates,
+          ),
           'default',
         );
 
@@ -1321,6 +1324,285 @@ void main() {
         );
         expect(res.status, IncompleteProviderRemovalStatus.failed);
         expect(deleteCalls, [('client-work', 'credentials/pool/openai-api/2')]);
+
+        session.dispose();
+        repo.close();
+      },
+    );
+
+    test(
+      'ignores borrowed empty env:* stubs whose matching default entry is valid and removes local shadows cleanly',
+      () async {
+        final defaultSnap = CredentialPoolSnapshot.fromJson({
+          'providers': [
+            {
+              'provider': 'openai',
+              'entries': [
+                {
+                  'index': 1,
+                  'id': 'def-oai-env',
+                  'label': 'OPENAI_API_KEY',
+                  'source': 'env:OPENAI_API_KEY',
+                  'auth_type': 'api_key',
+                  'token_preview': 'sk-p...vhMA',
+                },
+              ],
+            },
+            {
+              'provider': 'anthropic',
+              'entries': [
+                {
+                  'index': 1,
+                  'id': 'def-anth-env',
+                  'label': 'ANTHROPIC_API_KEY',
+                  'source': 'env:ANTHROPIC_API_KEY',
+                  'auth_type': 'api_key',
+                  'token_preview': '',
+                },
+              ],
+            },
+            {
+              'provider': 'openrouter',
+              'entries': [
+                {
+                  'index': 1,
+                  'label': 'OPENROUTER_API_KEY',
+                  'source': 'env:OPENROUTER_API_KEY',
+                  'auth_type': 'api_key',
+                  'token_preview': 'sk-o...1dd4',
+                },
+              ],
+            },
+          ],
+        });
+
+        final borrowedHealthy = const CredentialPoolEntry(
+          provider: 'openai',
+          index: 1,
+          id: 'def-oai-env',
+          label: 'OPENAI_API_KEY',
+          source: 'env:OPENAI_API_KEY',
+          authType: 'api_key',
+          keyPreview: '',
+          priority: 0,
+          requestCount: 0,
+        );
+        final borrowedOrphan = const CredentialPoolEntry(
+          provider: 'anthropic',
+          index: 1,
+          id: 'def-anth-env',
+          label: 'ANTHROPIC_API_KEY',
+          source: 'env:ANTHROPIC_API_KEY',
+          authType: 'api_key',
+          keyPreview: '',
+          priority: 0,
+          requestCount: 0,
+        );
+        final localDifferentId = const CredentialPoolEntry(
+          provider: 'openai',
+          index: 1,
+          id: 'work-own-oai',
+          label: 'OPENAI_API_KEY',
+          source: 'env:OPENAI_API_KEY',
+          authType: 'api_key',
+          keyPreview: '',
+          priority: 0,
+          requestCount: 0,
+        );
+        final idlessHealthy = const CredentialPoolEntry(
+          provider: 'openrouter',
+          index: 1,
+          label: 'OPENROUTER_API_KEY',
+          source: 'env:OPENROUTER_API_KEY',
+          authType: 'api_key',
+          keyPreview: '',
+          priority: 0,
+          requestCount: 0,
+        );
+        final manualEmpty = const CredentialPoolEntry(
+          provider: 'openai',
+          index: 1,
+          id: 'def-oai-env',
+          label: 'OPENAI_API_KEY',
+          source: 'manual',
+          authType: 'api_key',
+          keyPreview: '',
+          priority: 0,
+          requestCount: 0,
+        );
+
+        expect(
+          CredentialPoolSnapshot.isBorrowedHealthyDefaultEnvEntry(
+            profileName: 'client-work',
+            entry: borrowedHealthy,
+            defaultSnapshot: defaultSnap,
+            inheritsDefaultLogins: true,
+          ),
+          isTrue,
+        );
+        expect(
+          CredentialPoolSnapshot.isBorrowedHealthyDefaultEnvEntry(
+            profileName: 'client-work',
+            entry: idlessHealthy,
+            defaultSnapshot: defaultSnap,
+            inheritsDefaultLogins: true,
+          ),
+          isTrue,
+        );
+        expect(
+          CredentialPoolSnapshot.isBorrowedHealthyDefaultEnvEntry(
+            profileName: 'client-work',
+            entry: borrowedOrphan,
+            defaultSnapshot: defaultSnap,
+            inheritsDefaultLogins: true,
+          ),
+          isFalse,
+        );
+        expect(
+          CredentialPoolSnapshot.isBorrowedHealthyDefaultEnvEntry(
+            profileName: 'client-work',
+            entry: localDifferentId,
+            defaultSnapshot: defaultSnap,
+            inheritsDefaultLogins: true,
+          ),
+          isFalse,
+        );
+        expect(
+          CredentialPoolSnapshot.isBorrowedHealthyDefaultEnvEntry(
+            profileName: 'client-work',
+            entry: borrowedHealthy,
+            defaultSnapshot: defaultSnap,
+            inheritsDefaultLogins: false,
+          ),
+          isFalse,
+        );
+        expect(
+          CredentialPoolSnapshot.isBorrowedHealthyDefaultEnvEntry(
+            profileName: 'client-work',
+            entry: borrowedHealthy,
+            defaultSnapshot: defaultSnap,
+            inheritsDefaultLogins: null,
+          ),
+          isFalse,
+        );
+        expect(
+          CredentialPoolSnapshot.isBorrowedHealthyDefaultEnvEntry(
+            profileName: 'default',
+            entry: borrowedHealthy,
+            defaultSnapshot: defaultSnap,
+            inheritsDefaultLogins: true,
+          ),
+          isFalse,
+        );
+        expect(
+          CredentialPoolSnapshot.isBorrowedHealthyDefaultEnvEntry(
+            profileName: 'client-work',
+            entry: manualEmpty,
+            defaultSnapshot: defaultSnap,
+            inheritsDefaultLogins: true,
+          ),
+          isFalse,
+        );
+
+        // End-to-end session check:
+        // 1) Refuses deleting a borrowed healthy default env:* stub.
+        // 2) Deleting a self-owned local shadow that then exposes default's
+        //    healthy env:* stub returns removed (not removedLocalShadow).
+        var localShadowExists = true;
+        final deleteCalls = <(String, String)>[];
+        final repo = _buildRepo(
+          onRequest: (method, endpoint, query, body) async {
+            if (endpoint == 'config') {
+              return {
+                'auth': {'inherit_default_logins': true},
+              };
+            }
+            final profile = query['profile'] ?? 'default';
+            if (profile == 'default') {
+              return {
+                'providers': [
+                  {
+                    'provider': 'openai',
+                    'entries': [
+                      {
+                        'index': 1,
+                        'id': 'def-oai-env',
+                        'label': 'OPENAI_API_KEY',
+                        'source': 'env:OPENAI_API_KEY',
+                        'auth_type': 'api_key',
+                        'token_preview': 'sk-p...vhMA',
+                      },
+                    ],
+                  },
+                ],
+              };
+            }
+            return {
+              'providers': [
+                {
+                  'provider': 'openai',
+                  'entries': [
+                    if (localShadowExists)
+                      {
+                        'index': 1,
+                        'id': 'work-own-oai',
+                        'label': 'OPENAI_API_KEY',
+                        'source': 'env:OPENAI_API_KEY',
+                        'auth_type': 'api_key',
+                        'token_preview': '',
+                      }
+                    else
+                      {
+                        'index': 1,
+                        'id': 'def-oai-env',
+                        'label': 'OPENAI_API_KEY',
+                        'source': 'env:OPENAI_API_KEY',
+                        'auth_type': 'api_key',
+                        'token_preview': '',
+                      },
+                  ],
+                },
+              ],
+            };
+          },
+          onMutation:
+              (method, endpoint, query, body, canDispatch, onDispatched) async {
+                onDispatched();
+                deleteCalls.add((query['profile']!, endpoint));
+                localShadowExists = false;
+                return {'ok': true};
+              },
+        );
+
+        final session = CredentialPoolSession(repo.profile('client-work'));
+        await session.refresh();
+        final localEntries = session.snapshot.entriesFor('openai');
+        expect(
+          session.isEffectivelyIncompleteApiKey(localEntries.single),
+          isTrue,
+        );
+
+        final removed = await session.removeIncompleteProvider(
+          'openai',
+          expectedEntries: localEntries,
+        );
+        expect(removed.status, IncompleteProviderRemovalStatus.removed);
+        expect(deleteCalls, [('client-work', 'credentials/pool/openai/1')]);
+
+        // Now only default's borrowed healthy env:* stub is exposed:
+        final exposedStub = session.snapshot.entriesFor('openai');
+        expect(
+          session.isEffectivelyIncompleteApiKey(exposedStub.single),
+          isFalse,
+        );
+        deleteCalls.clear();
+        final refused = await session.removeIncompleteProvider(
+          'openai',
+          expectedEntries: exposedStub,
+          targetProfile: 'default',
+        );
+        expect(refused.status, IncompleteProviderRemovalStatus.failed);
+        expect(deleteCalls, isEmpty);
 
         session.dispose();
         repo.close();

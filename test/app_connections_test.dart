@@ -4519,6 +4519,120 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'non-default profile ignores borrowed healthy default env:* pool stubs while keeping orphaned default stubs in Needs attention',
+    (tester) async {
+      final f = _ConnectionsFixture();
+      final baseSend = f.http.override!;
+      f.http.override = (method, path, query, body) async {
+        final isDefault = (query['profile'] ?? 'default') == 'default';
+        if (path == 'env' && method == 'GET') {
+          return {
+            'OPENAI_API_KEY': {
+              'is_set': isDefault,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'openai-api',
+              'provider_label': 'OpenAI API',
+              'is_password': true,
+              'provider_primary': true,
+              if (isDefault) 'redacted': 'sk-p...vhMA',
+            },
+            'ANTHROPIC_API_KEY': {
+              'is_set': false,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider': 'anthropic',
+              'provider_label': 'Anthropic',
+              'is_password': true,
+              'provider_primary': true,
+            },
+          };
+        }
+        if (path == 'config' && method == 'GET') {
+          return {
+            'auth': {'inherit_default_logins': true},
+          };
+        }
+        if (path == 'credentials/pool' && method == 'GET') {
+          return {
+            'providers': [
+              {
+                'provider': 'openai-api',
+                'entries': [
+                  {
+                    'index': 1,
+                    'id': 'def-oai-env',
+                    'label': 'OPENAI_API_KEY',
+                    'source': 'env:OPENAI_API_KEY',
+                    'auth_type': 'api_key',
+                    // Hydrated on default; un-hydratable empty stub on client-work.
+                    'token_preview': isDefault ? 'sk-p...vhMA' : '',
+                  },
+                ],
+              },
+              {
+                'provider': 'anthropic',
+                'entries': [
+                  {
+                    'index': 1,
+                    'id': 'def-anth-env',
+                    'label': 'ANTHROPIC_API_KEY',
+                    'source': 'env:ANTHROPIC_API_KEY',
+                    'auth_type': 'api_key',
+                    // Genuinely empty on BOTH default and client-work.
+                    'token_preview': '',
+                  },
+                ],
+              },
+            ],
+          };
+        }
+        if (path == 'providers/oauth' && method == 'GET') {
+          return {'providers': const <Map<String, dynamic>>[]};
+        }
+        return baseSend(method, path, query, body);
+      };
+
+      final profile = f.http.server.profile('client-work');
+      addTearDown(f.http.server.close);
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminAppConnectionsPage(
+            createSession: () => AppConnectionsSession(profile),
+            createServiceKeysSession: () => ProviderInventorySession(
+              profile,
+              scope: ProviderInventoryScope.serviceKeys,
+            ),
+            createCredentialPoolSession: () => CredentialPoolSession(profile),
+            onOpenServiceKey: (_, _) async {},
+            onOpenProvider: (_, _) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // OpenAI API is valid in default's .env and must NOT show in Needs attention on client-work.
+      expect(
+        find.byKey(const ValueKey('attention-api-key-OPENAI_API_KEY')),
+        findsNothing,
+      );
+      // Genuinely orphaned Anthropic entry in default STILL appears with Shared with default.
+      expect(
+        find.byKey(const ValueKey('attention-api-key-ANTHROPIC_API_KEY')),
+        findsOneWidget,
+      );
+      expect(find.text('Shared with default'), findsOneWidget);
+      // Inherited count reflects only Anthropic (1), not OpenAI API.
+      expect(find.text('Hide inherited (1)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _RaceIconServer implements ConnectionIconServer {

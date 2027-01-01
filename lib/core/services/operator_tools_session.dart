@@ -810,6 +810,17 @@ class CredentialPoolSession extends ChangeNotifier {
     candidates: candidates,
   );
 
+  bool isBorrowedHealthyDefaultEnvEntry(CredentialPoolEntry entry) =>
+      CredentialPoolSnapshot.isBorrowedHealthyDefaultEnvEntry(
+        profileName: _profile.name,
+        entry: entry,
+        defaultSnapshot: _defaultSnapshot,
+        inheritsDefaultLogins: _inheritsDefaultLogins,
+      );
+
+  bool isEffectivelyIncompleteApiKey(CredentialPoolEntry entry) =>
+      entry.isIncompleteApiKey && !isBorrowedHealthyDefaultEnvEntry(entry);
+
   bool canRemoveIncompleteProvider(
     String provider, {
     List<CredentialPoolEntry>? candidates,
@@ -1121,7 +1132,8 @@ class CredentialPoolSession extends ChangeNotifier {
     }
     if (expectedEntries.isEmpty ||
         expectedEntries.any(
-          (e) => e.provider != cleanProvider || !e.isIncompleteApiKey,
+          (e) =>
+              e.provider != cleanProvider || !isEffectivelyIncompleteApiKey(e),
         )) {
       return const IncompleteProviderRemovalResult.failed(
         'Only confirmed incomplete API-key entries can be removed here.',
@@ -1329,12 +1341,14 @@ class CredentialPoolSession extends ChangeNotifier {
           .entriesFor(cleanProvider)
           .where((entry) => !entry.isOAuth && !entry.hasRefresh)
           .toList();
-      if (remainingApiEntries.isEmpty) {
+      final remainingEffectiveIncomplete = remainingApiEntries
+          .where(isEffectivelyIncompleteApiKey)
+          .toList();
+      if (remainingApiEntries.isEmpty || remainingEffectiveIncomplete.isEmpty) {
         return const IncompleteProviderRemovalResult.removed();
       }
-      final confirmedStillSelfOwned = remainingApiEntries.any(
+      final confirmedStillSelfOwned = remainingEffectiveIncomplete.any(
         (entry) =>
-            entry.isIncompleteApiKey &&
             _matchesAnyEntry(entry, confirmed) &&
             ownershipFor(cleanProvider, candidates: [entry]) !=
                 CredentialPoolOwnership.sharedWithDefault,
@@ -1346,20 +1360,16 @@ class CredentialPoolSession extends ChangeNotifier {
       }
       final remainingOwnership = ownershipFor(
         cleanProvider,
-        candidates: remainingApiEntries,
+        candidates: remainingEffectiveIncomplete,
       );
       if (remainingOwnership == CredentialPoolOwnership.sharedWithDefault) {
         return IncompleteProviderRemovalResult.removedLocalShadow(
           'Removed from ${_profile.name}. A matching entry also exists in default.',
         );
       }
-      if (remainingApiEntries.any((entry) => entry.isIncompleteApiKey)) {
-        return IncompleteProviderRemovalResult.removedLocalShadow(
-          'Removed from ${_profile.name}. Another incomplete entry is still present.',
-        );
-      }
-      // All confirmed entries are gone (e.g. a separate valid key exists now).
-      return const IncompleteProviderRemovalResult.removed();
+      return IncompleteProviderRemovalResult.removedLocalShadow(
+        'Removed from ${_profile.name}. Another incomplete entry is still present.',
+      );
     } catch (error) {
       if (deletedAny && active()) {
         try {
