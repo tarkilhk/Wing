@@ -301,12 +301,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sign in again'));
       await tester.pumpAndSettle();
-      expect(find.text('Sign in to Research provider'), findsOneWidget);
+      expect(find.text('Sign in to Research provider'), findsNothing);
+      expect(find.text('Research provider'), findsOneWidget);
+      expect(find.text('Waiting for sign-in'), findsOneWidget);
       expect(find.text('Home server / personal'), findsOneWidget);
-      expect(
-        find.text('Save this sign-in for personal on Home server.'),
-        findsOneWidget,
-      );
       expect(find.text('Start sign-in'), findsNothing);
       expect(find.text('TEST-CODE'), findsOneWidget);
       final starts = signInFixture.requests.where((r) => r.$1 == 'POST');
