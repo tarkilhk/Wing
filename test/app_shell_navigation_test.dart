@@ -1485,4 +1485,135 @@ void main() {
       alertsFixture.dispose();
     },
   );
+
+  group('HomeScreen cold-start Fleet auto-refresh', () {
+    useRealHttpClientsForLoopbackFixtures();
+
+    testWidgets(
+      'opening Fleet from drawer after cold-start workspace auto-entry refreshes automatically',
+      (tester) async {
+        var statusRequests = 0;
+        Completer<void>? statusGate;
+        final statusArrived = Completer<void>();
+        final server = (await tester.runAsync(() async {
+          final bound = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          bound.listen((request) async {
+            final path = request.uri.path;
+            if (path == '/' || path.isEmpty) {
+              request.response
+                ..statusCode = HttpStatus.ok
+                ..headers.contentType = ContentType.html
+                ..write(
+                  '<script>window.__HERMES_SESSION_TOKEN__="test-token";</script>',
+                );
+              await request.response.close();
+              return;
+            }
+            Map<String, dynamic> payload;
+            if (path == '/api/auth/status') {
+              payload = {'authenticated': true, 'auth_required': false};
+            } else if (path == '/api/status') {
+              statusRequests++;
+              if (!statusArrived.isCompleted) statusArrived.complete();
+              final gate = statusGate;
+              if (gate != null) await gate.future;
+              payload = {
+                'overall': 'ok',
+                'version': '1.1.2',
+                'gateway_running': true,
+                'gateway_state': 'running',
+                'gateway_busy': false,
+                'active_agents': 0,
+                'active_sessions': 1,
+                'profiles': ['default', 'work'],
+              };
+            } else if (path == '/api/system/stats') {
+              payload = {
+                'hostname': 'claw-host',
+                'os': 'Linux',
+                'release': '6.8',
+                'arch': 'x86_64',
+                'cpu_percent': 82.0,
+                'memory': {'percent': 33.0},
+                'disk': {'percent': 78.0},
+                'uptime_seconds': 3600,
+                'load_avg': [0.5, 0.4, 0.3],
+              };
+            } else {
+              payload = {'update_available': false, 'behind': 0};
+            }
+            request.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(jsonEncode(payload));
+            await request.response.close();
+          });
+          return bound;
+        }))!;
+        addTearDown(() => server.close(force: true));
+
+        final homeFixture = await createHomeFixture();
+        final manager = homeFixture.manager;
+        final settings = homeFixture.appPreferences;
+        final saved = await manager.saveConnection(
+          'Claw',
+          '127.0.0.1',
+          server.port,
+          '',
+          dashboardPort: server.port,
+          dashboardProxied: true,
+        );
+        settings.admitWorkspaceEntry(saved.id);
+
+        await show(
+          tester,
+          brightness: Brightness.dark,
+          viewport: const Size(390, 844),
+          home: buildHome(tester, manager, settings),
+        );
+
+        // Cold start auto-opened the workspace without probing Fleet in the background.
+        expect(find.byType(ProfileWorkspaceScreen), findsOneWidget);
+        expect(statusRequests, 0);
+
+        // Navigate to Fleet from the drawer while holding /api/status to confirm
+        // immediate visible loading feedback, then release and verify live stats.
+        statusGate = Completer<void>();
+        await navigate(tester, AppDestination.connections, settle: false);
+        for (var attempt = 0; attempt < 200 && !statusArrived.isCompleted; attempt++) {
+          await tester.pump();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+        }
+        await tester.pump();
+
+        expect(find.text('Fleet'), findsOneWidget);
+        expect(statusRequests, 1);
+        expect(find.byType(StudioLoading), findsOneWidget);
+
+        statusGate.complete();
+        statusGate = null;
+        for (var attempt = 0;
+            attempt < 200 && find.text('1/1').evaluate().isEmpty;
+            attempt++) {
+          await tester.pump();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+        }
+        await tester.pumpAndSettle();
+
+        expect(find.byType(StudioLoading), findsNothing);
+        expect(find.text('Checking'), findsNothing);
+        expect(find.text('1/1'), findsOneWidget);
+        expect(find.text('Idle'), findsOneWidget);
+        expect(find.text('82%'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() => server.close(force: true));
+      },
+    );
+  });
 }

@@ -154,8 +154,10 @@ class FleetOverviewView extends StatefulWidget {
   /// when `MediaQuery.sizeOf(context).width >= 840`.
   final bool? twoPane;
 
-  /// When true, triggers one initial [FleetSession.refreshAll] on mount if
-  /// [connections] is non-empty. Never starts background polling.
+  /// When true, triggers [FleetSession.refreshAll] when the view opens,
+  /// becomes visible again after returning from another page route, or receives
+  /// unchecked connections while [connections] is non-empty. Never starts
+  /// background polling.
   final bool autoRefreshOnOpen;
 
   /// Resolves application-owned connection access for on-demand gateway
@@ -196,6 +198,13 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
   bool _rightInspectorOpen = true;
   String? _wingVersion;
 
+  ModalRoute<dynamic>? _observedRoute;
+  Animation<double>? _observedSecondaryAnimation;
+  bool _routeIsCurrent = true;
+  bool _coveredByPageRoute = false;
+  bool _needsRefreshOnVisible = true;
+  bool _autoRefreshScheduled = false;
+
   HealthOperatorToolsSession? _operatorTools;
   String? _operatorToolsConnectionId;
   AdministrationRepository? _ownedAdminRepo;
@@ -209,16 +218,88 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
     unawaited(_loadWingVersion());
     if (widget.connections.isNotEmpty) {
       _session.syncConnections(widget.connections);
-      if (widget.autoRefreshOnOpen) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted &&
-              widget.connections.isNotEmpty &&
-              (ModalRoute.of(context)?.isCurrent ?? true)) {
-            unawaited(_session.refreshAll(widget.connections));
-          }
-        });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncRouteObservation();
+  }
+
+  void _onSecondaryAnimationStatusChanged(AnimationStatus status) {
+    if (status == AnimationStatus.forward ||
+        status == AnimationStatus.completed) {
+      _coveredByPageRoute = true;
+    }
+  }
+
+  void _syncRouteObservation() {
+    final route = ModalRoute.of(context);
+    if (!identical(route, _observedRoute)) {
+      _observedSecondaryAnimation?.removeStatusListener(
+        _onSecondaryAnimationStatusChanged,
+      );
+      _observedRoute = route;
+      _observedSecondaryAnimation = route?.secondaryAnimation;
+      _observedSecondaryAnimation?.addStatusListener(
+        _onSecondaryAnimationStatusChanged,
+      );
+      final status = _observedSecondaryAnimation?.status;
+      if (status == AnimationStatus.forward ||
+          status == AnimationStatus.completed) {
+        _coveredByPageRoute = true;
       }
     }
+
+    final isCurrent = ModalRoute.isCurrentOf(context) ?? true;
+    final wasCurrent = _routeIsCurrent;
+    _routeIsCurrent = isCurrent;
+    if (!isCurrent) {
+      final status = _observedSecondaryAnimation?.status;
+      if (status == AnimationStatus.forward ||
+          status == AnimationStatus.completed) {
+        _coveredByPageRoute = true;
+      }
+      return;
+    }
+
+    if (!wasCurrent && _coveredByPageRoute) {
+      _coveredByPageRoute = false;
+      _needsRefreshOnVisible = true;
+    }
+    _maybeScheduleAutoRefresh();
+  }
+
+  bool _hasUncheckedConnection() => widget.connections.any((connection) {
+    final snapshot = _session.snapshotFor(connection.id);
+    return (snapshot == null ||
+            snapshot.health == FleetMachineHealth.checking) &&
+        !_session.isRefreshingMachine(connection.id);
+  });
+
+  void _maybeScheduleAutoRefresh() {
+    if (_autoRefreshScheduled ||
+        !widget.autoRefreshOnOpen ||
+        widget.connections.isEmpty ||
+        !_routeIsCurrent) {
+      return;
+    }
+    if (!_needsRefreshOnVisible && !_hasUncheckedConnection()) {
+      return;
+    }
+    _autoRefreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _autoRefreshScheduled = false;
+      if (!mounted ||
+          !widget.autoRefreshOnOpen ||
+          widget.connections.isEmpty ||
+          !(ModalRoute.of(context)?.isCurrent ?? true)) {
+        return;
+      }
+      _needsRefreshOnVisible = false;
+      unawaited(_session.refreshAll(widget.connections));
+    });
   }
 
   Future<void> _loadWingVersion() async {
@@ -242,6 +323,7 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
       if (_ownsSession) _session.dispose();
       _attachSession(widget.session);
       _session.syncConnections(widget.connections);
+      _needsRefreshOnVisible = true;
     } else if (oldWidget.connections != widget.connections) {
       _session.syncConnections(widget.connections);
     }
@@ -250,6 +332,7 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
       _disposeOperatorTools();
     }
     _reconcileSelection();
+    _maybeScheduleAutoRefresh();
   }
 
   void _attachSession(FleetSession? provided) {
@@ -398,6 +481,11 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
 
   @override
   void dispose() {
+    _observedSecondaryAnimation?.removeStatusListener(
+      _onSecondaryAnimationStatusChanged,
+    );
+    _observedSecondaryAnimation = null;
+    _observedRoute = null;
     _disposeOperatorTools();
     if (_ownsSession) {
       _session.dispose();

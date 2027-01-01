@@ -1704,6 +1704,7 @@ class HomeScreenState extends State<HomeScreen> {
                           accessFor: widget.connManager.accessFor,
                           autoRefreshOnOpen:
                               !_startupAutoOpening &&
+                              _startupAutoOpenPlan == null &&
                               !_opening &&
                               !_entrySession.state.opening,
                           onOpenWorkspace:

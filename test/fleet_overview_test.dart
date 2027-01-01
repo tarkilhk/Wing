@@ -664,6 +664,218 @@ void main() {
       expect(added, isTrue);
     });
 
+    testWidgets(
+      'auto-refreshes when returning from a workspace route after deferred cold-start mount and ignores popup dismissals',
+      (tester) async {
+        final c1 = _conn('m1', 'Claw', icon: ConnectionIcon.server);
+        var statusCalls = 0;
+        var cpuPercent = 42.0;
+        Completer<void>? readGate;
+
+        final session = FleetSession(
+          read: (conn, endpoint) async {
+            if (endpoint == 'status') statusCalls++;
+            if (readGate != null) await readGate.future;
+            if (endpoint == 'status') {
+              return _healthyStatus(activeAgents: 0, gatewayRunning: true);
+            }
+            if (endpoint == 'system/stats') {
+              return _healthyStats(hostname: 'claw.local', cpu: cpuPercent);
+            }
+            return const {'update_available': false, 'behind': 0};
+          },
+        );
+        addTearDown(session.dispose);
+
+        final autoRefresh = ValueNotifier<bool>(false);
+        addTearDown(autoRefresh.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: MediaQuery(
+              data: const MediaQueryData(size: Size(390, 844)),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: autoRefresh,
+                builder: (context, allowAutoRefresh, _) => FleetOverviewScreen(
+                  connections: [c1],
+                  session: session,
+                  autoRefreshOnOpen: allowAutoRefresh,
+                  onOpenWorkspace: (_) {
+                    Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (routeContext) => Scaffold(
+                          body: TextButton(
+                            onPressed: () => Navigator.of(routeContext).pop(),
+                            child: const Text('Back to Fleet'),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                  onEditConnection: (_) {},
+                  onAddConnection: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // Cold-start auto-entry deferred Fleet probes while Home is about to push workspace.
+        expect(statusCalls, 0);
+        expect(find.text('Checking'), findsOneWidget);
+        expect(find.text('0/1'), findsOneWidget);
+
+        // Workspace pushes over Home; autoRefreshOnOpen flips to true while covered.
+        await tester.tap(find.text('Claw'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        autoRefresh.value = true;
+        await tester.pump();
+        expect(statusCalls, 0);
+
+        // Returning from Workspace triggers automatic refresh with immediate header feedback.
+        readGate = Completer<void>();
+        await tester.tap(find.text('Back to Fleet'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+
+        expect(statusCalls, 1);
+        expect(find.byType(StudioLoading), findsOneWidget);
+
+        readGate.complete();
+        readGate = null;
+        await tester.pumpAndSettle();
+
+        expect(find.byType(StudioLoading), findsNothing);
+        expect(find.text('Checking'), findsNothing);
+        expect(find.text('1/1'), findsOneWidget);
+        expect(find.text('Idle'), findsOneWidget);
+        expect(find.text('42%'), findsOneWidget);
+
+        // Dismissing a PopupRoute (instance options menu) must NOT re-probe Fleet.
+        await tester.tap(find.byTooltip('Instance options'));
+        await tester.pumpAndSettle();
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+        expect(statusCalls, 1);
+
+        // Leaving for Workspace and returning refreshes with updated telemetry while
+        // keeping the retained observation visible during the held probe.
+        await tester.tap(find.text('Claw'));
+        await tester.pumpAndSettle();
+        expect(statusCalls, 1);
+
+        cpuPercent = 82.0;
+        readGate = Completer<void>();
+        await tester.tap(find.text('Back to Fleet'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+
+        expect(statusCalls, 2);
+        expect(find.byType(StudioLoading), findsOneWidget);
+        expect(find.text('42%'), findsOneWidget);
+
+        readGate.complete();
+        readGate = null;
+        await tester.pumpAndSettle();
+
+        expect(find.byType(StudioLoading), findsNothing);
+        expect(find.text('82%'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'auto-refreshes when autoRefreshOnOpen enables while visible or a new unchecked connection arrives, and stays quiet when permanently disabled',
+      (tester) async {
+        final c1 = _conn('m1', 'Claw');
+        final c2 = _conn('m2', 'Studio');
+        var statusCalls = 0;
+
+        final session = FleetSession(
+          read: (conn, endpoint) async {
+            if (endpoint == 'status') {
+              statusCalls++;
+              return _healthyStatus(activeAgents: 0);
+            }
+            if (endpoint == 'system/stats') {
+              return _healthyStats(hostname: '${conn.id}.local');
+            }
+            return const {'update_available': false, 'behind': 0};
+          },
+        );
+        addTearDown(session.dispose);
+
+        final autoRefresh = ValueNotifier<bool>(false);
+        final connections = ValueNotifier<List<SavedConnection>>([c1]);
+        addTearDown(autoRefresh.dispose);
+        addTearDown(connections.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: MediaQuery(
+              data: const MediaQueryData(size: Size(390, 844)),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: autoRefresh,
+                builder: (context, allowAutoRefresh, _) =>
+                    ValueListenableBuilder<List<SavedConnection>>(
+                      valueListenable: connections,
+                      builder: (context, list, _) => FleetOverviewScreen(
+                        connections: list,
+                        session: session,
+                        autoRefreshOnOpen: allowAutoRefresh,
+                        onOpenWorkspace: (_) {
+                          Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (routeContext) => Scaffold(
+                                body: TextButton(
+                                  onPressed: () =>
+                                      Navigator.of(routeContext).pop(),
+                                  child: const Text('Return'),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // When autoRefreshOnOpen stays false, even pushing and popping a route stays quiet.
+        expect(statusCalls, 0);
+        await tester.tap(find.text('Claw'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.text('Return'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(statusCalls, 0);
+
+        // Enabling autoRefreshOnOpen while visible (e.g. startup auto-entry aborted) refreshes.
+        autoRefresh.value = true;
+        await tester.pumpAndSettle();
+        expect(statusCalls, 1);
+        expect(find.text('1/1'), findsOneWidget);
+
+        // Adding a newly restored unchecked connection while visible refreshes automatically.
+        connections.value = [c1, c2];
+        await tester.pumpAndSettle();
+        expect(statusCalls, 3);
+        expect(find.text('2/2'), findsOneWidget);
+        expect(find.text('Checking'), findsNothing);
+      },
+    );
+
     for (final brightness in const [Brightness.dark]) {
       for (final size in [const Size(390, 844), const Size(1100, 800)]) {
         testWidgets(
