@@ -12,6 +12,7 @@ import 'package:wing/core/screens/administration/admin_provider_credentials.dart
 import 'package:wing/core/screens/administration/admin_provider_detail.dart';
 import 'package:wing/core/services/messaging_platforms_session.dart';
 import 'package:wing/core/services/profile_connectors_session.dart';
+import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'support/hosted_connector_fixture.dart';
 
@@ -3128,6 +3129,178 @@ void main() {
           await tester.pumpWidget(const SizedBox.shrink());
         }
       }
+    },
+  );
+
+  testWidgets(
+    'MCP connector removal holds confirmation dialog open, handles rejection retry, reduced motion, and uncertain write recovery',
+    (tester) async {
+      final fixture = AdministrationFixture('Claw');
+      addTearDown(fixture.server.close);
+      var removed = false;
+      var mode = 'reject';
+      Completer<void>? deleteGate;
+      var deletes = 0;
+      fixture.override = (method, path, query, body) async {
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'personal'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') return {'current': 'personal'};
+        if (method == 'GET' && path == 'mcp/servers') {
+          return {
+            'servers': [
+              if (!removed)
+                {
+                  'name': 'aspire',
+                  'transport': 'http',
+                  'auth': 'oauth',
+                  'enabled': true,
+                  'source': 'config',
+                  'plugin': null,
+                },
+            ],
+          };
+        }
+        if (method == 'DELETE' && path == 'mcp/servers/aspire') {
+          deletes++;
+          if (mode == 'reject') {
+            mode = 'hold';
+            throw DashboardHttpException(409, path);
+          }
+          if (mode == 'hold') {
+            deleteGate = Completer<void>();
+            await deleteGate!.future;
+            removed = true;
+            return {'ok': true};
+          }
+          if (mode == 'timeout') {
+            throw TimeoutException('Timed out');
+          }
+        }
+        throw StateError('Unexpected $method $path');
+      };
+
+      final session = ProfileConnectorsSession(
+        fixture.server.profile('personal'),
+      );
+      addTearDown(session.dispose);
+      await session.refresh();
+
+      Future<void> openDetail(WidgetTester tester, {bool reducedMotion = false}) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(disableAnimations: reducedMotion),
+              child: child!,
+            ),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => AdminConnectorDetail(
+                          createRoute: () => session.openDetail(
+                            'aspire',
+                            signInOnOpen: false,
+                          ),
+                        ),
+                      ),
+                    ),
+                    child: const Text('Open detail'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open detail'));
+        await tester.pumpAndSettle();
+      }
+
+      await openDetail(tester, reducedMotion: true);
+      await tester.scrollUntilVisible(find.text('Remove connector'), 200);
+      await tester.tap(find.text('Remove connector'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove aspire?'), findsOneWidget);
+
+      // 1. Clean 409 client rejection stays in dialog with inline StudioError.
+      final confirmButton = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byTooltip('Remove'),
+      );
+      await tester.tap(confirmButton);
+      await tester.pumpAndSettle();
+      expect(find.text('Remove aspire?'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(StudioError),
+        ),
+        findsOneWidget,
+      );
+      expect(deletes, 1);
+
+      // 2. Retry while held: dialog stays open with static reduced-motion
+      // progress, no competing header Wing, and blocks dismissal/repeat taps.
+      await tester.tap(confirmButton);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Remove aspire?'), findsOneWidget);
+      expect(find.bySemanticsLabel('Removing connector'), findsOneWidget);
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(
+        tester
+            .widget<CircularProgressIndicator>(
+              find.byType(CircularProgressIndicator),
+            )
+            .value,
+        0.75,
+      );
+      final cancelButton = tester.widget<IconButton>(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithIcon(IconButton, Icons.close),
+        ),
+      );
+      expect(cancelButton.onPressed, isNull);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.tap(confirmButton, warnIfMissed: false);
+      await tester.pump();
+      expect(find.text('Remove aspire?'), findsOneWidget);
+      expect(deletes, 2);
+
+      deleteGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Remove aspire?'), findsNothing);
+      expect(find.text('Open detail'), findsOneWidget);
+
+      // 3. Uncertain timeout after dispatch closes dialog into page recovery.
+      removed = false;
+      mode = 'timeout';
+      await session.refresh();
+      await openDetail(tester);
+      await tester.scrollUntilVisible(find.text('Remove connector'), 200);
+      await tester.tap(find.text('Remove connector'));
+      await tester.pumpAndSettle();
+      await tester.tap(confirmButton);
+      await tester.pumpAndSettle();
+      expect(find.text('Remove aspire?'), findsNothing);
+      expect(
+        find.textContaining('Refresh the connector list before retrying.'),
+        findsOneWidget,
+      );
     },
   );
 }

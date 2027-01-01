@@ -96,25 +96,27 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
         ),
       ),
     ),
-    confirmShared: (description) => adminConfirm(
+    confirmShared: (description, perform) => _confirmProviderAction(
       context,
-      'Renew shared sign-in?',
-      description,
+      title: 'Renew shared sign-in?',
+      description: description,
       action: 'Renew access',
-
       actionIcon: Icons.refresh,
       destructive: false,
+      progressLabel: 'Renewing access',
+      perform: perform,
     ),
   );
   Future<void> _remove() => _recovery.removeAccess(
-    confirm: (description) => adminConfirm(
+    confirm: (description, perform) => _confirmProviderAction(
       context,
-      'Remove saved sign-in?',
-      description,
+      title: 'Remove saved sign-in?',
+      description: description,
       action: 'Remove sign-in',
-
       actionIcon: Icons.delete_outline,
       destructive: true,
+      progressLabel: 'Removing sign-in',
+      perform: perform,
     ),
   );
   Future<void> _signIn() => _recovery.openSignIn(
@@ -522,14 +524,15 @@ class _AdminProviderFileRemovalState extends State<AdminProviderFileRemoval> {
   }
 
   Future<void> _delete() => _recovery.deleteReviewedFile(
-    confirm: (description) => adminConfirm(
+    confirm: (description, perform) => _confirmProviderAction(
       context,
-      'Delete saved Claude Code credentials?',
-      description,
+      title: 'Delete saved Claude Code credentials?',
+      description: description,
       action: 'Delete credentials',
-
       actionIcon: Icons.delete_outline,
       destructive: true,
+      progressLabel: 'Deleting credentials',
+      perform: perform,
     ),
   );
 
@@ -673,6 +676,34 @@ class _AdminProviderFileRemovalState extends State<AdminProviderFileRemoval> {
       ),
     );
   }
+}
+
+Future<void> _confirmProviderAction(
+  BuildContext context, {
+  required String title,
+  required String description,
+  required String action,
+  required IconData actionIcon,
+  required bool destructive,
+  required String progressLabel,
+  required Future<ProviderConfirmedOutcome> Function() perform,
+}) async {
+  await adminConfirmAction<bool>(
+    context,
+    title,
+    description,
+    action: action,
+    actionIcon: actionIcon,
+    destructive: destructive,
+    progressLabel: progressLabel,
+    onConfirm: () async {
+      final outcome = await perform();
+      if (outcome.succeeded || !outcome.retryable) {
+        return AdminActionResult.completed(outcome.succeeded);
+      }
+      return AdminActionResult.failed(outcome.error ?? 'Operation failed.');
+    },
+  );
 }
 
 String _formatExpiryTimestamp(BuildContext context, DateTime expiresAt) {

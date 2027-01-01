@@ -484,6 +484,22 @@ class ProviderAuthHealthStore extends ChangeNotifier {
   }
 }
 
+/// Outcome of an in-dialog confirmed remote action owned by [ProviderRecovery].
+final class ProviderConfirmedOutcome {
+  const ProviderConfirmedOutcome.completed() : error = null, retryable = false;
+  const ProviderConfirmedOutcome.failed(this.error, {required this.retryable});
+
+  final String? error;
+  final bool retryable;
+  bool get succeeded => error == null;
+}
+
+typedef ProviderConfirmedAction =
+    Future<void> Function(
+      String description,
+      Future<ProviderConfirmedOutcome> Function() perform,
+    );
+
 class ProviderRecovery extends ChangeNotifier {
   ProviderRecovery(this._profile, {required this.providerId})
     : _fileBefore = null {
@@ -512,7 +528,10 @@ class ProviderRecovery extends ChangeNotifier {
       _checking = false,
       _inspectingFile = false,
       _disposed = false;
-  bool _admitted = false, _released = false, _notifierDisposed = false;
+  bool _admitted = false,
+      _attemptDispatched = false,
+      _released = false,
+      _notifierDisposed = false;
   int _pending = 0, _notificationDepth = 0;
   String? _error, _message;
   String _filePath = '~/.claude/.credentials.json';
@@ -553,6 +572,7 @@ class ProviderRecovery extends ChangeNotifier {
   void _markDispatched() {
     if (_pending > 0) {
       _admitted = true;
+      _attemptDispatched = true;
     }
   }
 
@@ -622,6 +642,7 @@ class ProviderRecovery extends ChangeNotifier {
       }
     } finally {
       _admitted = false;
+      _attemptDispatched = false;
       _busy = false;
       _renewing = false;
       _checking = false;
@@ -638,10 +659,45 @@ class ProviderRecovery extends ChangeNotifier {
     _access = observed;
   }, checking: true);
 
+  Future<ProviderConfirmedOutcome> _runConfirmedAction(
+    Future<void> Function() action, {
+    void Function()? onNonRetryableFailure,
+  }) async {
+    _ensureAuthority();
+    _admitted = false;
+    _attemptDispatched = false;
+    _error = null;
+    _message = null;
+    try {
+      await action();
+      if (_disposed) {
+        return const ProviderConfirmedOutcome.completed();
+      }
+      _changed();
+      return const ProviderConfirmedOutcome.completed();
+    } on _RecoveryRetired {
+      return const ProviderConfirmedOutcome.completed();
+    } catch (failure) {
+      if (_disposed) {
+        return const ProviderConfirmedOutcome.completed();
+      }
+      final message = providerRecoveryError(failure);
+      final retryable =
+          failure is! ProviderRecoveryFailure &&
+          (!_attemptDispatched || isDashboardClientRejection(failure));
+      if (!retryable) {
+        onNonRetryableFailure?.call();
+        _error = message;
+        _changed();
+      }
+      return ProviderConfirmedOutcome.failed(message, retryable: retryable);
+    }
+  }
+
   Future<void> renewAccess({
     required Future<ProviderCredential?> Function(List<ProviderCredential>)
     choose,
-    required Future<bool> Function(String) confirmShared,
+    required ProviderConfirmedAction confirmShared,
   }) => _run(() async {
     final before = _access;
     if (before == null || ProviderRenewal.forAccess(before) == null) {
@@ -669,46 +725,50 @@ class ProviderRecovery extends ChangeNotifier {
         'The selected credential changed. Check status before renewing.',
       );
     }
-    if (ProviderRenewal.forAccess(before)!.shared &&
-        !await confirmShared(
-          'This renews the Claude Code sign-in on ${_profile.server.connectionLabel}. Other profiles and Claude Code using this sign-in also receive the renewed credentials.',
-        )) {
+    Future<void> finishRenew() async {
+      final after = await renew(before, selected);
+      if (_disposed) {
+        return;
+      }
+      _access = after;
+      _message = after.state == ProviderAccessState.connected
+          ? 'Renewal completed. Credentials are detected; model access has not been tested.'
+          : 'Renewal finished, but access is not confirmed. ${after.state == ProviderAccessState.expired ? 'The token is still expired. Sign in again.' : 'Check status or use sign-in options.'}';
+    }
+
+    if (ProviderRenewal.forAccess(before)!.shared) {
+      await confirmShared(
+        'This renews the Claude Code sign-in on ${_profile.server.connectionLabel}. Other profiles and Claude Code using this sign-in also receive the renewed credentials.',
+        () => _runConfirmedAction(finishRenew),
+      );
       return;
     }
     _ensureAuthority();
     _renewing = true;
     _changed();
-    final after = await renew(before, selected);
-    if (_disposed) {
-      return;
-    }
-    _access = after;
-    _message = after.state == ProviderAccessState.connected
-        ? 'Renewal completed. Credentials are detected; model access has not been tested.'
-        : 'Renewal finished, but access is not confirmed. ${after.state == ProviderAccessState.expired ? 'The token is still expired. Sign in again.' : 'Check status or use sign-in options.'}';
+    await finishRenew();
   }, renewing: true);
 
   Future<void> removeAccess({
-    required Future<bool> Function(String) confirm,
+    required ProviderConfirmedAction confirm,
   }) => _run(() async {
     final before = _access;
     if (before == null || !ProviderRecoveryObservation(before).canRemove) {
       return;
     }
-    if (!await confirm(
+    await confirm(
       'Remove the Hermes-managed ${before.name} credentials from ${_profile.name} on ${_profile.server.connectionLabel}? This clears this provider’s saved sign-ins for the profile and may stop chats using them. Your provider account is not deleted.',
-    )) {
-      return;
-    }
-    _ensureAuthority();
-    final after = await remove(before);
-    if (_disposed) {
-      return;
-    }
-    _access = after;
-    _message = after.hasCredential
-        ? 'Saved sign-in removed. Another credential source is still detected.'
-        : 'Saved sign-in removed.';
+      () => _runConfirmedAction(() async {
+        final after = await remove(before);
+        if (_disposed) {
+          return;
+        }
+        _access = after;
+        _message = after.hasCredential
+            ? 'Saved sign-in removed. Another credential source is still detected.'
+            : 'Saved sign-in removed.';
+      }),
+    );
   });
 
   ProviderRecoveryInstructions instructions({bool removal = false}) {
@@ -810,34 +870,29 @@ class ProviderRecovery extends ChangeNotifier {
   }
 
   Future<void> deleteReviewedFile({
-    required Future<bool> Function(String) confirm,
+    required ProviderConfirmedAction confirm,
   }) {
     final before = _fileBefore, file = _file;
     if (before == null || file == null || !state.canDeleteFile) {
       return Future.value();
     }
     return _run(() async {
-      if (!await confirm(
+      await confirm(
         'Delete ${file.path} on ${_profile.server.connectionLabel}? Other profiles and Claude Code using this file will lose the saved sign-in. This does not revoke the account or copies already in use.',
-      )) {
-        return;
-      }
-      _ensureAuthority();
-      try {
-        final after = await deleteFile(before, file);
-        if (_disposed) {
-          return;
-        }
-        _deleted = true;
-        _message = after.hasCredential
-            ? 'The file was deleted. Another credential source is still detected.'
-            : 'The file was deleted. No Claude Code credentials are detected.';
-      } catch (_) {
-        if (!_disposed) {
-          _file = null;
-        }
-        rethrow;
-      }
+        () => _runConfirmedAction(
+          () async {
+            final after = await deleteFile(before, file);
+            if (_disposed) {
+              return;
+            }
+            _deleted = true;
+            _message = after.hasCredential
+                ? 'The file was deleted. Another credential source is still detected.'
+                : 'The file was deleted. No Claude Code credentials are detected.';
+          },
+          onNonRetryableFailure: () => _file = null,
+        ),
+      );
     });
   }
 

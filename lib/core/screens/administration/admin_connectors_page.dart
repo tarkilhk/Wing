@@ -504,19 +504,46 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
     ),
   );
   Future<void> _remove() async {
-    final removed = await _session.remove(
-      _route,
-      () => adminConfirm(
-        context,
-        'Remove $_name?',
-        'Remove this connector configuration from ${_session.profileName}. Existing sessions may retain their loaded tools.',
-        action: 'Remove',
-
-        actionIcon: Icons.delete_outline,
-        destructive: true,
-      ),
+    if (!_session.canConfigure(_route)) return;
+    final removed = await adminConfirmAction<bool>(
+      context,
+      'Remove $_name?',
+      'Remove this connector configuration from ${_session.profileName}. Existing sessions may retain their loaded tools.',
+      action: 'Remove',
+      actionIcon: Icons.delete_outline,
+      destructive: true,
+      progressLabel: 'Removing connector',
+      onConfirm: () async {
+        if (!_session.state.verified && !_session.state.reviewRequired) {
+          await _session.refresh();
+          if (!mounted) return const AdminActionResult.completed(false);
+          if (_session.state.error != null) {
+            return AdminActionResult.failed(_session.state.error!);
+          }
+          if (_session.connector(_route) == null) {
+            return const AdminActionResult.completed(true);
+          }
+          if (!_session.canConfigure(_route)) {
+            return const AdminActionResult.failed(
+              'This connector cannot be removed.',
+            );
+          }
+        }
+        final ok = await _session.remove(_route, () async => true);
+        if (ok) return const AdminActionResult.completed(true);
+        final state = _session.state;
+        // Uncertain write or post-ACK read failure requires page-level
+        // refresh rather than blind retry inside the confirmation dialog.
+        if (state.reviewRequired ||
+            state.failureScope == ConnectorFailureScope.read) {
+          return const AdminActionResult.completed(false);
+        }
+        return AdminActionResult.failed(
+          state.error ?? 'Could not remove connector.',
+        );
+      },
     );
-    if (mounted && removed) Navigator.pop(context);
+    if (mounted && removed == true) Navigator.pop(context);
   }
 
   String _transportLabel(String transport) => switch (transport) {
@@ -695,10 +722,8 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
         child: StudioPageLoading(
           active:
               state.phase == ConnectorPhase.reading ||
-              state.phase == ConnectorPhase.saving ||
               state.phase == ConnectorPhase.reconnecting,
           label: switch (state.phase) {
-            ConnectorPhase.saving => 'Removing connector',
             ConnectorPhase.reconnecting => 'Reconnecting MCP tools',
             _ => 'Loading connectors',
           },

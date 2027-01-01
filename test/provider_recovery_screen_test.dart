@@ -14,9 +14,11 @@ import 'package:url_launcher_platform_interface/url_launcher_platform_interface.
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/models/provider_access.dart';
 import 'package:wing/core/models/provider_recovery.dart';
+import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_quota_session.dart';
 import 'package:wing/core/services/provider_recovery.dart';
 import 'package:wing/core/services/ws_client.dart';
+import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/screens/administration/admin_provider_detail.dart';
 import 'package:wing/core/screens/administration/provider_recovery_routes.dart';
 import 'package:wing/core/theme/wing_theme.dart';
@@ -1155,6 +1157,355 @@ void main() {
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'shared renewal holds confirmation dialog open, blocks dismissal, handles reduced motion and retries pre-dispatch failure',
+    (tester) async {
+      var failObserveOnce = false;
+      var holdRefresh = false;
+      Completer<String>? refreshGate;
+      final baseOverride = fixture.override!;
+      fixture.override = (method, path, query, body) async {
+        if (failObserveOnce && method == 'GET' && path == 'providers/oauth') {
+          failObserveOnce = false;
+          throw StateError('Offline');
+        }
+        return baseOverride(method, path, query, body);
+      };
+      fixture.consoleOverride = (_, command, {confirm = false}) async {
+        if (command == 'auth list anthropic') return pool;
+        if (holdRefresh) {
+          refreshGate = Completer<String>();
+          await refreshGate!.future;
+        }
+        observation = claude(expired: false);
+        return 'Refreshed';
+      };
+
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: wingTheme(Brightness.dark),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: detail(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Renew access'));
+      await tester.pumpAndSettle();
+      expect(find.text('Renew shared sign-in?'), findsOneWidget);
+
+      // 1. Pre-dispatch transient failure keeps dialog open with inline error.
+      failObserveOnce = true;
+      final confirmButton = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byTooltip('Renew access'),
+      );
+      await tester.tap(confirmButton);
+      await tester.pumpAndSettle();
+      expect(find.text('Renew shared sign-in?'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(StudioError),
+        ),
+        findsOneWidget,
+      );
+      expect(fixture.consoleRequests.where((r) => r.$3), isEmpty);
+
+      // 2. Retry while held: dialog stays open with static reduced-motion
+      // progress, no competing spinner on page, and blocks Cancel/Back/barrier/repeat taps.
+      holdRefresh = true;
+      await tester.tap(confirmButton);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Renew shared sign-in?'), findsOneWidget);
+      expect(find.bySemanticsLabel('Renewing access'), findsOneWidget);
+      final spinner = tester.widget<CircularProgressIndicator>(
+        find.byType(CircularProgressIndicator),
+      );
+      expect(spinner.value, 0.75);
+      final cancelButton = tester.widget<IconButton>(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithIcon(IconButton, Icons.close),
+        ),
+      );
+      expect(cancelButton.onPressed, isNull);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.tap(confirmButton, warnIfMissed: false);
+      await tester.pump();
+      expect(find.text('Renew shared sign-in?'), findsOneWidget);
+      expect(fixture.consoleRequests.where((r) => r.$3), hasLength(1));
+
+      refreshGate!.complete('Refreshed');
+      await tester.pumpAndSettle();
+      expect(find.text('Renew shared sign-in?'), findsNothing);
+      expect(find.textContaining('Renewal completed.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'provider sign-in removal holds confirmation dialog open, retries rejection, and settles cleanly',
+    (tester) async {
+      observation = {
+        'id': 'openai-codex',
+        'flow': 'device_code',
+        'disconnectable': true,
+        'status': {
+          'logged_in': true,
+          'source': 'hermes-auth-store',
+          'has_refresh_token': true,
+        },
+      };
+      var rejectOnce = true;
+      Completer<void>? deleteGate;
+      var deletes = 0;
+      final baseOverride = fixture.override!;
+      fixture.override = (method, path, query, body) async {
+        if (path == 'providers/oauth/openai-codex' && method == 'DELETE') {
+          deletes++;
+          if (rejectOnce) {
+            rejectOnce = false;
+            throw DashboardHttpException(409, path);
+          }
+          deleteGate = Completer<void>();
+          await deleteGate!.future;
+        }
+        return baseOverride(method, path, query, body);
+      };
+
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: wingTheme(Brightness.dark),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: detail(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Remove saved sign-in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove saved sign-in?'), findsOneWidget);
+
+      final confirmButton = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byTooltip('Remove sign-in'),
+      );
+      await tester.tap(confirmButton);
+      await tester.pumpAndSettle();
+      expect(find.text('Remove saved sign-in?'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(StudioError),
+        ),
+        findsOneWidget,
+      );
+      expect(deletes, 1);
+
+      await tester.tap(confirmButton);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Remove saved sign-in?'), findsOneWidget);
+      expect(find.bySemanticsLabel('Removing sign-in'), findsOneWidget);
+      expect(
+        tester
+            .widget<CircularProgressIndicator>(
+              find.byType(CircularProgressIndicator),
+            )
+            .value,
+        0.75,
+      );
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.tap(confirmButton, warnIfMissed: false);
+      await tester.pump();
+      expect(find.text('Remove saved sign-in?'), findsOneWidget);
+      expect(deletes, 2);
+
+      deleteGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Remove saved sign-in?'), findsNothing);
+      expect(find.text('Saved sign-in removed.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'credential file deletion holds confirmation dialog open, retries client rejection, and closes on 403 refusal',
+    (tester) async {
+      var mode = 'conflict';
+      Completer<void>? deleteGate;
+      var deletes = 0;
+      final baseOverride = fixture.override!;
+      fixture.override = (method, path, query, body) async {
+        if (path == 'files' && method == 'DELETE') {
+          deletes++;
+          if (mode == 'conflict') {
+            mode = 'hold';
+            throw DashboardHttpException(409, path);
+          }
+          if (mode == 'hold') {
+            deleteGate = Completer<void>();
+            await deleteGate!.future;
+          }
+          if (mode == 'forbidden') {
+            throw DashboardHttpException(403, path);
+          }
+        }
+        return baseOverride(method, path, query, body);
+      };
+
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: wingTheme(Brightness.dark),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: AdminProviderFileRemoval(
+            key: const ValueKey('forbidden-review'),
+            createSession: () => ProviderRecovery.forFileReview(
+              fixture.server.profile('personal'),
+              ProviderAccess(observation),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.text('This is the file used by this Claude Code sign-in'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Check file'));
+      await tester.pumpAndSettle();
+      await reveal(tester, 'Delete credentials');
+      await tester.tap(find.text('Delete credentials'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Delete saved Claude Code credentials?'),
+        findsOneWidget,
+      );
+
+      final confirmButton = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byTooltip('Delete credentials'),
+      );
+      await tester.tap(confirmButton);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Delete saved Claude Code credentials?'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(StudioError),
+        ),
+        findsOneWidget,
+      );
+      expect(deletes, 1);
+
+      await tester.tap(confirmButton);
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.text('Delete saved Claude Code credentials?'),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel('Deleting credentials'), findsOneWidget);
+      expect(
+        tester
+            .widget<CircularProgressIndicator>(
+              find.byType(CircularProgressIndicator),
+            )
+            .value,
+        0.75,
+      );
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.tap(confirmButton, warnIfMissed: false);
+      await tester.pump();
+      expect(deletes, 2);
+
+      deleteGate!.complete();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Delete saved Claude Code credentials?'),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('No Claude Code credentials are detected.'),
+        findsOneWidget,
+      );
+
+      // Non-retryable 403 refusal closes dialog into page notice and invalidates
+      // the reviewed file so the user cannot blindly retry.
+      observation = claude();
+      mode = 'forbidden';
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('forbidden-app'),
+          debugShowCheckedModeBanner: false,
+          theme: wingTheme(Brightness.dark),
+          home: AdminProviderFileRemoval(
+            key: const ValueKey('forbidden-review'),
+            createSession: () => ProviderRecovery.forFileReview(
+              fixture.server.profile('personal'),
+              ProviderAccess(observation),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.text('This is the file used by this Claude Code sign-in'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Check file'));
+      await tester.pumpAndSettle();
+      await reveal(tester, 'Delete credentials');
+      await tester.tap(find.text('Delete credentials'));
+      await tester.pumpAndSettle();
+      await tester.tap(confirmButton);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Delete saved Claude Code credentials?'),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('Hermes does not allow deletion at this location.'),
+        findsOneWidget,
+      );
+      expect(find.text('File found'), findsNothing);
     },
   );
 }
