@@ -1491,9 +1491,47 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Unsaved wide description'), findsOneWidget);
 
-      // Switching back to personal externally, then explicitly tapping work chip
-      // triggers discard confirmation and switches cleanly without mutating chat.
+      // Ctrl+N (New chat shortcut) also consults the Administration leave guard.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyN);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyN);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('Discard unsaved changes?'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byTooltip('Cancel'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Unsaved wide description'), findsOneWidget);
+
+      // After external A->B sync, approving a section switch adopts B (work)
+      // as the wide-pane owner instead of opening A (personal).
+      await tester.tap(find.text('Memory').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Discard unsaved changes?'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byTooltip('Discard edits'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Claw / work'), findsOneWidget);
+
+      // Switching back to personal externally, re-opening Identity on personal,
+      // and explicitly tapping the work chip triggers discard confirmation and
+      // switches cleanly without mutating chat.
       expect(await controller.switchProfile('personal'), isTrue);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Identity').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('profile-description-field')),
+        'Unsaved second draft',
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('profile-work')));
       await tester.pumpAndSettle();

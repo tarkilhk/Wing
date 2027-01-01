@@ -789,6 +789,12 @@ class CredentialPoolSession extends ChangeNotifier {
   String get profileName => _profile.name;
   String get scopeLabel => _profile.label;
   CredentialPoolSnapshot get snapshot => _snapshot;
+  CredentialPoolObservation get observation => CredentialPoolObservation(
+    profileName: _profile.name,
+    snapshot: _snapshot,
+    defaultSnapshot: _defaultSnapshot,
+    inheritsDefaultLogins: _inheritsDefaultLogins,
+  );
   List<CredentialPoolEntry> get entries => _snapshot.entries;
   bool get loading => _loading;
   bool get mutating => _mutating;
@@ -801,25 +807,13 @@ class CredentialPoolSession extends ChangeNotifier {
   CredentialPoolOwnership ownershipFor(
     String provider, {
     List<CredentialPoolEntry>? candidates,
-  }) => CredentialPoolSnapshot.resolveOwnership(
-    profileName: _profile.name,
-    provider: provider,
-    profileSnapshot: _snapshot,
-    defaultSnapshot: _defaultSnapshot,
-    inheritsDefaultLogins: _inheritsDefaultLogins,
-    candidates: candidates,
-  );
+  }) => observation.ownershipFor(provider, candidates: candidates);
 
   bool isBorrowedHealthyDefaultEnvEntry(CredentialPoolEntry entry) =>
-      CredentialPoolSnapshot.isBorrowedHealthyDefaultEnvEntry(
-        profileName: _profile.name,
-        entry: entry,
-        defaultSnapshot: _defaultSnapshot,
-        inheritsDefaultLogins: _inheritsDefaultLogins,
-      );
+      observation.isBorrowedHealthyDefaultEnvEntry(entry);
 
   bool isEffectivelyIncompleteApiKey(CredentialPoolEntry entry) =>
-      entry.isIncompleteApiKey && !isBorrowedHealthyDefaultEnvEntry(entry);
+      observation.isEffectivelyIncompleteApiKey(entry);
 
   bool canRemoveIncompleteProvider(
     String provider, {
@@ -834,11 +828,7 @@ class CredentialPoolSession extends ChangeNotifier {
   String removalTargetProfileFor(
     String provider, {
     List<CredentialPoolEntry>? candidates,
-  }) =>
-      ownershipFor(provider, candidates: candidates) ==
-          CredentialPoolOwnership.sharedWithDefault
-      ? 'default'
-      : _profile.name;
+  }) => observation.removalTargetProfileFor(provider, candidates: candidates);
 
   static bool? _parseInheritDefaultLogins(Map<String, dynamic> config) {
     final auth = config['auth'];

@@ -2361,6 +2361,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         }
         unawaited(
           _run(() async {
+            if (_destination == AppDestination.administration) {
+              final guard = _administrationLeaveGuard;
+              if (guard != null && (!await guard() || !mounted)) return;
+            }
             await controller.createChat(canDispatch: () => mounted);
             if (mounted) _selectDestination(AppDestination.chats);
           }),

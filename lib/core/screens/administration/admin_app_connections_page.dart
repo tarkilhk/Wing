@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/app_connections.dart';
+import '../../models/connections_catalog_projection.dart';
 import '../../models/messaging_platforms.dart';
 import '../../models/operator_tools.dart';
 import '../../models/provider_device_sign_in.dart';
@@ -519,131 +520,16 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     AppConnectionKind.messaging => true,
   };
 
-  _ConnectionCatalogView _projectCatalog(AppConnectionsState state) {
-    final allEnv =
+  ConnectionsCatalogView _projectCatalog() => ConnectionsCatalogView.project(
+    profileName: _session.profileName,
+    envFields:
         _serviceKeysSession?.observation?.keys ??
-        const <ProviderEnvironmentField>[];
-    final poolEntries = _poolSession?.entries ?? const <CredentialPoolEntry>[];
-    final poolByProvider = <String, List<CredentialPoolEntry>>{};
-    for (final entry in poolEntries) {
-      if (entry.provider.isEmpty) continue;
-      (poolByProvider[entry.provider] ??= []).add(entry);
-    }
-
-    final modelFields = <ProviderEnvironmentField>[];
-    final toolFields = <ProviderEnvironmentField>[];
-    final seenProviderKeys = <String>{};
-    for (final field in allEnv) {
-      if (!field.editable || field.isMessagingOrSetting) continue;
-      if (field.isModelProvider) {
-        if (seenProviderKeys.add(field.key)) modelFields.add(field);
-      } else if (field.isToolKey) {
-        toolFields.add(field);
-      }
-    }
-
-    final setToolKeys = toolFields.where((f) => f.isSet).toList();
-    final unsetToolKeys = toolFields.where((f) => !f.isSet).toList();
-
-    // Collapse alias env vars (e.g. ANTHROPIC_API_KEY / ANTHROPIC_TOKEN /
-    // CLAUDE_CODE_OAUTH_TOKEN) once per canonical provider slug across
-    // configured, incomplete, available, and search views while retaining
-    // every alias for search matching.
-    final groupedBySlug = <String, List<ProviderEnvironmentField>>{};
-    final fieldsWithoutSlug = <ProviderEnvironmentField>[];
-    for (final field in modelFields) {
-      final slug = field.canonicalProviderSlug;
-      if (slug.isEmpty) {
-        fieldsWithoutSlug.add(field);
-      } else {
-        (groupedBySlug[slug] ??= []).add(field);
-      }
-    }
-
-    ProviderEnvironmentField pickRepresentative(
-      List<ProviderEnvironmentField> group,
-    ) {
-      final setFields = group.where((f) => f.isSet).toList();
-      if (setFields.isNotEmpty) {
-        return setFields.where((f) => f.providerPrimary).firstOrNull ??
-            setFields.first;
-      }
-      return group.where((f) => f.providerPrimary).firstOrNull ?? group.first;
-    }
-
-    final canonicalModelProviders = <_CanonicalModelProvider>[];
-    final setModelProviders = <ProviderEnvironmentField>[];
-    final unsetModelProviders = <ProviderEnvironmentField>[];
-    final incompleteApiProviders = <_IncompleteApiProvider>[];
-
-    for (final entry in groupedBySlug.entries) {
-      final slug = entry.key;
-      final group = entry.value;
-      final representative = pickRepresentative(group);
-      canonicalModelProviders.add(
-        _CanonicalModelProvider(field: representative, aliases: group),
-      );
-      if (representative.isSet) {
-        setModelProviders.add(representative);
-        continue;
-      }
-      final pooled = poolByProvider[slug];
-      final apiKeyEntries = pooled == null
-          ? const <CredentialPoolEntry>[]
-          : pooled.where((e) => !e.isOAuth && !e.hasRefresh).toList();
-      final isEffectivelyIncomplete =
-          _poolSession?.isEffectivelyIncompleteApiKey ??
-          (CredentialPoolEntry e) => e.isIncompleteApiKey;
-      if (apiKeyEntries.isNotEmpty &&
-          apiKeyEntries.every(isEffectivelyIncomplete)) {
-        final ownership =
-            _poolSession?.ownershipFor(slug, candidates: apiKeyEntries) ??
-            CredentialPoolOwnership.unknown;
-        final ownerProfile =
-            _poolSession?.removalTargetProfileFor(
-              slug,
-              candidates: apiKeyEntries,
-            ) ??
-            _session.profileName;
-        incompleteApiProviders.add(
-          _IncompleteApiProvider(
-            field: representative,
-            providerSlug: slug,
-            entries: List<CredentialPoolEntry>.unmodifiable(apiKeyEntries),
-            ownership: ownership,
-            ownerProfile: ownerProfile,
-          ),
-        );
-      } else {
-        unsetModelProviders.add(representative);
-      }
-    }
-
-    for (final field in fieldsWithoutSlug) {
-      canonicalModelProviders.add(
-        _CanonicalModelProvider(field: field, aliases: [field]),
-      );
-      if (field.isSet) {
-        setModelProviders.add(field);
-      } else {
-        unsetModelProviders.add(field);
-      }
-    }
-
-    return _ConnectionCatalogView(
-      poolByProvider: poolByProvider,
-      setModelProviders: setModelProviders,
-      unsetModelProviders: unsetModelProviders,
-      incompleteApiProviders: incompleteApiProviders,
-      setToolKeys: setToolKeys,
-      unsetToolKeys: unsetToolKeys,
-      canonicalModelProviders: canonicalModelProviders,
-      allToolKeys: toolFields,
-    );
-  }
+        const <ProviderEnvironmentField>[],
+    pool: _poolSession?.observation,
+  );
 
   Future<void> _removeIncompleteApiProvider(
-    _IncompleteApiProvider item,
+    IncompleteApiProvider item,
   ) async {
     final pool = _poolSession;
     if (pool == null || pool.mutating || !item.canRemove) return;
@@ -702,7 +588,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     }
   }
 
-  Widget _buildApiKeyAttentionCard(_IncompleteApiProvider item) =>
+  Widget _buildApiKeyAttentionCard(IncompleteApiProvider item) =>
       _ApiKeyAttentionCard(
         item: item,
         profileName: _session.profileName,
@@ -726,71 +612,27 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
       final keysSession = _serviceKeysSession;
       final onProviders = state.filter == AppConnectionsFilter.providers;
       final keysLoading = keysSession?.loading ?? false;
-      final catalog = _projectCatalog(state);
+      final catalog = _projectCatalog();
+      final projection = ConnectionsDisplayProjection.build(
+        state: state,
+        catalog: catalog,
+        profileName: _session.profileName,
+        hideInheritedPreference: _hideInherited,
+        availableMessagingPlatforms: _session.availableMessagingPlatforms,
+      );
       final tokens = WingTokens.of(context);
       final onAccent = Theme.of(context).colorScheme.onPrimary;
-      final query = state.query.trim();
-      final isSearching = query.isNotEmpty;
-      final isDefaultProfile = _session.profileName == 'default';
-      final totalInheritedCount = isDefaultProfile
-          ? 0
-          : state.items.where((i) => i.inheritedFromDefault).length +
-                catalog.incompleteApiProviders
-                    .where((i) => i.isSharedWithDefault)
-                    .length;
-      final hideInherited = !isDefaultProfile && _hideInherited;
-      final showInheritedToggle =
-          !isDefaultProfile && (totalInheritedCount > 0 || _hideInherited);
-      final visibleItems = hideInherited
-          ? state.items.where((i) => !i.inheritedFromDefault).toList()
-          : state.items;
-      final visibleIncompleteApiProviders = hideInherited
-          ? catalog.incompleteApiProviders
-                .where((i) => !i.isSharedWithDefault)
-                .toList()
-          : catalog.incompleteApiProviders;
-
-      final attentionItems = visibleItems
-          .where((i) => i.needsAttention)
-          .toList();
-      final totalAttentionCount =
-          attentionItems.length + visibleIncompleteApiProviders.length;
-      final providersAttention =
-          visibleItems.any(
-            (i) => i.kind == AppConnectionKind.provider && i.needsAttention,
-          ) ||
-          visibleIncompleteApiProviders.isNotEmpty;
-
-      final hiddenInCurrentView = !hideInherited
-          ? 0
-          : isSearching
-          ? _countHiddenInheritedInSearch(state, catalog)
-          : switch (state.filter) {
-              AppConnectionsFilter.all => totalInheritedCount,
-              AppConnectionsFilter.providers =>
-                state.items
-                        .where(
-                          (i) =>
-                              i.kind == AppConnectionKind.provider &&
-                              i.inheritedFromDefault,
-                        )
-                        .length +
-                    catalog.incompleteApiProviders
-                        .where((i) => i.isSharedWithDefault)
-                        .length,
-              AppConnectionsFilter.needsAttention =>
-                state.items
-                        .where(
-                          (i) => i.needsAttention && i.inheritedFromDefault,
-                        )
-                        .length +
-                    catalog.incompleteApiProviders
-                        .where((i) => i.isSharedWithDefault)
-                        .length,
-              AppConnectionsFilter.hostedApps ||
-              AppConnectionsFilter.messaging ||
-              AppConnectionsFilter.mcpServers => 0,
-            };
+      final isSearching = projection.isSearching;
+      final totalInheritedCount = projection.totalInheritedCount;
+      final hideInherited = projection.hideInherited;
+      final showInheritedToggle = projection.showInheritedToggle;
+      final visibleItems = projection.visibleItems;
+      final visibleIncompleteApiProviders =
+          projection.visibleIncompleteApiProviders;
+      final attentionItems = projection.attentionItems;
+      final totalAttentionCount = projection.totalAttentionCount;
+      final providersAttention = projection.providersAttention;
+      final hiddenInCurrentView = projection.hiddenInCurrentView;
 
       final placeToggleInSubheader =
           showInheritedToggle &&
@@ -958,8 +800,8 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                       context,
                       state,
                       catalog: catalog,
+                      search: projection.search!,
                       keysLoading: keysLoading,
-                      hideInherited: hideInherited,
                     )
                   else
                     ...switch (state.filter) {
@@ -1063,7 +905,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     AppConnectionsState state, {
     required int totalAttentionCount,
     required bool providersAttention,
-    required _ConnectionCatalogView catalog,
+    required ConnectionsCatalogView catalog,
   }) {
     final tokens = WingTokens.of(context);
     final orderedFilters = <AppConnectionsFilter>[
@@ -1210,39 +1052,13 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     );
   }
 
-  int _countHiddenInheritedInSearch(
-    AppConnectionsState state,
-    _ConnectionCatalogView catalog,
-  ) {
-    final normalized = state.query.trim().toLowerCase();
-    final hiddenOAuth = state.visibleItems
-        .where((i) => i.inheritedFromDefault)
-        .length;
-    final includeProviders =
-        state.filter == AppConnectionsFilter.all ||
-        state.filter == AppConnectionsFilter.providers;
-    if (!includeProviders) return hiddenOAuth;
-    final sharedBySlug = {
-      for (final item in catalog.incompleteApiProviders)
-        if (item.isSharedWithDefault) item.providerSlug: item,
-    };
-    final hiddenShared = catalog.canonicalModelProviders
-        .where(
-          (p) =>
-              p.matches(normalized) &&
-              sharedBySlug.containsKey(p.field.canonicalProviderSlug),
-        )
-        .length;
-    return hiddenOAuth + hiddenShared;
-  }
-
   List<Widget> _buildAllOverview(
     BuildContext context,
     AppConnectionsState state, {
-    required _ConnectionCatalogView catalog,
+    required ConnectionsCatalogView catalog,
     required List<AppConnectionItem> attentionItems,
     required List<AppConnectionItem> visibleItems,
-    required List<_IncompleteApiProvider> visibleIncompleteApiProviders,
+    required List<IncompleteApiProvider> visibleIncompleteApiProviders,
   }) {
     final oauthProviders = visibleItems
         .where((i) => i.kind == AppConnectionKind.provider && !i.needsAttention)
@@ -1633,7 +1449,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     BuildContext context,
     AppConnectionsState state, {
     required List<AppConnectionItem> attentionItems,
-    required List<_IncompleteApiProvider> visibleIncompleteApiProviders,
+    required List<IncompleteApiProvider> visibleIncompleteApiProviders,
   }) {
     if (!state.loading &&
         attentionItems.isEmpty &&
@@ -1655,9 +1471,9 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   List<Widget> _buildProvidersView(
     BuildContext context,
     AppConnectionsState state, {
-    required _ConnectionCatalogView catalog,
+    required ConnectionsCatalogView catalog,
     required bool hideInherited,
-    required List<_IncompleteApiProvider> visibleIncompleteApiProviders,
+    required List<IncompleteApiProvider> visibleIncompleteApiProviders,
   }) {
     final oauthItems = hideInherited
         ? state.visibleItems.where((i) => !i.inheritedFromDefault).toList()
@@ -1819,7 +1635,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   List<Widget> _buildMcpAndToolsView(
     BuildContext context,
     AppConnectionsState state, {
-    required _ConnectionCatalogView catalog,
+    required ConnectionsCatalogView catalog,
   }) {
     final mcpItems = state.visibleItems;
     final widgets = <Widget>[];
@@ -1878,61 +1694,19 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   List<Widget> _buildSearchResults(
     BuildContext context,
     AppConnectionsState state, {
-    required _ConnectionCatalogView catalog,
+    required ConnectionsCatalogView catalog,
+    required ConnectionsSearchProjection search,
     required bool keysLoading,
-    required bool hideInherited,
   }) {
-    final normalized = state.query.trim().toLowerCase();
-    final visible = hideInherited
-        ? state.visibleItems.where((i) => !i.inheritedFromDefault).toList()
-        : state.visibleItems;
-
-    final includeProviders =
-        state.filter == AppConnectionsFilter.all ||
-        state.filter == AppConnectionsFilter.providers;
-    final includeTools =
-        state.filter == AppConnectionsFilter.all ||
-        state.filter == AppConnectionsFilter.providers ||
-        state.filter == AppConnectionsFilter.mcpServers;
-
-    final incompleteBySlug = {
-      for (final item in catalog.incompleteApiProviders)
-        item.providerSlug: item,
-    };
-    final matchingModelProviders = includeProviders
-        ? catalog.canonicalModelProviders.where((p) {
-            if (!p.matches(normalized)) return false;
-            if (!hideInherited) return true;
-            final slug = p.field.canonicalProviderSlug;
-            final incomplete = slug.isEmpty ? null : incompleteBySlug[slug];
-            return incomplete == null || !incomplete.isSharedWithDefault;
-          }).toList()
-        : const <_CanonicalModelProvider>[];
-    final matchingToolFields = includeTools
-        ? catalog.allToolKeys
-              .where((f) => f.matches(normalized, catalog: true))
-              .toList()
-        : const <ProviderEnvironmentField>[];
-    final matchingAvailableMessaging =
-        (state.filter == AppConnectionsFilter.all ||
-            state.filter == AppConnectionsFilter.messaging)
-        ? _session.availableMessagingPlatforms
-              .where(
-                (p) => '${p.name} ${p.id} ${p.description}'
-                    .toLowerCase()
-                    .contains(normalized),
-              )
-              .toList()
-        : const <MessagingPlatform>[];
+    final visible = search.visibleItems;
+    final incompleteBySlug = search.incompleteBySlug;
+    final matchingModelProviders = search.matchingModelProviders;
+    final matchingToolFields = search.matchingToolFields;
+    final matchingAvailableMessaging = search.matchingAvailableMessaging;
 
     final hasIdeas =
         widget.onOpenDraft != null && _session.suggestions.isNotEmpty;
-    final hasAny =
-        visible.isNotEmpty ||
-        matchingModelProviders.isNotEmpty ||
-        matchingToolFields.isNotEmpty ||
-        matchingAvailableMessaging.isNotEmpty ||
-        hasIdeas;
+    final hasAny = search.hasMatches || hasIdeas;
 
     final widgets = <Widget>[];
     if (hasIdeas) {
@@ -2040,28 +1814,13 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
 
   Widget _buildApiKeyCard(
     ProviderEnvironmentField field, {
-    required _ConnectionCatalogView catalog,
+    required ConnectionsCatalogView catalog,
   }) {
-    final slug = field.canonicalProviderSlug;
-    final pooled = slug.isEmpty
-        ? const <CredentialPoolEntry>[]
-        : (catalog.poolByProvider[slug] ?? const <CredentialPoolEntry>[])
-              .where((e) => !e.isOAuth)
-              .toList();
-    final primaryPreview =
-        pooled
-            .where((e) => e.isEnvPrimary && e.keyPreview.isNotEmpty)
-            .map((e) => e.keyPreview)
-            .firstOrNull ??
-        pooled
-            .where((e) => e.keyPreview.isNotEmpty)
-            .map((e) => e.keyPreview)
-            .firstOrNull;
-    final extraBackups = pooled.where((e) => e.isManualBackup).length;
+    final summary = catalog.apiKeySummaryFor(field);
     return _ApiKeyProviderCard(
       field: field,
-      keyPreview: primaryPreview,
-      backupCount: extraBackups,
+      keyPreview: summary.primaryPreview,
+      backupCount: summary.extraBackups,
       onTap: widget.onOpenServiceKey == null
           ? null
           : () => unawaited(_openServiceKey(field.key)),
@@ -2086,61 +1845,6 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
       ),
     ],
   );
-}
-
-final class _CanonicalModelProvider {
-  const _CanonicalModelProvider({required this.field, required this.aliases});
-
-  final ProviderEnvironmentField field;
-  final List<ProviderEnvironmentField> aliases;
-
-  bool matches(String query) =>
-      field.matches(query, catalog: true) ||
-      aliases.any((alias) => alias.matches(query, catalog: true));
-}
-
-final class _IncompleteApiProvider {
-  const _IncompleteApiProvider({
-    required this.field,
-    required this.providerSlug,
-    required this.entries,
-    required this.ownership,
-    required this.ownerProfile,
-  });
-
-  final ProviderEnvironmentField field;
-  final String providerSlug;
-  final List<CredentialPoolEntry> entries;
-  final CredentialPoolOwnership ownership;
-  final String ownerProfile;
-
-  bool get canRemove =>
-      ownership == CredentialPoolOwnership.selfOwned ||
-      ownership == CredentialPoolOwnership.sharedWithDefault;
-  bool get isSharedWithDefault =>
-      ownership == CredentialPoolOwnership.sharedWithDefault;
-}
-
-final class _ConnectionCatalogView {
-  const _ConnectionCatalogView({
-    required this.poolByProvider,
-    required this.setModelProviders,
-    required this.unsetModelProviders,
-    required this.incompleteApiProviders,
-    required this.setToolKeys,
-    required this.unsetToolKeys,
-    required this.canonicalModelProviders,
-    required this.allToolKeys,
-  });
-
-  final Map<String, List<CredentialPoolEntry>> poolByProvider;
-  final List<ProviderEnvironmentField> setModelProviders;
-  final List<ProviderEnvironmentField> unsetModelProviders;
-  final List<_IncompleteApiProvider> incompleteApiProviders;
-  final List<ProviderEnvironmentField> setToolKeys;
-  final List<ProviderEnvironmentField> unsetToolKeys;
-  final List<_CanonicalModelProvider> canonicalModelProviders;
-  final List<ProviderEnvironmentField> allToolKeys;
 }
 
 class _SectionHeading extends StatelessWidget {
@@ -2260,7 +1964,7 @@ class _ApiKeyAttentionCard extends StatelessWidget {
     required this.onRemove,
   });
 
-  final _IncompleteApiProvider item;
+  final IncompleteApiProvider item;
   final String profileName;
   final VoidCallback? onTap;
   final VoidCallback? onRemove;

@@ -211,6 +211,11 @@
       "feature": "administration-connectors",
       "library": "lib/core/models/connection_suggestion.dart"
     },
+    "lib/core/models/connections_catalog_projection.dart": {
+      "role": "domain",
+      "feature": "administration-connectors",
+      "library": "lib/core/models/connections_catalog_projection.dart"
+    },
     "lib/core/models/context_occupancy.dart": {
       "role": "domain",
       "feature": "chat-activity",

@@ -559,6 +559,56 @@ class CredentialPoolSnapshot {
   }
 }
 
+/// Immutable typed observation of a profile's credential pool together with
+/// the `default` ownership context resolved by `CredentialPoolSession`.
+final class CredentialPoolObservation {
+  const CredentialPoolObservation({
+    required this.profileName,
+    required this.snapshot,
+    this.defaultSnapshot,
+    this.inheritsDefaultLogins,
+  });
+
+  final String profileName;
+  final CredentialPoolSnapshot snapshot;
+  final CredentialPoolSnapshot? defaultSnapshot;
+  final bool? inheritsDefaultLogins;
+
+  List<CredentialPoolEntry> get entries => snapshot.entries;
+
+  CredentialPoolOwnership ownershipFor(
+    String provider, {
+    List<CredentialPoolEntry>? candidates,
+  }) => CredentialPoolSnapshot.resolveOwnership(
+    profileName: profileName,
+    provider: provider,
+    profileSnapshot: snapshot,
+    defaultSnapshot: defaultSnapshot,
+    inheritsDefaultLogins: inheritsDefaultLogins,
+    candidates: candidates,
+  );
+
+  bool isBorrowedHealthyDefaultEnvEntry(CredentialPoolEntry entry) =>
+      CredentialPoolSnapshot.isBorrowedHealthyDefaultEnvEntry(
+        profileName: profileName,
+        entry: entry,
+        defaultSnapshot: defaultSnapshot,
+        inheritsDefaultLogins: inheritsDefaultLogins,
+      );
+
+  bool isEffectivelyIncompleteApiKey(CredentialPoolEntry entry) =>
+      entry.isIncompleteApiKey && !isBorrowedHealthyDefaultEnvEntry(entry);
+
+  String removalTargetProfileFor(
+    String provider, {
+    List<CredentialPoolEntry>? candidates,
+  }) =>
+      ownershipFor(provider, candidates: candidates) ==
+          CredentialPoolOwnership.sharedWithDefault
+      ? 'default'
+      : profileName;
+}
+
 /// Downloaded profile archive (.zip) bytes with immutable backing storage.
 final class ProfileArchiveExportResult {
   final String filename;

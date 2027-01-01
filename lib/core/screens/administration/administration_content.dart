@@ -494,6 +494,7 @@ class _HermesAdministrationBodyState extends State<_HermesAdministrationBody> {
       if (navigation.revision != _widePaneRevision) {
         _widePaneRevision = navigation.revision;
         _widePaneProfileName = name;
+        _behaviorInitialField = null;
       } else if (_widePaneProfileName == null && name != null) {
         _widePaneProfileName = name;
       } else if (_widePaneProfileName != null &&
@@ -501,6 +502,7 @@ class _HermesAdministrationBodyState extends State<_HermesAdministrationBody> {
             (p) => p.name == _widePaneProfileName,
           )) {
         _widePaneProfileName = name;
+        _behaviorInitialField = null;
       }
     }
     if (_healthOnly && name != _healthProfileName) {
@@ -510,7 +512,6 @@ class _HermesAdministrationBodyState extends State<_HermesAdministrationBody> {
     if (name != _lastDisplayedProfileName) {
       _lastDisplayedProfileName = name;
       _guideOverrideKey = null;
-      _behaviorInitialField = null;
     }
     _selectOverviewProfile();
     if (notify && mounted) setState(() {});
@@ -645,13 +646,18 @@ class _HermesAdministrationBodyState extends State<_HermesAdministrationBody> {
     Widget Function(BuildContext, ProfileAdministration) builder,
   ) async {
     if (!_healthOnly && WingWindowLayout.of(context).isTwoPane) {
-      if ((_wideDetailKey ?? 'models') == key && _wideDetailBuilder != null) {
+      if ((_wideDetailKey ?? 'models') == key &&
+          _wideDetailBuilder != null &&
+          _widePaneProfileName == profile.name) {
         return;
       }
       if (!await _confirmWidePaneLeave() || !mounted) return;
       setState(() {
         _wideDetailKey = key;
         _wideDetailBuilder = builder;
+        _widePaneProfileName = profile.name;
+        _widePaneRevision =
+            widget.adminProfileNavigation?.revision ?? _widePaneRevision;
         _guideOverrideKey = null;
         if (key != 'behavior') _behaviorInitialField = null;
       });
@@ -668,7 +674,8 @@ class _HermesAdministrationBodyState extends State<_HermesAdministrationBody> {
     if (!_healthOnly && WingWindowLayout.of(context).supportsInspector) {
       if (_wideDetailKey == 'behavior' &&
           _behaviorSubKey == subKey &&
-          _behaviorInitialField == initialField) {
+          _behaviorInitialField == initialField &&
+          _widePaneProfileName == profile.name) {
         return;
       }
       if (!await _confirmWidePaneLeave() || !mounted) return;
@@ -676,6 +683,9 @@ class _HermesAdministrationBodyState extends State<_HermesAdministrationBody> {
         _wideDetailKey = 'behavior';
         _behaviorSubKey = subKey;
         _behaviorInitialField = initialField;
+        _widePaneProfileName = profile.name;
+        _widePaneRevision =
+            widget.adminProfileNavigation?.revision ?? _widePaneRevision;
         _guideOverrideKey = null;
       });
       return;
