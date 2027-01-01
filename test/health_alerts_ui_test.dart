@@ -1570,8 +1570,6 @@ void main() {
           await shot(tester, 'connector-detail-${brightness.name}-$scale');
           await tester.tap(find.text('Test connection'));
           await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('Test'));
-          await tester.pumpAndSettle();
           expect(
             admin.requests.last.$2,
             'mcp/servers/broken%20%2F%20docs/test',
@@ -1580,8 +1578,6 @@ void main() {
           expect(find.text('Connection failed'), findsOneWidget);
           failProbe = false;
           await tester.tap(find.text('Test connection'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('Test'));
           await tester.pumpAndSettle();
           expect(find.text('Connected'), findsOneWidget);
           expect(fixture.coordinator.alerts, isEmpty);

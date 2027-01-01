@@ -834,9 +834,10 @@ class _RemoteAgentAddScreenState extends State<RemoteAgentAddScreen> {
                       ),
                       if (_testError != null) ...[
                         const SizedBox(height: WingSpacing.md),
-                        StudioError(
-                          _testError!,
+                        StudioTestFeedback(
                           key: const ValueKey('remote-agent-test-error'),
+                          tone: StudioTestFeedbackTone.error,
+                          message: _testError!,
                         ),
                       ],
                       if (_testMessage != null || _discoveredCard != null) ...[
@@ -1269,12 +1270,16 @@ class _DiscoveredAgentCardPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
+    final dark = tokens.brightness == Brightness.dark;
     return Container(
-      padding: const EdgeInsets.all(WingSpacing.md),
+      padding: const EdgeInsets.symmetric(
+        horizontal: WingSpacing.md,
+        vertical: WingSpacing.sm + 2,
+      ),
       decoration: BoxDecoration(
-        color: tokens.surface,
+        color: tokens.success.withValues(alpha: dark ? 0.12 : 0.09),
         borderRadius: WingRadius.control,
-        border: Border.all(color: tokens.success.withValues(alpha: 0.45)),
+        border: Border.all(color: tokens.success.withValues(alpha: 0.34)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1283,16 +1288,21 @@ class _DiscoveredAgentCardPreview extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  Icons.check_circle_outline,
-                  size: 16,
-                  color: tokens.success,
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    Icons.check_circle_outline,
+                    size: 18,
+                    color: tokens.success,
+                  ),
                 ),
-                const SizedBox(width: WingSpacing.xs),
+                const SizedBox(width: WingSpacing.sm),
                 Expanded(
                   child: Text(
                     message!,
-                    style: theme.textTheme.bodySmall?.copyWith(
+                    style: tokens.typography.body.copyWith(
+                      fontSize: 13,
+                      height: 1.38,
                       color: tokens.onSurface,
                       fontWeight: FontWeight.w600,
                     ),

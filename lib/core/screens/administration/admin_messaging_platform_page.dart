@@ -9,6 +9,7 @@ import '../../services/messaging_platforms_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/compact_switch.dart';
 import '../../widgets/selection_viewport.dart';
+import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_loading.dart';
@@ -42,6 +43,8 @@ class _AdminMessagingPlatformPageState
   bool? _enabledDraft;
   MessagingPlatform? _seededPlatform;
   String? _seededSignature;
+  bool _testConfirmed = false;
+  Timer? _testConfirmTimer;
 
   @override
   void initState() {
@@ -68,6 +71,9 @@ class _AdminMessagingPlatformPageState
       _seededPlatform = null;
       _enabledDraft = null;
       _clearedKeys.clear();
+      _testConfirmTimer?.cancel();
+      _testConfirmTimer = null;
+      _testConfirmed = false;
       for (final controller in _controllers.values) {
         _retireController(controller);
       }
@@ -166,6 +172,8 @@ class _AdminMessagingPlatformPageState
 
   @override
   void dispose() {
+    _testConfirmTimer?.cancel();
+    _testConfirmTimer = null;
     widget.session.removeListener(_onSessionChanged);
     for (final controller in _controllers.values) {
       controller.dispose();
@@ -220,6 +228,20 @@ class _AdminMessagingPlatformPageState
     }
   }
 
+  Future<void> _runTest() async {
+    if (widget.session.busy) return;
+    _testConfirmTimer?.cancel();
+    _testConfirmTimer = null;
+    if (_testConfirmed) setState(() => _testConfirmed = false);
+    final result = await widget.session.testPlatform(widget.platformId);
+    if (!mounted || result == null || !result.ok) return;
+    setState(() => _testConfirmed = true);
+    _testConfirmTimer = Timer(studioCheckConfirmationDuration, () {
+      if (!mounted) return;
+      setState(() => _testConfirmed = false);
+    });
+  }
+
   @override
   Widget build(BuildContext context) => ConnectionCustomIconScope(
     store: ConnectionCustomIconStore.shared,
@@ -229,6 +251,7 @@ class _AdminMessagingPlatformPageState
       builder: (context, _) {
       final platform = widget.session.platformById(widget.platformId);
       final tokens = WingTokens.of(context);
+      final reducedMotion = MediaQuery.disableAnimationsOf(context);
       final testResult = widget.session.testResultFor(widget.platformId);
       final testing = widget.session.testingPlatformId == widget.platformId;
       final dirty = platform != null && _hasUnsavedChanges(platform);
@@ -238,25 +261,6 @@ class _AdminMessagingPlatformPageState
         child: AdminPage(
           title: platform?.name ?? widget.platformId,
         scope: widget.session.scopeLabel,
-        actions: [
-          StudioButtonPress(
-            child: IconButton(
-              key: const ValueKey('messaging-platform-test-button'),
-              tooltip: 'Test connection',
-              icon: testing
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.network_check_outlined),
-              onPressed: widget.session.busy
-                  ? null
-                  : () =>
-                        unawaited(widget.session.testPlatform(widget.platformId)),
-            ),
-          ),
-        ],
         bottomNavigationBar: platform == null
             ? null
             : DecoratedBox(
@@ -323,58 +327,6 @@ class _AdminMessagingPlatformPageState
                         AdminNotice(notice),
                         const SizedBox(height: WingSpacing.md),
                       ],
-                      if (testResult != null) ...[
-                        Container(
-                          key: const ValueKey('messaging-platform-test-result'),
-                          padding: const EdgeInsets.all(WingSpacing.md),
-                          decoration: BoxDecoration(
-                            color: !testResult.ok
-                                ? tokens.dangerSurface
-                                : testResult.isWarningPosture
-                                ? tokens.warningSurface
-                                : tokens.success.withValues(alpha: 0.10),
-                            borderRadius: WingRadius.card,
-                            border: Border.all(
-                              color: (!testResult.ok
-                                      ? tokens.danger
-                                      : testResult.isWarningPosture
-                                      ? tokens.warning
-                                      : tokens.success)
-                                  .withValues(alpha: 0.42),
-                            ),
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(
-                                !testResult.ok
-                                    ? Icons.error_outline
-                                    : testResult.isWarningPosture
-                                    ? Icons.warning_amber_outlined
-                                    : Icons.check_circle_outline,
-                                size: 20,
-                                color: !testResult.ok
-                                    ? tokens.danger
-                                    : testResult.isWarningPosture
-                                    ? tokens.warning
-                                    : tokens.success,
-                              ),
-                              const SizedBox(width: WingSpacing.sm),
-                              Expanded(
-                                child: Text(
-                                  testResult.message.isNotEmpty
-                                      ? testResult.message
-                                      : (testResult.ok
-                                            ? '${platform.name} is connected.'
-                                            : 'Connection check failed.'),
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: WingSpacing.md),
-                      ],
                       ConnectionDetailHeroCard(
                         leading: ConnectionBrandMark(
                           id: platform.id,
@@ -404,58 +356,32 @@ class _AdminMessagingPlatformPageState
                         subtitle: platform.description.isNotEmpty
                             ? platform.description
                             : null,
-                        body:
-                            platform.homeChannel != null ||
-                                platform.errorMessage != null
-                            ? ConnectionDetailInset(
-                                accentColor: platform.errorMessage != null
-                                    ? tokens.danger
-                                    : null,
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    if (platform.homeChannel case final home?)
-                                      Row(
-                                        children: [
-                                          Icon(
-                                            Icons.home_outlined,
-                                            size: 16,
-                                            color: tokens.muted,
-                                          ),
-                                          const SizedBox(width: WingSpacing.sm),
-                                          Expanded(
-                                            child: Text(
-                                              'Home channel: ${home.displayLabel}',
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .bodySmall
-                                                  ?.copyWith(
-                                                    color: tokens.onSurface,
-                                                  ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    if (platform.errorMessage case final err?)
-                                      Padding(
-                                        padding: EdgeInsets.only(
-                                          top: platform.homeChannel != null
-                                              ? WingSpacing.xs
-                                              : 0,
-                                        ),
-                                        child: Text(
-                                          err,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall
-                                              ?.copyWith(color: tokens.danger),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              )
-                            : null,
+                        body: _buildHeroBody(
+                          context,
+                          platform: platform,
+                          testResult: testResult,
+                          reducedMotion: reducedMotion,
+                        ),
+                        actions: [
+                          StudioButtonPress(
+                            child: FilledButton(
+                              key: const ValueKey(
+                                'messaging-platform-test-button',
+                              ),
+                              onPressed: widget.session.busy
+                                  ? null
+                                  : () => unawaited(_runTest()),
+                              child: StudioActionLabel(
+                                'Test connection',
+                                busy: testing,
+                                confirmed: _testConfirmed,
+                                confirmedColor: Theme.of(
+                                  context,
+                                ).colorScheme.onPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: WingSpacing.md),
                       AdminGroup(
@@ -548,6 +474,93 @@ class _AdminMessagingPlatformPageState
     },
     ),
   );
+  Widget? _buildHeroBody(
+    BuildContext context, {
+    required MessagingPlatform platform,
+    required MessagingPlatformTestResult? testResult,
+    required bool reducedMotion,
+  }) {
+    final tokens = WingTokens.of(context);
+    final hasContext =
+        platform.homeChannel != null || platform.errorMessage != null;
+    if (!hasContext && testResult == null) return null;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (hasContext)
+          ConnectionDetailInset(
+            accentColor: platform.errorMessage != null ? tokens.danger : null,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (platform.homeChannel case final home?)
+                  Row(
+                    children: [
+                      Icon(Icons.home_outlined, size: 16, color: tokens.muted),
+                      const SizedBox(width: WingSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          'Home channel: ${home.displayLabel}',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: tokens.onSurface),
+                        ),
+                      ),
+                    ],
+                  ),
+                if (platform.errorMessage case final err?)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      top: platform.homeChannel != null ? WingSpacing.xs : 0,
+                    ),
+                    child: Text(
+                      err,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall?.copyWith(color: tokens.danger),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        AnimatedSize(
+          duration: reducedMotion ? Duration.zero : WingMotion.standard,
+          curve: WingMotion.curve,
+          alignment: Alignment.topCenter,
+          child: AnimatedSwitcher(
+            duration: reducedMotion ? Duration.zero : WingMotion.standard,
+            switchInCurve: WingMotion.curve,
+            switchOutCurve: WingMotion.curve,
+            child: testResult == null
+                ? const SizedBox.shrink(key: ValueKey('messaging-test-none'))
+                : Padding(
+                    key: ValueKey((
+                      testResult.ok,
+                      testResult.isWarningPosture,
+                      testResult.message,
+                    )),
+                    padding: EdgeInsets.only(
+                      top: hasContext ? WingSpacing.sm : 0,
+                    ),
+                    child: StudioTestFeedback(
+                      key: const ValueKey('messaging-platform-test-result'),
+                      tone: !testResult.ok
+                          ? StudioTestFeedbackTone.error
+                          : testResult.isWarningPosture
+                          ? StudioTestFeedbackTone.warning
+                          : StudioTestFeedbackTone.success,
+                      message: testResult.message.isNotEmpty
+                          ? testResult.message
+                          : (testResult.ok
+                                ? '${platform.name} is connected.'
+                                : 'Connection check failed.'),
+                    ),
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _EnvVarField extends StatefulWidget {

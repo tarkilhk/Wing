@@ -889,10 +889,12 @@ void main() {
               find.text('Test connection'),
             );
             await tester.tap(find.text('Test connection'));
-            await tester.pumpAndSettle();
-            await tester.tap(find.byTooltip('Test'));
             await tester.pump();
-            expect(find.bySemanticsLabel('Testing connection'), findsOneWidget);
+            expect(find.byType(Dialog), findsNothing);
+            expect(
+              find.bySemanticsLabel('Test connection, in progress'),
+              findsOneWidget,
+            );
             expect(
               tester
                   .widget<OutlinedButton>(
@@ -962,8 +964,6 @@ void main() {
             // Testing again once Hermes reports Connected does not trigger reload.mcp.
             await tester.scrollUntilVisible(find.text('Test connection'), 200);
             await tester.tap(find.text('Test connection'));
-            await tester.pumpAndSettle();
-            await tester.tap(find.byTooltip('Test'));
             await tester.pumpAndSettle();
             expect(reloadCount, 1);
 

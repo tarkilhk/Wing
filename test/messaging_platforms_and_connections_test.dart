@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/messaging_platforms.dart';
@@ -6,7 +8,9 @@ import 'package:wing/core/screens/administration/admin_messaging_platform_page.d
 import 'package:wing/core/services/app_connections_session.dart';
 import 'package:wing/core/services/messaging_platforms_session.dart';
 import 'package:wing/core/services/operator_tools_session.dart';
+import 'package:wing/core/screens/administration/connection_brand_mark.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/studio_action_label.dart';
 import 'package:wing/core/widgets/compact_switch.dart';
 import 'package:wing/core/widgets/selection_viewport.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
@@ -21,6 +25,7 @@ class _MessagingConnectionsFixture {
   bool telegramEnabled = true;
   String allowedUsers = '12345';
   String? extraThreadMode;
+  Completer<Map<String, dynamic>>? pendingTestGate;
 
   _MessagingConnectionsFixture() {
     http.override = (method, path, query, body) async {
@@ -100,6 +105,9 @@ class _MessagingConnectionsFixture {
       }
       if (path == 'messaging/platforms/telegram/test' && method == 'POST') {
         lastTestedPlatform = 'telegram';
+        if (pendingTestGate case final gate?) {
+          return await gate.future;
+        }
         return {
           'ok': true,
           'state': 'connected',
@@ -209,14 +217,35 @@ void main() {
         expect(find.byType(AdminMessagingPlatformPage), findsOneWidget);
         expect(find.byType(SelectionViewport), findsWidgets);
 
-        // Run live 1-tap Test connection.
-        await tester.tap(find.byKey(const ValueKey('messaging-platform-test-button')));
+        // Run live 1-tap Test connection from inside ConnectionDetailHeroCard.
+        final testButton = find.byKey(
+          const ValueKey('messaging-platform-test-button'),
+        );
+        expect(
+          find.descendant(
+            of: find.byType(ConnectionDetailHeroCard),
+            matching: testButton,
+          ),
+          findsOneWidget,
+        );
+        expect(find.byIcon(Icons.network_check_outlined), findsNothing);
+        await tester.tap(testButton);
         await tester.pumpAndSettle();
         expect(fixture.lastTestedPlatform, 'telegram');
+        expect(
+          find.descendant(
+            of: find.byType(ConnectionDetailHeroCard),
+            matching: find.byKey(
+              const ValueKey('messaging-platform-test-result'),
+            ),
+          ),
+          findsOneWidget,
+        );
         expect(
           find.textContaining('Restricted to configured allowlist'),
           findsOneWidget,
         );
+        await tester.pump(studioCheckConfirmationDuration);
 
         // Update allowed users and save.
         await tester.enterText(
@@ -353,6 +382,83 @@ void main() {
         );
         expect(
           tester.widget<IconButton>(saveButton()).onPressed,
+          isNotNull,
+        );
+      },
+    );
+
+    testWidgets(
+      'held Test connection animates inside the hero card button without header loading and settles inline',
+      (tester) async {
+        final fixture = _MessagingConnectionsFixture();
+        final gate = Completer<Map<String, dynamic>>();
+        fixture.pendingTestGate = gate;
+        final session = MessagingPlatformsSession(
+          fixture.http.server.profile('default'),
+        );
+        addTearDown(session.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: StudioLoadingFrame(
+              child: AdminMessagingPlatformPage(
+                session: session,
+                platformId: 'telegram',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final testButton = find.byKey(
+          const ValueKey('messaging-platform-test-button'),
+        );
+        expect(testButton, findsOneWidget);
+        expect(find.byIcon(Icons.network_check_outlined), findsNothing);
+
+        await tester.tap(testButton);
+        await tester.pump();
+
+        // In-button spinner is active; no top-bar header loading spinner runs.
+        expect(
+          find.descendant(
+            of: testButton,
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<FilledButton>(testButton).onPressed,
+          isNull,
+        );
+        expect(
+          tester
+              .widgetList<StudioPageLoading>(find.byType(StudioPageLoading))
+              .every((w) => !w.active),
+          isTrue,
+        );
+        expect(find.byType(StudioLoading), findsNothing);
+
+        gate.complete({
+          'ok': false,
+          'state': 'error',
+          'message': 'Bot token was rejected.',
+        });
+        await tester.pumpAndSettle();
+
+        expect(
+          find.descendant(
+            of: find.byType(ConnectionDetailHeroCard),
+            matching: find.byKey(
+              const ValueKey('messaging-platform-test-result'),
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Bot token was rejected.'), findsOneWidget);
+        expect(
+          tester.widget<FilledButton>(testButton).onPressed,
           isNotNull,
         );
       },

@@ -1417,42 +1417,18 @@ class _RemoteAgentDetailScreenState extends State<RemoteAgentDetailScreen> {
             ),
             if (_testError != null) ...[
               const SizedBox(height: WingSpacing.md),
-              StudioError(
-                _testError!,
+              StudioTestFeedback(
                 key: const ValueKey('remote-agent-detail-test-error'),
+                tone: StudioTestFeedbackTone.error,
+                message: _testError!,
               ),
             ],
             if (_testMessage != null) ...[
               const SizedBox(height: WingSpacing.md),
-              Container(
+              StudioTestFeedback(
                 key: const ValueKey('remote-agent-detail-test-success'),
-                padding: const EdgeInsets.all(WingSpacing.sm),
-                decoration: BoxDecoration(
-                  color: tokens.surface,
-                  borderRadius: WingRadius.control,
-                  border: Border.all(
-                    color: tokens.success.withValues(alpha: 0.45),
-                  ),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.check_circle_outline,
-                      size: 16,
-                      color: tokens.success,
-                    ),
-                    const SizedBox(width: WingSpacing.xs),
-                    Expanded(
-                      child: Text(
-                        _testMessage!,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: tokens.onSurface,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                tone: StudioTestFeedbackTone.success,
+                message: _testMessage!,
               ),
             ],
             if (card != null &&

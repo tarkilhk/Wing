@@ -818,149 +818,59 @@ class _VerificationStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = WingTokens.of(context);
     final (
-      IconData icon,
-      Color iconColor,
-      Color fill,
-      Color border,
-      Color textColor,
+      StudioTestFeedbackTone tone,
+      IconData? icon,
       String text,
       bool bold,
     ) = switch (result.status) {
       ProviderCredentialVerificationStatus.valid => (
-        Icons.check_circle_outline,
-        tokens.success,
-        tokens.success.withValues(alpha: 0.10),
-        tokens.success.withValues(alpha: 0.30),
-        tokens.success,
+        StudioTestFeedbackTone.success,
+        null,
         'Key verified',
         true,
       ),
       ProviderCredentialVerificationStatus.invalid => (
-        Icons.error_outline,
-        tokens.danger,
-        tokens.dangerSurface,
-        tokens.danger.withValues(alpha: 0.35),
-        tokens.onSurface,
+        StudioTestFeedbackTone.error,
+        null,
         result.message ??
             'That API key was rejected. Double-check it and try again.',
         false,
       ),
       ProviderCredentialVerificationStatus.unreachable => (
+        StudioTestFeedbackTone.warning,
         Icons.cloud_off_outlined,
-        tokens.warning,
-        tokens.warningSurface,
-        tokens.warning.withValues(alpha: 0.35),
-        tokens.onSurface,
         result.message != null
             ? '${result.message} You can still save.'
             : 'Could not reach the provider to verify. You can still save.',
         false,
       ),
       ProviderCredentialVerificationStatus.unsupported => (
-        Icons.info_outline,
-        tokens.muted,
-        tokens.surface,
-        tokens.border,
-        tokens.muted,
+        StudioTestFeedbackTone.info,
+        null,
         'Live check is not available for this key. You can still save.',
         false,
       ),
       ProviderCredentialVerificationStatus.failed => (
-        Icons.warning_amber_outlined,
-        tokens.warning,
-        tokens.warningSurface,
-        tokens.warning.withValues(alpha: 0.35),
-        tokens.onSurface,
+        StudioTestFeedbackTone.warning,
+        null,
         result.message != null
             ? '${result.message} You can still save.'
             : 'Could not verify this key right now. You can still save.',
         false,
       ),
     };
-    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
     final checkedTime =
         result.status == ProviderCredentialVerificationStatus.valid
         ? formatCheckedTime(context, result.checkedAt)
         : null;
-    final timeWidget = checkedTime == null
-        ? null
-        : Text(
-            checkedTime,
-            style: tokens.typography.label.copyWith(
-              fontSize: 11.5,
-              color: tokens.muted,
-              fontWeight: FontWeight.w400,
-              letterSpacing: 0,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          );
-    return Semantics(
+    return StudioTestFeedback(
       key: const ValueKey('credential-verification-status'),
-      container: true,
-      liveRegion: true,
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: WingSpacing.md,
-          vertical: WingSpacing.sm,
-        ),
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: WingRadius.control,
-          border: Border.all(color: border),
-        ),
-        child: Row(
-          crossAxisAlignment: checkedTime != null && !largeText
-              ? CrossAxisAlignment.center
-              : CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: EdgeInsets.only(
-                top: checkedTime != null && !largeText ? 0 : 2,
-              ),
-              child: ExcludeSemantics(
-                child: Icon(icon, size: 16, color: iconColor),
-              ),
-            ),
-            const SizedBox(width: WingSpacing.sm),
-            Expanded(
-              child: largeText && timeWidget != null
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          text,
-                          style: tokens.typography.body.copyWith(
-                            fontSize: 12.5,
-                            height: 1.35,
-                            fontWeight: bold
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            color: textColor,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        timeWidget,
-                      ],
-                    )
-                  : Text(
-                      text,
-                      style: tokens.typography.body.copyWith(
-                        fontSize: 12.5,
-                        height: 1.35,
-                        fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
-                        color: textColor,
-                      ),
-                    ),
-            ),
-            if (!largeText && timeWidget != null) ...[
-              const SizedBox(width: WingSpacing.sm),
-              timeWidget,
-            ],
-          ],
-        ),
-      ),
+      tone: tone,
+      icon: icon,
+      message: text,
+      boldMessage: bold,
+      trailingMeta: checkedTime,
     );
   }
 }

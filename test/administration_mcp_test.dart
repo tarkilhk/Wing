@@ -1,3 +1,4 @@
+import 'package:wing/core/widgets/studio_action_label.dart';
 import 'package:wing/core/widgets/studio_error.dart';
 import 'support/form_family_capture.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
@@ -12,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/screens/administration/admin_connectors_page.dart';
 import 'package:wing/core/screens/administration/admin_mcp_tool_access_page.dart';
+import 'package:wing/core/screens/administration/connection_brand_mark.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/services/mcp_error.dart';
 import 'package:wing/core/screens/administration/admin_connector_routes.dart';
@@ -80,8 +82,6 @@ Map<String, dynamic> started(Map<String, dynamic> params) => {
 Future<void> testConnection(WidgetTester tester) async {
   await tester.scrollUntilVisible(find.text('Test connection'), 200);
   await tester.tap(find.text('Test connection'));
-  await tester.pumpAndSettle();
-  await tester.tap(find.byTooltip('Test'));
   await tester.pumpAndSettle();
 }
 
@@ -302,16 +302,32 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Test connection'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Test'));
       await tester.pump();
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byIcon(Icons.network_check), findsNothing);
       expect(find.text('Testing connection…'), findsNothing);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.widgetWithText(FilledButton, 'Test connection'),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
       expect(find.byType(StudioLoading), findsNothing);
-      expect(find.bySemanticsLabel('Testing connection'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Test connection, in progress'),
+        findsOneWidget,
+      );
       gate.complete({'ok': true, 'tools': []});
       await tester.pumpAndSettle();
       expect(find.text('Connected'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(ConnectionDetailHeroCard),
+          matching: find.byKey(const ValueKey('connector-test-result')),
+        ),
+        findsOneWidget,
+      );
     },
   );
 
@@ -413,7 +429,10 @@ void main() {
       await tester.pumpAndSettle();
       await testConnection(tester);
       expect(
-        find.widgetWithText(StudioError, 'Connection failed'),
+        find.descendant(
+          of: find.byType(ConnectionDetailHeroCard),
+          matching: find.widgetWithText(StudioTestFeedback, 'Connection failed'),
+        ),
         findsOneWidget,
       );
       expect(
@@ -550,7 +569,10 @@ void main() {
     });
     await testConnection(tester);
     expect(
-      find.widgetWithText(StudioError, 'Connection failed'),
+      find.descendant(
+        of: find.byType(ConnectionDetailHeroCard),
+        matching: find.widgetWithText(StudioTestFeedback, 'Connection failed'),
+      ),
       findsOneWidget,
     );
     expect(find.text('Available tools (1)'), findsNothing);
@@ -785,7 +807,13 @@ void main() {
             await testConnection(tester);
             if (!success) {
               expect(
-                find.widgetWithText(StudioError, 'Connection failed'),
+                find.descendant(
+                  of: find.byType(ConnectionDetailHeroCard),
+                  matching: find.widgetWithText(
+                    StudioTestFeedback,
+                    'Connection failed',
+                  ),
+                ),
                 findsOneWidget,
               );
               expect(

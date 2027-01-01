@@ -194,6 +194,7 @@ class StudioActionLabel extends StatelessWidget {
     this.label, {
     required this.busy,
     this.confirmed = false,
+    this.confirmedColor,
     super.key,
   }) : _leadingIcon = null,
        _compact = false,
@@ -206,6 +207,7 @@ class StudioActionLabel extends StatelessWidget {
     required this.busy,
     required this.confirmed,
     IconData? icon,
+    this.confirmedColor,
     super.key,
   }) : _leadingIcon = icon,
        _compact = icon != null,
@@ -218,6 +220,7 @@ class StudioActionLabel extends StatelessWidget {
     required IconData icon,
     super.key,
   }) : confirmed = false,
+       confirmedColor = null,
        _leadingIcon = icon,
        _compact = false,
        _swapLeadingWhenBusy = false;
@@ -225,6 +228,7 @@ class StudioActionLabel extends StatelessWidget {
   final String label;
   final bool busy;
   final bool confirmed;
+  final Color? confirmedColor;
   final IconData? _leadingIcon;
   final bool _compact;
   final bool _swapLeadingWhenBusy;
@@ -249,7 +253,7 @@ class StudioActionLabel extends StatelessWidget {
         Icons.check,
         key: const ValueKey('confirmed'),
         size: 16,
-        color: WingTokens.of(context).success,
+        color: confirmedColor ?? WingTokens.of(context).success,
       );
     } else if (_leadingIcon != null) {
       leadingChild = Icon(_leadingIcon, key: ValueKey(_leadingIcon), size: 16);
@@ -298,6 +302,229 @@ class StudioActionLabel extends StatelessWidget {
                   ),
                 ],
               ),
+      ),
+    );
+  }
+}
+
+/// Semantic tone for inline connection/credential test results rendered by
+/// [StudioTestFeedback].
+enum StudioTestFeedbackTone { success, warning, error, info }
+
+/// Shared inline test-result capsule anchored inside a connection card or
+/// editor so MCP connectors, Messaging channels, Provider keys and Remote
+/// agents present test outcomes with one consistent Studio language and never
+/// push the hero card down with separate top banners.
+class StudioTestFeedback extends StatefulWidget {
+  const StudioTestFeedback({
+    super.key,
+    required this.tone,
+    required this.message,
+    this.icon,
+    this.boldMessage = false,
+    this.trailingMeta,
+    this.detail,
+    this.detailLabel = 'Failure details',
+    this.liveRegion = true,
+  });
+
+  final StudioTestFeedbackTone tone;
+  final String message;
+  final IconData? icon;
+  final bool boldMessage;
+  final String? trailingMeta;
+  final String? detail;
+  final String detailLabel;
+  final bool liveRegion;
+
+  @override
+  State<StudioTestFeedback> createState() => _StudioTestFeedbackState();
+}
+
+class _StudioTestFeedbackState extends State<StudioTestFeedback> {
+  bool _expanded = false;
+
+  @override
+  void didUpdateWidget(StudioTestFeedback oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.detail != widget.detail) {
+      _expanded = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final dark = tokens.brightness == Brightness.dark;
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final (
+      IconData defaultIcon,
+      Color iconColor,
+      Color fill,
+      Color border,
+      Color textColor,
+    ) = switch (widget.tone) {
+      StudioTestFeedbackTone.success => (
+        Icons.check_circle_outline,
+        tokens.success,
+        tokens.success.withValues(alpha: dark ? 0.12 : 0.09),
+        tokens.success.withValues(alpha: 0.34),
+        widget.boldMessage ? tokens.success : tokens.onSurface,
+      ),
+      StudioTestFeedbackTone.warning => (
+        Icons.warning_amber_outlined,
+        tokens.warning,
+        tokens.warningSurface,
+        tokens.warning.withValues(alpha: 0.38),
+        tokens.onSurface,
+      ),
+      StudioTestFeedbackTone.error => (
+        Icons.error_outline,
+        tokens.danger,
+        tokens.dangerSurface,
+        tokens.danger.withValues(alpha: 0.40),
+        tokens.onSurface,
+      ),
+      StudioTestFeedbackTone.info => (
+        Icons.info_outline,
+        tokens.muted,
+        tokens.surface.withValues(alpha: dark ? 0.55 : 0.72),
+        tokens.border,
+        tokens.muted,
+      ),
+    };
+    final meta = widget.trailingMeta?.trim();
+    final hasMeta = meta != null && meta.isNotEmpty;
+    final detail = widget.detail?.trim();
+    final hasDetail = detail != null && detail.isNotEmpty;
+    final metaWidget = hasMeta
+        ? Text(
+            meta,
+            style: tokens.typography.label.copyWith(
+              fontSize: 11.5,
+              color: tokens.muted,
+              fontWeight: FontWeight.w400,
+              letterSpacing: 0,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          )
+        : null;
+
+    return Semantics(
+      container: true,
+      liveRegion: widget.liveRegion,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: WingSpacing.md,
+          vertical: WingSpacing.sm + 2,
+        ),
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: WingRadius.control,
+          border: Border.all(color: border),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: hasMeta && !largeText
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: EdgeInsets.only(top: hasMeta && !largeText ? 0 : 2),
+                  child: Icon(
+                    widget.icon ?? defaultIcon,
+                    size: 18,
+                    color: iconColor,
+                  ),
+                ),
+                const SizedBox(width: WingSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.message,
+                        style: tokens.typography.body.copyWith(
+                          fontSize: 13,
+                          height: 1.38,
+                          fontWeight: widget.boldMessage
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: textColor,
+                        ),
+                      ),
+                      if (largeText && metaWidget != null) ...[
+                        const SizedBox(height: 2),
+                        metaWidget,
+                      ],
+                    ],
+                  ),
+                ),
+                if (!largeText && metaWidget != null) ...[
+                  const SizedBox(width: WingSpacing.sm),
+                  metaWidget,
+                ],
+              ],
+            ),
+            if (hasDetail) ...[
+              const SizedBox(height: WingSpacing.xs),
+              Padding(
+                padding: EdgeInsets.only(left: largeText ? 0 : 26),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    InkWell(
+                      key: ValueKey(detail),
+                      borderRadius: WingRadius.control,
+                      onTap: () => setState(() => _expanded = !_expanded),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                widget.detailLabel,
+                                style: tokens.typography.label.copyWith(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: iconColor,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              _expanded
+                                  ? Icons.expand_less
+                                  : Icons.expand_more,
+                              size: 16,
+                              color: iconColor,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_expanded)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          detail,
+                          style: tokens.typography.body.copyWith(
+                            fontSize: 12,
+                            height: 1.4,
+                            color: tokens.muted,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

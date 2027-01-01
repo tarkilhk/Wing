@@ -14,7 +14,6 @@ import '../../services/mcp_setup.dart';
 import '../../services/oauth_loopback.dart';
 import '../../widgets/read_recovery.dart';
 import '../../widgets/studio_action_label.dart';
-import '../../widgets/studio_error.dart';
 import '../../widgets/studio_operation_banner.dart';
 import '../../widgets/compact_switch.dart';
 import '../../theme/wing_theme.dart';
@@ -424,6 +423,8 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
   late final _session = _route.session;
   late final _route = widget.createRoute();
   bool _didAutoSignIn = false;
+  bool _testConfirmed = false;
+  Timer? _testConfirmTimer;
   String get _name => _route.name;
   bool get _loading => _session.state.phase == ConnectorPhase.reading;
   bool get _busy => _session.state.busy;
@@ -445,6 +446,8 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
 
   @override
   void dispose() {
+    _testConfirmTimer?.cancel();
+    _testConfirmTimer = null;
     _route.dispose();
     super.dispose();
   }
@@ -492,17 +495,18 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
     );
   }
 
-  Future<void> _test() => _session.test(
-    _route,
-    () => adminConfirm(
-      context,
-      'Test $_name?',
-      'This connects to the configured service or starts its server process to inspect capabilities.',
-      action: 'Test',
-      actionIcon: Icons.network_check,
-      destructive: false,
-    ),
-  );
+  Future<void> _test() async {
+    _testConfirmTimer?.cancel();
+    _testConfirmTimer = null;
+    if (_testConfirmed) setState(() => _testConfirmed = false);
+    await _session.test(_route, () async => true);
+    if (!mounted || _probe?.connected != true) return;
+    setState(() => _testConfirmed = true);
+    _testConfirmTimer = Timer(studioCheckConfirmationDuration, () {
+      if (!mounted) return;
+      setState(() => _testConfirmed = false);
+    });
+  }
   Future<void> _remove() async {
     if (!_session.canConfigure(_route)) return;
     final removed = await adminConfirmAction<bool>(
@@ -604,6 +608,7 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
 
       final state = _session.state;
       final tokens = WingTokens.of(context);
+      final reducedMotion = MediaQuery.disableAnimationsOf(context);
       final connected = _probe?.connected == true;
       final cachedRuntime = state.runtime?.forConnector(configuration);
       final prioritizeSignIn =
@@ -740,45 +745,6 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
                 children: [
                   if (state.runtimeError case final error?)
                     AdminNotice.error(error),
-                  if (_testFailure case final failure?)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: WingSpacing.md),
-                      child: StudioErrorFrame(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: WingSpacing.md,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              const Padding(
-                                padding: EdgeInsets.only(top: WingSpacing.md),
-                                child: StudioError(
-                                  'Connection failed',
-                                  framed: false,
-                                ),
-                              ),
-                            Theme(
-                              data: Theme.of(
-                                context,
-                              ).copyWith(dividerColor: Colors.transparent),
-                              child: ExpansionTile(
-                                key: ValueKey(failure),
-                                tilePadding: EdgeInsets.zero,
-                                title: const Text('Failure details'),
-                                expandedCrossAxisAlignment:
-                                    CrossAxisAlignment.start,
-                                childrenPadding: const EdgeInsets.only(
-                                  bottom: WingSpacing.md,
-                                ),
-                                children: [Text(failure)],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
                 ConnectionDetailHeroCard(
                   leading: ConnectionBrandMark(
                     id: configuration.name,
@@ -787,9 +753,6 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
                     size: 48,
                     tapToCustomize: true,
                   ),
-                  busyBadge: _testing,
-                  busySemanticsLabel: 'Testing connection',
-                  liveRegion: true,
                   title: heroTitle,
                   titleColor: heroTitleColor,
                   statusLabel: heroPillLabel,
@@ -797,32 +760,12 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
                   statusFilled: heroPillFilled,
                   highlightColor: heroHighlight,
                   subtitle: '$shortTransport · $sourceSummary',
-                  body: cachedRuntime == null
-                      ? null
-                      : ConnectionDetailInset(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                'Cached runtime: ${cachedRuntime.label}${cachedRuntime.tools > 0 ? ' · ${cachedRuntime.tools} tools' : ''}',
-                                style: tokens.typography.body.copyWith(
-                                  fontSize: 12.5,
-                                  height: 1.35,
-                                  color: tokens.onSurface,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'This is separate from Test connection.',
-                                style: tokens.typography.body.copyWith(
-                                  fontSize: 12,
-                                  height: 1.3,
-                                  color: tokens.muted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                  body: _buildHeroBody(
+                    context,
+                    cachedRuntime: cachedRuntime,
+                    probe: _probe,
+                    reducedMotion: reducedMotion,
+                  ),
                   actions: [
                     if (prioritizeSignIn) ...[
                       StudioButtonPress(
@@ -836,14 +779,25 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
                       StudioButtonPress(
                         child: OutlinedButton(
                           onPressed: _session.state.canMutate ? _test : null,
-                          child: const Text('Test connection'),
+                          child: StudioActionLabel(
+                            'Test connection',
+                            busy: _testing,
+                            confirmed: _testConfirmed,
+                          ),
                         ),
                       ),
                     ] else ...[
                       StudioButtonPress(
                         child: FilledButton(
                           onPressed: _session.state.canMutate ? _test : null,
-                          child: const Text('Test connection'),
+                          child: StudioActionLabel(
+                            'Test connection',
+                            busy: _testing,
+                            confirmed: _testConfirmed,
+                            confirmedColor: Theme.of(
+                              context,
+                            ).colorScheme.onPrimary,
+                          ),
                         ),
                       ),
                       if (configuration.canSignIn)
@@ -927,6 +881,79 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
     },
     ),
   );
+  Widget? _buildHeroBody(
+    BuildContext context, {
+    required ConnectorRuntime? cachedRuntime,
+    required ConnectorProbe? probe,
+    required bool reducedMotion,
+  }) {
+    final tokens = WingTokens.of(context);
+    if (cachedRuntime == null && probe == null) return null;
+    final failure = probe?.failure;
+    final connected = probe?.connected == true;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (cachedRuntime != null)
+          ConnectionDetailInset(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Cached runtime: ${cachedRuntime.label}${cachedRuntime.tools > 0 ? ' · ${cachedRuntime.tools} tools' : ''}',
+                  style: tokens.typography.body.copyWith(
+                    fontSize: 12.5,
+                    height: 1.35,
+                    color: tokens.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'This is separate from Test connection.',
+                  style: tokens.typography.body.copyWith(
+                    fontSize: 12,
+                    height: 1.3,
+                    color: tokens.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        AnimatedSize(
+          duration: reducedMotion ? Duration.zero : WingMotion.standard,
+          curve: WingMotion.curve,
+          alignment: Alignment.topCenter,
+          child: AnimatedSwitcher(
+            duration: reducedMotion ? Duration.zero : WingMotion.standard,
+            switchInCurve: WingMotion.curve,
+            switchOutCurve: WingMotion.curve,
+            child: probe == null
+                ? const SizedBox.shrink(key: ValueKey('connector-test-none'))
+                : Padding(
+                    key: ValueKey((connected, failure, probe.tools.length)),
+                    padding: EdgeInsets.only(
+                      top: cachedRuntime != null ? WingSpacing.sm : 0,
+                    ),
+                    child: StudioTestFeedback(
+                      key: const ValueKey('connector-test-result'),
+                      tone: failure != null
+                          ? StudioTestFeedbackTone.error
+                          : StudioTestFeedbackTone.success,
+                      message: failure != null
+                          ? 'Connection failed'
+                          : probe.tools.isNotEmpty
+                          ? 'Connected · ${probe.tools.length} ${probe.tools.length == 1 ? 'tool' : 'tools'} discovered.'
+                          : 'Connected.',
+                      detail: failure,
+                      detailLabel: 'Failure details',
+                    ),
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class AdminMcpSignIn extends StatefulWidget {
