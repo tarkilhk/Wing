@@ -7,12 +7,12 @@ User-facing changes for Wing. Download published APKs from [GitHub Releases](htt
 ## [2.1.0] - 2027-01-01
 
 Wing 2.1 adds live camera and Android screen sharing in GPT-Live 1.2, external
-A2A remote agents with Wing Companion, inline Cite chips and `@url:` link
-chips, background script audits on command approvals, a step-by-step live Focus
-Stage, auto-saving profile settings, and a cleaner Connections screen with 642
-official icons, custom connection icons, and paste-first API key setup.
+A2A remote agents with Wing Companion, inline Cite chips, background script
+audits on command approvals, a step-by-step live Focus Stage, and a cleaner
+Connections screen with 642 official icons, custom connection icons, and
+paste-first API key setup.
 
-[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2-1.html#shortcuts) · [Browse all 127 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
+[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2-1.html#shortcuts) · [Browse all 128 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ### Before you update
 
@@ -65,13 +65,11 @@ official icons, custom connection icons, and paste-first API key setup.
   approval, question, password, or secret prompt is waiting, a floating chip
   shows what needs you and jumps straight back to it. Sending a message snaps
   to the bottom, and opening the keyboard keeps card footers visible.
-- **Inline Cite chips, `@url:` link chips, and quote-reply.** Select text in
-  prose, tables, user messages, or code blocks and tap **Cite** (Cite selection
-  in code) to drop a removable chip right at your cursor in chats, Bot Chats,
-  and groups. Sent citations appear as quote cards. `@url:` directives render
-  as compact inline link chips in user bubbles (tap to open, long-press for
-  Copy URL). Also adds whole-message **Quote-reply** and one-tap **Copy quote**
-  beside any Markdown blockquote.
+- **Inline Cite chips and quote-reply.** Select text in prose, tables, user
+  messages, or code blocks and tap **Cite** (Cite selection in code) to drop a
+  removable chip right at your cursor in chats, Bot Chats, and groups. Sent
+  citations appear as quote cards. Also adds whole-message **Quote-reply** and
+  one-tap **Copy quote** beside any Markdown blockquote.
 - **Queue jumping, goals, and persistent reasoning.** Tap a queued message to
   **Interrupt and run next** while keeping its original attachments and quote.
   Stale steer errors clear when you resend, edit a draft, or switch chats.
@@ -96,16 +94,12 @@ official icons, custom connection icons, and paste-first API key setup.
   **Hide inherited** toggle and confirmed pool cleanup. Also adds CLI-backed
   logins, pooled multi-account OAuth, one-tap recovery for stale logins, and
   per-agent app toggles.
-- **Administration overview and auto-saving settings.** **Hermes
-  administration** opens with a prominent **Connections** hero card under
-  search showing brand badges and counts, groups **Models and reasoning** under
-  **Agent setup** and **Skills and tools** / **Agent plugins** under
-  **Capabilities**, and moves **Scheduled tasks** to **Routines** in the main
-  menu (still reachable from Administration search and Health alerts). Profile
-  settings pages (Live voice, Speech defaults, Execution, Approval policy,
-  Compression, Reach and recovery, Reasoning and speed, and Memory settings)
-  now save automatically without a bottom Save footer; Identity (`SOUL.md`) and
-  Memory provider config keep Save and Close.
+- **Administration overview.** **Hermes administration** opens with a prominent
+  **Connections** hero card under search showing brand badges and counts,
+  groups **Models and reasoning** under **Agent setup** and **Skills and
+  tools** / **Agent plugins** under **Capabilities**, and moves **Scheduled
+  tasks** to **Routines** in the main menu (still reachable from Administration
+  search and Health alerts).
 - **GPT-Live 1.2 voice, camera, and Android screen sharing.** Uses an outlined
   phone icon for GPT-Live entry points and adds GPT-Live 1.2 regional voices
   (resetting to the default voice if you switch to an account that does not
@@ -141,15 +135,13 @@ official icons, custom connection icons, and paste-first API key setup.
   and a 4-column thumbnail mosaic (`+N` expansion and swipeable preview).
   Library loads allowed external image thumbnails and retries failed tiles when
   you pull to refresh.
-- **Notifications, Fleet, and reliability.** Reconciles short and finished
-  turns via `sessions.changed` deltas for more reliable notifications on
-  unopened chats. Fleet now auto-refreshes when opened after cold start or
-  navigation. Adds abortable deadlines on dashboard HTTP writes and multipart
-  uploads, keeps workspace actions responsive during background pending-chat
-  recovery, and handles coalesced WebSocket replay jumps. Fixes grouped alert
-  counts in Health, draft status pips on chat source icons, wrapped scroll
-  anchors in source viewers, user timestamp spacing, and delegation status
-  header bounds.
+- **Notifications and reliability.** Reconciles short and finished turns via
+  `sessions.changed` deltas for more reliable notifications on unopened chats.
+  Adds abortable deadlines on dashboard HTTP writes and multipart uploads,
+  keeps workspace actions responsive during background pending-chat recovery,
+  and handles coalesced WebSocket replay jumps. Fixes grouped alert counts in
+  Health, draft status pips on chat source icons, wrapped scroll anchors in
+  source viewers, user timestamp spacing, and delegation status header bounds.
 
 ## [2.0.0] - 2026-12-24
 
