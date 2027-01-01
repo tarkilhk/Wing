@@ -735,7 +735,7 @@ void main() {
         (_, profile) => profileConnectorsPage(profile),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ListTile, 'docs'));
+      await tester.tap(find.text('docs'));
       await tester.pumpAndSettle();
       expect(find.text('Test connection'), findsOneWidget);
       expect(find.text('Claw / personal'), findsOneWidget);
