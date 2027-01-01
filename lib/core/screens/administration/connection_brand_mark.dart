@@ -2,11 +2,101 @@ import 'package:flutter/material.dart';
 
 import '../../models/app_connections.dart';
 import '../../theme/wing_theme.dart';
-import 'admin_messaging_platform_page.dart';
 import 'connection_brand_vectors.dart';
-import 'connection_suggestions.dart';
 
 export 'connection_brand_vectors.dart' show BrandVectorSpec, kBrandVectorSpecs;
+
+/// The 9 × 3 sheet is rendered from the public Hermes connector catalog.
+/// The sheet contains only artwork. It is never used to infer availability.
+const _logoIndex = <String, int>{
+  'airtable': 0,
+  'asana': 1,
+  'better_stack_mcp': 2,
+  'box': 3,
+  'calendly': 4,
+  'canva_mcp': 5,
+  'confluence': 6,
+  'datadog_mcp': 7,
+  'gmail': 8,
+  'googlecalendar': 9,
+  'googledocs': 10,
+  'googledrive': 11,
+  'googleslides': 12,
+  'googletasks': 13,
+  'granola_mcp': 14,
+  'intercom_mcp': 15,
+  'jira': 16,
+  'linear': 17,
+  'metabase': 18,
+  'notion': 19,
+  'posthog_mcp': 20,
+  'sentry_mcp': 21,
+  'shopify': 22,
+  'slack': 23,
+  'stripe_mcp': 24,
+  'todoist_mcp': 25,
+  'vercel_mcp': 26,
+};
+
+/// Returns the fallback Studio icon for a stock Hermes messaging platform id.
+IconData messagingPlatformIcon(String platformId) =>
+    switch (platformId.trim().toLowerCase()) {
+      'telegram' => Icons.send_outlined,
+      'discord' => Icons.forum_outlined,
+      'slack' => Icons.tag_outlined,
+      'whatsapp' || 'whatsapp_cloud' || 'signal' || 'imessage' || 'sms' =>
+        Icons.chat_outlined,
+      'email' => Icons.mail_outline,
+      'matrix' => Icons.hub_outlined,
+      'homeassistant' => Icons.home_outlined,
+      'api_server' => Icons.api_outlined,
+      _ => Icons.chat_bubble_outline,
+    };
+
+/// Renders a bundled full-color sprite from `assets/connections/catalog.png`
+/// for cataloged hosted apps, or delegates to [ConnectionBrandMark] for any
+/// service outside the 27-icon sprite sheet.
+class ConnectionMark extends StatelessWidget {
+  const ConnectionMark(this.item, {super.key});
+  final AppConnectionItem item;
+
+  /// True when [slug] has a bundled full-color sprite in `assets/connections/catalog.png`.
+  static bool hasCatalogLogo(String slug) => _logoIndex.containsKey(slug);
+
+  @override
+  Widget build(BuildContext context) {
+    final index = _logoIndex[item.targetId];
+    final health = item.kind == AppConnectionKind.mcpServer;
+    if (!health && index == null) {
+      return ConnectionBrandMark.fromItem(item, size: 30);
+    }
+    return ExcludeSemantics(
+      child: Container(
+        width: 30,
+        height: 30,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: health
+            ? const Icon(
+                Icons.monitor_heart_rounded,
+                color: Color(0xffdc5365),
+                size: 23,
+              )
+            : Image.asset(
+                'assets/connections/catalog.png',
+                width: 22,
+                height: 22,
+                scale: 96 / 22,
+                fit: BoxFit.none,
+                alignment: Alignment((index! % 9) / 4 - 1, (index ~/ 9) - 1.0),
+              ),
+      ),
+    );
+  }
+}
 
 /// Convenience accessors for core 24×24 brand SVG paths (backed by
 /// [kBrandVectorSpecs]).
@@ -47,6 +137,7 @@ Path parseSvgPathData(
   var cmd = '';
 
   while (reader.hasMore) {
+    final beforePos = reader._pos;
     if (reader.isCommand) {
       cmd = reader.readCommand();
     } else if (cmd.isEmpty) {
@@ -164,6 +255,10 @@ Path parseSvgPathData(
       default:
         break;
     }
+    if (reader._pos == beforePos) {
+      // Defensive guard: never spin on malformed or unexpected path tokens.
+      reader._pos++;
+    }
     prevCmd = cmd;
   }
 
@@ -247,17 +342,19 @@ class _SvgGlyphPainter extends CustomPainter {
     required this.pathData,
     required this.color,
     this.fillType = PathFillType.nonZero,
+    this.viewBox = 24.0,
   });
 
   final String pathData;
   final Color color;
   final PathFillType fillType;
+  final double viewBox;
 
   @override
   void paint(Canvas canvas, Size size) {
     final path = parseSvgPathData(pathData, fillType: fillType);
     canvas.save();
-    canvas.scale(size.width / 24.0, size.height / 24.0);
+    canvas.scale(size.width / viewBox, size.height / viewBox);
     canvas.drawPath(
       path,
       Paint()
@@ -272,20 +369,79 @@ class _SvgGlyphPainter extends CustomPainter {
   bool shouldRepaint(_SvgGlyphPainter oldDelegate) =>
       oldDelegate.pathData != pathData ||
       oldDelegate.color != color ||
-      oldDelegate.fillType != fillType;
+      oldDelegate.fillType != fillType ||
+      oldDelegate.viewBox != viewBox;
 }
 
 /// Maps Hermes provider slugs, env var names, messaging IDs, MCP server names,
 /// and hosted connector slugs to their canonical [kBrandVectorSpecs] key.
-String? resolveBrandVectorKey(String rawId) {
+String? resolveBrandVectorKey(String rawId, {String? label}) {
+  final primary = _resolveSingleBrandKey(rawId);
+  if (primary != null) return primary;
+  if (label != null && label.trim().isNotEmpty && label != rawId) {
+    return _resolveSingleBrandKey(label);
+  }
+  return null;
+}
+
+String? _resolveSingleBrandKey(String rawId) {
   final lower = rawId.trim().toLowerCase();
   if (lower.isEmpty) return null;
 
-  // Strip common env/MCP/plan suffixes before matching.
+  // Preserve non-brand Hermes plumbing/router keys before brand matching so
+  // e.g. `RAMP_ROUTER_API_KEY` isn't mistaken for Ramp corporate cards.
+  final fullSquashed = lower.replaceAll(RegExp(r'[^a-z0-9]'), '');
+  const nonBrandPlumbing = <String>{
+    'router',
+    'routerapikey',
+    'routercapswarm',
+    'ramprouter',
+    'ramprouterapikey',
+    'modelapikey',
+    'custom',
+    'apiserver',
+    'apiserverenabled',
+    'apiserverhost',
+    'apiserverkey',
+    'apiservermodelname',
+    'apiserverport',
+    'connectorgatewayurl',
+    'toolgatewayurl',
+    'toolgatewaydomain',
+    'toolgatewayscheme',
+    'toolgatewayusertoken',
+    'gatewayallowallusers',
+    'gatewayproxykey',
+    'gatewayproxyurl',
+    'webhook',
+    'webhookenabled',
+    'webhookport',
+    'webhooksecret',
+    'sudopassword',
+    'hermesephemeralsystemprompt',
+    'hermesprefillmessagesfile',
+    'hermesproxytoken',
+    'a2a',
+    'raft',
+    'irc',
+    'ircchannel',
+    'ircnickname',
+    'ircnickservpassword',
+    'ircserver',
+    'ircserverpassword',
+    'sms',
+    'buzz',
+    'solstice',
+    'actual',
+    'actualapikey',
+  };
+  if (nonBrandPlumbing.contains(fullSquashed)) return null;
+
+  // Strip common env/MCP/plan/catalog suffixes before matching.
   var stripped = lower
       .replaceAll(
         RegExp(
-          r'(_api_key|_api_url|_base_url|_access_key|_access_token|_bot_token|_app_token|_token|_key|_url|_mcp|-mcp|-oauth|-coding|-plan|-cloud|-api)$',
+          r'(_api_key|_api_url|_base_url|_access_key|_access_token|_bot_token|_app_token|_token|_key|_url|_endpoint|_project_id|_browser_ttl|_gateway_url|_secret|_password|_domain|_scheme|_mcp|-mcp|-oauth|-coding-plan-cn|-coding-plan|-token-plan-cn|-token-plan|-coding|-plan|-cloud|-api|-official|_official|-com|\.com|\.io|\.ai)$',
         ),
         '',
       )
@@ -293,9 +449,9 @@ String? resolveBrandVectorKey(String rawId) {
   if (stripped.isEmpty) stripped = lower;
 
   final squashed = stripped.replaceAll(RegExp(r'[^a-z0-9]'), '');
-  final fullSquashed = lower.replaceAll(RegExp(r'[^a-z0-9]'), '');
 
-  // Explicit alias table for Hermes env vars, provider slugs, and platforms.
+  // Explicit alias table for Hermes env vars, provider slugs, hosted apps,
+  // and messaging platforms.
   const exactAliases = <String, String>{
     'openaicodex': 'openai',
     'chatgpt': 'openai',
@@ -312,25 +468,44 @@ String? resolveBrandVectorKey(String rawId) {
     'dashscope': 'qwen',
     'hermesqwen': 'qwen',
     'alibabacoding': 'alibaba',
+    'alibabacodingplan': 'alibaba',
+    'alibabacodingplancn': 'alibaba',
+    'alibabatokenplan': 'alibaba',
+    'alibabatokenplancn': 'alibaba',
     'alibabacloud': 'alibaba',
+    'alibabacn': 'alibaba',
     'glm': 'zhipu',
-    'zai': 'zhipu',
+    'zai': 'zai',
+    'z_ai': 'zai',
     'moonshot': 'kimi',
     'kimicn': 'kimi',
+    'kimicoding': 'kimi',
     'minimaxcn': 'minimax',
+    'minimaxoauth': 'minimax',
     'arceeai': 'arcee',
     'lm': 'lmstudio',
     'nebiustokenfactory': 'nebius',
     'tencenttokenhub': 'tencent',
     'tencenttokenplan': 'tencent',
+    'tokenhub': 'tencent',
+    'tokenplan': 'tencent',
     'opencodezen': 'opencode',
     'opencodego': 'opencode',
+    'commandcode': 'commandcode',
+    'commandcodeanthropic': 'commandcode',
+    'nous': 'nousresearch',
+    'hermesanon': 'nousresearch',
+    'hermesanonapisecret': 'nousresearch',
+    'hermes': 'hermesagent',
+    'gmi': 'gmicloud',
     'azurefoundry': 'azure',
     'awsbedrock': 'bedrock',
     'awsregion': 'aws',
     'awsprofile': 'aws',
+    'awsknowledge': 'aws',
     'aigateway': 'vercel',
     'metaai': 'meta',
+    'metamodel': 'meta',
     'bravesearch': 'brave',
     'whatsappcloud': 'whatsapp',
     'bluebubbles': 'apple',
@@ -338,11 +513,22 @@ String? resolveBrandVectorKey(String rawId) {
     'qqbot': 'qq',
     'yuanbao': 'bilibili',
     'email': 'gmail',
+    'lark': 'feishu',
     'hass': 'homeassistant',
     'postgres': 'postgresql',
+    'prismapostgres': 'prisma',
     'twitter': 'x',
     'microsoftteams': 'teams',
     'msteams': 'teams',
+    'microsoftlearn': 'microsoft',
+    'mslearn': 'microsoft',
+    'outlook': 'microsoftoutlook',
+    'onedrive': 'microsoftonedrive',
+    'sharepoint': 'microsoftsharepoint',
+    'onenote': 'microsoftonenote',
+    'excel': 'microsoftexcel',
+    'word': 'microsoftword',
+    'powerpoint': 'microsoftpowerpoint',
     'githubcopilot': 'githubcopilot',
     'copilot': 'githubcopilot',
     'gcal': 'googlecalendar',
@@ -352,10 +538,62 @@ String? resolveBrandVectorKey(String rawId) {
     'gmeet': 'googlemeet',
     'gslides': 'googleslides',
     'gtasks': 'googletasks',
+    'gcontacts': 'googlecontacts',
+    'gkeep': 'googlekeep',
+    'gmaps': 'googlemaps',
+    'gforms': 'googleforms',
+    'ganalytics': 'googleanalytics',
+    'gads': 'googleads',
+    'gphotos': 'googlephotos',
+    'gclassroom': 'googleclassroom',
+    'gtranslate': 'googletranslate',
+    'bigquery': 'googlebigquery',
+    'comfy': 'comfyui',
+    'comfycloud': 'comfyui',
+    'browseruse': 'browser_use',
+    'granola': 'granola_mcp',
+    'granolamcp': 'granola_mcp',
+    'twelvedata': 'twelve_data',
+    'mondaycom': 'monday',
+    'wordpresscom': 'wordpress',
+    'coinbaseagents': 'coinbase',
+    'coinbaseagent': 'coinbase',
+    'coinbasewallet': 'coinbase',
+    'adobemarketingagent': 'adobe',
+    'twiliodocs': 'twilio',
+    'unreal': 'unrealengine',
+    'atlassianconfluence': 'confluence',
+    'discordbot': 'discord',
+    'cal': 'caldotcom',
+    'calcom': 'caldotcom',
+    'apolloio': 'apollo',
+    'betterstack': 'betterstack',
+    'betterstackmcp': 'betterstack',
+    'fly': 'flydotio',
+    'flyio': 'flydotio',
+    'devto': 'devdotto',
+    'nats': 'natsdotio',
+    'booking': 'bookingdotcom',
+    'bookingcom': 'bookingdotcom',
+    'drawio': 'diagramsdotnet',
+    'diagramsnet': 'diagramsdotnet',
+    'convertkit': 'kit',
+    'plausible': 'plausibleanalytics',
+    'wandb': 'weightsandbiases',
+    'paperless': 'paperlessngx',
+    'traefik': 'traefikproxy',
+    'superset': 'apachesuperset',
+    'airflow': 'apacheairflow',
+    'kafka': 'apachekafka',
+    'godot': 'godotengine',
+    'zed': 'zedindustries',
+    'nodejs': 'nodedotjs',
+    'wolframalpha': 'wolfram',
   };
 
   if (exactAliases[squashed] case final aliased?) return aliased;
   if (exactAliases[fullSquashed] case final aliased?) return aliased;
+  if (kBrandVectorSpecs.containsKey(stripped)) return stripped;
   if (kBrandVectorSpecs.containsKey(squashed)) return squashed;
   if (kBrandVectorSpecs.containsKey(fullSquashed)) return fullSquashed;
 
@@ -377,9 +615,33 @@ String? resolveBrandVectorKey(String rawId) {
     'googletasks': 'googletasks',
     'googlechat': 'googlechat',
     'googlecloud': 'googlecloud',
+    'googlecontacts': 'googlecontacts',
+    'googlekeep': 'googlekeep',
+    'googlemaps': 'googlemaps',
+    'googleforms': 'googleforms',
+    'googlephotos': 'googlephotos',
+    'googleanalytics': 'googleanalytics',
+    'googleads': 'googleads',
+    'googleclassroom': 'googleclassroom',
+    'googletranslate': 'googletranslate',
+    'googlebigquery': 'googlebigquery',
+    'googlescholar': 'googlescholar',
     'googleai': 'gemini',
     'gemini': 'gemini',
     'vertex': 'vertex',
+    'microsoftoutlook': 'microsoftoutlook',
+    'microsoftonedrive': 'microsoftonedrive',
+    'microsoftsharepoint': 'microsoftsharepoint',
+    'microsoftonenote': 'microsoftonenote',
+    'microsoftexcel': 'microsoftexcel',
+    'microsoftword': 'microsoftword',
+    'microsoftpowerpoint': 'microsoftpowerpoint',
+    'microsoftteams': 'teams',
+    'microsoftlearn': 'microsoft',
+    'outlook': 'microsoftoutlook',
+    'onedrive': 'microsoftonedrive',
+    'sharepoint': 'microsoftsharepoint',
+    'onenote': 'microsoftonenote',
     'deepseek': 'deepseek',
     'mistral': 'mistral',
     'nvidia': 'nvidia',
@@ -407,6 +669,10 @@ String? resolveBrandVectorKey(String rawId) {
     'lmstudio': 'lmstudio',
     'kilocode': 'kilocode',
     'opencode': 'opencode',
+    'commandcode': 'commandcode',
+    'nousresearch': 'nousresearch',
+    'hermesagent': 'hermesagent',
+    'gmicloud': 'gmicloud',
     'tencent': 'tencent',
     'bedrock': 'bedrock',
     'azure': 'azure',
@@ -417,10 +683,16 @@ String? resolveBrandVectorKey(String rawId) {
     'brave': 'brave',
     'elevenlabs': 'elevenlabs',
     'deepgram': 'deepgram',
+    'assemblyai': 'assemblyai',
     'searxng': 'searxng',
     'firecrawl': 'firecrawl',
     'tavily': 'tavily',
     'krea': 'krea',
+    'browserbase': 'browserbase',
+    'browseruse': 'browser_use',
+    'supermemory': 'supermemory',
+    'mem0': 'mem0',
+    'keenable': 'keenable',
     'telegram': 'telegram',
     'discord': 'discord',
     'whatsapp': 'whatsapp',
@@ -430,7 +702,11 @@ String? resolveBrandVectorKey(String rawId) {
     'slack': 'slack',
     'wechat': 'wechat',
     'weixin': 'wechat',
+    'wecom': 'wecom',
+    'feishu': 'feishu',
+    'dingtalk': 'dingtalk',
     'bilibili': 'bilibili',
+    'photon': 'photon',
     'homeassistant': 'homeassistant',
     'github': 'github',
     'gitlab': 'gitlab',
@@ -456,6 +732,8 @@ String? resolveBrandVectorKey(String rawId) {
     'dropbox': 'dropbox',
     'trello': 'trello',
     'hubspot': 'hubspot',
+    'salesforce': 'salesforce',
+    'linkedin': 'linkedin',
     'spotify': 'spotify',
     'youtube': 'youtube',
     'reddit': 'reddit',
@@ -488,6 +766,70 @@ String? resolveBrandVectorKey(String rawId) {
     'metabase': 'metabase',
     'betterstack': 'betterstack',
     'gmail': 'gmail',
+    'docusign': 'docusign',
+    'pandadoc': 'pandadoc',
+    'granola': 'granola_mcp',
+    'fireflies': 'fireflies',
+    'higgsfield': 'higgsfield',
+    'comfyui': 'comfyui',
+    'cloudinary': 'cloudinary',
+    'coinbase': 'coinbase',
+    'robinhood': 'robinhood',
+    'twelvedata': 'twelve_data',
+    'ahrefs': 'ahrefs',
+    'sendgrid': 'sendgrid',
+    'semrush': 'semrush',
+    'customerio': 'customerio',
+    'klaviyo': 'klaviyo',
+    'attio': 'attio',
+    'ashby': 'ashby',
+    'indeed': 'indeed',
+    'amplitude': 'amplitude',
+    'statsig': 'statsig',
+    'mixpanel': 'mixpanel',
+    'clickhouse': 'clickhouse',
+    'algolia': 'algolia',
+    'railway': 'railway',
+    'turso': 'turso',
+    'prisma': 'prisma',
+    'unrealengine': 'unrealengine',
+    'globalping': 'globalping',
+    'greptile': 'greptile',
+    'mintlify': 'mintlify',
+    'buildkite': 'buildkite',
+    'circleci': 'circleci',
+    'trivago': 'trivago',
+    'alltrails': 'alltrails',
+    'context7': 'context7',
+    'deepwiki': 'deepwiki',
+    'wolfram': 'wolfram',
+    'mailchimp': 'mailchimp',
+    'quickbooks': 'quickbooks',
+    'snowflake': 'snowflake',
+    'databricks': 'databricks',
+    'pagerduty': 'pagerduty',
+    'newrelic': 'newrelic',
+    '1password': '1password',
+    'bitwarden': 'bitwarden',
+    'pipedrive': 'pipedrive',
+    'bamboohr': 'bamboohr',
+    'workday': 'workday',
+    'playwright': 'playwright',
+    'tableau': 'tableau',
+    'weaviate': 'weaviate',
+    'pinecone': 'pinecone',
+    'qdrant': 'qdrant',
+    'coolify': 'coolify',
+    'launchdarkly': 'launchdarkly',
+    'greenhouse': 'greenhouse',
+    'postmark': 'postmark',
+    'smartsheet': 'smartsheet',
+    'withings': 'withings',
+    'raindrop': 'raindrop',
+    'beehiiv': 'beehiiv',
+    'gorgias': 'gorgias',
+    'semgrep': 'semgrep',
+    'gong': 'gong',
   };
 
   for (final entry in orderedSubstrings.entries) {
@@ -496,47 +838,156 @@ String? resolveBrandVectorKey(String rawId) {
     }
   }
 
-  // Short token matches that require exact segment boundaries to avoid false hits
-  // (e.g. `fal`, `exa`, `xai`, `n8n`, `qq`, `box`, `jira`, `miro`, `plex`, `zoom`, `line`).
-  final segments = lower.split(RegExp(r'[^a-z0-9]+')).where((s) => s.isNotEmpty);
-  const segmentMatches = <String, String>{
+  // Word-boundary segment matching (adjacent 2-word pairs first, then single
+  // segments) against exact aliases and the full 641-icon registry.
+  final segments = lower
+      .split(RegExp(r'[^a-z0-9]+'))
+      .where((s) => s.isNotEmpty)
+      .toList();
+  for (var i = 0; i + 1 < segments.length; i++) {
+    final pair = '${segments[i]}${segments[i + 1]}';
+    final pairUnderscore = '${segments[i]}_${segments[i + 1]}';
+    if (exactAliases[pair] case final aliased?) return aliased;
+    if (kBrandVectorSpecs.containsKey(pair)) return pair;
+    if (kBrandVectorSpecs.containsKey(pairUnderscore)) return pairUnderscore;
+  }
+
+  const shortSegmentAllowlist = <String, String>{
     'fal': 'fal',
     'exa': 'exa',
     'xai': 'xai',
     'n8n': 'n8n',
     'qq': 'qq',
     'box': 'box',
-    'jira': 'jira',
     'miro': 'miro',
     'plex': 'plex',
     'zoom': 'zoom',
     'line': 'line',
     'meta': 'meta',
     'aws': 'aws',
+    'ibm': 'ibm',
+    'sap': 'sap',
     'glm': 'zhipu',
-    'zai': 'zhipu',
+    'zai': 'zai',
     'hf': 'huggingface',
+    'gmi': 'gmicloud',
+    'cal': 'caldotcom',
     'ntfy': 'ntfy',
-    'square': 'square',
+    'jira': 'jira',
+    'neon': 'neon',
+    'zoho': 'zoho',
+    'odoo': 'odoo',
+    'wise': 'wise',
+    'xero': 'xero',
+    'coda': 'coda',
+    'loom': 'loom',
+    'okta': 'okta',
+    'snyk': 'snyk',
+    'uber': 'uber',
+    'lyft': 'lyft',
+    'brex': 'brex',
+    'ynab': 'ynab',
+    'ramp': 'ramp',
+    'wix': 'wix',
+    'ebay': 'ebay',
+    'etsy': 'etsy',
+    'vk': 'vk',
+    'ovh': 'ovh',
+    'rss': 'rss',
+    'dbt': 'dbt',
+    'npm': 'npm',
+    'bun': 'bun',
+    'v0': 'v0',
+    'yi': 'yi',
+    'poe': 'poe',
+    'amp': 'amp',
+    'bfl': 'bfl',
+    'mcp': 'mcp',
+    'nous': 'nousresearch',
     'teams': 'teams',
+    'square': 'square',
+    'adobe': 'adobe',
+    'monday': 'monday',
+    'apollo': 'apollo',
+    'gamma': 'gamma',
+    'crisp': 'crisp',
+    'lever': 'lever',
+    'wrike': 'wrike',
+    'braze': 'braze',
+    'drift': 'drift',
+    'brevo': 'brevo',
+    'plain': 'plain',
+    'close': 'close',
+    'front': 'front',
+    'parallel': 'parallel',
   };
+
+  // Generic English words that should only match as exact/standalone brand ids
+  // (already handled above), never as incidental segments inside another key.
+  const genericSegments = <String>{
+    'go',
+    'kit',
+    'make',
+    'spark',
+    'code',
+    'cloud',
+    'mail',
+    'chat',
+    'open',
+    'live',
+    'flow',
+    'data',
+    'work',
+    'test',
+    'auth',
+    'plan',
+    'free',
+    'plus',
+    'pro',
+    'user',
+    'home',
+    'api',
+    'key',
+    'url',
+    'token',
+    'app',
+    'bot',
+    'server',
+    'gateway',
+    'default',
+    'local',
+    'remote',
+    'agent',
+    'model',
+    'voice',
+    'search',
+    'web',
+    'tool',
+    'tools',
+  };
+
   for (final seg in segments) {
-    if (segmentMatches[seg] case final matched?) {
-      return matched;
+    if (genericSegments.contains(seg)) continue;
+    if (shortSegmentAllowlist[seg] case final matched?) return matched;
+    if (seg.length >= 4) {
+      if (exactAliases[seg] case final aliased?) return aliased;
+      if (kBrandVectorSpecs.containsKey(seg)) return seg;
     }
   }
 
   return null;
 }
 
-/// Renders a real official 24×24 brand vector mark inside a styled Studio badge,
+/// Renders a real official brand vector mark inside a styled Studio badge,
 /// or uses Wing's bundled `assets/connections/catalog.png` for cataloged hosted
-/// apps (falling back to the vector brand registry for any hosted app outside
-/// the 27-icon sprite sheet).
+/// apps (falling back to the 640+ brand SVG registry and a deterministic
+/// brand monogram badge so no service ever renders with an empty or mismatched
+/// icon).
 class ConnectionBrandMark extends StatelessWidget {
   const ConnectionBrandMark({
     super.key,
     required this.id,
+    this.label,
     this.kind,
     this.hostedItem,
     this.size = 38,
@@ -545,6 +996,10 @@ class ConnectionBrandMark extends StatelessWidget {
   /// Canonical slug, provider ID, platform ID, or env key (e.g. `openai-api`,
   /// `OPENAI_API_KEY`, `openrouter`, `telegram`, `home-assistant`).
   final String id;
+
+  /// Optional human-readable display name used both for secondary brand lookup
+  /// and deterministic monogram fallback when no vector logo exists.
+  final String? label;
   final AppConnectionKind? kind;
   final AppConnectionItem? hostedItem;
   final double size;
@@ -556,6 +1011,7 @@ class ConnectionBrandMark extends StatelessWidget {
   }) => ConnectionBrandMark(
     key: key,
     id: item.targetId,
+    label: item.name,
     kind: item.kind,
     hostedItem: item.kind == AppConnectionKind.hostedApp ? item : null,
     size: size,
@@ -564,7 +1020,7 @@ class ConnectionBrandMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Use Wing's full-color sprite sheet for cataloged hosted apps; for any
-    // hosted app not in `catalog.png`, fall through to our 139-brand SVG registry.
+    // hosted app not in `catalog.png`, fall through to our offline SVG registry.
     if (hostedItem != null &&
         kind == AppConnectionKind.hostedApp &&
         ConnectionMark.hasCatalogLogo(hostedItem!.targetId)) {
@@ -610,6 +1066,7 @@ class ConnectionBrandMark extends StatelessWidget {
       Color color, {
       PathFillType fillType = PathFillType.nonZero,
       double? iconSize,
+      double viewBox = 24.0,
     }) => SizedBox.square(
       dimension: iconSize ?? glyphSize,
       child: CustomPaint(
@@ -617,6 +1074,7 @@ class ConnectionBrandMark extends StatelessWidget {
           pathData: path,
           color: color,
           fillType: fillType,
+          viewBox: viewBox,
         ),
       ),
     );
@@ -651,8 +1109,8 @@ class ConnectionBrandMark extends StatelessWidget {
       );
     }
 
-    // Resolve against the 139-brand verified SVG vector registry.
-    final brandKey = resolveBrandVectorKey(id);
+    // Resolve against the full verified offline SVG vector registry.
+    final brandKey = resolveBrandVectorKey(id, label: label);
     if (brandKey != null) {
       final spec = kBrandVectorSpecs[brandKey]!;
       if (brandKey == 'gemini') {
@@ -678,34 +1136,20 @@ class ConnectionBrandMark extends StatelessWidget {
           spec.foreground,
           fillType: spec.evenOdd ? PathFillType.evenOdd : PathFillType.nonZero,
           iconSize: size * spec.scale,
+          viewBox: spec.viewBox,
         ),
       );
     }
 
-    // Branded badges for Hermes-specific services not in Simple Icons / LobeHub.
-    if (norm.contains('nous') || norm.contains('hermes_anon')) {
-      return _monogramBadge(
-        badge: badge,
-        label: 'N',
-        bg: const Color(0xFF1D4ED8),
-        size: size,
-      );
-    }
-    if (norm.contains('browserbase') || norm.contains('browser_use')) {
-      return badge(
-        bg: const Color(0xFFF97316),
-        child: Icon(Icons.public_rounded, color: Colors.white, size: glyphSize),
-      );
-    }
-    if (norm.contains('mem0') ||
-        norm.contains('supermemory') ||
-        norm.contains('honcho') ||
+    // Purposeful themed marks for Hermes built-in plumbing, memory, voice,
+    // routing, and gateway entries that have no external brand SVG.
+    if (norm.contains('honcho') ||
         norm.contains('hindsight') ||
         norm.contains('openviking')) {
       return badge(
         bg: const Color(0xFF7C3AED),
         child: Icon(
-          Icons.psychology_outlined,
+          Icons.psychology_rounded,
           color: Colors.white,
           size: glyphSize,
         ),
@@ -717,87 +1161,154 @@ class ConnectionBrandMark extends StatelessWidget {
         child: Icon(Icons.mic_rounded, color: Colors.white, size: glyphSize),
       );
     }
-    if (norm.contains('feishu') || norm.contains('lark')) {
-      return _monogramBadge(
-        badge: badge,
-        label: 'F',
-        bg: const Color(0xFF3370FF),
-        size: size,
+    if (norm.contains('tenor')) {
+      return badge(
+        bg: const Color(0xFF007ADD),
+        child: Icon(
+          Icons.gif_box_rounded,
+          color: Colors.white,
+          size: glyphSize,
+        ),
       );
     }
-    if (norm.contains('dingtalk')) {
-      return _monogramBadge(
-        badge: badge,
-        label: 'D',
-        bg: const Color(0xFF0089FF),
-        size: size,
+    if (norm.contains('router') || norm == 'custom' || norm == 'model_api_key') {
+      return badge(
+        bg: const Color(0xFF0F766E),
+        child: Icon(
+          Icons.alt_route_rounded,
+          color: Colors.white,
+          size: glyphSize,
+        ),
       );
     }
-    if (norm.contains('wecom')) {
-      return _monogramBadge(
-        badge: badge,
-        label: 'W',
-        bg: const Color(0xFF07C160),
-        size: size,
-      );
-    }
-    if (norm.contains('photon')) {
-      return _monogramBadge(
-        badge: badge,
-        label: 'P',
-        bg: const Color(0xFF6366F1),
-        size: size,
-      );
-    }
-    if (norm.contains('commandcode') ||
-        norm.contains('gmi') ||
-        norm.contains('actual') ||
-        norm.contains('solstice') ||
-        norm.contains('keenable') ||
-        norm.contains('parallel')) {
-      final letter = norm.isNotEmpty ? norm[0].toUpperCase() : '?';
-      return _monogramBadge(
-        badge: badge,
-        label: letter,
+    if (norm.contains('api_server') || norm.contains('gateway')) {
+      return badge(
         bg: const Color(0xFF334155),
-        size: size,
+        child: Icon(Icons.dns_rounded, color: Colors.white, size: glyphSize),
+      );
+    }
+    if (norm.contains('webhook')) {
+      return badge(
+        bg: const Color(0xFF475569),
+        child: Icon(
+          Icons.webhook_rounded,
+          color: Colors.white,
+          size: glyphSize,
+        ),
+      );
+    }
+    if (norm == 'irc' || norm.startsWith('irc_')) {
+      return badge(
+        bg: const Color(0xFF475569),
+        child: Icon(Icons.tag_rounded, color: Colors.white, size: glyphSize),
+      );
+    }
+    if (norm == 'sms') {
+      return badge(
+        bg: const Color(0xFFF43F5E),
+        child: Icon(Icons.sms_rounded, color: Colors.white, size: glyphSize),
+      );
+    }
+    if (norm == 'a2a' || norm == 'raft') {
+      return badge(
+        bg: const Color(0xFF0284C7),
+        child: Icon(Icons.hub_rounded, color: Colors.white, size: glyphSize),
+      );
+    }
+    if (norm.contains('sudo_password') ||
+        norm.contains('ephemeral') ||
+        norm.contains('prefill') ||
+        norm.contains('proxy_token')) {
+      return badge(
+        bg: const Color(0xFF475569),
+        child: Icon(Icons.tune_rounded, color: Colors.white, size: glyphSize),
       );
     }
 
-    // Messaging fallback.
+    // Messaging fallback for unrecognized custom platforms.
     if (kind == AppConnectionKind.messaging) {
       return badge(
-        bg: tokens.accent.withValues(alpha: 0.16),
-        borderColor: tokens.accent.withValues(alpha: 0.32),
+        bg: _monogramPaletteColor(label ?? id),
         child: Icon(
           messagingPlatformIcon(norm),
-          color: tokens.accent,
+          color: Colors.white,
           size: glyphSize,
         ),
       );
     }
 
-    // MCP fallback.
-    if (kind == AppConnectionKind.mcpServer) {
-      return badge(
-        bg: tokens.accent.withValues(alpha: 0.14),
-        borderColor: tokens.accent.withValues(alpha: 0.30),
-        child: Icon(Icons.hub_outlined, color: tokens.accent, size: glyphSize),
+    // Deterministic brand-colored monogram badge for any custom or niche
+    // hosted app, MCP server, provider, or tool not in the SVG catalog.
+    final displayText = (label != null && label!.trim().isNotEmpty)
+        ? label!.trim()
+        : id.trim();
+    final initials = _monogramInitials(displayText);
+    if (initials.isNotEmpty) {
+      return _monogramBadge(
+        badge: badge,
+        label: initials,
+        bg: _monogramPaletteColor(displayText),
+        size: size,
       );
     }
 
-    // Generic provider/tool key fallback.
+    // Final safety fallback if both id and label are empty.
     return badge(
       bg: tokens.accent.withValues(alpha: 0.14),
       borderColor: tokens.accent.withValues(alpha: 0.30),
       child: Icon(
-        kind == AppConnectionKind.provider
+        kind == AppConnectionKind.mcpServer
+            ? Icons.hub_outlined
+            : kind == AppConnectionKind.provider
             ? Icons.auto_awesome_outlined
-            : Icons.key_outlined,
+            : Icons.apps_outlined,
         color: tokens.accent,
         size: glyphSize,
       ),
     );
+  }
+
+  static String _monogramInitials(String raw) {
+    final cleaned = raw
+        .replaceAll(
+          RegExp(
+            r'(_api_key|_api_url|_base_url|_token|_key|_url|_mcp|-mcp)$',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .trim();
+    final words = cleaned
+        .split(RegExp(r'[^a-zA-Z0-9]+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    if (words.isEmpty) return '';
+    if (words.length >= 2) {
+      return '${words[0][0]}${words[1][0]}'.toUpperCase();
+    }
+    final word = words[0];
+    if (word.length >= 2) return word.substring(0, 2).toUpperCase();
+    return word.toUpperCase();
+  }
+
+  static Color _monogramPaletteColor(String seed) {
+    const palette = <Color>[
+      Color(0xFF2563EB), // Cobalt
+      Color(0xFF7C3AED), // Violet
+      Color(0xFF0D9488), // Teal
+      Color(0xFFD97706), // Amber
+      Color(0xFFE11D48), // Rose
+      Color(0xFF4F46E5), // Indigo
+      Color(0xFF059669), // Emerald
+      Color(0xFF0284C7), // Sky
+      Color(0xFFEA580C), // Orange
+      Color(0xFF9333EA), // Purple
+    ];
+    var hash = 0;
+    for (final unit in seed.toLowerCase().codeUnits) {
+      hash = (hash * 31 + unit) & 0x7fffffff;
+    }
+    return palette[hash % palette.length];
   }
 
   Widget _monogramBadge({
@@ -817,8 +1328,9 @@ class ConnectionBrandMark extends StatelessWidget {
       label,
       style: TextStyle(
         color: Colors.white,
-        fontSize: size * 0.48,
+        fontSize: label.length > 1 ? size * 0.38 : size * 0.48,
         fontWeight: FontWeight.w700,
+        letterSpacing: label.length > 1 ? -0.3 : 0,
         height: 1,
       ),
     ),

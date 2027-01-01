@@ -3,6 +3,7 @@ import '../../widgets/studio_form_actions.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../models/app_connections.dart';
 import '../../models/profile_connectors.dart';
 import '../../services/profile_connectors_session.dart';
 import '../../services/mcp_oauth.dart';
@@ -13,9 +14,11 @@ import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/studio_operation_banner.dart';
 import '../../widgets/compact_switch.dart';
+import '../../theme/wing_icons.dart';
 import '../../theme/wing_theme.dart';
 import 'admin_mcp_tool_access_page.dart';
 import 'admin_widgets.dart';
+import 'connection_brand_mark.dart';
 
 class AdminConnectorsPage extends StatefulWidget {
   const AdminConnectorsPage({
@@ -227,6 +230,12 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
         minTileHeight: 56,
         minVerticalPadding: 4,
         horizontalTitleGap: 12,
+        leading: ConnectionBrandMark(
+          id: row.name,
+          label: row.name,
+          kind: AppConnectionKind.mcpServer,
+          size: 34,
+        ),
         title: Text(row.name),
         subtitle: Text(
           [
@@ -338,8 +347,7 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
       'Test $_name?',
       'This connects to the configured service or starts its server process to inspect capabilities.',
       action: 'Test',
-
-      actionIcon: Icons.network_check,
+      actionIcon: WingIcons.testConnection,
       destructive: false,
     ),
   );

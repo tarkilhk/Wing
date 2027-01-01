@@ -102,6 +102,7 @@ class _AdminServiceKeyCatalogState extends State<AdminServiceKeyCatalog> {
                           id: field.canonicalProviderSlug.isNotEmpty
                               ? field.canonicalProviderSlug
                               : field.key,
+                          label: field.displayName,
                           kind: field.isModelProvider
                               ? AppConnectionKind.provider
                               : null,
@@ -535,6 +536,7 @@ class _CredentialEditorState extends State<_CredentialEditor> {
                                         id: _providerSlug.isNotEmpty
                                             ? _providerSlug
                                             : session.key,
+                                        label: widget.field.displayName,
                                         kind: widget.field.isModelProvider
                                             ? AppConnectionKind.provider
                                             : null,

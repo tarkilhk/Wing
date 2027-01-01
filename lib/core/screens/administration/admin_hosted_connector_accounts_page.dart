@@ -2,6 +2,7 @@ import '../../widgets/studio_error.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../models/app_connections.dart';
 import '../../models/hosted_connector_accounts.dart';
 import '../../theme/wing_theme.dart';
 import '../../services/administration_repository.dart';
@@ -10,6 +11,7 @@ import '../../widgets/studio_form_actions.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_loading.dart';
 import 'admin_widgets.dart';
+import 'connection_brand_mark.dart';
 
 class AdminHostedConnectorAccountsPage extends StatefulWidget {
   const AdminHostedConnectorAccountsPage({
@@ -238,6 +240,13 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
               const SizedBox(height: 16),
               Row(
                 children: [
+                  ConnectionBrandMark(
+                    id: connector.slug,
+                    label: connector.name,
+                    kind: AppConnectionKind.hostedApp,
+                    size: 30,
+                  ),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       connector.name,

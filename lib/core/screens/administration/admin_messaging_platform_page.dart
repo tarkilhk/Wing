@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../models/app_connections.dart';
 import '../../models/messaging_platforms.dart';
 import '../../services/messaging_platforms_session.dart';
+import '../../theme/wing_icons.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/compact_switch.dart';
 import '../../widgets/selection_viewport.dart';
@@ -11,21 +13,9 @@ import '../../widgets/studio_error.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_loading.dart';
 import 'admin_widgets.dart';
+import 'connection_brand_mark.dart';
 
-/// Returns the Studio icon for a stock Hermes messaging platform id.
-IconData messagingPlatformIcon(String platformId) =>
-    switch (platformId.trim().toLowerCase()) {
-      'telegram' => Icons.send_outlined,
-      'discord' => Icons.forum_outlined,
-      'slack' => Icons.tag_outlined,
-      'whatsapp' || 'whatsapp_cloud' || 'signal' || 'imessage' || 'sms' =>
-        Icons.chat_outlined,
-      'email' => Icons.mail_outline,
-      'matrix' => Icons.hub_outlined,
-      'homeassistant' => Icons.home_outlined,
-      'api_server' => Icons.api_outlined,
-      _ => Icons.chat_bubble_outline,
-    };
+export 'connection_brand_mark.dart' show messagingPlatformIcon;
 
 /// Detail and configuration screen for a single Hermes messaging platform
 /// (Telegram, Discord, Slack, WhatsApp, etc.).
@@ -254,7 +244,7 @@ class _AdminMessagingPlatformPageState
                       height: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(Icons.network_check_outlined),
+                  : const Icon(WingIcons.testConnection),
               onPressed: widget.session.busy
                   ? null
                   : () =>
@@ -371,13 +361,11 @@ class _AdminMessagingPlatformPageState
                     AdminGroup(
                       children: [
                         ListTile(
-                          leading: Icon(
-                            messagingPlatformIcon(platform.id),
-                            color: platform.isConnected
-                                ? tokens.success
-                                : platform.hasError
-                                ? tokens.danger
-                                : tokens.muted,
+                          leading: ConnectionBrandMark(
+                            id: platform.id,
+                            label: platform.name,
+                            kind: AppConnectionKind.messaging,
+                            size: 36,
                           ),
                           title: Text(
                             platform.statusLabel,

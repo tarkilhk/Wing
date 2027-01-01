@@ -707,6 +707,7 @@ class _ConnectionSmartAddSheetState extends State<ConnectionSmartAddSheet> {
                     showCheckmark: false,
                     avatar: ConnectionBrandMark(
                       id: candidate.providerSlug,
+                      label: candidate.label,
                       kind: AppConnectionKind.provider,
                       size: 20,
                     ),
@@ -741,6 +742,7 @@ class _ConnectionSmartAddSheetState extends State<ConnectionSmartAddSheet> {
           children: [
             ConnectionBrandMark(
               id: slug.isNotEmpty ? slug : targetKey,
+              label: targetField?.displayName,
               kind: targetField?.isModelProvider == true
                   ? AppConnectionKind.provider
                   : null,
@@ -866,6 +868,7 @@ class _ConnectionSmartAddSheetState extends State<ConnectionSmartAddSheet> {
                     id: field.canonicalProviderSlug.isNotEmpty
                         ? field.canonicalProviderSlug
                         : field.key,
+                    label: field.displayName,
                     kind: field.isModelProvider
                         ? AppConnectionKind.provider
                         : null,
@@ -909,6 +912,7 @@ class _ProviderQuickTile extends StatelessWidget {
                   id: field.canonicalProviderSlug.isNotEmpty
                       ? field.canonicalProviderSlug
                       : field.key,
+                  label: field.displayName,
                   kind: AppConnectionKind.provider,
                   size: 32,
                 ),

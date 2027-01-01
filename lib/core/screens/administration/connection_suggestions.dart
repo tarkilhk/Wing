@@ -8,78 +8,9 @@ import '../../widgets/connection_artwork.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_loading.dart';
 import 'admin_widgets.dart';
+import 'connection_brand_mark.dart';
 
-/// The 9 × 3 sheet is rendered from the public Hermes connector catalog.
-/// The sheet contains only artwork. It is never used to infer availability.
-const _logoIndex = <String, int>{
-  "airtable": 0,
-  "asana": 1,
-  "better_stack_mcp": 2,
-  "box": 3,
-  "calendly": 4,
-  "canva_mcp": 5,
-  "confluence": 6,
-  "datadog_mcp": 7,
-  "gmail": 8,
-  "googlecalendar": 9,
-  "googledocs": 10,
-  "googledrive": 11,
-  "googleslides": 12,
-  "googletasks": 13,
-  "granola_mcp": 14,
-  "intercom_mcp": 15,
-  "jira": 16,
-  "linear": 17,
-  "metabase": 18,
-  "notion": 19,
-  "posthog_mcp": 20,
-  "sentry_mcp": 21,
-  "shopify": 22,
-  "slack": 23,
-  "stripe_mcp": 24,
-  "todoist_mcp": 25,
-  "vercel_mcp": 26,
-};
-
-class ConnectionMark extends StatelessWidget {
-  const ConnectionMark(this.item, {super.key});
-  final AppConnectionItem item;
-
-  /// True when [slug] has a bundled full-color sprite in `assets/connections/catalog.png`.
-  static bool hasCatalogLogo(String slug) => _logoIndex.containsKey(slug);
-
-  @override
-  Widget build(BuildContext context) {
-    final index = _logoIndex[item.targetId];
-    final health = item.kind == AppConnectionKind.mcpServer;
-    if (!health && index == null) return const Icon(Icons.apps_outlined, size: 22);
-    return ExcludeSemantics(
-      child: Container(
-        width: 30,
-        height: 30,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: health
-            ? const Icon(
-                Icons.monitor_heart_rounded,
-                color: Color(0xffdc5365),
-                size: 23,
-              )
-            : Image.asset(
-                'assets/connections/catalog.png',
-                width: 22,
-                height: 22,
-                scale: 96 / 22,
-                fit: BoxFit.none,
-                alignment: Alignment((index! % 9) / 4 - 1, (index ~/ 9) - 1.0),
-              ),
-      ),
-    );
-  }
-}
+export 'connection_brand_mark.dart' show ConnectionMark;
 
 class ConnectionSuggestions extends StatefulWidget {
   const ConnectionSuggestions({

@@ -1521,9 +1521,12 @@ void main() {
     },
   );
 
-  test('All 139 official brand vectors parse into clean 24x24 paths and resolve Hermes aliases', () {
-    expect(kBrandVectorSpecs.length, greaterThanOrEqualTo(135));
+  test('All official brand vectors parse into clean bounded paths and resolve Hermes aliases', () {
+    expect(kBrandVectorSpecs.length, greaterThanOrEqualTo(600));
     for (final entry in kBrandVectorSpecs.entries) {
+      final vb = entry.value.viewBox;
+      expect(vb, greaterThan(0), reason: entry.key);
+      final margin = vb * 0.08;
       final parsed = parseSvgPathData(
         entry.value.path,
         fillType: entry.value.evenOdd
@@ -1537,8 +1540,8 @@ void main() {
         for (var i = 0; i <= 10; i++) {
           final pos =
               metric.getTangentForOffset(metric.length * i / 10)!.position;
-          expect(pos.dx, inInclusiveRange(-1.0, 25.0), reason: entry.key);
-          expect(pos.dy, inInclusiveRange(-1.0, 25.0), reason: entry.key);
+          expect(pos.dx, inInclusiveRange(-margin, vb + margin), reason: entry.key);
+          expect(pos.dy, inInclusiveRange(-margin, vb + margin), reason: entry.key);
         }
       }
     }
@@ -1560,7 +1563,7 @@ void main() {
       'DASHSCOPE_API_KEY': 'qwen',
       'alibaba-coding-plan': 'alibaba',
       'GLM_API_KEY': 'zhipu',
-      'Z_AI_API_KEY': 'zhipu',
+      'Z_AI_API_KEY': 'zai',
       'KIMI_CN_API_KEY': 'kimi',
       'MINIMAX_API_KEY': 'minimax',
       'FIREWORKS_API_KEY': 'fireworks',
@@ -1981,6 +1984,119 @@ void main() {
 
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test(
+    'every brand vector in kBrandVectorSpecs parses to non-empty geometry and resolves Hermes/taxonomy brands',
+    () {
+      expect(kBrandVectorSpecs.length, greaterThanOrEqualTo(600));
+      for (final entry in kBrandVectorSpecs.entries) {
+        final spec = entry.value;
+        final path = parseSvgPathData(
+          spec.path,
+          fillType: spec.evenOdd ? PathFillType.evenOdd : PathFillType.nonZero,
+        );
+        expect(
+          path.getBounds().isEmpty,
+          isFalse,
+          reason: 'Brand vector "${entry.key}" parsed to empty bounds',
+        );
+        expect(spec.viewBox, greaterThan(0));
+      }
+
+      // Hermes AI providers, OAuth providers, tool keys, messaging, and hosted apps.
+      const expectedMappings = <String, String>{
+        'OPENAI_API_KEY': 'openai',
+        'OPENROUTER_API_KEY': 'openrouter',
+        'TOKENHUB_API_KEY': 'tencent',
+        'TOKENPLAN_API_KEY': 'tencent',
+        'COMMANDCODE_API_KEY': 'commandcode',
+        'ZAI_API_KEY': 'zai',
+        'Z_AI_API_KEY': 'zai',
+        'NOUS_API_KEY': 'nousresearch',
+        'HERMES_ANON_API_SECRET': 'nousresearch',
+        'GMI_API_KEY': 'gmicloud',
+        'BROWSERBASE_API_KEY': 'browserbase',
+        'BROWSER_USE_API_KEY': 'browser_use',
+        'MEM0_API_KEY': 'mem0',
+        'SUPERMEMORY_API_KEY': 'supermemory',
+        'KEENABLE_API_KEY': 'keenable',
+        'PARALLEL_API_KEY': 'parallel',
+        'BRAVE_SEARCH_API_KEY': 'brave',
+        'outlook': 'microsoftoutlook',
+        'microsoft_onedrive': 'microsoftonedrive',
+        'linkedin': 'linkedin',
+        'salesforce': 'salesforce',
+        'docusign': 'docusign',
+        'feishu': 'feishu',
+        'dingtalk': 'dingtalk',
+        'wecom': 'wecom',
+        'photon': 'photon',
+        'monday': 'monday',
+        'pandadoc': 'pandadoc',
+        'granola_mcp': 'granola_mcp',
+        'comfy-cloud': 'comfyui',
+        'higgsfield': 'higgsfield',
+        'context7': 'context7',
+        'deepwiki': 'deepwiki',
+        'greptile': 'greptile',
+        'semgrep': 'semgrep',
+        'neon': 'neon',
+        'qdrant': 'qdrant',
+        'weaviate': 'weaviate',
+        'pinecone': 'pinecone',
+        'tableau': 'tableau',
+        'playwright': 'playwright',
+      };
+      for (final entry in expectedMappings.entries) {
+        expect(
+          resolveBrandVectorKey(entry.key),
+          entry.value,
+          reason: 'Expected "${entry.key}" -> "${entry.value}"',
+        );
+      }
+
+      // Label-based resolution works for custom MCP server ids.
+      expect(
+        resolveBrandVectorKey('my-work-server', label: 'Microsoft Outlook'),
+        'microsoftoutlook',
+      );
+
+      // Hermes plumbing keys must not false-match unrelated SaaS brands.
+      expect(resolveBrandVectorKey('RAMP_ROUTER_API_KEY'), isNull);
+      expect(resolveBrandVectorKey('API_SERVER_KEY'), isNull);
+    },
+  );
+
+  testWidgets(
+    'ConnectionBrandMark renders monogram badges for unlisted hosted apps instead of generic key icons',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: const Scaffold(
+            body: Row(
+              children: [
+                ConnectionBrandMark(
+                  id: 'unlisted_acme_crm',
+                  label: 'Acme CRM',
+                  kind: AppConnectionKind.hostedApp,
+                ),
+                ConnectionBrandMark(
+                  id: 'RAMP_ROUTER_API_KEY',
+                  label: 'Ramp Router',
+                  kind: AppConnectionKind.provider,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.text('AC'), findsOneWidget);
+      expect(find.byIcon(Icons.alt_route_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.key_outlined), findsNothing);
+      expect(tester.takeException(), isNull);
     },
   );
 }

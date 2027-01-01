@@ -1624,6 +1624,7 @@ class _ApiKeyAttentionCard extends StatelessWidget {
                   id: field.canonicalProviderSlug.isNotEmpty
                       ? field.canonicalProviderSlug
                       : field.key,
+                  label: field.displayName,
                   kind: AppConnectionKind.provider,
                   size: 38,
                 ),
@@ -1701,6 +1702,7 @@ class _ApiKeyProviderCard extends StatelessWidget {
                   id: field.canonicalProviderSlug.isNotEmpty
                       ? field.canonicalProviderSlug
                       : field.key,
+                  label: field.displayName,
                   kind: AppConnectionKind.provider,
                   size: 38,
                 ),
@@ -1796,7 +1798,11 @@ class _ToolKeyCard extends StatelessWidget {
             ),
             child: Row(
               children: [
-                ConnectionBrandMark(id: field.key, size: 34),
+                ConnectionBrandMark(
+                  id: field.key,
+                  label: field.displayName,
+                  size: 34,
+                ),
                 const SizedBox(width: WingSpacing.md),
                 Expanded(
                   child: Column(
@@ -1888,6 +1894,7 @@ class _AddProviderGrid extends StatelessWidget {
                               id: field.canonicalProviderSlug.isNotEmpty
                                   ? field.canonicalProviderSlug
                                   : field.key,
+                              label: field.displayName,
                               kind: AppConnectionKind.provider,
                               size: 34,
                             ),
@@ -2242,7 +2249,11 @@ class _UnsetToolKeysDisclosure extends StatelessWidget {
             child: ListTile(
               key: ValueKey('service-key-${fields[i].key}'),
               contentPadding: EdgeInsets.zero,
-              leading: ConnectionBrandMark(id: fields[i].key, size: 32),
+              leading: ConnectionBrandMark(
+                id: fields[i].key,
+                label: fields[i].displayName,
+                size: 32,
+              ),
               title: Text(fields[i].displayName),
               subtitle: Text(
                 fields[i].description.isNotEmpty
@@ -2932,6 +2943,7 @@ class _MessagingCatalogSection extends StatelessWidget {
                 key: ValueKey('messaging-available-${filtered[i].id}'),
                 leading: ConnectionBrandMark(
                   id: filtered[i].id,
+                  label: filtered[i].name,
                   kind: AppConnectionKind.messaging,
                   size: 32,
                 ),
