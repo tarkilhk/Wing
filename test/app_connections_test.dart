@@ -2395,7 +2395,7 @@ void main() {
   );
 
   testWidgets(
-    'Apps section on Connections All uses consistent vertical cards and Browse all apps row',
+    'Connections All unifies section headers with See all, hides unconnected catalog dumps, and uses compact empty CTA cards',
     (tester) async {
       final f = _ConnectionsFixture();
       addTearDown(f.http.server.close);
@@ -2459,47 +2459,128 @@ void main() {
           theme: wingTheme(Brightness.dark),
           home: AdminAppConnectionsPage(
             createSession: () => AppConnectionsSession(profile),
+            createServiceKeysSession: () => ProviderInventorySession(
+              profile,
+              scope: ProviderInventoryScope.serviceKeys,
+            ),
+            createCredentialPoolSession: () => CredentialPoolSession(profile),
             onOpenHostedApp: (_, _) async {},
+            onOpenAllMcp: (_) async {},
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      // Vertical cards for first 4 available apps, never a horizontal square rail.
-      expect(find.text('Connect more apps'), findsNothing);
+      final listScrollable = find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+
+      // No legacy inconsistent labels or bottom rows on populated sections.
+      expect(find.text('Manage'), findsNothing);
+      expect(find.text('All apps'), findsNothing);
+      expect(find.text('Browse all 6 apps'), findsNothing);
+      expect(find.text('MCP connectors'), findsNothing);
+
+      // Apps section does not dump alphabetical unconnected catalog cards onto All.
+      expect(find.text('Adobe Marketing Agent'), findsNothing);
+      expect(find.text('Ahrefs'), findsNothing);
+      expect(find.text('Amplitude'), findsNothing);
+
+      // Populated AI providers section shows See all and availability subtitle.
       await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('connections-browse-all-apps')),
+        find.byKey(const ValueKey('connections-section-action-providers')),
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: listScrollable,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(
+            const ValueKey('connections-section-action-providers'),
+          ),
+          matching: find.text('See all'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('connections-empty-providers')), findsNothing);
+
+      // Empty Apps section shows See all and one compact full-width Add app card.
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('connections-empty-apps')),
+        200,
+        scrollable: listScrollable,
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Adobe Marketing Agent'), findsOneWidget);
-      expect(find.text('Ahrefs'), findsOneWidget);
-      expect(find.text('Airtable'), findsOneWidget);
-      expect(find.text('Amplitude'), findsOneWidget);
-      expect(find.text('Apollo'), findsNothing);
-      expect(find.text('Browse all 6 apps'), findsOneWidget);
-      expect(find.text('+2 more apps ready to connect'), findsOneWidget);
-
-      // Full-width cards span the content width rather than narrow square tiles.
-      final adobeCard = tester.getRect(
-        find
-            .ancestor(
-              of: find.text('Adobe Marketing Agent'),
-              matching: find.byType(Card),
-            )
-            .first,
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('connections-section-action-apps')),
+          matching: find.text('See all'),
+        ),
+        findsOneWidget,
       );
-      expect(adobeCard.width, greaterThan(300));
+      expect(find.text('Add app'), findsOneWidget);
+      expect(
+        find.text('6 available · Airtable, Asana, Adobe Marketing Agent and more'),
+        findsOneWidget,
+      );
 
-      // Tapping Browse all switches to the Apps filter where all 6 are shown.
-      await tester.tap(find.byKey(const ValueKey('connections-browse-all-apps')));
+      final emptyAppsCard = tester.getRect(
+        find.byKey(const ValueKey('connections-empty-apps')),
+      );
+      expect(emptyAppsCard.width, greaterThan(300));
+
+      // Populated MCP & Tool keys section shows See all and availability subtitle,
+      // with no separate bottom MCP connectors row on All.
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('connections-section-action-mcp')),
+        200,
+        scrollable: listScrollable,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('connections-section-action-mcp')),
+          matching: find.text('See all'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('MCP connectors'), findsNothing);
+
+      // Tapping See all on MCP switches to the MCP & Tools tab where MCP connectors lives.
+      await tester.tap(
+        find.byKey(const ValueKey('connections-section-action-mcp')),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('MCP connectors'),
+        200,
+        scrollable: listScrollable,
+      );
+      expect(find.text('MCP connectors'), findsOneWidget);
+
+      // Return to All and tap the Add app card -> opens Apps filter with all 6 apps.
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('connections-filter-all')),
+        -200,
+        scrollable: listScrollable,
+      );
+      await tester.tap(find.byKey(const ValueKey('connections-filter-all')));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('connections-empty-apps')),
+        200,
+        scrollable: listScrollable,
+      );
+      await tester.tap(find.byKey(const ValueKey('connections-empty-apps')));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Asana'),
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: listScrollable,
       );
       expect(find.text('Apollo'), findsOneWidget);
       expect(find.text('Asana'), findsOneWidget);
@@ -2881,7 +2962,7 @@ void main() {
             scale,
           );
           await tester.scrollUntilVisible(
-            find.byKey(const ValueKey('connections-browse-all-apps')),
+            find.byKey(const ValueKey('connections-empty-apps')),
             220,
             scrollable: find.byType(Scrollable).first,
           );

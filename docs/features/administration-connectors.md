@@ -66,13 +66,15 @@ changed, review the latest settings with your draft still in place. Use
 **Reconnect MCP tools** to apply a saved policy to existing chats.
 
 Open **Connections** directly below search in Administration. **All** organizes
-your profile into scannable sections: **Needs attention** first (expired OAuth,
+your profile into uniform sections: **Needs attention** first (expired OAuth,
 incomplete API keys, failing MCP, or pending apps), the illustrated **Ready to
-try** carousel, **AI providers** (OAuth plans with inline quota bars alongside
-configured API-key providers), **Apps** (connected apps with per-agent switches
-plus the first few available apps as full-width cards and a **Browse all apps**
-row matching the other categories), **Messaging** (active channel
-tiles), and **MCP & Tool keys** (configured MCP servers and stored tool keys).
+try** carousel, **AI providers** (connected OAuth plans with inline quota bars
+alongside configured API-key providers), **Apps** (connected apps with
+per-agent switches), **Messaging** (active channels as full-width cards), and
+**MCP & Tool keys** (configured MCP servers and stored tool keys). Every
+category header uses **See all** to open its dedicated tab, summarizes
+available additions in a muted subtitle when populated, and renders one compact
+**Add …** card only when that category has no connected items yet.
 Use the single-row filter strip (**All**, **Providers**, **Apps**, **Messaging**,
 **MCP & Tools**, and **Needs attention** when active) to focus any category, or
 use live search to find configured and available providers, apps, channels,
