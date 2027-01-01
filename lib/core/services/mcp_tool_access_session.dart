@@ -18,6 +18,7 @@ final class McpToolAccessSession extends ChangeNotifier {
   final ProfileAdministration _profile;
   final String name;
   final bool Function() _routeActive;
+  AdministrationRepository get server => _profile.server;
   String get scopeLabel => _profile.label;
 
   _ConnectorPolicy? _baseline;

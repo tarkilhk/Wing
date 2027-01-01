@@ -23,46 +23,63 @@ class ConnectionSuggestions extends StatefulWidget {
   final Future<void> Function(AppConnectionItem) onOpen;
   final ValueChanged<String> onDraft;
 
+  Widget _wrapIconScope(ConnectionCustomIconScope? scope, Widget child) =>
+      scope == null
+      ? child
+      : ConnectionCustomIconScope(
+          store: scope.store,
+          server: scope.server,
+          child: child,
+        );
+
   void _open(BuildContext anchor, ConnectionIdea idea) {
+    final iconScope = ConnectionCustomIconScope.maybeOf(anchor);
     adminPush<void>(
       anchor,
-      (_) => _SuggestionDetail(
-        idea: idea,
-        session: session,
-        onOpen: onOpen,
-        onDraft: onDraft,
+      (_) => _wrapIconScope(
+        iconScope,
+        _SuggestionDetail(
+          idea: idea,
+          session: session,
+          onOpen: onOpen,
+          onDraft: onDraft,
+        ),
       ),
     );
   }
 
   void _browse(BuildContext context) {
+    final iconScope = ConnectionCustomIconScope.maybeOf(context);
     adminPush<void>(
       context,
-      (anchor) => ListenableBuilder(
-        listenable: session,
-        builder: (context, _) {
-          final choices = session.suggestions;
-          return AdminPage(
-            title: 'Things to try',
-            scope: session.scopeLabel,
-            child: StudioPageLoading(
-              active: session.ideasLoading,
-              label: 'Refreshing connections',
-              child: choices.isEmpty
-                  ? const _Unavailable()
-                  : ListView.separated(
-                      padding: const EdgeInsets.all(WingSpacing.lg),
-                      itemCount: choices.length,
-                      separatorBuilder: (_, _) =>
-                          const SizedBox(height: WingSpacing.md),
-                      itemBuilder: (_, i) => _SuggestionCard(
-                        row: choices[i],
-                        onTap: () => _open(anchor, choices[i].idea),
+      (anchor) => _wrapIconScope(
+        iconScope,
+        ListenableBuilder(
+          listenable: session,
+          builder: (context, _) {
+            final choices = session.suggestions;
+            return AdminPage(
+              title: 'Things to try',
+              scope: session.scopeLabel,
+              child: StudioPageLoading(
+                active: session.ideasLoading,
+                label: 'Refreshing connections',
+                child: choices.isEmpty
+                    ? const _Unavailable()
+                    : ListView.separated(
+                        padding: const EdgeInsets.all(WingSpacing.lg),
+                        itemCount: choices.length,
+                        separatorBuilder: (_, _) =>
+                            const SizedBox(height: WingSpacing.md),
+                        itemBuilder: (_, i) => _SuggestionCard(
+                          row: choices[i],
+                          onTap: () => _open(anchor, choices[i].idea),
+                        ),
                       ),
-                    ),
-            ),
-          );
-        },
+              ),
+            );
+          },
+        ),
       ),
     );
   }

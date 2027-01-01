@@ -63,6 +63,7 @@ class ProfileOverviewSession extends ChangeNotifier {
   final ProfileInventory _inventory;
   final DateTime Function() _now;
   final Future<void> Function() _refreshWorkspace;
+  AdministrationRepository get server => overviewOwner.profile.server;
   WorkspaceScope get scope => overviewOwner.profile.scope;
   String get storageNamespace => overviewOwner.profile.scope.storageNamespace;
   bool _disposed = false;

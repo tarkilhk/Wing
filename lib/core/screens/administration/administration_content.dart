@@ -35,6 +35,7 @@ import '../../theme/wing_theme.dart';
 import 'admin_profile_overview.dart';
 import 'package:flutter/material.dart';
 import '../../services/administration_repository.dart';
+import '../../services/connection_custom_icon_store.dart';
 import '../../services/profile_workspace_controller.dart';
 import '../../services/profiles_management_session.dart';
 import '../../services/profile_identity_edit_session.dart';
@@ -253,7 +254,10 @@ class _HermesAdministrationContentState
     if (!widget.healthOnly) {
       final session = _overviewSession;
       if (session != null) {
-        await session.refresh();
+        await Future.wait([
+          session.refresh(),
+          ConnectionCustomIconStore.shared.refresh(_server, force: true),
+        ]);
         if (mounted && identical(session, _overviewSession)) {
           if (session.refreshError case final error?) {
             showStudioError(context, error);

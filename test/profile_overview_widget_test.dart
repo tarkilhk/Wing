@@ -1,9 +1,13 @@
-import 'package:wing/core/services/profile_overview_session.dart';
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/profile_overview_summary.dart';
 import 'package:wing/core/screens/administration/admin_profile_overview.dart';
+import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/connection_custom_icon_store.dart';
+import 'package:wing/core/services/profile_overview_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/theme/profile_workspace_theme.dart';
 import 'support/administration_fixture.dart';
@@ -24,6 +28,7 @@ void main() {
     Map<ProfileOverviewDestination, FutureOr<void> Function()?> destinations =
         const {},
     ThemeData? theme,
+    ConnectionCustomIconStore? customIconStore,
   }) {
     unawaited(session.load());
     return tester.pumpWidget(
@@ -36,6 +41,7 @@ void main() {
             selector: const Text('Personal profile'),
             search: const Text('Search settings'),
             destinations: destinations,
+            customIconStore: customIconStore,
           ),
         ),
       ),
@@ -252,6 +258,146 @@ void main() {
         fixture.requests.map((r) => r.$2).toSet(),
         {'tools/toolsets', 'mcp/servers'},
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Connections hero card renders synced and live-updated custom icons instead of monograms',
+    (tester) async {
+      final samplePng = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      );
+      final storedIcons = <String, ({String hash, Uint8List bytes})>{};
+      final customServer = AdministrationRepository(
+        connectionId: 'custom-icon-overview',
+        connectionIdentity: 'https://claw.example.test',
+        connectionLabel: 'Claw',
+        request: (method, path, query, body) async {
+          if (method == 'GET' && path == 'plugins/wing/connection-icons/v1') {
+            return {
+              'icons': {
+                for (final entry in storedIcons.entries)
+                  entry.key: {
+                    'hash': entry.value.hash,
+                    'content_type': 'image/png',
+                    'bytes': entry.value.bytes.length,
+                  },
+              },
+            };
+          }
+          if (method == 'PUT' &&
+              path.startsWith('plugins/wing/connection-icons/v1/')) {
+            final slug = path.split('/').last;
+            final bytes = base64Decode(body!['data_base64'] as String);
+            storedIcons[slug] = (hash: 'hash_uploaded', bytes: bytes);
+            return {'hash': 'hash_uploaded'};
+          }
+          if (method == 'DELETE' &&
+              path.startsWith('plugins/wing/connection-icons/v1/')) {
+            final slug = path.split('/').last;
+            storedIcons.remove(slug);
+            return {'ok': true};
+          }
+          return switch (path) {
+            'model/info' => {
+              'model': 'gpt-6.3-astra',
+              'provider': 'openai-codex',
+            },
+            'config' => {
+              'agent': {'reasoning_effort': 'high'},
+            },
+            'providers/oauth' => {
+              'providers': [
+                {
+                  'id': 'openai-codex',
+                  'name': 'ChatGPT',
+                  'status': {'logged_in': true, 'source_label': 'chatgpt'},
+                },
+              ],
+            },
+            'mcp/servers' => {
+              'servers': [
+                {
+                  'name': 'aspire',
+                  'enabled': true,
+                  'transport': 'http',
+                  'auth': null,
+                  'source': 'config',
+                  'plugin': null,
+                },
+              ],
+            },
+            _ => {'data': []},
+          };
+        },
+        downloadBytes: (endpoint, query) async {
+          final slug = endpoint.split('/').last;
+          final icon = storedIcons[slug];
+          if (icon == null) {
+            throw StateError('Missing icon $slug');
+          }
+          return (bytes: icon.bytes, contentDisposition: null);
+        },
+        settingsWrite: (_, _, _, _) async => const {},
+        ownedMutation: (_, _, _, _, _, _) async => const {},
+        gateway: (_) => throw UnimplementedError(),
+      );
+      addTearDown(customServer.close);
+
+      final customSession = ProfileOverviewSession(
+        customServer.profile('client-work'),
+        refreshWorkspace: () async {},
+      );
+      addTearDown(customSession.dispose);
+
+      final iconStore = ConnectionCustomIconStore(
+        prepareImage: (raw) async => (contentType: 'image/png', bytes: raw),
+      );
+      storedIcons['aspire'] = (hash: 'hash_v1', bytes: samplePng);
+
+      unawaited(customSession.load());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: profileWorkspaceTheme(wingTheme(Brightness.dark)),
+          home: Scaffold(
+            body: AdminProfileOverview(
+              metadata: null,
+              session: customSession,
+              selector: const Text('client-work'),
+              search: const Text('Search settings'),
+              destinations: const {},
+              customIconStore: iconStore,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Synced on entry: renders the custom icon instead of monogram "AS".
+      expect(
+        find.byKey(const ValueKey('custom-brand-icon-aspire')),
+        findsOneWidget,
+      );
+      expect(find.text('AS'), findsNothing);
+
+      // Removing the custom icon reverts the overview badge live to "AS".
+      expect(await iconStore.remove(customServer, 'aspire'), isTrue);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('custom-brand-icon-aspire')),
+        findsNothing,
+      );
+      expect(find.text('AS'), findsOneWidget);
+
+      // Uploading a custom icon updates the overview badge live immediately.
+      expect(await iconStore.upload(customServer, 'aspire', samplePng), isTrue);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('custom-brand-icon-aspire')),
+        findsOneWidget,
+      );
+      expect(find.text('AS'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

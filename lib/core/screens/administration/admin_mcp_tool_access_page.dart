@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../models/app_connections.dart';
 import '../../models/profile_connectors.dart';
+import '../../services/connection_custom_icon_store.dart';
 import '../../services/mcp_tool_access_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/selection_viewport.dart';
@@ -13,9 +16,14 @@ import 'admin_widgets.dart';
 import 'connection_brand_mark.dart';
 
 class AdminMcpToolAccessPage extends StatefulWidget {
-  const AdminMcpToolAccessPage({super.key, required this.createSession});
+  const AdminMcpToolAccessPage({
+    super.key,
+    required this.createSession,
+    this.customIconStore,
+  });
 
   final McpToolAccessSession Function() createSession;
+  final ConnectionCustomIconStore? customIconStore;
 
   @override
   State<AdminMcpToolAccessPage> createState() => _AdminMcpToolAccessPageState();
@@ -23,6 +31,8 @@ class AdminMcpToolAccessPage extends StatefulWidget {
 
 class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
   late final _session = widget.createSession();
+  ConnectionCustomIconStore get _iconStore =>
+      widget.customIconStore ?? ConnectionCustomIconStore.shared;
   final _scroll = ScrollController();
   String _search = '';
   bool _allowedOnly = false;
@@ -31,6 +41,7 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
   void initState() {
     super.initState();
     _session.load();
+    unawaited(_iconStore.refresh(_session.server));
   }
 
   @override
@@ -174,7 +185,10 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
       available: true,
       enabled: _session.phase == McpToolAccessPhase.idle && !_session.canSave,
       label: 'Loading MCP tools',
-      onRefresh: _session.load,
+      onRefresh: () => Future.wait([
+        _session.load(),
+        _iconStore.refresh(_session.server, force: true),
+      ]),
       child: CustomScrollView(
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
@@ -351,25 +365,29 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _session,
-    builder: (context, _) {
-      final saving = _session.phase == McpToolAccessPhase.saving;
-      return PopScope(
-        canPop: !saving,
-        child: AdminPage(
-          title: 'Tool access',
-          scope: _session.scopeLabel,
-          bottomNavigationBar: _session.ready && !_session.readOnly
-              ? _footer(context, saving)
-              : null,
-          child: StudioPageLoading(
-            active: _session.phase == McpToolAccessPhase.reading,
-            label: 'Loading MCP tools',
-            child: _checklist(),
+  Widget build(BuildContext context) => ConnectionCustomIconScope(
+    store: _iconStore,
+    server: _session.server,
+    child: ListenableBuilder(
+      listenable: _session,
+      builder: (context, _) {
+        final saving = _session.phase == McpToolAccessPhase.saving;
+        return PopScope(
+          canPop: !saving,
+          child: AdminPage(
+            title: 'Tool access',
+            scope: _session.scopeLabel,
+            bottomNavigationBar: _session.ready && !_session.readOnly
+                ? _footer(context, saving)
+                : null,
+            child: StudioPageLoading(
+              active: _session.phase == McpToolAccessPhase.reading,
+              label: 'Loading MCP tools',
+              child: _checklist(),
+            ),
           ),
-        ),
-      );
-    },
+        );
+      },
+    ),
   );
 }

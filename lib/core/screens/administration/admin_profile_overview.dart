@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/hermes_profile.dart';
 import '../../models/profile_overview_summary.dart';
+import '../../services/connection_custom_icon_store.dart';
 import '../../services/profile_overview_session.dart';
 import '../../widgets/studio_error.dart';
 import 'admin_widgets.dart';
@@ -20,6 +21,7 @@ class AdminProfileOverview extends StatefulWidget {
     required this.search,
     this.searchResults,
     required this.destinations,
+    this.customIconStore,
   });
   final HermesProfile? metadata;
   final ProfileOverviewSession session;
@@ -28,6 +30,7 @@ class AdminProfileOverview extends StatefulWidget {
   final Widget? searchResults;
   final Map<ProfileOverviewDestination, FutureOr<void> Function()?>
   destinations;
+  final ConnectionCustomIconStore? customIconStore;
 
   @override
   State<AdminProfileOverview> createState() => _AdminProfileOverviewState();
@@ -35,13 +38,26 @@ class AdminProfileOverview extends StatefulWidget {
 
 class _AdminProfileOverviewState extends State<AdminProfileOverview> {
   ProfileOverviewSession get session => widget.session;
+  ConnectionCustomIconStore get _iconStore =>
+      widget.customIconStore ?? ConnectionCustomIconStore.shared;
 
   final _scrollController = ScrollController();
   double? _overviewScrollOffset;
 
   @override
+  void initState() {
+    super.initState();
+    unawaited(_iconStore.refresh(session.server));
+  }
+
+  @override
   void didUpdateWidget(AdminProfileOverview oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.session.server.connectionIdentity !=
+            widget.session.server.connectionIdentity ||
+        oldWidget.customIconStore != widget.customIconStore) {
+      unawaited(_iconStore.refresh(session.server));
+    }
     if (oldWidget.searchResults == null && widget.searchResults != null) {
       _overviewScrollOffset = _scrollController.hasClients
           ? _scrollController.offset
@@ -324,65 +340,72 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
   );
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: session,
-    builder: (context, _) {
-      final summary = session.summary;
-      return StudioPageLoading(
-        active: session.showHeaderLoading,
-        label: session.explicitRefreshing
-            ? 'Refreshing profile'
-            : 'Loading profile',
-        child: StudioRefresh(
-          available: false,
-          enabled: !session.refreshing,
-          label: 'Refreshing profile',
-          onRefresh: session.refresh,
-          child: ListView(
-            controller: _scrollController,
-            key: PageStorageKey('admin-overview:${session.storageNamespace}'),
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-            physics: const AlwaysScrollableScrollPhysics(),
-            children: [
-              widget.selector,
-              if (widget.metadata?.description?.trim() case final description?
-                  when description.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    description,
-                    style: Theme.of(context).textTheme.bodySmall,
+  Widget build(BuildContext context) => ConnectionCustomIconScope(
+    store: _iconStore,
+    server: session.server,
+    child: ListenableBuilder(
+      listenable: session,
+      builder: (context, _) {
+        final summary = session.summary;
+        return StudioPageLoading(
+          active: session.showHeaderLoading,
+          label: session.explicitRefreshing
+              ? 'Refreshing profile'
+              : 'Loading profile',
+          child: StudioRefresh(
+            available: false,
+            enabled: !session.refreshing,
+            label: 'Refreshing profile',
+            onRefresh: () => Future.wait([
+              session.refresh(),
+              _iconStore.refresh(session.server, force: true),
+            ]),
+            child: ListView(
+              controller: _scrollController,
+              key: PageStorageKey('admin-overview:${session.storageNamespace}'),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                widget.selector,
+                if (widget.metadata?.description?.trim() case final description?
+                    when description.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      description,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   ),
-                ),
-              const SizedBox(height: 12),
-              widget.search,
-              if (widget.searchResults case final results?)
-                results
-              else ...[
                 const SizedBox(height: 12),
-                _connectionsHero(context, summary),
-                if (summary.operationalAttention.isNotEmpty) ...[
+                widget.search,
+                if (widget.searchResults case final results?)
+                  results
+                else ...[
                   const SizedBox(height: 12),
-                  _operationalBanner(context, summary.operationalAttention),
+                  _connectionsHero(context, summary),
+                  if (summary.operationalAttention.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _operationalBanner(context, summary.operationalAttention),
+                  ],
+                  _heading('Agent setup'),
+                  _group([
+                    _modelRow(context, summary),
+                    _row(summary.rows[ProfileOverviewDestination.identity]!),
+                    _row(summary.rows[ProfileOverviewDestination.memory]!),
+                    _row(summary.rows[ProfileOverviewDestination.behavior]!),
+                  ]),
+                  _heading('Capabilities'),
+                  _group([
+                    _row(summary.rows[ProfileOverviewDestination.skills]!),
+                    _row(summary.rows[ProfileOverviewDestination.plugins]!),
+                  ]),
                 ],
-                _heading('Agent setup'),
-                _group([
-                  _modelRow(context, summary),
-                  _row(summary.rows[ProfileOverviewDestination.identity]!),
-                  _row(summary.rows[ProfileOverviewDestination.memory]!),
-                  _row(summary.rows[ProfileOverviewDestination.behavior]!),
-                ]),
-                _heading('Capabilities'),
-                _group([
-                  _row(summary.rows[ProfileOverviewDestination.skills]!),
-                  _row(summary.rows[ProfileOverviewDestination.plugins]!),
-                ]),
               ],
-            ],
+            ),
           ),
-        ),
-      );
-    },
+        );
+      },
+    ),
   );
 }
 
@@ -546,8 +569,10 @@ class _ConnectionsHeroCard extends StatelessWidget {
                         'overview-connection-badge-${visible[i].kind.name}-${visible[i].id}',
                       ),
                       id: visible[i].id,
+                      label: visible[i].label,
                       kind: visible[i].kind,
                       size: _badgeSize,
+                      allowCustomize: false,
                     ),
                   ],
                   if (remaining > 0) ...[

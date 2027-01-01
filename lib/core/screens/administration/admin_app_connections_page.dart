@@ -453,16 +453,21 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      builder: (_) => ConnectionSmartAddSheet(
-        profileName: _session.profileName,
-        fields: fields,
-        providersFocus: _session.state.filter == AppConnectionsFilter.providers,
-        createCredentialEditor: widget.createCredentialEditor,
-        poolSession: _poolSession,
-        canOpenServiceKey: widget.onOpenServiceKey != null,
-        canOpenCatalog: widget.onOpenServiceKeyCatalog != null,
-        canOpenMcp: widget.onOpenAllMcp != null,
-        readClipboard: widget.readClipboard,
+      builder: (_) => ConnectionCustomIconScope(
+        store: _iconStore,
+        server: _session.server,
+        child: ConnectionSmartAddSheet(
+          profileName: _session.profileName,
+          fields: fields,
+          providersFocus:
+              _session.state.filter == AppConnectionsFilter.providers,
+          createCredentialEditor: widget.createCredentialEditor,
+          poolSession: _poolSession,
+          canOpenServiceKey: widget.onOpenServiceKey != null,
+          canOpenCatalog: widget.onOpenServiceKeyCatalog != null,
+          canOpenMcp: widget.onOpenAllMcp != null,
+          readClipboard: widget.readClipboard,
+        ),
       ),
     );
     if (!mounted || result == null) return;

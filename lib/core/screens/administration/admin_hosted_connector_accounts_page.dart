@@ -76,10 +76,14 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
     useSafeArea: true,
     isDismissible: false,
     enableDrag: false,
-    builder: (_) => _HostedAccountNameForm(
-      session: _session,
-      connector: connector,
-      account: account,
+    builder: (_) => ConnectionCustomIconScope(
+      store: ConnectionCustomIconStore.shared,
+      server: widget.profile.server,
+      child: _HostedAccountNameForm(
+        session: _session,
+        connector: connector,
+        account: account,
+      ),
     ),
   );
 
