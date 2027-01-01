@@ -1536,7 +1536,7 @@ void main() {
               }
             case 'outside dismissal':
               await tester.tap(thinking);
-              await tester.pumpAndSettle();
+              await tester.pump(const Duration(milliseconds: 200));
               expect(selector, findsOneWidget);
               await tester.tapAt(const Offset(2, 2));
               await tester.pumpAndSettle();
@@ -1572,7 +1572,7 @@ void main() {
               expect(chat.reasoningEffort, 'low');
             case 'tap selection':
               await tester.tap(thinking);
-              await tester.pumpAndSettle();
+              await tester.pump(const Duration(milliseconds: 200));
               await tester.tap(
                 find.byKey(const Key('composer-reasoning-choice-low')),
               );
@@ -1608,7 +1608,7 @@ void main() {
               final composerBounds = tester.getRect(draft);
               expect(input.focusNode!.hasFocus, isTrue);
               await tester.tap(thinking);
-              await tester.pumpAndSettle();
+              await tester.pump(const Duration(milliseconds: 200));
               expect(selector, findsOneWidget);
               expect(input.focusNode!.hasFocus, isTrue);
               expect(tester.getRect(draft), composerBounds);

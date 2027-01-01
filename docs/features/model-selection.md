@@ -10,8 +10,12 @@ Feature ID: `model-selection`.
 - `model-selection.reasoning` — The picker, composer scrubber and profile
   defaults offer the levels declared for the selected model, including
   `persistent` reasoning strictly when `capabilities.persistent_reasoning` is
-  true (cleared automatically when switching to unsupported routes). Open
-  catalog caches invalidate live on `model_catalog.changed`. When Hermes
+  true (cleared automatically when switching to unsupported routes). In the
+  composer, tapping the reasoning badge opens a curved arc showing all offered
+  levels for direct selection, while long-pressing and dragging scrubs along the
+  fixed-landmark elastic circular arc with unidirectional particle feedback,
+  live badge preview, and top-zone release-to-cancel (honoring reduced motion).
+  Open catalog caches invalidate live on `model_catalog.changed`. When Hermes
   leaves the list unset, Wing offers its effort ladder (excluding `persistent`).
   Off follows the model's separate thinking toggle capability. Server default
   remains available in profile settings.
@@ -25,7 +29,7 @@ Feature ID: `model-selection`.
 
 ## How to get to it (user POV)
 
-Tap the short model name in the composer, or open model settings for the selected profile. Choose provider/model and reasoning or fast settings, then apply or cancel the pending choice.
+Tap the model icon and short model name in the composer (which displays the active model family's brand glyph, falling back to the provider mark or a chip icon), or open model settings for the selected profile. Choose provider/model and reasoning or fast settings, then apply or cancel the pending choice.
 
 For a current chat's account report, open **Chat actions → Account usage**.
 

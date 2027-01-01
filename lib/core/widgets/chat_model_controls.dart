@@ -6,8 +6,9 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import '../models/chat_intelligence.dart';
 import '../presentation/chat_model_labels.dart';
+import '../screens/administration/connection_brand_vectors.dart';
 import '../theme/wing_theme.dart';
-import 'composer_scrub.dart';
+import 'chat_reasoning_arc.dart';
 
 const _shortEfforts = {
   'none': 'Off',
@@ -32,15 +33,10 @@ const _effortBadges = {
   'persistent': 'P',
 };
 
-String _reasoningEffortLabel(String effort) =>
-    effort.trim().toLowerCase() == 'persistent'
-    ? 'Persistent'
-    : chatReasoningEffortLabel(effort);
-
 String _shortReasoningLabel(String effort, {required bool compact}) {
   if (compact && effort == 'xhigh') return 'XHi';
   if (compact && effort == 'persistent') return 'Pers';
-  return _shortEfforts[effort] ?? _reasoningEffortLabel(effort);
+  return _shortEfforts[effort] ?? reasoningArcFullLabel(effort);
 }
 
 /// A small face inside a full touch target; the level menu appears only on intent.
@@ -68,7 +64,7 @@ class ChatReasoningControl extends StatelessWidget {
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             visualDensity: VisualDensity.standard,
           ),
-          tooltip: 'Reasoning: ${_reasoningEffortLabel(effort)}',
+          tooltip: 'Reasoning: ${reasoningArcFullLabel(effort)}',
           onPressed: onChanged == null || choices.isEmpty
               ? null
               : () async {
@@ -121,9 +117,9 @@ class ChatReasoningControl extends StatelessWidget {
                                         child: Semantics(
                                           selected: option == effort,
                                           label:
-                                              'Reasoning ${_reasoningEffortLabel(option)}',
+                                              'Reasoning ${reasoningArcFullLabel(option)}',
                                           child: Tooltip(
-                                            message: _reasoningEffortLabel(
+                                            message: reasoningArcFullLabel(
                                               option,
                                             ),
                                             child: StudioButtonPress(
@@ -287,11 +283,8 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
     with WidgetsBindingObserver {
   final _anchorKey = GlobalKey();
   OverlayEntry? _overlay;
-  Rect _anchor = Rect.zero;
-  Rect _choices = Rect.zero;
-  String? _selected;
+  ReasoningArcController? _arcController;
   RawDialogRoute<void>? _menuRoute;
-  VoidCallback? _rebuildMenu;
 
   List<String> get _efforts => widget.choices;
 
@@ -322,22 +315,30 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _close();
+    _close(notify: false);
     super.dispose();
   }
 
-  void _close() {
+  void _disposeLater(ReasoningArcController? controller) {
+    if (controller == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+  }
+
+  void _close({bool notify = true}) {
+    final hadOpen =
+        _overlay != null || _menuRoute != null || _arcController != null;
     _overlay?.remove();
     _overlay?.dispose();
     _overlay = null;
-    _selected = null;
     final route = _menuRoute;
     _menuRoute = null;
-    _rebuildMenu = null;
+    final controller = _arcController;
+    _arcController = null;
     if (route != null) {
       HardwareKeyboard.instance.removeHandler(_dismissKey);
       void dismiss() {
         if (route.isActive) route.navigator?.removeRoute(route);
+        _disposeLater(controller);
       }
 
       if (SchedulerBinding.instance.schedulerPhase ==
@@ -346,6 +347,11 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
       } else {
         dismiss();
       }
+    } else {
+      _disposeLater(controller);
+    }
+    if (notify && hadOpen && mounted) {
+      setState(() {});
     }
   }
 
@@ -361,39 +367,53 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
 
   void _openMenu() => _open(interactive: true);
 
-  void _openHeld(LongPressStartDetails _) => _open();
+  void _openHeld(LongPressStartDetails details) =>
+      _open(initialGlobalPosition: details.globalPosition);
 
-  void _open({bool interactive = false, bool keyboard = false}) {
-    if (_overlay != null || _menuRoute != null || widget.onChanged == null) {
+  void _open({
+    bool interactive = false,
+    bool keyboard = false,
+    Offset? initialGlobalPosition,
+  }) {
+    if (_overlay != null ||
+        _menuRoute != null ||
+        widget.onChanged == null ||
+        _efforts.isEmpty) {
       return;
     }
     final overlay = Overlay.of(context);
     final overlayBox = overlay.context.findRenderObject()! as RenderBox;
     final box = _anchorKey.currentContext!.findRenderObject()! as RenderBox;
-    _anchor = box.localToGlobal(Offset.zero, ancestor: overlayBox) & box.size;
-    final scale = MediaQuery.textScalerOf(context).scale(1);
-    _choices = composerScrubBounds(
-      _anchor,
-      overlayBox.size,
-      MediaQuery.paddingOf(context).top,
-      width: scale > 1.3 ? 88 : 64,
-      height: _efforts.length * 32.0 * scale,
+    final anchor =
+        box.localToGlobal(Offset.zero, ancestor: overlayBox) & box.size;
+    final media = MediaQuery.of(context);
+    final brightness = WingTokens.of(context).brightness;
+    final controller = ReasoningArcController(
+      choices: _efforts,
+      initialEffort: widget.effort,
+      anchor: anchor,
+      viewport: overlayBox.size,
+      topInset: media.padding.top,
+      brightness: brightness,
+      tapMode: interactive,
     );
-    if (_choices.height <= 0) return;
-    _selected = widget.effort;
+    if (!interactive) {
+      final startPoint = initialGlobalPosition == null
+          ? anchor.center
+          : overlayBox.globalToLocal(initialGlobalPosition);
+      controller.beginDrag(startPoint, fromTrigger: true);
+    }
+    _arcController = controller;
+    if (mounted) setState(() {});
+
     if (interactive) {
       final themes = InheritedTheme.capture(from: context, to: overlay.context);
       final route = RawDialogRoute<void>(
-        pageBuilder: (context, _, _) => themes.wrap(
-          StatefulBuilder(
-            builder: (context, setState) {
-              _rebuildMenu = () => setState(() {});
-              return Focus(
-                autofocus: keyboard,
-                onKeyEvent: _menuKey,
-                child: _buildSelector(context, interactive: true),
-              );
-            },
+        pageBuilder: (routeContext, _, _) => themes.wrap(
+          Focus(
+            autofocus: keyboard,
+            onKeyEvent: _menuKey,
+            child: _buildSelector(routeContext, controller, interactive: true),
           ),
         ),
         barrierColor: Colors.transparent,
@@ -409,15 +429,21 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
         if (identical(_menuRoute, route)) {
           HardwareKeyboard.instance.removeHandler(_dismissKey);
           _menuRoute = null;
-          _rebuildMenu = null;
-          _selected = null;
+          if (identical(_arcController, controller)) {
+            _arcController = null;
+          }
+          controller.dispose();
+          if (mounted) setState(() {});
         }
       });
     } else {
       _overlay = OverlayEntry(
         builder: (_) => InheritedTheme.captureAll(
           context,
-          Builder(builder: _buildSelector),
+          Builder(
+            builder: (overlayContext) =>
+                _buildSelector(overlayContext, controller, interactive: false),
+          ),
         ),
       );
       overlay.insert(_overlay!);
@@ -437,117 +463,86 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
   }
 
   KeyEventResult _menuKey(FocusNode _, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final controller = _arcController;
+    if (controller == null || event is! KeyDownEvent) {
+      return KeyEventResult.ignored;
+    }
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       _close();
     } else if (event.logicalKey == LogicalKeyboardKey.enter ||
         event.logicalKey == LogicalKeyboardKey.space) {
-      _choose(_selected);
+      _choose(controller.selectedEffort);
     } else if (event.logicalKey == LogicalKeyboardKey.arrowDown ||
         event.logicalKey == LogicalKeyboardKey.arrowUp) {
-      final index = _efforts.indexOf(_selected ?? widget.effort);
+      final index = _efforts.indexOf(controller.currentEffort);
       final delta = event.logicalKey == LogicalKeyboardKey.arrowDown ? 1 : -1;
-      _selected = _efforts[(index + delta).clamp(0, _efforts.length - 1)];
-      _rebuildMenu?.call();
+      final next = _efforts[(index + delta).clamp(0, _efforts.length - 1)];
+      controller.setPreviewEffort(next);
+      if (mounted) setState(() {});
     } else {
       return KeyEventResult.ignored;
     }
     return KeyEventResult.handled;
   }
 
-  Widget _buildSelector(BuildContext context, {bool interactive = false}) {
-    final tokens = WingTokens.of(context);
-    return IgnorePointer(
-      ignoring: !interactive,
-      child: Stack(
-        children: [
-          ComposerScrubColumn(
-            bounds: _choices,
-            panelKey: const Key('composer-reasoning-selector'),
-            children: [
-              for (final effort in _efforts)
-                Expanded(
-                  child: Semantics(
-                    button: interactive,
-                    selected: _selected == effort,
-                    child: StudioButtonPress(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: interactive ? () => _choose(effort) : null,
-                        child: Container(
-                          key: Key('composer-reasoning-choice-$effort'),
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: _selected == effort
-                                ? tokens.accent.withValues(alpha: .12)
-                                : Colors.transparent,
-                            borderRadius: WingRadius.control,
-                          ),
-                          child: Text(
-                            _shortReasoningLabel(
-                              effort,
-                              compact: MediaQuery.textScalerOf(context).scale(1) > 1.3,
-                            ),
-                            style: tokens.typography.label.copyWith(
-                              color: _selected == effort
-                                  ? tokens.accent
-                                  : tokens.onSurface,
-                            ),
-                            semanticsLabel: _reasoningEffortLabel(effort),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _buildSelector(
+    BuildContext context,
+    ReasoningArcController controller, {
+    required bool interactive,
+  }) => ChatReasoningArcOverlay(
+    controller: controller,
+    interactive: interactive,
+    labelFor: _shortReasoningLabel,
+    onSelect: _choose,
+    onDismiss: _close,
+    onDragChanged: () {
+      HapticFeedback.selectionClick();
+      if (mounted) setState(() {});
+    },
+  );
 
   void _move(LongPressMoveUpdateDetails details) {
-    if (_overlay == null) return;
+    final controller = _arcController;
+    if (_overlay == null || controller == null) return;
     final overlayBox =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
     final point = overlayBox.globalToLocal(details.globalPosition);
-    String? next;
-    if (_choices.contains(point)) {
-      next = composerScrubHit(point, _choices, _efforts);
-    } else if (Rect.fromLTRB(
-      _anchor.left - 8,
-      _choices.bottom,
-      _anchor.right + 8,
-      _anchor.bottom + 8,
-    ).contains(point)) {
-      next = widget.effort;
-    }
-    if (_selected != next) {
-      _selected = next;
-      _overlay!.markNeedsBuild();
+    if (controller.updateDrag(
+      point,
+      fromTrigger: true,
+      snapImmediate: MediaQuery.disableAnimationsOf(context),
+    )) {
       HapticFeedback.selectionClick();
+      if (mounted) setState(() {});
     }
   }
 
-  void _release(LongPressEndDetails _) => _choose(_selected);
+  void _release(LongPressEndDetails _) =>
+      _choose(_arcController?.selectedEffort);
 
   @override
   Widget build(BuildContext context) {
     final tokens = WingTokens.of(context);
+    final controller = _arcController;
+    final isOpen = controller != null;
+    final isCancelled = controller?.cancelled == true;
+    final displayEffort = isOpen
+        ? (controller.selectedEffort ?? widget.effort)
+        : widget.effort;
+    final liveColor = isCancelled
+        ? tokens.danger
+        : reasoningArcLevelColor(displayEffort, tokens.brightness);
     return Semantics(
       button: true,
-      label: 'Reasoning ${_reasoningEffortLabel(widget.effort)}',
+      label: 'Reasoning ${reasoningArcFullLabel(widget.effort)}',
       hint:
-          'Tap to choose a level, or hold and slide, then release. Slide away to cancel. Keyboard: Down arrow opens levels.',
+          'Tap to choose a level, or hold and slide along the arc, then release. Slide far above to cancel. Keyboard: Down arrow opens levels.',
       onTap: widget.onChanged == null ? null : _openMenu,
       onLongPress: widget.onChanged == null ? null : _openMenu,
       customSemanticsActions: {
         if (widget.onChanged != null)
           for (final effort in _efforts)
-            CustomSemanticsAction(
-              label: _reasoningEffortLabel(effort),
-            ): () =>
+            CustomSemanticsAction(label: reasoningArcFullLabel(effort)): () =>
                 widget.onChanged?.call(effort),
       },
       child: Focus(
@@ -577,27 +572,44 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
             onLongPressEnd: _release,
             onLongPressCancel: _close,
             child: ExcludeSemantics(
-              child: SizedBox(
-                key: _anchorKey,
-                height: 32,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox.square(
-                        dimension: 14,
-                        child: CircuitBrainIcon(color: tokens.muted),
-                      ),
-                      const SizedBox(width: 3),
-                      Text(
-                        compactChatReasoningLabel(widget.effort),
-                        style: tokens.typography.label.copyWith(
-                          fontSize: 12,
-                          height: 1.25,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: isOpen
+                      ? liveColor.withValues(alpha: 0.14)
+                      : Colors.transparent,
+                  borderRadius: WingRadius.control,
+                  border: isOpen
+                      ? Border.all(
+                          color: liveColor.withValues(alpha: 0.72),
+                          width: 1.0,
+                        )
+                      : null,
+                ),
+                child: SizedBox(
+                  key: _anchorKey,
+                  height: 32,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox.square(
+                          dimension: 14,
+                          child: CircuitBrainIcon(
+                            color: isOpen ? liveColor : tokens.muted,
+                          ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 3),
+                        Text(
+                          compactChatReasoningLabel(displayEffort),
+                          style: tokens.typography.label.copyWith(
+                            fontSize: 12,
+                            height: 1.25,
+                            color: isOpen ? liveColor : null,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -672,4 +684,225 @@ class _CircuitBrainPainter extends CustomPainter {
   @override
   bool shouldRepaint(_CircuitBrainPainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+/// Resolves a model ID (and optional provider route/label) to a verified brand
+/// vector key in [kBrandVectorSpecs]. Model family takes precedence over
+/// aggregator/provider routing (e.g. `anthropic/claude-opus-4` on OpenRouter
+/// resolves to `claude`, while an unrecognized local model falls back to its
+/// provider such as `ollama`).
+String? resolveModelBrandKey({
+  required String model,
+  String? provider,
+  String? providerLabel,
+}) {
+  final modelMatch = _resolveModelFamilyBrandKey(model);
+  if (modelMatch != null) return modelMatch;
+  if (provider != null) {
+    final providerMatch = _resolveModelProviderBrandKey(provider);
+    if (providerMatch != null) return providerMatch;
+  }
+  if (providerLabel != null) {
+    final labelMatch = _resolveModelProviderBrandKey(providerLabel);
+    if (labelMatch != null) return labelMatch;
+  }
+  return null;
+}
+
+const _modelFamilyPrefixes = <(List<String>, String)>[
+  (['claude'], 'claude'),
+  (['gemini', 'gemma'], 'gemini'),
+  (['gpt', 'chatgpt', 'codex'], 'openai'),
+  (['deepseek'], 'deepseek'),
+  (['grok'], 'grok'),
+  (
+    [
+      'mistral',
+      'mixtral',
+      'codestral',
+      'pixtral',
+      'devstral',
+      'magistral',
+      'ministral',
+    ],
+    'mistral',
+  ),
+  (['qwen', 'qwq', 'qvq'], 'qwen'),
+  (['llama'], 'meta'),
+  (['kimi', 'moonshot'], 'kimi'),
+  (['glm', 'zhipu'], 'zhipu'),
+  (['minimax', 'abab'], 'minimax'),
+  (['hermes', 'deephermes'], 'nousresearch'),
+  (['step-', 'stepfun'], 'stepfun'),
+  (['doubao', 'seed-'], 'doubao'),
+  (['command-', 'command'], 'cohere'),
+  (['sonar'], 'perplexity'),
+  (['nemotron'], 'nvidia'),
+  (['nova-'], 'amazon'),
+  (['phi-'], 'microsoft'),
+  (['jamba'], 'ai21'),
+];
+
+const _providerBrandMatches = <(String, String)>[
+  ('openrouter', 'openrouter'),
+  ('anthropic', 'anthropic'),
+  ('claude', 'claude'),
+  ('openai', 'openai'),
+  ('chatgpt', 'openai'),
+  ('codex', 'openai'),
+  ('gemini', 'gemini'),
+  ('antigravity', 'gemini'),
+  ('googleai', 'gemini'),
+  ('vertex', 'vertex'),
+  ('google', 'gemini'),
+  ('deepseek', 'deepseek'),
+  ('mistral', 'mistral'),
+  ('xai', 'grok'),
+  ('grok', 'grok'),
+  ('qwen', 'qwen'),
+  ('dashscope', 'qwen'),
+  ('alibaba', 'alibaba'),
+  ('metallama', 'meta'),
+  ('meta', 'meta'),
+  ('kimi', 'kimi'),
+  ('moonshot', 'kimi'),
+  ('zhipu', 'zhipu'),
+  ('zai', 'zai'),
+  ('minimax', 'minimax'),
+  ('nousresearch', 'nousresearch'),
+  ('nous', 'nousresearch'),
+  ('cohere', 'cohere'),
+  ('perplexity', 'perplexity'),
+  ('nvidia', 'nvidia'),
+  ('ollama', 'ollama'),
+  ('lmstudio', 'lmstudio'),
+  ('bedrock', 'bedrock'),
+  ('amazon', 'amazon'),
+  ('azure', 'azureai'),
+  ('githubcopilot', 'githubcopilot'),
+  ('copilot', 'githubcopilot'),
+  ('huggingface', 'huggingface'),
+  ('groq', 'groq'),
+  ('fireworks', 'fireworks'),
+  ('together', 'together'),
+  ('cerebras', 'cerebras'),
+  ('sambanova', 'sambanova'),
+  ('stepfun', 'stepfun'),
+  ('doubao', 'doubao'),
+  ('bytedance', 'doubao'),
+  ('microsoft', 'microsoft'),
+  ('ai21', 'ai21'),
+];
+
+final _openaiReasoningSeriesPattern = RegExp(r'^o[134]($|[-._])');
+final _nonAlnumPattern = RegExp(r'[^a-z0-9]');
+
+String? _resolveModelFamilyBrandKey(String rawModel) {
+  final normalized = rawModel.trim().toLowerCase();
+  if (normalized.isEmpty || normalized == 'model') return null;
+
+  final parts = normalized
+      .split('/')
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  final modelSlug = parts.isEmpty ? normalized : parts.last;
+
+  if (_openaiReasoningSeriesPattern.hasMatch(modelSlug)) return 'openai';
+  for (final (prefixes, brand) in _modelFamilyPrefixes) {
+    for (final prefix in prefixes) {
+      if (prefix == 'command'
+          ? modelSlug == prefix
+          : modelSlug.startsWith(prefix)) {
+        return brand;
+      }
+    }
+  }
+  return parts.length > 1 ? _resolveModelProviderBrandKey(parts.first) : null;
+}
+
+String? _resolveModelProviderBrandKey(String rawProvider) {
+  final squashed = rawProvider.trim().toLowerCase().replaceAll(
+    _nonAlnumPattern,
+    '',
+  );
+  if (squashed.isEmpty) return null;
+  for (final (token, brand) in _providerBrandMatches) {
+    if (squashed.contains(token) && kBrandVectorSpecs.containsKey(brand)) {
+      return brand;
+    }
+  }
+  return null;
+}
+
+/// Compact model brand glyph for the composer message box. Uses the shared
+/// offline [kBrandVectorSpecs] registry and falls back to [Icons.memory_rounded]
+/// when neither the model family nor provider maps to a known brand mark.
+class ModelBrandIcon extends StatelessWidget {
+  const ModelBrandIcon({
+    required this.model,
+    this.provider,
+    this.providerLabel,
+    this.size = 15,
+    this.enabled = true,
+    super.key,
+  });
+
+  final String model;
+  final String? provider;
+  final String? providerLabel;
+  final double size;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final brandKey = resolveModelBrandKey(
+      model: model,
+      provider: provider,
+      providerLabel: providerLabel,
+    );
+    final spec = brandKey == null ? null : kBrandVectorSpecs[brandKey];
+    if (spec == null) {
+      return Icon(
+        Icons.memory_rounded,
+        key: const ValueKey('model-brand-fallback'),
+        size: size - 1,
+      );
+    }
+
+    final tokens = WingTokens.of(context);
+    final isDark = tokens.brightness == Brightness.dark;
+    final Gradient? gradient = brandKey == 'gemini' && enabled
+        ? const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF4285F4), Color(0xFF8E6BF6)],
+          )
+        : null;
+    final Color glyphColor;
+    if (!enabled) {
+      glyphColor = tokens.muted.withValues(alpha: 0.55);
+    } else if (spec.darkBorder || spec.background.computeLuminance() < 0.06) {
+      glyphColor = tokens.onSurface.withValues(alpha: 0.86);
+    } else if (isDark && spec.background.computeLuminance() < 0.12) {
+      glyphColor = Color.lerp(spec.background, Colors.white, 0.28)!;
+    } else if (!isDark && spec.background.computeLuminance() > 0.65) {
+      glyphColor = Color.lerp(spec.background, Colors.black, 0.24)!;
+    } else {
+      glyphColor = spec.background;
+    }
+
+    return SizedBox.square(
+      key: ValueKey('model-brand-$brandKey'),
+      dimension: size,
+      child: CustomPaint(
+        painter: BrandVectorGlyphPainter(
+          pathData: spec.path,
+          color: glyphColor,
+          gradient: gradient,
+          fillType: spec.evenOdd ? PathFillType.evenOdd : PathFillType.nonZero,
+          viewBox: spec.viewBox,
+        ),
+      ),
+    );
+  }
 }

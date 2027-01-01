@@ -174,7 +174,7 @@ void main() {
     final writes = <String>[];
     await renderReasoning(tester, writes);
     await tester.tap(find.byKey(const Key('composer-reasoning-control')));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 200));
     final medium = find.byKey(const Key('composer-reasoning-choice-medium'));
     expect(medium.hitTestable(), findsOneWidget);
     expect(
@@ -196,7 +196,7 @@ void main() {
       await renderReasoning(tester, writes);
       final control = find.byKey(const Key('composer-reasoning-control'));
       await tester.tap(control);
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 200));
       expect(
         find.byKey(const Key('composer-reasoning-selector')),
         findsOneWidget,
@@ -238,7 +238,7 @@ void main() {
       FocusScope.of(tester.element(control)).nextFocus();
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 200));
       expect(
         find.byKey(const Key('composer-reasoning-choice-none')),
         findsNothing,
@@ -513,10 +513,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Scope subtitle starts using profile default.
-      expect(
-        find.byKey(const Key('chat-model-scope-summary')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('chat-model-scope-summary')), findsOneWidget);
       expect(
         find.text('This chat only · Using personal default'),
         findsOneWidget,
@@ -611,10 +608,7 @@ void main() {
       expect(nestedCapabilityAstra.reasoningChoices, contains('persistent'));
 
       // Switching away from Astra clears 'persistent', preserving other levels.
-      expect(
-        topLevelAstra.normalizeEffortForModel('persistent'),
-        'persistent',
-      );
+      expect(topLevelAstra.normalizeEffortForModel('persistent'), 'persistent');
       expect(defaultControls.normalizeEffortForModel('persistent'), isNull);
       expect(defaultControls.normalizeEffortForModel('high'), 'high');
       expect(
@@ -711,11 +705,247 @@ void main() {
       );
       expect(find.text('P'), findsOneWidget);
       await tester.tap(find.byKey(const Key('composer-reasoning-control')));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 200));
       expect(
         find.byKey(const Key('composer-reasoning-choice-persistent')),
         findsOneWidget,
       );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'model brand resolution prefers model family and falls back to provider',
+    () {
+      expect(resolveModelBrandKey(model: 'gemini-4-neon'), 'gemini');
+      expect(resolveModelBrandKey(model: 'gpt-6.3-astra'), 'openai');
+      expect(resolveModelBrandKey(model: 'o3-mini'), 'openai');
+      expect(
+        resolveModelBrandKey(
+          model: 'anthropic/claude-opus-4-6',
+          provider: 'openrouter',
+        ),
+        'claude',
+      );
+      expect(
+        resolveModelBrandKey(
+          model: 'openai/gpt-5.6-sol',
+          provider: 'openrouter',
+        ),
+        'openai',
+      );
+      expect(resolveModelBrandKey(model: 'deepseek-r1'), 'deepseek');
+      expect(resolveModelBrandKey(model: 'grok-4'), 'grok');
+      expect(resolveModelBrandKey(model: 'qwen3-235b'), 'qwen');
+      expect(resolveModelBrandKey(model: 'kimi-k2'), 'kimi');
+      expect(resolveModelBrandKey(model: 'glm-4.7'), 'zhipu');
+      expect(
+        resolveModelBrandKey(model: 'my-local-finetune', provider: 'ollama'),
+        'ollama',
+      );
+      expect(
+        resolveModelBrandKey(model: 'custom-model', provider: 'antigravity'),
+        'gemini',
+      );
+      expect(resolveModelBrandKey(model: 'Model'), isNull);
+      expect(resolveModelBrandKey(model: 'unknown-local-model'), isNull);
+    },
+  );
+
+  testWidgets(
+    'composer intelligence button renders resolved brand icon and fallback across themes',
+    (tester) async {
+      Future<void> pumpButton({
+        required Brightness brightness,
+        required String model,
+        String? provider,
+        bool enabled = true,
+      }) => tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(brightness),
+          home: Scaffold(
+            body: Center(
+              child: ChatIntelligenceButton(
+                model: model,
+                provider: provider,
+                reasoningEffort: 'high',
+                fastMode: null,
+                observation: null,
+                onPressed: enabled ? () {} : null,
+                onReasoningChanged: null,
+                onFastChanged: null,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      for (final brightness in Brightness.values) {
+        await pumpButton(
+          brightness: brightness,
+          model: 'gemini-4-neon',
+          provider: 'google-gemini-cli',
+        );
+        expect(
+          find.byKey(const ValueKey('model-brand-gemini')),
+          findsOneWidget,
+        );
+        expect(find.text('Gemini 4 Neon'), findsOneWidget);
+
+        await pumpButton(
+          brightness: brightness,
+          model: 'gpt-6.3-astra',
+          provider: 'openai-codex',
+        );
+        expect(
+          find.byKey(const ValueKey('model-brand-openai')),
+          findsOneWidget,
+        );
+        expect(find.text('6.3 Astra'), findsOneWidget);
+
+        await pumpButton(
+          brightness: brightness,
+          model: 'grok-4',
+          provider: 'xai',
+          enabled: false,
+        );
+        expect(find.byKey(const ValueKey('model-brand-grok')), findsOneWidget);
+
+        await pumpButton(
+          brightness: brightness,
+          model: 'my-local-finetune',
+          provider: 'ollama',
+        );
+        expect(
+          find.byKey(const ValueKey('model-brand-ollama')),
+          findsOneWidget,
+        );
+
+        await pumpButton(brightness: brightness, model: 'Model');
+        expect(
+          find.byKey(const ValueKey('model-brand-fallback')),
+          findsOneWidget,
+        );
+        expect(find.byIcon(Icons.memory_rounded), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'curved reasoning arc updates live composer badge, cancels in lower-left past arc tip, and settles under reduced motion',
+    (tester) async {
+      final writes = <String>[];
+      const allChoices = [
+        'none',
+        'minimal',
+        'low',
+        'medium',
+        'high',
+        'xhigh',
+        'max',
+        'ultra',
+        'persistent',
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: Align(
+              alignment: const Alignment(0.45, 0.92),
+              child: ChatReasoningScrubControl(
+                effort: 'high',
+                choices: allChoices,
+                onChanged: writes.add,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final control = find.byKey(const Key('composer-reasoning-control'));
+      expect(
+        find.descendant(of: control, matching: find.text('H')),
+        findsOneWidget,
+      );
+
+      // Hold & drag to Persistent -> live composer badge updates to 'P' before release.
+      final held = await tester.startGesture(tester.getCenter(control));
+      await tester.pump(const Duration(milliseconds: 600));
+      final persistChip = find.byKey(
+        const Key('composer-reasoning-choice-persistent'),
+      );
+      expect(persistChip, findsOneWidget);
+      final persistCenter = tester.getCenter(persistChip);
+      await held.moveTo(persistCenter);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        find.descendant(of: control, matching: find.text('P')),
+        findsOneWidget,
+      );
+      expect(writes, isEmpty);
+
+      // Extending horizontally left of the arc end stays on Persistent (does not cancel).
+      await held.moveTo(Offset(16, persistCenter.dy));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        find.descendant(of: control, matching: find.text('P')),
+        findsOneWidget,
+      );
+
+      // Pulling significantly down while left of the arc end cancels and reverts live badge to 'H'.
+      await held.moveTo(const Offset(16, 560));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        find.descendant(of: control, matching: find.text('H')),
+        findsOneWidget,
+      );
+      await held.up();
+      await tester.pumpAndSettle();
+      expect(writes, isEmpty);
+
+      // Reduced motion disables continuous ticking so tap-open settles cleanly.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: Align(
+              alignment: const Alignment(0.45, 0.92),
+              child: ChatReasoningScrubControl(
+                effort: 'high',
+                choices: allChoices,
+                onChanged: writes.add,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('composer-reasoning-selector')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('composer-reasoning-choice-max')));
+      await tester.pumpAndSettle();
+      expect(writes, ['max']);
+
+      // Tapping directly on the arc track beside a chip also selects that level.
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+      final ultraChip = tester.getCenter(
+        find.byKey(const Key('composer-reasoning-choice-ultra')),
+      );
+      await tester.tapAt(ultraChip + const Offset(-26, 16));
+      await tester.pumpAndSettle();
+      expect(writes.last, 'ultra');
       expect(tester.takeException(), isNull);
     },
   );

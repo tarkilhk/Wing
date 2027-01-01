@@ -668,3 +668,270 @@ const Map<String, BrandVectorSpec> kBrandVectorSpecs = {
   'zotero': BrandVectorSpec(path: 'M21.231 2.462 7.18 20.923h14.564V24H2.256v-2.462L16.308 3.076H2.975V0h18.256v2.462z', background: Color(0xFFCC2936)),
   'zulip': BrandVectorSpec(path: 'M22.767 3.589c0 1.209-.543 2.283-1.37 2.934l-8.034 7.174c-.149.128-.343-.078-.235-.25l2.946-5.9c.083-.165-.024-.368-.194-.368H4.452c-1.77 0-3.219-1.615-3.219-3.59C1.233 1.616 2.682 0 4.452 0h15.096c1.77-.001 3.219 1.614 3.219 3.589zM4.452 24h15.096c1.77 0 3.219-1.616 3.219-3.59 0-1.974-1.449-3.59-3.219-3.59H8.12c-.17 0-.277-.202-.194-.367l2.946-5.9c.108-.172-.086-.378-.235-.25l-8.033 7.173c-.828.65-1.37 1.725-1.37 2.934 0 1.974 1.448 3.59 3.218 3.59z', background: Color(0xFF6492FE)),
 };
+
+/// Parses an SVG path `d` attribute into a cached Flutter [Path].
+/// Supports M/m, L/l, H/h, V/v, C/c, S/s, Q/q, T/t, A/a, Z/z commands,
+/// including implicit repeated coordinates and compact arc flag syntax.
+final _parsedSvgCache = <String, Path>{};
+
+Path parseSvgPathData(
+  String data, {
+  PathFillType fillType = PathFillType.nonZero,
+}) {
+  final cacheKey = '${fillType.index}:$data';
+  final cached = _parsedSvgCache[cacheKey];
+  if (cached != null) return cached;
+
+  final path = Path()..fillType = fillType;
+  final reader = _SvgPathReader(data);
+
+  var cx = 0.0, cy = 0.0;
+  var sx = 0.0, sy = 0.0;
+  var lastCubicX = 0.0, lastCubicY = 0.0;
+  var lastQuadX = 0.0, lastQuadY = 0.0;
+  var prevCmd = '';
+  var cmd = '';
+
+  while (reader.hasMore) {
+    final beforePos = reader._pos;
+    if (reader.isCommand) {
+      cmd = reader.readCommand();
+    } else if (cmd.isEmpty) {
+      break;
+    } else if (cmd == 'M') {
+      cmd = 'L';
+    } else if (cmd == 'm') {
+      cmd = 'l';
+    }
+
+    switch (cmd) {
+      case 'M' || 'm':
+        final rel = cmd == 'm';
+        final x = reader.readNumber() + (rel ? cx : 0.0);
+        final y = reader.readNumber() + (rel ? cy : 0.0);
+        path.moveTo(x, y);
+        cx = sx = x;
+        cy = sy = y;
+      case 'L' || 'l':
+        final rel = cmd == 'l';
+        final x = reader.readNumber() + (rel ? cx : 0.0);
+        final y = reader.readNumber() + (rel ? cy : 0.0);
+        path.lineTo(x, y);
+        cx = x;
+        cy = y;
+      case 'H' || 'h':
+        final rel = cmd == 'h';
+        final x = reader.readNumber() + (rel ? cx : 0.0);
+        path.lineTo(x, cy);
+        cx = x;
+      case 'V' || 'v':
+        final rel = cmd == 'v';
+        final y = reader.readNumber() + (rel ? cy : 0.0);
+        path.lineTo(cx, y);
+        cy = y;
+      case 'C' || 'c':
+        final rel = cmd == 'c';
+        final x1 = reader.readNumber() + (rel ? cx : 0.0);
+        final y1 = reader.readNumber() + (rel ? cy : 0.0);
+        final x2 = reader.readNumber() + (rel ? cx : 0.0);
+        final y2 = reader.readNumber() + (rel ? cy : 0.0);
+        final x = reader.readNumber() + (rel ? cx : 0.0);
+        final y = reader.readNumber() + (rel ? cy : 0.0);
+        path.cubicTo(x1, y1, x2, y2, x, y);
+        lastCubicX = x2;
+        lastCubicY = y2;
+        cx = x;
+        cy = y;
+      case 'S' || 's':
+        final rel = cmd == 's';
+        final reflect =
+            prevCmd == 'C' || prevCmd == 'c' || prevCmd == 'S' || prevCmd == 's';
+        final x1 = reflect ? 2 * cx - lastCubicX : cx;
+        final y1 = reflect ? 2 * cy - lastCubicY : cy;
+        final x2 = reader.readNumber() + (rel ? cx : 0.0);
+        final y2 = reader.readNumber() + (rel ? cy : 0.0);
+        final x = reader.readNumber() + (rel ? cx : 0.0);
+        final y = reader.readNumber() + (rel ? cy : 0.0);
+        path.cubicTo(x1, y1, x2, y2, x, y);
+        lastCubicX = x2;
+        lastCubicY = y2;
+        cx = x;
+        cy = y;
+      case 'Q' || 'q':
+        final rel = cmd == 'q';
+        final x1 = reader.readNumber() + (rel ? cx : 0.0);
+        final y1 = reader.readNumber() + (rel ? cy : 0.0);
+        final x = reader.readNumber() + (rel ? cx : 0.0);
+        final y = reader.readNumber() + (rel ? cy : 0.0);
+        path.quadraticBezierTo(x1, y1, x, y);
+        lastQuadX = x1;
+        lastQuadY = y1;
+        cx = x;
+        cy = y;
+      case 'T' || 't':
+        final rel = cmd == 't';
+        final reflect =
+            prevCmd == 'Q' || prevCmd == 'q' || prevCmd == 'T' || prevCmd == 't';
+        final x1 = reflect ? 2 * cx - lastQuadX : cx;
+        final y1 = reflect ? 2 * cy - lastQuadY : cy;
+        final x = reader.readNumber() + (rel ? cx : 0.0);
+        final y = reader.readNumber() + (rel ? cy : 0.0);
+        path.quadraticBezierTo(x1, y1, x, y);
+        lastQuadX = x1;
+        lastQuadY = y1;
+        cx = x;
+        cy = y;
+      case 'A' || 'a':
+        final rel = cmd == 'a';
+        final rx = reader.readNumber().abs();
+        final ry = reader.readNumber().abs();
+        final rotation = reader.readNumber();
+        final largeArc = reader.readFlag();
+        final sweep = reader.readFlag();
+        final x = reader.readNumber() + (rel ? cx : 0.0);
+        final y = reader.readNumber() + (rel ? cy : 0.0);
+        if (rx == 0 || ry == 0) {
+          path.lineTo(x, y);
+        } else {
+          path.arcToPoint(
+            Offset(x, y),
+            radius: Radius.elliptical(rx, ry),
+            rotation: rotation,
+            largeArc: largeArc,
+            clockwise: sweep,
+          );
+        }
+        cx = x;
+        cy = y;
+      case 'Z' || 'z':
+        path.close();
+        cx = sx;
+        cy = sy;
+        cmd = '';
+      default:
+        break;
+    }
+    if (reader._pos == beforePos) {
+      // Defensive guard: never spin on malformed or unexpected path tokens.
+      reader._pos++;
+    }
+    prevCmd = cmd;
+  }
+
+  _parsedSvgCache[cacheKey] = path;
+  return path;
+}
+
+class _SvgPathReader {
+  _SvgPathReader(this._src);
+
+  final String _src;
+  int _pos = 0;
+
+  void _skipSeparators() {
+    while (_pos < _src.length) {
+      final c = _src.codeUnitAt(_pos);
+      if (c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x2C) {
+        _pos++;
+      } else {
+        break;
+      }
+    }
+  }
+
+  bool get hasMore {
+    _skipSeparators();
+    return _pos < _src.length;
+  }
+
+  bool get isCommand {
+    _skipSeparators();
+    if (_pos >= _src.length) return false;
+    final c = _src.codeUnitAt(_pos);
+    return (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A);
+  }
+
+  String readCommand() {
+    _skipSeparators();
+    return _src[_pos++];
+  }
+
+  bool readFlag() {
+    _skipSeparators();
+    if (_pos >= _src.length) return false;
+    final ch = _src[_pos++];
+    return ch == '1';
+  }
+
+  double readNumber() {
+    _skipSeparators();
+    final start = _pos;
+    if (_pos < _src.length && (_src[_pos] == '+' || _src[_pos] == '-')) {
+      _pos++;
+    }
+    var hasDot = false;
+    var hasExp = false;
+    while (_pos < _src.length) {
+      final c = _src.codeUnitAt(_pos);
+      if (c >= 0x30 && c <= 0x39) {
+        _pos++;
+      } else if (c == 0x2E && !hasDot && !hasExp) {
+        hasDot = true;
+        _pos++;
+      } else if ((c == 0x65 || c == 0x45) && !hasExp && _pos > start) {
+        hasExp = true;
+        _pos++;
+        if (_pos < _src.length && (_src[_pos] == '+' || _src[_pos] == '-')) {
+          _pos++;
+        }
+      } else {
+        break;
+      }
+    }
+    if (_pos == start) return 0.0;
+    return double.tryParse(_src.substring(start, _pos)) ?? 0.0;
+  }
+}
+
+/// Paints a cached brand SVG path with either a solid [color] or [gradient].
+class BrandVectorGlyphPainter extends CustomPainter {
+  const BrandVectorGlyphPainter({
+    required this.pathData,
+    required this.color,
+    this.gradient,
+    this.fillType = PathFillType.nonZero,
+    this.viewBox = 24.0,
+  });
+
+  final String pathData;
+  final Color color;
+  final Gradient? gradient;
+  final PathFillType fillType;
+  final double viewBox;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = parseSvgPathData(pathData, fillType: fillType);
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+    if (gradient != null) {
+      paint.shader = gradient!.createShader(
+        Rect.fromLTWH(0, 0, viewBox, viewBox),
+      );
+    }
+    canvas.save();
+    canvas.scale(size.width / viewBox, size.height / viewBox);
+    canvas.drawPath(path, paint);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(BrandVectorGlyphPainter oldDelegate) =>
+      oldDelegate.pathData != pathData ||
+      oldDelegate.color != color ||
+      oldDelegate.gradient != gradient ||
+      oldDelegate.fillType != fillType ||
+      oldDelegate.viewBox != viewBox;
+}

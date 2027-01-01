@@ -2571,6 +2571,11 @@
       "feature": "profiles",
       "library": "lib/core/widgets/chat_profile_bar.dart"
     },
+    "lib/core/widgets/chat_reasoning_arc.dart": {
+      "role": "view",
+      "feature": "model-selection",
+      "library": "lib/core/widgets/chat_reasoning_arc.dart"
+    },
     "lib/core/widgets/chat_status_dot.dart": {
       "role": "view",
       "feature": "chat-activity",

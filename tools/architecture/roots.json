@@ -7642,6 +7642,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/widgets/chat_reasoning_arc.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/widgets/chat_status_dot.dart",
       "area": "lib",
       "provenance": "tracked"

@@ -4655,6 +4655,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       context,
       chat,
       chat.model,
+      chat.provider,
       observation,
       chat.fastMode,
       chat.reasoningEffort,
@@ -4667,6 +4668,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     final controls = ChatIntelligenceButton(
       key: ValueKey(('chat-intelligence', chat.key)),
       model: chat.model ?? 'Model',
+      provider: chat.provider,
       observation: observation,
       fastMode: chat.fastMode,
       onReasoningChanged: (effort) =>

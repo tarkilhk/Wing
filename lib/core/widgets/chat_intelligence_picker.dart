@@ -19,6 +19,7 @@ import 'studio_loading.dart';
 class ChatIntelligenceButton extends StatelessWidget {
   const ChatIntelligenceButton({
     required this.model,
+    this.provider,
     required this.reasoningEffort,
     required this.fastMode,
     required this.observation,
@@ -28,6 +29,7 @@ class ChatIntelligenceButton extends StatelessWidget {
     super.key,
   });
   final String model;
+  final String? provider;
   final String reasoningEffort;
   final ChatFastMode? fastMode;
   final ModelChoice? observation;
@@ -58,8 +60,13 @@ class ChatIntelligenceButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.memory_rounded, size: 14),
-              const SizedBox(width: 4),
+              ModelBrandIcon(
+                model: model,
+                provider: provider ?? observation?.provider,
+                providerLabel: observation?.providerLabel,
+                enabled: onPressed != null,
+              ),
+              const SizedBox(width: 5),
               Flexible(
                 child: Text(
                   compactChatModelLabel(model),
