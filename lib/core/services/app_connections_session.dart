@@ -32,6 +32,8 @@ class AppConnectionsSession extends ChangeNotifier {
   late final _sources = [..._inventory.sources.values, _inventory.quota];
   MessagingPlatformsSession createMessagingEditor() =>
       MessagingPlatformsSession(_profile);
+  MessagingPlatformsSession createMessagingEditorFor(String profileName) =>
+      MessagingPlatformsSession(_profile.server.profile(profileName));
   List<MessagingPlatform> get availableMessagingPlatforms =>
       _inventory.messaging.value?.availablePlatforms ?? const [];
 

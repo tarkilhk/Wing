@@ -160,6 +160,23 @@ class MessagingPlatformsSession extends ChangeNotifier {
     }
     if (!saved || _disposed) return false;
     await refresh();
+    if (!_disposed && clearEnv.isNotEmpty && _error == null) {
+      final refreshed = _snapshot?.byId(id);
+      if (refreshed != null) {
+        final clearSet = clearEnv.toSet();
+        final stillSet = [
+          for (final ev in refreshed.envVars)
+            if (clearSet.contains(ev.key) && ev.isSet) ev.displayLabel,
+        ];
+        if (stillSet.isNotEmpty) {
+          final count = stillSet.length;
+          final labels = stillSet.join(', ');
+          _notice =
+              'Removed from .env, but Hermes still reports $labels set in its running environment. Restart the Hermes dashboard/gateway or check external secret sources so ${count == 1 ? 'it clears' : 'they clear'}.';
+          _emit();
+        }
+      }
+    }
     return true;
   }
 

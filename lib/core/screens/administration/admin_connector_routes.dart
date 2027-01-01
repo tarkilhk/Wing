@@ -3,6 +3,7 @@ import '../../models/app_connections.dart';
 import '../../models/profile_connectors.dart';
 import '../../services/administration_repository.dart';
 import '../../services/app_connections_session.dart';
+import '../../services/messaging_platforms_session.dart';
 import '../../services/operator_tools_session.dart';
 import '../../services/profile_connectors_session.dart';
 import '../../services/provider_credential_edit_session.dart';
@@ -114,12 +115,13 @@ Widget profileConnectionsPage(
             profileConnectorIssuePage(selected, serverName, plugin: pluginName),
       ),
     ),
-    onOpenMessagingPlatform: (context, session, platformId) => navigate(
+    onOpenMessagingPlatform: (context, platformId) => navigate(
       'messaging',
-      () => adminPush(
+      () => adminPushProfile(
         context,
-        (_) => AdminMessagingPlatformPage(
-          session: session,
+        profile,
+        (_, selected) => AdminMessagingPlatformPage(
+          createSession: () => MessagingPlatformsSession(selected),
           platformId: platformId,
         ),
       ),

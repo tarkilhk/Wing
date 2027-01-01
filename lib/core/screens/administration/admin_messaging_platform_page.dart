@@ -23,11 +23,16 @@ export 'connection_brand_mark.dart' show messagingPlatformIcon;
 class AdminMessagingPlatformPage extends StatefulWidget {
   const AdminMessagingPlatformPage({
     super.key,
-    required this.session,
+    this.session,
+    this.createSession,
     required this.platformId,
-  });
+  }) : assert(
+         (session != null) != (createSession != null),
+         'Provide either session or createSession.',
+       );
 
-  final MessagingPlatformsSession session;
+  final MessagingPlatformsSession? session;
+  final MessagingPlatformsSession Function()? createSession;
   final String platformId;
 
   @override
@@ -37,6 +42,8 @@ class AdminMessagingPlatformPage extends StatefulWidget {
 
 class _AdminMessagingPlatformPageState
     extends State<AdminMessagingPlatformPage> {
+  late MessagingPlatformsSession _session;
+  late bool _ownsSession;
   final Map<String, TextEditingController> _controllers = {};
   final Set<TextEditingController> _retiredControllers = {};
   final Set<String> _clearedKeys = {};
@@ -49,11 +56,13 @@ class _AdminMessagingPlatformPageState
   @override
   void initState() {
     super.initState();
-    _seedFromPlatform(widget.session.platformById(widget.platformId));
-    widget.session.addListener(_onSessionChanged);
-    if (!widget.session.hasObservation && !widget.session.loading) {
+    _ownsSession = widget.session == null;
+    _session = widget.session ?? widget.createSession!();
+    _seedFromPlatform(_session.platformById(widget.platformId));
+    _session.addListener(_onSessionChanged);
+    if (!_session.hasObservation && !_session.loading) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(widget.session.refresh());
+        if (mounted) unawaited(_session.refresh());
       });
     }
   }
@@ -61,10 +70,19 @@ class _AdminMessagingPlatformPageState
   @override
   void didUpdateWidget(AdminMessagingPlatformPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final sessionChanged = !identical(oldWidget.session, widget.session);
+    final switchingBorrowed =
+        widget.session != null && !identical(oldWidget.session, widget.session);
+    final switchingOwned =
+        widget.session == null &&
+        (oldWidget.session != null ||
+            oldWidget.createSession != widget.createSession);
+    final sessionChanged = switchingBorrowed || switchingOwned;
     if (sessionChanged) {
-      oldWidget.session.removeListener(_onSessionChanged);
-      widget.session.addListener(_onSessionChanged);
+      _session.removeListener(_onSessionChanged);
+      if (_ownsSession) _session.dispose();
+      _ownsSession = widget.session == null;
+      _session = widget.session ?? widget.createSession!();
+      _session.addListener(_onSessionChanged);
     }
     if (sessionChanged || oldWidget.platformId != widget.platformId) {
       _seededSignature = null;
@@ -78,10 +96,10 @@ class _AdminMessagingPlatformPageState
         _retireController(controller);
       }
       _controllers.clear();
-      _seedFromPlatform(widget.session.platformById(widget.platformId));
-      if (!widget.session.hasObservation && !widget.session.loading) {
+      _seedFromPlatform(_session.platformById(widget.platformId));
+      if (!_session.hasObservation && !_session.loading) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) unawaited(widget.session.refresh());
+          if (mounted) unawaited(_session.refresh());
         });
       }
     }
@@ -89,7 +107,7 @@ class _AdminMessagingPlatformPageState
 
   void _onSessionChanged() {
     if (!mounted) return;
-    _seedFromPlatform(widget.session.platformById(widget.platformId));
+    _seedFromPlatform(_session.platformById(widget.platformId));
   }
 
   void _retireController(TextEditingController controller) {
@@ -174,7 +192,8 @@ class _AdminMessagingPlatformPageState
   void dispose() {
     _testConfirmTimer?.cancel();
     _testConfirmTimer = null;
-    widget.session.removeListener(_onSessionChanged);
+    _session.removeListener(_onSessionChanged);
+    if (_ownsSession) _session.dispose();
     for (final controller in _controllers.values) {
       controller.dispose();
     }
@@ -190,7 +209,7 @@ class _AdminMessagingPlatformPageState
     if (_clearedKeys.isNotEmpty) return true;
     for (final ev in platform.envVars) {
       final text = (_controllers[ev.key]?.text ?? '').trim();
-      if (ev.isSecret) {
+      if (ev.isSecret || ev.value == null) {
         if (text.isNotEmpty) return true;
       } else {
         if (text != (ev.value ?? '').trim()) return true;
@@ -204,7 +223,7 @@ class _AdminMessagingPlatformPageState
     for (final ev in platform.envVars) {
       if (_clearedKeys.contains(ev.key)) continue;
       final text = (_controllers[ev.key]?.text ?? '').trim();
-      if (ev.isSecret) {
+      if (ev.isSecret || ev.value == null) {
         if (text.isNotEmpty) envUpdates[ev.key] = text;
       } else if (text != (ev.value ?? '').trim()) {
         if (text.isNotEmpty) {
@@ -217,7 +236,7 @@ class _AdminMessagingPlatformPageState
     _testConfirmTimer?.cancel();
     _testConfirmTimer = null;
     if (_testConfirmed) setState(() => _testConfirmed = false);
-    final ok = await widget.session.updatePlatform(
+    final ok = await _session.updatePlatform(
       platform.id,
       enabled: _enabledDraft,
       env: envUpdates,
@@ -226,21 +245,21 @@ class _AdminMessagingPlatformPageState
     if (ok && mounted) {
       _seededSignature = null;
       _seededPlatform = null;
-      _seedFromPlatform(widget.session.platformById(platform.id));
+      _seedFromPlatform(_session.platformById(platform.id));
       setState(() {});
     }
   }
 
   Future<void> _runTest() async {
-    if (widget.session.busy) return;
-    final session = widget.session;
+    if (_session.busy) return;
+    final session = _session;
     final platformId = widget.platformId;
     _testConfirmTimer?.cancel();
     _testConfirmTimer = null;
     if (_testConfirmed) setState(() => _testConfirmed = false);
     final result = await session.testPlatform(platformId);
     if (!mounted ||
-        !identical(widget.session, session) ||
+        !identical(_session, session) ||
         widget.platformId != platformId ||
         result == null ||
         !result.ok) {
@@ -249,7 +268,7 @@ class _AdminMessagingPlatformPageState
     setState(() => _testConfirmed = true);
     _testConfirmTimer = Timer(studioCheckConfirmationDuration, () {
       if (!mounted ||
-          !identical(widget.session, session) ||
+          !identical(_session, session) ||
           widget.platformId != platformId) {
         return;
       }
@@ -260,29 +279,29 @@ class _AdminMessagingPlatformPageState
   @override
   Widget build(BuildContext context) => ConnectionCustomIconScope(
     store: ConnectionCustomIconStore.shared,
-    server: widget.session.server,
+    server: _session.server,
     child: ListenableBuilder(
-      listenable: widget.session,
+      listenable: _session,
       builder: (context, _) {
-      final platform = widget.session.platformById(widget.platformId);
+      final platform = _session.platformById(widget.platformId);
       final tokens = WingTokens.of(context);
       final reducedMotion = MediaQuery.disableAnimationsOf(context);
-      final testResult = widget.session.testResultFor(widget.platformId);
-      final testing = widget.session.testingPlatformId == widget.platformId;
+      final testResult = _session.testResultFor(widget.platformId);
+      final testing = _session.testingPlatformId == widget.platformId;
       final dirty = platform != null && _hasUnsavedChanges(platform);
 
       return PopScope(
-        canPop: !widget.session.mutating,
+        canPop: !_session.mutating,
         child: AdminPage(
           title: platform?.name ?? widget.platformId,
-          scope: widget.session.scopeLabel,
+          scope: _session.scopeLabel,
           actions: [
             if (platform != null)
               StudioRefreshMorphButton(
                 tooltip: 'Reload settings',
-                onPressed: widget.session.busy || dirty
+                onPressed: _session.busy || dirty
                     ? null
-                    : () => unawaited(widget.session.refresh()),
+                    : () => unawaited(_session.refresh()),
               ),
           ],
         bottomNavigationBar: platform == null
@@ -300,46 +319,46 @@ class _AdminMessagingPlatformPageState
                       vertical: WingSpacing.sm,
                     ),
                     child: StudioFormActions(
-                      onCancel: widget.session.mutating
+                      onCancel: _session.mutating
                           ? null
                           : () => Navigator.of(context).maybePop(),
-                      onConfirm: widget.session.mutating || !dirty
+                      onConfirm: _session.mutating || !dirty
                           ? null
                           : () => unawaited(_save(platform)),
                       confirmLabel: 'Save changes',
-                      busy: widget.session.mutating,
+                      busy: _session.mutating,
                       progressLabel: 'Saving platform settings',
                     ),
                   ),
                 ),
               ),
         child: StudioPageLoading(
-          active: widget.session.loading,
+          active: _session.loading,
           label: 'Loading platform',
           child: platform == null
                 ? ListView(
                     padding: const EdgeInsets.all(WingSpacing.lg),
                     children: [
-                      if (widget.session.error case final err?)
+                      if (_session.error case final err?)
                         StudioRetryNotice(
                           message: err,
-                          busy: widget.session.loading,
-                          onRetry: () => unawaited(widget.session.refresh()),
+                          busy: _session.loading,
+                          onRetry: () => unawaited(_session.refresh()),
                         )
-                      else if (widget.session.loading)
+                      else if (_session.loading)
                         const ConnectionDetailSkeleton(sectionRows: 2)
-                      else if (widget.session.hasObservation)
+                      else if (_session.hasObservation)
                         const AdminNotice('Platform details are unavailable.'),
                     ],
                   )
                 : ListView(
                     padding: const EdgeInsets.all(WingSpacing.lg),
                     children: [
-                      if (widget.session.error case final err?) ...[
+                      if (_session.error case final err?) ...[
                         StudioError(err),
                         const SizedBox(height: WingSpacing.md),
                       ],
-                      if (widget.session.notice case final notice?) ...[
+                      if (_session.notice case final notice?) ...[
                         AdminNotice(notice),
                         const SizedBox(height: WingSpacing.md),
                       ],
@@ -391,7 +410,7 @@ class _AdminMessagingPlatformPageState
                               key: const ValueKey(
                                 'messaging-platform-test-button',
                               ),
-                              onPressed: widget.session.busy
+                              onPressed: _session.busy
                                   ? null
                                   : () => unawaited(_runTest()),
                               child: StudioActionLabel(
@@ -428,7 +447,7 @@ class _AdminMessagingPlatformPageState
                               value: _enabledDraft ?? platform.enabled,
                               onChanged:
                                   platform.disabledByRelay ||
-                                      widget.session.mutating
+                                      _session.mutating
                                   ? null
                                   : (value) =>
                                         setState(() => _enabledDraft = value),
@@ -464,7 +483,7 @@ class _AdminMessagingPlatformPageState
                                     cleared: _clearedKeys.contains(
                                       platform.envVars[i].key,
                                     ),
-                                    disabled: widget.session.mutating,
+                                    disabled: _session.mutating,
                                     onChanged: () => setState(() {
                                       _clearedKeys.remove(
                                         platform.envVars[i].key,
@@ -631,7 +650,8 @@ class _EnvVarFieldState extends State<_EnvVarField> {
         : envVar.displayLabel;
     final hint = widget.cleared
         ? 'Will be cleared on save'
-        : envVar.isSecret && envVar.isSet
+        : envVar.isSet &&
+              (envVar.isSecret || (envVar.value ?? '').trim().isEmpty)
         ? (envVar.redactedValue ?? 'Stored (enter new value to replace)')
         : envVar.key;
     final helperLines = <String>[

@@ -11,7 +11,6 @@ import '../../models/provider_device_sign_in.dart';
 import '../../models/provider_inventory.dart';
 import '../../services/app_connections_session.dart';
 import '../../services/connection_custom_icon_store.dart';
-import '../../services/messaging_platforms_session.dart';
 import '../../services/operator_tools_session.dart';
 import '../../services/provider_credential_edit_session.dart';
 import '../../services/provider_device_sign_in_session.dart';
@@ -85,11 +84,7 @@ class AdminAppConnectionsPage extends StatefulWidget {
     String? pluginName,
   )?
   onOpenMcpServer;
-  final Future<void> Function(
-    BuildContext context,
-    MessagingPlatformsSession session,
-    String platformId,
-  )?
+  final Future<void> Function(BuildContext context, String platformId)?
   onOpenMessagingPlatform;
   final Future<void> Function(BuildContext context)? onOpenAllMcp;
   final ProviderAuthHealthStore? authHealthStore;
@@ -338,22 +333,20 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   }
 
   Future<void> _openMessagingPlatform(String platformId) async {
-    final editor = _session.createMessagingEditor();
-    try {
-      final cb = widget.onOpenMessagingPlatform;
-      if (cb != null) {
-        await cb(context, editor, platformId);
-      } else {
-        await adminPush(
-          context,
-          (_) => AdminMessagingPlatformPage(
-            session: editor,
-            platformId: platformId,
+    final cb = widget.onOpenMessagingPlatform;
+    if (cb != null) {
+      await cb(context, platformId);
+    } else {
+      await adminPushFollowingProfile(
+        context,
+        _session.profileName,
+        (_, selectedProfile) => AdminMessagingPlatformPage(
+          createSession: () => _session.createMessagingEditorFor(
+            selectedProfile,
           ),
-        );
-      }
-    } finally {
-      editor.dispose();
+          platformId: platformId,
+        ),
+      );
     }
     if (mounted) {
       await _session.refreshSource(AppConnectionKind.messaging);

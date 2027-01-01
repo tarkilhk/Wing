@@ -5,16 +5,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/app_connections.dart';
 import 'package:wing/core/models/messaging_platforms.dart';
 import 'package:wing/core/screens/administration/admin_app_connections_page.dart';
+import 'package:wing/core/screens/administration/admin_connector_routes.dart';
 import 'package:wing/core/screens/administration/admin_messaging_platform_page.dart';
 import 'package:wing/core/services/app_connections_session.dart';
 import 'package:wing/core/services/messaging_platforms_session.dart';
 import 'package:wing/core/services/operator_tools_session.dart';
+import 'package:wing/core/services/server_connection_status.dart';
 import 'package:wing/core/screens/administration/connection_brand_mark.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/server_connection_label.dart';
 import 'package:wing/core/widgets/studio_action_label.dart';
 import 'package:wing/core/widgets/compact_switch.dart';
 import 'package:wing/core/widgets/selection_viewport.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/widgets/workspace_picker.dart';
+import 'package:wing/core/widgets/workspace_profile_navigation.dart';
 
 import 'support/administration_fixture.dart';
 
@@ -1058,6 +1063,212 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Needs attention'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'AdminMessagingPlatformPage opened from profileConnectionsPage preserves profile switching and reloads the selected profile',
+      (tester) async {
+        final fixture = _MessagingConnectionsFixture();
+        final baseOverride = fixture.http.override!;
+        fixture.http.override = (method, path, query, body) async {
+          if (path == 'profiles') {
+            return {
+              'profiles': [
+                {'name': 'default', 'is_default': true, 'display_name': 'Default'},
+                {
+                  'name': 'client-work',
+                  'is_default': false,
+                  'display_name': 'client-work',
+                },
+              ],
+            };
+          }
+          if (path == 'credentials/pool') return {'providers': []};
+          if (path == 'config') {
+            return {
+              'auth': {'inherit_default_logins': true},
+            };
+          }
+          if (path == 'messaging/platforms' && method == 'GET') {
+            final profileName = query['profile'] ?? 'default';
+            return {
+              'platforms': [
+                {
+                  'id': 'api_server',
+                  'name': 'API server',
+                  'description': 'OpenAI-compatible HTTP API',
+                  'enabled': profileName == 'client-work',
+                  'configured': true,
+                  'gateway_running': true,
+                  'state': profileName == 'client-work'
+                      ? 'pending_restart'
+                      : 'disabled',
+                  'env_vars': [
+                    {
+                      'key': 'API_SERVER_PORT',
+                      'required': false,
+                      'is_set': true,
+                      'is_password': false,
+                      'redacted_value': profileName == 'client-work'
+                          ? '8643'
+                          : '8642',
+                      'value': null,
+                      'prompt': 'API server port',
+                    },
+                  ],
+                },
+              ],
+            };
+          }
+          return baseOverride(method, path, query, body);
+        };
+
+        final status = ServerConnectionStatus('Claw');
+        addTearDown(status.dispose);
+        final nav = WorkspaceProfileNavigation();
+        addTearDown(nav.dispose);
+        WorkspacePickerMode? requestedMode;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: ServerConnectionScope(
+              status: status,
+              profileNavigation: nav,
+              onPickWorkspace: (_, {required mode}) {
+                requestedMode = mode;
+                unawaited(nav.switchTo('client-work', () async => true));
+              },
+              child: StudioLoadingFrame(
+                child: profileConnectionsPage(
+                  fixture.http.server.profile('default'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open API server detail from Connections.
+        await tester.tap(
+          find.byKey(const ValueKey('connection-messaging:api_server')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(AdminMessagingPlatformPage), findsOneWidget);
+        expect(find.text('Claw / default'), findsOneWidget);
+        expect(find.text('Disabled'), findsOneWidget);
+
+        // Tap the header scope picker: it must include profiles (not connections-only).
+        await tester.tap(find.byKey(const ValueKey('workspace-picker-target')));
+        await tester.pumpAndSettle();
+        expect(requestedMode, WorkspacePickerMode.connectionAndProfile);
+
+        // After selecting client-work, the page rebuilds with client-work's session.
+        expect(find.text('Claw / client-work'), findsOneWidget);
+        expect(find.text('Restart needed'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'AdminMessagingPlatformPage honors is_password and reports when cleared keys remain set in Hermes server environment',
+      (tester) async {
+        final fixture = _MessagingConnectionsFixture();
+        final baseOverride = fixture.http.override!;
+        var clearPersistsInReadback = false;
+        List<dynamic>? lastClearEnv;
+        fixture.http.override = (method, path, query, body) async {
+          if (path == 'messaging/platforms' && method == 'GET') {
+            return {
+              'platforms': [
+                {
+                  'id': 'api_server',
+                  'name': 'API server',
+                  'enabled': false,
+                  'configured': true,
+                  'gateway_running': true,
+                  'state': 'disabled',
+                  'env_vars': [
+                    {
+                      'key': 'API_SERVER_PORT',
+                      'required': false,
+                      'is_set': !clearPersistsInReadback,
+                      'is_password': false,
+                      'redacted_value': clearPersistsInReadback ? null : '8642',
+                      'value': null,
+                      'prompt': 'API server port',
+                    },
+                    {
+                      'key': 'API_SERVER_KEY',
+                      'required': false,
+                      'is_set': !clearPersistsInReadback,
+                      'is_password': true,
+                      'redacted_value': clearPersistsInReadback
+                          ? null
+                          : 'abcd...1234',
+                      'value': null,
+                      'prompt': 'API server auth key',
+                    },
+                  ],
+                },
+              ],
+            };
+          }
+          if (path == 'messaging/platforms/api_server' && method == 'PUT') {
+            lastClearEnv = body?['clear_env'] as List<dynamic>?;
+            return {'ok': true, 'platform': 'api_server', 'hot_served': true};
+          }
+          return baseOverride(method, path, query, body);
+        };
+
+        final session = MessagingPlatformsSession(
+          fixture.http.server.profile('default'),
+        );
+        addTearDown(session.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: StudioLoadingFrame(
+              child: AdminMessagingPlatformPage(
+                session: session,
+                platformId: 'api_server',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Non-password port field omits obscure eye icon, while secret key shows it.
+        expect(find.byTooltip('Show API server port'), findsNothing);
+        expect(find.byTooltip('Show API server auth key'), findsOneWidget);
+
+        // Clear API server port -> server keeps reporting it set (e.g. default os.environ).
+        await tester.tap(find.byTooltip('Clear API server port'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Save changes'));
+        await tester.pumpAndSettle();
+
+        expect(lastClearEnv, ['API_SERVER_PORT']);
+        expect(
+          find.textContaining('Hermes still reports API server port set'),
+          findsOneWidget,
+        );
+
+        // When readback confirms removal, notice stays clean and trash icon disappears.
+        clearPersistsInReadback = true;
+        await tester.tap(find.byTooltip('Clear API server port'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Save changes'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Saved and applied to the running gateway.'),
+          findsOneWidget,
+        );
+        expect(find.byTooltip('Clear API server port'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

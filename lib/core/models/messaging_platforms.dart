@@ -35,15 +35,19 @@ final class MessagingEnvVar {
     final redacted = (json['redacted_value'] as String?)?.trim();
     final rawValue = json['value'] is String ? (json['value'] as String) : null;
     final lowerKey = key.toLowerCase();
-    final looksSecret =
-        json['secret'] == true ||
-        json['is_secret'] == true ||
-        (redacted != null && redacted.isNotEmpty) ||
-        lowerKey.contains('token') ||
-        lowerKey.contains('secret') ||
-        lowerKey.contains('password') ||
-        lowerKey.contains('api_key') ||
-        lowerKey.endsWith('_key');
+    final explicitPassword = json['is_password'];
+    final looksSecret = explicitPassword is bool
+        ? (explicitPassword ||
+              json['secret'] == true ||
+              json['is_secret'] == true)
+        : (json['secret'] == true ||
+              json['is_secret'] == true ||
+              (redacted != null && redacted.isNotEmpty) ||
+              lowerKey.contains('token') ||
+              lowerKey.contains('secret') ||
+              lowerKey.contains('password') ||
+              lowerKey.contains('api_key') ||
+              lowerKey.endsWith('_key'));
     return MessagingEnvVar(
       key: key,
       required: json['required'] == true,
