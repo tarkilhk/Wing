@@ -1359,14 +1359,6 @@ void main() {
           find.byKey(const ValueKey('connections-filter-providers')),
         );
         await tester.pumpAndSettle();
-      } else {
-        final addProvider = find.byKey(
-          const ValueKey('connections-empty-providers'),
-        );
-        await tester.ensureVisible(addProvider);
-        await tester.pumpAndSettle();
-        await tester.tap(addProvider);
-        await tester.pumpAndSettle();
       }
       await tester.ensureVisible(find.text('Google AI Ultra plan'));
       await tester.pumpAndSettle();
