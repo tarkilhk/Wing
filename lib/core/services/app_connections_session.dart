@@ -37,6 +37,7 @@ class AppConnectionsSession extends ChangeNotifier {
 
   String get scopeLabel => _profile.label;
   String get profileName => _profile.name;
+  AdministrationRepository get server => _profile.server;
 
   late AppConnectionsState _state;
   AppConnectionsState get state => _state;

@@ -10,6 +10,7 @@ import '../../models/operator_tools.dart';
 import '../../models/provider_device_sign_in.dart';
 import '../../models/provider_inventory.dart';
 import '../../services/app_connections_session.dart';
+import '../../services/connection_custom_icon_store.dart';
 import '../../services/messaging_platforms_session.dart';
 import '../../services/operator_tools_session.dart';
 import '../../services/provider_credential_edit_session.dart';
@@ -61,6 +62,7 @@ class AdminAppConnectionsPage extends StatefulWidget {
     this.now = DateTime.now,
     this.openBrowser = _launchCliLoginBrowser,
     this.readClipboard,
+    this.customIconStore,
   });
 
   final AppConnectionsSession Function() createSession;
@@ -95,6 +97,7 @@ class AdminAppConnectionsPage extends StatefulWidget {
   final Future<bool> Function(Uri url) openBrowser;
   final ValueChanged<String>? onOpenDraft;
   final Future<String?> Function()? readClipboard;
+  final ConnectionCustomIconStore? customIconStore;
 
   @override
   State<AdminAppConnectionsPage> createState() =>
@@ -103,6 +106,8 @@ class AdminAppConnectionsPage extends StatefulWidget {
 
 class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   late final AppConnectionsSession _session = widget.createSession();
+  ConnectionCustomIconStore get _iconStore =>
+      widget.customIconStore ?? ConnectionCustomIconStore.shared;
   MessagingPairingSession? _pairingSession;
   ProviderInventorySession? _serviceKeysSession;
   CredentialPoolSession? _poolSession;
@@ -125,6 +130,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
       },
     );
     unawaited(_session.load());
+    unawaited(_iconStore.refresh(_session.server));
     _loadPairingIfVisible();
     _initProviderExtras();
   }
@@ -479,9 +485,12 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _session,
-    builder: (context, _) {
+  Widget build(BuildContext context) => ConnectionCustomIconScope(
+    store: _iconStore,
+    server: _session.server,
+    child: ListenableBuilder(
+      listenable: _session,
+      builder: (context, _) {
       final state = _session.state;
       final keysSession = _serviceKeysSession;
       final onProviders = state.filter == AppConnectionsFilter.providers;
@@ -547,7 +556,10 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
               enabled: !(state.loading || keysLoading),
               label: 'Refreshing connections',
               onRefresh: () async {
-                final futures = <Future<void>>[_session.refresh()];
+                final futures = <Future<void>>[
+                  _session.refresh(),
+                  _iconStore.refresh(_session.server, force: true),
+                ];
                 if (_pairingSession case final pairing?
                     when state.filter == AppConnectionsFilter.messaging) {
                   futures.add(pairing.refresh());
@@ -661,6 +673,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
         ),
       );
     },
+    ),
   );
 
   Widget _buildSearchBar(
@@ -1799,7 +1812,9 @@ class _ToolKeyCard extends StatelessWidget {
             child: Row(
               children: [
                 ConnectionBrandMark(
-                  id: field.key,
+                  id: field.canonicalProviderSlug.isNotEmpty
+                      ? field.canonicalProviderSlug
+                      : field.key,
                   label: field.displayName,
                   size: 34,
                 ),
@@ -2250,7 +2265,9 @@ class _UnsetToolKeysDisclosure extends StatelessWidget {
               key: ValueKey('service-key-${fields[i].key}'),
               contentPadding: EdgeInsets.zero,
               leading: ConnectionBrandMark(
-                id: fields[i].key,
+                id: fields[i].canonicalProviderSlug.isNotEmpty
+                    ? fields[i].canonicalProviderSlug
+                    : fields[i].key,
                 label: fields[i].displayName,
                 size: 32,
               ),

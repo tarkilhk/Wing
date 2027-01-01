@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_form_actions.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
@@ -5,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/app_connections.dart';
 import '../../models/profile_connectors.dart';
+import '../../services/connection_custom_icon_store.dart';
 import '../../services/profile_connectors_session.dart';
 import '../../services/mcp_oauth.dart';
 import '../../services/mcp_setup.dart';
@@ -50,6 +53,7 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
   void initState() {
     super.initState();
     _session.refresh();
+    unawaited(ConnectionCustomIconStore.shared.refresh(_session.server));
   }
 
   @override
@@ -110,7 +114,10 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
   }
 
   @override
-  Widget build(BuildContext context) => AdminPage(
+  Widget build(BuildContext context) => ConnectionCustomIconScope(
+    store: ConnectionCustomIconStore.shared,
+    server: _session.server,
+    child: AdminPage(
     title: 'MCP connectors',
     scope: _session.scopeLabel,
     child: ReadRecovery(
@@ -220,6 +227,7 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
           );
         },
       ),
+    ),
     ),
   );
 
@@ -367,9 +375,12 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _session,
-    builder: (context, _) {
+  Widget build(BuildContext context) => ConnectionCustomIconScope(
+    store: ConnectionCustomIconStore.shared,
+    server: _session.server,
+    child: ListenableBuilder(
+      listenable: _session,
+      builder: (context, _) {
       final configuration = _configuration;
       if (configuration == null) {
         return AdminPage(
@@ -419,6 +430,38 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
           child: ListView(
             padding: const EdgeInsets.all(WingSpacing.lg),
             children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: WingSpacing.md),
+                child: Row(
+                  children: [
+                    ConnectionBrandMark(
+                      id: _name,
+                      label: _name,
+                      kind: AppConnectionKind.mcpServer,
+                      size: 46,
+                      tapToCustomize: true,
+                    ),
+                    const SizedBox(width: WingSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _name,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            configuration.transport,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: tokens.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               if (state.runtimeError case final error?)
                 AdminNotice.error(error),
               if (_testFailure case final failure?)
@@ -552,6 +595,7 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
         ),
       );
     },
+    ),
   );
 }
 

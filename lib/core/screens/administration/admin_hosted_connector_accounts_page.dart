@@ -6,6 +6,7 @@ import '../../models/app_connections.dart';
 import '../../models/hosted_connector_accounts.dart';
 import '../../theme/wing_theme.dart';
 import '../../services/administration_repository.dart';
+import '../../services/connection_custom_icon_store.dart';
 import '../../services/hosted_connector_accounts_session.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/selection_viewport.dart';
@@ -138,9 +139,12 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _session,
-    builder: (context, _) => AdminPage(
+  Widget build(BuildContext context) => ConnectionCustomIconScope(
+    store: ConnectionCustomIconStore.shared,
+    server: widget.profile.server,
+    child: ListenableBuilder(
+      listenable: _session,
+      builder: (context, _) => AdminPage(
       title: 'Connected apps',
       scope: _session.scopeLabel,
       actions: [
@@ -245,6 +249,7 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
                     label: connector.name,
                     kind: AppConnectionKind.hostedApp,
                     size: 30,
+                    tapToCustomize: true,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -325,6 +330,7 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
           ),
         ),
       ),
+    ),
     ),
   );
 }

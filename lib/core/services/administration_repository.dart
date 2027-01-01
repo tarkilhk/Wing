@@ -7,6 +7,7 @@ import '../models/provider_inventory.dart';
 import '../models/subscription_quota.dart';
 import 'installed_wing_client_identity.dart';
 import 'profile_model_catalog.dart';
+import 'connection_custom_icon_store.dart';
 import 'connector_inventory.dart';
 import 'models_dev_pricing.dart';
 import 'usage_analytics.dart';
@@ -85,7 +86,7 @@ enum ProfileHealthMutation { providerAccess, modelSelection, toolSetup }
 
 /// One connection, independent of the currently selected workspace.
 /// Profile views capture an explicit canonical scope.
-class AdministrationRepository {
+class AdministrationRepository implements ConnectionIconServer {
   final _profileMutationListeners =
       <void Function(String profile, Set<ProfileHealthMutation> domains)>[];
   final _providerAccessListeners =
@@ -214,14 +215,17 @@ class AdministrationRepository {
 
   final ApiPricingRead? _apiPricing;
   final String connectionId;
+  @override
   final String connectionIdentity;
   final String connectionLabel;
+  @override
   final AdministrationRequest request;
   final AdministrationSettingsWrite _settingsWrite;
   final AdministrationMutation ownedMutation;
   final ProfileGateway Function(String name) gateway;
   final ProviderConsoleCommand? providerCommand;
   final Future<BotDisplayClient> Function(String ticket)? displayConnect;
+  @override
   final AdministrationBinaryDownload? downloadBytes;
   final AdministrationMultipartUpload? uploadMultipart;
   final void Function() _close;

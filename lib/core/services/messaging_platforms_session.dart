@@ -13,6 +13,7 @@ class MessagingPlatformsSession extends ChangeNotifier {
   }
 
   final ProfileAdministration _profile;
+  AdministrationRepository get server => _profile.server;
 
   MessagingPlatformsSnapshot? _snapshot;
   bool _loading = false;

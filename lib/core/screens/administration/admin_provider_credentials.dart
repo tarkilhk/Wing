@@ -10,6 +10,7 @@ import '../../models/app_connections.dart';
 import '../../models/provider_device_sign_in.dart';
 import '../../models/provider_inventory.dart';
 import '../../services/administration_repository.dart';
+import '../../services/connection_custom_icon_store.dart';
 import '../../services/oauth_loopback.dart';
 import '../../services/operator_tools_session.dart';
 import '../../services/provider_credential_edit_session.dart';
@@ -60,7 +61,10 @@ class _AdminServiceKeyCatalogState extends State<AdminServiceKeyCatalog> {
   @override
   Widget build(BuildContext context) {
     final tokens = WingTokens.of(context);
-    return AdminPage(
+    return ConnectionCustomIconScope(
+      store: ConnectionCustomIconStore.shared,
+      server: session.profile.server,
+      child: AdminPage(
       title: 'Add service key',
       scope: session.profile.label,
       child: ProviderInventoryBody(
@@ -146,6 +150,7 @@ class _AdminServiceKeyCatalogState extends State<AdminServiceKeyCatalog> {
           ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -481,10 +486,13 @@ class _CredentialEditorState extends State<_CredentialEditor> {
             _close();
           }
         },
-        child: AdminPage(
-          title: widget.field.label,
-          scope: session.profile.label,
-          child: SafeArea(
+        child: ConnectionCustomIconScope(
+          store: ConnectionCustomIconStore.shared,
+          server: session.profile.server,
+          child: AdminPage(
+            title: widget.field.label,
+            scope: session.profile.label,
+            child: SafeArea(
             top: false,
             child: Padding(
               padding: const EdgeInsets.all(WingSpacing.lg),
@@ -541,6 +549,7 @@ class _CredentialEditorState extends State<_CredentialEditor> {
                                             ? AppConnectionKind.provider
                                             : null,
                                         size: 38,
+                                        tapToCustomize: true,
                                       ),
                                       const SizedBox(width: WingSpacing.md),
                                       Expanded(
@@ -782,6 +791,7 @@ class _CredentialEditorState extends State<_CredentialEditor> {
               ),
             ),
           ),
+        ),
         ),
       );
     },

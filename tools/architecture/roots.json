@@ -6677,6 +6677,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/services/connection_custom_icon_store.dart",
+      "area": "lib",
+      "provenance": "task-authored"
+    },
+    {
       "path": "lib/core/services/connection_diagnostics.dart",
       "area": "lib",
       "provenance": "tracked"

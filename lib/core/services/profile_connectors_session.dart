@@ -18,6 +18,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
     _profile.server.connectorInventory.addListener(_emit);
   }
   final ProfileAdministration _profile;
+  AdministrationRepository get server => _profile.server;
   String get profileName => _profile.name;
   String get scopeLabel => _profile.label;
   List<ProfileConnector> _connectors = const [];

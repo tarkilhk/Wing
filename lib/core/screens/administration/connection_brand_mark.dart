@@ -1,10 +1,272 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../models/app_connections.dart';
+import '../../services/administration_repository.dart';
+import '../../services/connection_custom_icon_store.dart';
 import '../../theme/wing_theme.dart';
+import '../../widgets/studio_error.dart';
 import 'connection_brand_vectors.dart';
 
 export 'connection_brand_vectors.dart' show BrandVectorSpec, kBrandVectorSpecs;
+
+/// Provides the host-scoped [ConnectionCustomIconStore] and active
+/// [AdministrationRepository] to descendant [ConnectionBrandMark] widgets so
+/// uploaded custom icons render live everywhere and can be customized cleanly.
+class ConnectionCustomIconScope extends InheritedWidget {
+  const ConnectionCustomIconScope({
+    super.key,
+    required this.store,
+    required this.server,
+    required super.child,
+  });
+
+  final ConnectionCustomIconStore store;
+  final AdministrationRepository server;
+
+  static ConnectionCustomIconScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ConnectionCustomIconScope>();
+
+  @override
+  bool updateShouldNotify(ConnectionCustomIconScope oldWidget) =>
+      !identical(store, oldWidget.store) ||
+      !identical(server, oldWidget.server);
+}
+
+/// Opens a compact bottom sheet to upload, replace, or reset a cross-device
+/// custom icon for [id] via the Wing Companion plugin.
+Future<void> showConnectionCustomIconSheet(
+  BuildContext context, {
+  required ConnectionCustomIconStore store,
+  required AdministrationRepository server,
+  required String id,
+  String? label,
+  AppConnectionKind? kind,
+  AppConnectionItem? hostedItem,
+}) => showModalBottomSheet<void>(
+  context: context,
+  useSafeArea: true,
+  isScrollControlled: true,
+  builder: (_) => ConnectionCustomIconScope(
+    store: store,
+    server: server,
+    child: _ConnectionCustomIconSheet(
+      store: store,
+      server: server,
+      id: id,
+      label: label,
+      kind: kind,
+      hostedItem: hostedItem,
+    ),
+  ),
+);
+
+class _ConnectionCustomIconSheet extends StatefulWidget {
+  const _ConnectionCustomIconSheet({
+    required this.store,
+    required this.server,
+    required this.id,
+    this.label,
+    this.kind,
+    this.hostedItem,
+  });
+
+  final ConnectionCustomIconStore store;
+  final AdministrationRepository server;
+  final String id;
+  final String? label;
+  final AppConnectionKind? kind;
+  final AppConnectionItem? hostedItem;
+
+  @override
+  State<_ConnectionCustomIconSheet> createState() =>
+      _ConnectionCustomIconSheetState();
+}
+
+class _ConnectionCustomIconSheetState
+    extends State<_ConnectionCustomIconSheet> {
+  String? _localError;
+
+  String get _hostId => widget.server.connectionIdentity;
+  String get _displayName {
+    final trimmed = widget.label?.trim() ?? '';
+    return trimmed.isNotEmpty ? trimmed : widget.id;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.clearError(_hostId, widget.id);
+    if (widget.store.pluginSupportedFor(_hostId) == null) {
+      unawaited(widget.store.refresh(widget.server));
+    }
+  }
+
+  Future<void> _pickAndUpload() async {
+    if (widget.store.isBusy(_hostId, widget.id)) return;
+    setState(() => _localError = null);
+    try {
+      final rawBytes = await widget.store.pickImage();
+      if (rawBytes == null || !mounted) return;
+      final ok = await widget.store.upload(widget.server, widget.id, rawBytes);
+      if (ok && mounted) {
+        Navigator.of(context).pop();
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _localError = error is StateError && error.message.trim().isNotEmpty
+            ? error.message.trim()
+            : 'Choose a valid PNG, JPEG, or WebP image.';
+      });
+    }
+  }
+
+  Future<void> _remove() async {
+    if (widget.store.isBusy(_hostId, widget.id)) return;
+    setState(() => _localError = null);
+    final ok = await widget.store.remove(widget.server, widget.id);
+    if (ok && mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final busy = widget.store.isBusy(_hostId, widget.id);
+        final hasCustom = widget.store.hasCustomIcon(_hostId, widget.id);
+        final supported = widget.store.pluginSupportedFor(_hostId);
+        final error = _localError ?? widget.store.errorFor(_hostId, widget.id);
+
+        return PopScope(
+          canPop: !busy,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              WingSpacing.lg,
+              WingSpacing.md,
+              WingSpacing.lg,
+              WingSpacing.lg,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: WingSpacing.md),
+                    decoration: BoxDecoration(
+                      color: tokens.border,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ConnectionBrandMark(
+                      id: widget.id,
+                      label: widget.label,
+                      kind: widget.kind,
+                      hostedItem: widget.hostedItem,
+                      size: 56,
+                      allowCustomize: false,
+                    ),
+                    const SizedBox(width: WingSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '$_displayName icon',
+                            style: theme.textTheme.titleMedium,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            supported == false
+                                ? 'Install or update the Wing Companion plugin on this server to sync custom icons across devices.'
+                                : 'Resized on-device and synced across your devices via Wing Companion.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: tokens.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (busy) ...[
+                  const SizedBox(height: WingSpacing.md),
+                  Semantics(
+                    liveRegion: true,
+                    label: 'Updating icon',
+                    child: const LinearProgressIndicator(
+                      key: ValueKey('custom-icon-busy-indicator'),
+                      minHeight: 2,
+                    ),
+                  ),
+                ],
+                if (error != null) ...[
+                  const SizedBox(height: WingSpacing.md),
+                  StudioError(error),
+                ],
+                const SizedBox(height: WingSpacing.lg),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (hasCustom) ...[
+                      StudioButtonPress(
+                        child: IconButton.outlined(
+                          key: const ValueKey('custom-icon-reset-button'),
+                          tooltip: 'Reset to default icon',
+                          onPressed: busy ? null : _remove,
+                          icon: const Icon(Icons.restore_outlined),
+                        ),
+                      ),
+                      const SizedBox(width: WingSpacing.sm),
+                    ],
+                    StudioButtonPress(
+                      child: IconButton.outlined(
+                        key: const ValueKey('custom-icon-close-button'),
+                        tooltip: 'Close',
+                        onPressed: busy
+                            ? null
+                            : () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
+                    const SizedBox(width: WingSpacing.sm),
+                    StudioButtonPress(
+                      child: IconButton.filled(
+                        key: const ValueKey('custom-icon-upload-button'),
+                        tooltip: hasCustom
+                            ? 'Replace custom icon'
+                            : 'Upload custom icon',
+                        onPressed: busy || supported == false
+                            ? null
+                            : _pickAndUpload,
+                        icon: const Icon(Icons.add_photo_alternate_outlined),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
 
 /// The 9 × 3 sheet is rendered from the public Hermes connector catalog.
 /// The sheet contains only artwork. It is never used to infer availability.
@@ -979,10 +1241,8 @@ String? _resolveSingleBrandKey(String rawId) {
 }
 
 /// Renders a real official brand vector mark inside a styled Studio badge,
-/// or uses Wing's bundled `assets/connections/catalog.png` for cataloged hosted
-/// apps (falling back to the 640+ brand SVG registry and a deterministic
-/// brand monogram badge so no service ever renders with an empty or mismatched
-/// icon).
+/// a user-uploaded custom icon from Wing Companion when configured, or Wing's
+/// bundled `assets/connections/catalog.png` for cataloged hosted apps.
 class ConnectionBrandMark extends StatelessWidget {
   const ConnectionBrandMark({
     super.key,
@@ -991,6 +1251,8 @@ class ConnectionBrandMark extends StatelessWidget {
     this.kind,
     this.hostedItem,
     this.size = 38,
+    this.allowCustomize = true,
+    this.tapToCustomize = false,
   });
 
   /// Canonical slug, provider ID, platform ID, or env key (e.g. `openai-api`,
@@ -1004,10 +1266,20 @@ class ConnectionBrandMark extends StatelessWidget {
   final AppConnectionItem? hostedItem;
   final double size;
 
+  /// Allows long-pressing the badge to open the custom icon picker when a
+  /// [ConnectionCustomIconScope] is present and [size] >= 28.
+  final bool allowCustomize;
+
+  /// Allows tapping the badge directly (with a subtle edit indicator when the
+  /// plugin is available) on detail headers.
+  final bool tapToCustomize;
+
   factory ConnectionBrandMark.fromItem(
     AppConnectionItem item, {
     Key? key,
     double size = 38,
+    bool allowCustomize = true,
+    bool tapToCustomize = false,
   }) => ConnectionBrandMark(
     key: key,
     id: item.targetId,
@@ -1015,10 +1287,132 @@ class ConnectionBrandMark extends StatelessWidget {
     kind: item.kind,
     hostedItem: item.kind == AppConnectionKind.hostedApp ? item : null,
     size: size,
+    allowCustomize: allowCustomize,
+    tapToCustomize: tapToCustomize,
   );
 
   @override
   Widget build(BuildContext context) {
+    final customScope = ConnectionCustomIconScope.maybeOf(context);
+    if (customScope == null) {
+      return _buildDefaultMark(context);
+    }
+
+    return ListenableBuilder(
+      listenable: customScope.store,
+      builder: (context, _) {
+        final hostId = customScope.server.connectionIdentity;
+        final customBytes =
+            customScope.store.bytesFor(hostId, id) ??
+            (label != null
+                ? customScope.store.bytesFor(hostId, label!)
+                : null);
+
+        final tokens = WingTokens.of(context);
+        final radius = BorderRadius.circular(size * 0.27);
+        final Widget visual = customBytes != null && customBytes.isNotEmpty
+            ? ExcludeSemantics(
+                child: Container(
+                  key: ValueKey('custom-brand-icon-$id'),
+                  width: size,
+                  height: size,
+                  decoration: BoxDecoration(
+                    borderRadius: radius,
+                    border: Border.all(color: tokens.border),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Image.memory(
+                    customBytes,
+                    width: size,
+                    height: size,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, _, _) => _buildDefaultMark(context),
+                  ),
+                ),
+              )
+            : _buildDefaultMark(context);
+
+        final canInteract =
+            allowCustomize &&
+            size >= 28 &&
+            normalizeConnectionIconSlug(id) != null;
+        if (!canInteract) return visual;
+
+        void openSheet() => unawaited(
+          showConnectionCustomIconSheet(
+            context,
+            store: customScope.store,
+            server: customScope.server,
+            id: id,
+            label: label,
+            kind: kind,
+            hostedItem: hostedItem,
+          ),
+        );
+
+        final showEditPip =
+            tapToCustomize &&
+            customScope.store.pluginSupportedFor(hostId) != false;
+        final decorated = showEditPip
+            ? Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  visual,
+                  PositionedDirectional(
+                    end: -3,
+                    bottom: -3,
+                    child: ExcludeSemantics(
+                      child: Container(
+                        width: (size * 0.40).clamp(14.0, 20.0),
+                        height: (size * 0.40).clamp(14.0, 20.0),
+                        decoration: BoxDecoration(
+                          color: tokens.surface,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: tokens.border),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          Icons.edit_outlined,
+                          size: (size * 0.24).clamp(9.0, 12.0),
+                          color: tokens.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            : visual;
+
+        if (tapToCustomize) {
+          final display = (label?.trim().isNotEmpty ?? false)
+              ? label!.trim()
+              : id;
+          return Tooltip(
+            message: 'Customize $display icon',
+            child: Semantics(
+              button: true,
+              label: 'Customize $display icon',
+              child: InkWell(
+                borderRadius: radius,
+                onTap: openSheet,
+                onLongPress: openSheet,
+                child: decorated,
+              ),
+            ),
+          );
+        }
+
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onLongPress: openSheet,
+          child: decorated,
+        );
+      },
+    );
+  }
+
+  Widget _buildDefaultMark(BuildContext context) {
     // Use Wing's full-color sprite sheet for cataloged hosted apps; for any
     // hosted app not in `catalog.png`, fall through to our offline SVG registry.
     if (hostedItem != null &&

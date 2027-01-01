@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/app_connections.dart';
 import '../../models/messaging_platforms.dart';
+import '../../services/connection_custom_icon_store.dart';
 import '../../services/messaging_platforms_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/compact_switch.dart';
@@ -220,9 +221,12 @@ class _AdminMessagingPlatformPageState
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.session,
-    builder: (context, _) {
+  Widget build(BuildContext context) => ConnectionCustomIconScope(
+    store: ConnectionCustomIconStore.shared,
+    server: widget.session.server,
+    child: ListenableBuilder(
+      listenable: widget.session,
+      builder: (context, _) {
       final platform = widget.session.platformById(widget.platformId);
       final tokens = WingTokens.of(context);
       final testResult = widget.session.testResultFor(widget.platformId);
@@ -365,6 +369,7 @@ class _AdminMessagingPlatformPageState
                             label: platform.name,
                             kind: AppConnectionKind.messaging,
                             size: 36,
+                            tapToCustomize: true,
                           ),
                           title: Text(
                             platform.statusLabel,
@@ -457,6 +462,7 @@ class _AdminMessagingPlatformPageState
         ),
       );
     },
+    ),
   );
 }
 

@@ -264,7 +264,12 @@ final class ProfileInventory {
     // model and tool summaries behind the much slower messaging response.
     await Future.wait([providers._pending, connectors._pending].nonNulls);
     if (!_profile.server._closing && (stillActive == null || stillActive())) {
-      await Future.wait([model.load(), skills.load(), tools.load()]);
+      await Future.wait([
+        model.load(),
+        skills.load(),
+        tools.load(),
+        ConnectionCustomIconStore.shared.refresh(_profile.server),
+      ]);
     }
     await connections;
   }

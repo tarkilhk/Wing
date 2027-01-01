@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/services/administration_repository.dart';
@@ -14,6 +17,8 @@ import 'package:wing/core/models/provider_inventory.dart';
 import 'package:wing/core/screens/administration/admin_app_connections_page.dart';
 import 'package:wing/core/screens/administration/connection_brand_mark.dart';
 import 'package:wing/core/services/app_connections_session.dart';
+import 'package:wing/core/services/connection_custom_icon_store.dart';
+import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/operator_tools_session.dart';
 import 'package:wing/core/services/provider_credential_edit_session.dart';
 import 'package:wing/core/services/provider_inventory_session.dart';
@@ -2096,6 +2101,282 @@ void main() {
       expect(find.text('AC'), findsOneWidget);
       expect(find.byIcon(Icons.alt_route_rounded), findsOneWidget);
       expect(find.byIcon(Icons.key_outlined), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'ConnectionCustomIconStore syncs manifest, uses disk cache, uploads, removes, and degrades on 404',
+    () async {
+      expect(normalizeConnectionIconSlug('Cellar Door'), 'cellar-door');
+      expect(normalizeConnectionIconSlug('OPENAI_API_KEY'), 'openai_api_key');
+      expect(normalizeConnectionIconSlug('   ...  '), isNull);
+
+      final samplePng = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      );
+      final tempDir = await Directory.systemTemp.createTemp(
+        'wing_custom_icon_test_',
+      );
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final diskCache = ConnectionIconDiskCache(
+        directoryProvider: () async => tempDir,
+      );
+      var downloads = 0;
+      var pluginInstalled = true;
+      final storedIcons = <String, ({String hash, Uint8List bytes})>{
+        'cellar-door': (hash: 'hash_v1', bytes: samplePng),
+      };
+
+      final server = AdministrationRepository(
+        connectionId: 'conn-1',
+        connectionIdentity: 'https://hermes.example.test',
+        connectionLabel: 'Claw',
+        request: (method, path, query, body) async {
+          if (!pluginInstalled &&
+              path.startsWith('plugins/wing/connection-icons/v1')) {
+            throw DashboardHttpException(404, path);
+          }
+          if (method == 'GET' && path == 'plugins/wing/connection-icons/v1') {
+            return {
+              'icons': {
+                for (final e in storedIcons.entries)
+                  e.key: {
+                    'hash': e.value.hash,
+                    'content_type': 'image/png',
+                    'bytes': e.value.bytes.length,
+                  },
+              },
+            };
+          }
+          if (method == 'PUT' &&
+              path.startsWith('plugins/wing/connection-icons/v1/')) {
+            final slug = Uri.decodeComponent(path.split('/').last);
+            final bytes = base64Decode(body!['data_base64'] as String);
+            storedIcons[slug] = (hash: 'hash_v2', bytes: bytes);
+            return {
+              'slug': slug,
+              'hash': 'hash_v2',
+              'content_type': body['content_type'],
+              'bytes': bytes.length,
+            };
+          }
+          if (method == 'DELETE' &&
+              path.startsWith('plugins/wing/connection-icons/v1/')) {
+            final slug = Uri.decodeComponent(path.split('/').last);
+            final removed = storedIcons.remove(slug) != null;
+            return {'slug': slug, 'deleted': removed};
+          }
+          throw StateError('Unexpected $method $path');
+        },
+        settingsWrite: (_, _, _, _) async => const {},
+        ownedMutation: (_, _, _, _, _, _) async => const {},
+        gateway: (_) => throw UnimplementedError(),
+        downloadBytes: (path, query) async {
+          downloads++;
+          final slug = Uri.decodeComponent(path.split('/').last);
+          final entry = storedIcons[slug]!;
+          return (bytes: entry.bytes, contentDisposition: null);
+        },
+      );
+      addTearDown(server.close);
+
+      final store = ConnectionCustomIconStore(
+        diskCache: diskCache,
+        prepareImage: (raw) async => (contentType: 'image/png', bytes: raw),
+      );
+
+      // 1) Initial refresh downloads once and writes to disk cache.
+      await store.refresh(server, force: true);
+      expect(store.pluginSupportedFor(server.connectionIdentity), isTrue);
+      expect(downloads, 1);
+      expect(store.bytesFor(server.connectionIdentity, 'cellar-door'), samplePng);
+
+      // Wait briefly for async best-effort disk write, then verify a fresh store
+      // hydrates from disk cache with 0 network downloads.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final secondStore = ConnectionCustomIconStore(
+        diskCache: diskCache,
+        prepareImage: (raw) async => (contentType: 'image/png', bytes: raw),
+      );
+      await secondStore.refresh(server, force: true);
+      expect(downloads, 1);
+      expect(
+        secondStore.bytesFor(server.connectionIdentity, 'cellar-door'),
+        samplePng,
+      );
+
+      // 2) Failed replacement download retries cleanly on next refresh instead of retaining stale hash.
+      var failNextDownload = true;
+      final replacementPng = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8AARAwMjDAGACgBA/9R2S/LAAAAAElFTkSuQmCC',
+      );
+      storedIcons['cellar-door'] = (hash: 'hash_v2_new', bytes: replacementPng);
+      final retryServer = AdministrationRepository(
+        connectionId: 'conn-1',
+        connectionIdentity: 'https://hermes.example.test',
+        connectionLabel: 'Claw',
+        request: server.request,
+        settingsWrite: (_, _, _, _) async => const {},
+        ownedMutation: (_, _, _, _, _, _) async => const {},
+        gateway: (_) => throw UnimplementedError(),
+        downloadBytes: (path, query) async {
+          if (failNextDownload) {
+            failNextDownload = false;
+            throw StateError('transient download failure');
+          }
+          return (bytes: replacementPng, contentDisposition: null);
+        },
+      );
+      addTearDown(retryServer.close);
+      await store.refresh(retryServer, force: true);
+      expect(store.bytesFor(server.connectionIdentity, 'cellar-door'), samplePng);
+      await store.refresh(retryServer, force: true);
+      expect(
+        store.bytesFor(server.connectionIdentity, 'cellar-door'),
+        replacementPng,
+      );
+
+      // 3) Upload and remove update store immediately.
+      expect(await store.upload(server, 'my-mcp', samplePng), isTrue);
+      expect(store.hasCustomIcon(server.connectionIdentity, 'my-mcp'), isTrue);
+      expect(await store.remove(server, 'my-mcp'), isTrue);
+      expect(store.hasCustomIcon(server.connectionIdentity, 'my-mcp'), isFalse);
+
+      // 3) Vanilla Hermes without plugin (404) degrades quietly.
+      pluginInstalled = false;
+      final vanillaStore = ConnectionCustomIconStore(diskCache: diskCache);
+      await vanillaStore.refresh(server, force: true);
+      expect(
+        vanillaStore.pluginSupportedFor(server.connectionIdentity),
+        isFalse,
+      );
+    },
+  );
+
+  testWidgets(
+    'Long-pressing a connection icon opens the custom icon sheet to upload and reset live',
+    (tester) async {
+      final samplePng = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      );
+      final stored = <String, Uint8List>{};
+      final uploadGate = Completer<void>();
+      final deleteGate = Completer<void>();
+      final server = AdministrationRepository(
+        connectionId: 'conn-ui',
+        connectionIdentity: 'https://hermes-ui.example.test',
+        connectionLabel: 'Claw',
+        request: (method, path, query, body) async {
+          if (method == 'GET' && path == 'plugins/wing/connection-icons/v1') {
+            return {'icons': <String, dynamic>{}};
+          }
+          if (method == 'PUT' &&
+              path == 'plugins/wing/connection-icons/v1/cellar-door') {
+            await uploadGate.future;
+            final bytes = base64Decode(body!['data_base64'] as String);
+            stored['cellar-door'] = bytes;
+            return {
+              'slug': 'cellar-door',
+              'hash': 'abc123',
+              'content_type': 'image/png',
+              'bytes': bytes.length,
+            };
+          }
+          if (method == 'DELETE' &&
+              path == 'plugins/wing/connection-icons/v1/cellar-door') {
+            await deleteGate.future;
+            stored.remove('cellar-door');
+            return {'slug': 'cellar-door', 'deleted': true};
+          }
+          return const {};
+        },
+        settingsWrite: (_, _, _, _) async => const {},
+        ownedMutation: (_, _, _, _, _, _) async => const {},
+        gateway: (_) => throw UnimplementedError(),
+      );
+      addTearDown(server.close);
+
+      final store = ConnectionCustomIconStore(
+        pickImage: () async => samplePng,
+        prepareImage: (raw) async => (contentType: 'image/png', bytes: raw),
+      );
+      await store.refresh(server, force: true);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: ConnectionCustomIconScope(
+            store: store,
+            server: server,
+            child: const Scaffold(
+              body: Center(
+                child: ConnectionBrandMark(
+                  id: 'cellar-door',
+                  label: 'Cellar Door',
+                  kind: AppConnectionKind.mcpServer,
+                  size: 44,
+                  tapToCustomize: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Initially shows deterministic monogram CD (no built-in vector for cellar-door).
+      expect(find.text('CD'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('custom-brand-icon-cellar-door')),
+        findsNothing,
+      );
+
+      // Tap icon badge -> opens custom icon sheet -> upload held to verify busy frame!
+      await tester.tap(find.byTooltip('Customize Cellar Door icon'));
+      await tester.pumpAndSettle();
+      expect(find.text('Cellar Door icon'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('custom-icon-upload-button')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      // Modal must stay open and show busy loading slot without throwing!
+      expect(find.text('Cellar Door icon'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      uploadGate.complete();
+      await tester.pumpAndSettle();
+
+      // Sheet closes on success and live badge now displays the uploaded image.
+      expect(find.text('Cellar Door icon'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('custom-brand-icon-cellar-door')),
+        findsOneWidget,
+      );
+      expect(stored.containsKey('cellar-door'), isTrue);
+
+      // Reopen sheet and tap Reset to default icon (held to verify busy frame) -> reverts cleanly.
+      await tester.tap(find.byTooltip('Customize Cellar Door icon'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('custom-icon-reset-button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Cellar Door icon'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      deleteGate.complete();
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('custom-brand-icon-cellar-door')),
+        findsNothing,
+      );
+      expect(find.text('CD'), findsOneWidget);
+      expect(stored.containsKey('cellar-door'), isFalse);
       expect(tester.takeException(), isNull);
     },
   );
