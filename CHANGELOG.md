@@ -13,7 +13,7 @@ command approvals, a step-by-step live Focus Stage, and a cleaner Connections
 screen with 642 official icons, custom connection icons, and paste-first API
 key setup.
 
-[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2-1.html#shortcuts) · [Browse all 137 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
+[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2-1.html#shortcuts) · [Browse all 138 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ### Before you update
 
@@ -75,7 +75,7 @@ key setup.
   now shows the active model family's brand icon (falling back to the provider
   mark or a chip icon). Tap the reasoning badge beside it to open a curved arc
   with every level offered by the selected model, or press and drag along the
-  arc with live badge preview and release-to-cancel past the top.
+  arc with live badge preview and pull-away cancel.
 - **Queue jumping, goals, and persistent reasoning.** Tap a queued message to
   **Interrupt and run next** while keeping its original attachments and quote.
   Stale steer errors clear when you resend, edit a draft, or switch chats.

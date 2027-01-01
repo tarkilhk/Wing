@@ -1324,7 +1324,7 @@ void main() {
     final observation = catalog.choices.first;
     final controller = TextEditingController();
     final focusNode = FocusNode();
-    final effort = ValueNotifier<String>('low');
+    final effort = ValueNotifier<String>('none');
     addTearDown(() {
       controller.dispose();
       focusNode.dispose();
@@ -1452,22 +1452,26 @@ void main() {
       if (stillPath == null) frameIndex++;
     }
 
-    // 1. Resting composer showing model brand icon + Low reasoning badge (0.45s)
-    for (var i = 0; i < 9; i++) {
+    // 1. Brief resting composer showing model brand icon + reasoning badge (0.20s)
+    for (var i = 0; i < 4; i++) {
       await snap();
       await tester.pump(const Duration(milliseconds: 50));
     }
 
-    // 2. Press & hold reasoning badge so the curved arc blooms open (0.65s)
+    // 2. Press & hold reasoning badge so the curved arc blooms open
     final control = find.byKey(const Key('composer-reasoning-control'));
     final held = await tester.startGesture(tester.getCenter(control));
-    for (var i = 0; i < 13; i++) {
+    // Hold through long-press threshold (~500ms) while capturing bloom frames.
+    await tester.pump(const Duration(milliseconds: 450));
+    for (var i = 0; i < 7; i++) {
       await tester.pump(const Duration(milliseconds: 50));
       await snap();
     }
 
-    // 3. Scrub smoothly along the curved arc from Low through Persistent
+    // 3. Sweep smoothly along all 9 curved arc landmarks: Off -> Persist
     const sequence = [
+      'none',
+      'minimal',
       'low',
       'medium',
       'high',
@@ -1481,11 +1485,14 @@ void main() {
         tester.getCenter(find.byKey(Key('composer-reasoning-choice-$level'))),
     ];
 
-    // Glide from the anchor to the first landmark, then step along the arc.
-    var cursor = tester.getCenter(control);
-    for (var s = 0; s < landmarks.length; s++) {
+    var cursor = landmarks.first;
+    await held.moveTo(cursor);
+    await tester.pump(const Duration(milliseconds: 50));
+    await snap();
+
+    for (var s = 1; s < landmarks.length; s++) {
       final target = landmarks[s];
-      final steps = s == 0 ? 5 : 6;
+      final steps = 4;
       for (var k = 1; k <= steps; k++) {
         final t = k / steps;
         final pos = Offset.lerp(cursor, target, t)!;
@@ -1494,12 +1501,19 @@ void main() {
         await snap();
       }
       cursor = target;
-      final dwell = (sequence[s] == 'ultra' || sequence[s] == 'max') ? 7 : 4;
+      final level = sequence[s];
+      final dwell = switch (level) {
+        'ultra' => 11,
+        'max' => 8,
+        'persistent' => 9,
+        'high' => 5,
+        _ => 3,
+      };
       for (var d = 0; d < dwell; d++) {
         await tester.pump(const Duration(milliseconds: 50));
         await snap();
-        if (sequence[s] == 'ultra' && d == 4) {
-          // Capture crisp 2x still poster at the peak Ultra rainbow arc.
+        if (level == 'ultra' && d == 6) {
+          // Capture crisp 2x still poster at the peak Ultra rainbow surge.
           await snap(
             pixelRatio: 2,
             stillPath: 'website/assets/screenshots/thinking-dial-dark.png',
@@ -1508,7 +1522,7 @@ void main() {
       }
     }
 
-    // 4. Release on Persistent and watch the arc settle into the updated badge
+    // 4. Release on Persistent and let the arc close into the updated badge (0.70s)
     await held.up();
     for (var i = 0; i < 14; i++) {
       await tester.pump(const Duration(milliseconds: 50));

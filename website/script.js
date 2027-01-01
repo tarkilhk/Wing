@@ -183,9 +183,6 @@ for (const demo of document.querySelectorAll('[data-ripple-demo]')) {
   const image = demo.querySelector('img');
   const replay = demo.querySelector('[data-ripple-replay]');
   const error = demo.querySelector('.ripple-error');
-  const gifAsset = demo.dataset.demoGif || 'assets/screenshots/recents-arrival-dark.gif';
-  const durationMs = Number(demo.dataset.demoDuration) || 4550;
-  const demoLabel = demo.dataset.demoLabel || 'reply ripple animation';
   let timer;
   let retireLoad = () => {};
   let sequence = 0;
@@ -199,7 +196,7 @@ for (const demo of document.querySelectorAll('[data-ripple-demo]')) {
     replay.disabled = false;
     replay.hidden = reducedMotion.matches;
     error.hidden = !failed;
-    replay.setAttribute('aria-label', failed ? `Retry ${demoLabel}` : `Replay ${demoLabel}`);
+    replay.setAttribute('aria-label', failed ? 'Retry reply ripple animation' : 'Replay reply ripple animation');
     replay.title = replay.getAttribute('aria-label');
   }
 
@@ -209,9 +206,9 @@ for (const demo of document.querySelectorAll('[data-ripple-demo]')) {
     error.hidden = true;
     demo.setAttribute('aria-busy', 'true');
     replay.disabled = true;
-    replay.setAttribute('aria-label', `Playing ${demoLabel}`);
-    replay.title = `Playing ${demoLabel}`;
-    const url = new URL(gifAsset, document.baseURI);
+    replay.setAttribute('aria-label', 'Playing reply ripple animation');
+    replay.title = 'Playing reply ripple animation';
+    const url = new URL('assets/screenshots/recents-arrival-dark.gif', document.baseURI);
     url.searchParams.set('play', String(++sequence));
     const preload = new Image();
     const ready = () => { source.srcset = url.href; };
@@ -219,7 +216,7 @@ for (const demo of document.querySelectorAll('[data-ripple-demo]')) {
       if (image.currentSrc !== url.href) return;
       retireLoad();
       clearTimeout(timer);
-      timer = setTimeout(() => stop(), durationMs);
+      timer = setTimeout(() => stop(), 4550);
     };
     const failed = () => stop(true);
     image.addEventListener('load', loaded);
