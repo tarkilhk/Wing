@@ -89,6 +89,12 @@ while other sources are loading.
 Tap a provider in **All** or **Providers** to open its account or API-key editor
 directly (including collapsible per-provider **Backup keys** rotation inside
 each model provider's key editor). Back returns to the same Connections view.
+Opening a category view from **All** (via **See all**, an empty **Add …** card,
+the filter strip, or the `+` sheet) resets scroll to the top of that view, and
+**Back** (header arrow or Android system back) returns to the **All** overview
+before leaving **Connections**; direct category entries (such as **Providers &
+keys**, Model defaults, or Health alerts) return straight to their caller on
+**Back**.
 DM pairing loads when you open **Messaging**. Returning from an editor updates
 the affected list.
 Hosted app accounts live under **Apps** (connected apps + compact 2-column

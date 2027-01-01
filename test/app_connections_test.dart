@@ -3452,6 +3452,280 @@ void main() {
       expect(store.bytesFor('host-race', 'aspire'), isNull);
     },
   );
+
+  test(
+    'AppConnectionsSession tracks overview return state across filter transitions',
+    () {
+      final f = _ConnectionsFixture();
+      addTearDown(f.http.server.close);
+      final profile = f.http.server.profile('work');
+
+      final fromAll = AppConnectionsSession(profile);
+      addTearDown(fromAll.dispose);
+      expect(fromAll.state.filter, AppConnectionsFilter.all);
+      expect(fromAll.canGoBack, isFalse);
+      expect(fromAll.goBack(), isFalse);
+
+      // Entering a category from All enables Back to All, even across sibling tabs.
+      fromAll.selectFilter(AppConnectionsFilter.providers);
+      expect(fromAll.state.filter, AppConnectionsFilter.providers);
+      expect(fromAll.canGoBack, isTrue);
+
+      fromAll.selectFilter(AppConnectionsFilter.hostedApps);
+      expect(fromAll.state.filter, AppConnectionsFilter.hostedApps);
+      expect(fromAll.canGoBack, isTrue);
+
+      expect(fromAll.goBack(), isTrue);
+      expect(fromAll.state.filter, AppConnectionsFilter.all);
+      expect(fromAll.canGoBack, isFalse);
+      expect(fromAll.goBack(), isFalse);
+
+      // Explicitly selecting All clears Back so the next Back leaves Connections.
+      fromAll.selectFilter(AppConnectionsFilter.mcpServers);
+      expect(fromAll.canGoBack, isTrue);
+      fromAll.selectFilter(AppConnectionsFilter.all);
+      expect(fromAll.canGoBack, isFalse);
+
+      // Direct category entry leaves on Back immediately unless the user visits All first.
+      final direct = AppConnectionsSession(
+        profile,
+        initialFilter: AppConnectionsFilter.providers,
+      );
+      expect(direct.canGoBack, isFalse);
+      direct.selectFilter(AppConnectionsFilter.hostedApps);
+      expect(direct.canGoBack, isFalse);
+      direct.selectFilter(AppConnectionsFilter.all);
+      expect(direct.canGoBack, isFalse);
+      direct.selectFilter(AppConnectionsFilter.messaging);
+      expect(direct.canGoBack, isTrue);
+      expect(direct.goBack(), isTrue);
+      expect(direct.state.filter, AppConnectionsFilter.all);
+      expect(direct.canGoBack, isFalse);
+
+      direct.dispose();
+      expect(direct.canGoBack, isFalse);
+      expect(direct.goBack(), isFalse);
+    },
+  );
+
+  for (final (brightness, textScale) in const [
+    (Brightness.dark, 1.0),
+    (Brightness.light, 1.5),
+  ]) {
+    testWidgets(
+      'Back from Connections inner category returns to All overview before parent '
+      '(${brightness.name}, scale $textScale)',
+      (tester) async {
+        final f = _ConnectionsFixture();
+        addTearDown(f.http.server.close);
+        final profile = f.http.server.profile('work');
+
+        tester.view.physicalSize = const Size(390, 720);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        Future<void> pushConnections(
+          BuildContext context, {
+          AppConnectionsFilter initialFilter = AppConnectionsFilter.all,
+        }) => Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => AdminAppConnectionsPage(
+              createSession: () =>
+                  AppConnectionsSession(profile, initialFilter: initialFilter),
+              createServiceKeysSession: () => ProviderInventorySession(
+                profile,
+                scope: ProviderInventoryScope.serviceKeys,
+              ),
+              createCredentialPoolSession: () => CredentialPoolSession(profile),
+              onOpenProvider: (context, providerId) =>
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(title: Text('Detail $providerId')),
+                        body: Center(child: Text('Provider detail $providerId')),
+                      ),
+                    ),
+                  ),
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(brightness),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(textScale)),
+              child: child!,
+            ),
+            home: Builder(
+              builder: (context) => Scaffold(
+                appBar: AppBar(title: const Text('Administration')),
+                body: Column(
+                  children: [
+                    TextButton(
+                      key: const ValueKey('open-connections-all'),
+                      onPressed: () => unawaited(pushConnections(context)),
+                      child: const Text('Open Connections'),
+                    ),
+                    TextButton(
+                      key: const ValueKey('open-connections-providers'),
+                      onPressed: () => unawaited(
+                        pushConnections(
+                          context,
+                          initialFilter: AppConnectionsFilter.providers,
+                        ),
+                      ),
+                      child: const Text('Open Providers Direct'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Open Connections (All), scroll down to AI providers -> See all.
+        await tester.tap(find.byKey(const ValueKey('open-connections-all')));
+        await tester.pumpAndSettle();
+        expect(find.text('Connections'), findsOneWidget);
+
+        ScrollableState listScrollable() => tester.state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('connections-section-action-providers')),
+          180,
+          scrollable: find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.pumpAndSettle();
+        final savedAllOffset = listScrollable().position.pixels;
+
+        await tester.tap(
+          find.byKey(const ValueKey('connections-section-action-providers')),
+        );
+        await tester.pumpAndSettle();
+
+        // Entering Providers resets scroll to top so search and selected chip are visible.
+        expect(listScrollable().position.pixels, 0);
+        expect(
+          tester
+              .widget<ChoiceChip>(
+                find.byKey(const ValueKey('connections-filter-providers')),
+              )
+              .selected,
+          isTrue,
+        );
+
+        // 2. Open a nested provider detail route, then step Back three times:
+        //    Detail -> Providers -> Connections (All) -> Administration.
+        await tester.tap(find.text('ChatGPT / Codex').first);
+        await tester.pumpAndSettle();
+        expect(find.text('Provider detail openai-codex'), findsOneWidget);
+
+        // Back #1: pops Detail -> stays in Connections Providers view.
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('Connections'), findsOneWidget);
+        expect(
+          tester
+              .widget<ChoiceChip>(
+                find.byKey(const ValueKey('connections-filter-providers')),
+              )
+              .selected,
+          isTrue,
+        );
+
+        // Back #2 (AppBar Back): returns to Connections All overview (NOT Administration).
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('Connections'), findsOneWidget);
+        expect(find.text('Open Connections'), findsNothing);
+        if (savedAllOffset > 0) {
+          expect(listScrollable().position.pixels, greaterThan(0));
+        }
+
+        // Scroll back to top to confirm All chip is selected.
+        listScrollable().position.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<ChoiceChip>(
+                find.byKey(const ValueKey('connections-filter-all')),
+              )
+              .selected,
+          isTrue,
+        );
+
+        // 3. System back from a category view (Apps) also returns to All first.
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('connections-filter-hostedApps')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('connections-filter-hostedApps')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<ChoiceChip>(
+                find.byKey(const ValueKey('connections-filter-hostedApps')),
+              )
+              .selected,
+          isTrue,
+        );
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Connections'), findsOneWidget);
+        expect(
+          tester
+              .widget<ChoiceChip>(
+                find.byKey(const ValueKey('connections-filter-all')),
+              )
+              .selected,
+          isTrue,
+        );
+
+        // 4. Back from Connections (All) pops back to Administration.
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('Open Connections'), findsOneWidget);
+        expect(find.text('Connections'), findsNothing);
+
+        // 5. Direct category entry pops straight back to Administration on first Back.
+        await tester.tap(
+          find.byKey(const ValueKey('open-connections-providers')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<ChoiceChip>(
+                find.byKey(const ValueKey('connections-filter-providers')),
+              )
+              .selected,
+          isTrue,
+        );
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('Open Connections'), findsOneWidget);
+        expect(find.text('Connections'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }
 
 class _RaceIconServer implements ConnectionIconServer {

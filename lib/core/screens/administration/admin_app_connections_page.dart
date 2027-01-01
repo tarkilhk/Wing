@@ -21,6 +21,7 @@ import '../../theme/wing_theme.dart';
 import '../../widgets/compact_switch.dart';
 import '../../widgets/read_recovery.dart';
 import '../../widgets/selection_viewport.dart';
+import '../../widgets/server_connection_label.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_loading.dart';
@@ -113,7 +114,12 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   CredentialPoolSession? _poolSession;
   late final AppLifecycleListener _lifecycle;
   final _searchController = TextEditingController();
+  final _scrollController = ScrollController();
   final _suggestionsKey = GlobalKey();
+  late final Map<AppConnectionsFilter, GlobalKey> _filterChipKeys = {
+    for (final filter in AppConnectionsFilter.values) filter: GlobalKey(),
+  };
+  double? _overviewScrollOffset;
   late final ValueNotifier<DateTime> _clock = ValueNotifier(widget.now());
   Timer? _countdownTimer;
 
@@ -231,6 +237,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     _lifecycle.dispose();
     _session.removeListener(_onSessionChanged);
     _searchController.dispose();
+    _scrollController.dispose();
     _pairingSession?.dispose();
     _serviceKeysSession?.removeListener(_onExtrasChanged);
     _serviceKeysSession?.dispose();
@@ -241,8 +248,70 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   }
 
   void _selectFilter(AppConnectionsFilter filter) {
+    final previous = _session.state.filter;
+    if (previous == filter) return;
+    if (previous == AppConnectionsFilter.all &&
+        filter != AppConnectionsFilter.all) {
+      _overviewScrollOffset = _scrollController.hasClients
+          ? _scrollController.offset
+          : null;
+    } else if (filter == AppConnectionsFilter.all) {
+      _overviewScrollOffset = null;
+    }
     _session.selectFilter(filter);
     _loadPairingIfVisible();
+    if (_scrollController.hasClients && _scrollController.offset > 0) {
+      _scrollController.jumpTo(0);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_scrollController.hasClients && _scrollController.offset > 0) {
+        _scrollController.jumpTo(0);
+      }
+      _revealFilterChipNow(filter);
+    });
+  }
+
+  void _goBack() {
+    final restoreOffset = _overviewScrollOffset;
+    _overviewScrollOffset = null;
+    if (!_session.goBack()) return;
+    _loadPairingIfVisible();
+    final target = restoreOffset == null || restoreOffset <= 0
+        ? 0.0
+        : restoreOffset;
+    if (target == 0.0 &&
+        _scrollController.hasClients &&
+        _scrollController.offset > 0) {
+      _scrollController.jumpTo(0);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_scrollController.hasClients) {
+        final max = _scrollController.position.maxScrollExtent;
+        final clamped = target.clamp(0.0, max);
+        if (_scrollController.offset != clamped) {
+          _scrollController.jumpTo(clamped);
+        }
+      }
+      _revealFilterChipNow(_session.state.filter);
+    });
+  }
+
+  void _revealFilterChipNow(AppConnectionsFilter filter) {
+    final chipContext = _filterChipKeys[filter]?.currentContext;
+    if (chipContext == null) return;
+    final renderObject = chipContext.findRenderObject();
+    if (renderObject == null) return;
+    final scrollable = Scrollable.maybeOf(chipContext, axis: Axis.horizontal);
+    if (scrollable == null) return;
+    unawaited(
+      scrollable.position.ensureVisible(
+        renderObject,
+        duration: Duration.zero,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      ),
+    );
   }
 
   Future<void> _openServiceKey(String keyName) async {
@@ -510,78 +579,96 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
           ) ||
           catalog.incompleteApiProviders.isNotEmpty;
 
-      return AdminPage(
-        title: 'Connections',
-        scope: _session.scopeLabel,
-        floatingActionButton: _canShowFab
-            ? StudioButtonPress(
-                child: FloatingActionButton(
-                  key: const ValueKey('connections-fab'),
-                  tooltip: onProviders ? 'Add API key' : 'Add connection',
-                  backgroundColor: tokens.accent,
-                  foregroundColor: onAccent,
-                  onPressed: () => unawaited(_openSmartAddSheet()),
-                  child: AnimatedSwitcher(
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : WingMotion.standard,
-                    child: onProviders
-                        ? KeyPlusIcon(
-                            key: const ValueKey('fab-icon-key-plus'),
-                            color: onAccent,
-                          )
-                        : Icon(
-                            Icons.add_rounded,
-                            key: const ValueKey('fab-icon-plus'),
-                            color: onAccent,
-                          ),
+      final switchingProfile =
+          ServerConnectionScope.scopeOf(
+            context,
+          )?.profileNavigation?.switching ??
+          false;
+
+      return PopScope(
+        canPop: !_session.canGoBack,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop || switchingProfile) return;
+          if (_session.canGoBack) {
+            _goBack();
+          }
+        },
+        child: AdminPage(
+          title: 'Connections',
+          scope: _session.scopeLabel,
+          floatingActionButton: _canShowFab
+              ? StudioButtonPress(
+                  child: FloatingActionButton(
+                    key: const ValueKey('connections-fab'),
+                    tooltip: onProviders ? 'Add API key' : 'Add connection',
+                    backgroundColor: tokens.accent,
+                    foregroundColor: onAccent,
+                    onPressed: () => unawaited(_openSmartAddSheet()),
+                    child: AnimatedSwitcher(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : WingMotion.standard,
+                      child: onProviders
+                          ? KeyPlusIcon(
+                              key: const ValueKey('fab-icon-key-plus'),
+                              color: onAccent,
+                            )
+                          : Icon(
+                              Icons.add_rounded,
+                              key: const ValueKey('fab-icon-plus'),
+                              color: onAccent,
+                            ),
+                    ),
                   ),
-                ),
-              )
-            : null,
-        child: ReadRecovery(
-          shouldRetry: () =>
-              _session.canRecover || (keysSession?.canRecover ?? false),
-          retry: () async {
-            await Future.wait([
-              if (_session.canRecover) _session.refresh(),
-              if (keysSession?.canRecover ?? false) keysSession!.refresh(),
-            ]);
-          },
-          child: StudioPageLoading(
-            active: _session.showProgress || (onProviders && keysLoading),
-            label: 'Refreshing connections',
-            child: StudioRefresh(
-              available: true,
-              enabled: !(state.loading || keysLoading),
+                )
+              : null,
+          child: ReadRecovery(
+            shouldRetry: () =>
+                _session.canRecover || (keysSession?.canRecover ?? false),
+            retry: () async {
+              await Future.wait([
+                if (_session.canRecover) _session.refresh(),
+                if (keysSession?.canRecover ?? false) keysSession!.refresh(),
+              ]);
+            },
+            child: StudioPageLoading(
+              active: _session.showProgress || (onProviders && keysLoading),
               label: 'Refreshing connections',
-              onRefresh: () async {
-                final futures = <Future<void>>[
-                  _session.refresh(),
-                  _iconStore.refresh(_session.server, force: true),
-                ];
-                if (_pairingSession case final pairing?
-                    when state.filter == AppConnectionsFilter.messaging) {
-                  futures.add(pairing.refresh());
-                }
-                if (keysSession != null) {
-                  futures.add(keysSession.refresh());
-                }
-                if (_poolSession case final pool?) {
-                  futures.add(pool.refresh());
-                }
-                for (final item in state.items) {
-                  if (item.kind == AppConnectionKind.provider &&
-                      item.cliLoginAccounts) {
-                    futures.add(
-                      _session.loadCliLoginAccounts(item.targetId, force: true),
-                    );
+              child: StudioRefresh(
+                available: true,
+                enabled: !(state.loading || keysLoading),
+                label: 'Refreshing connections',
+                onRefresh: () async {
+                  final futures = <Future<void>>[
+                    _session.refresh(),
+                    _iconStore.refresh(_session.server, force: true),
+                  ];
+                  if (_pairingSession case final pairing?
+                      when state.filter == AppConnectionsFilter.messaging) {
+                    futures.add(pairing.refresh());
                   }
-                }
-                await Future.wait(futures);
-              },
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
+                  if (keysSession != null) {
+                    futures.add(keysSession.refresh());
+                  }
+                  if (_poolSession case final pool?) {
+                    futures.add(pool.refresh());
+                  }
+                  for (final item in state.items) {
+                    if (item.kind == AppConnectionKind.provider &&
+                        item.cliLoginAccounts) {
+                      futures.add(
+                        _session.loadCliLoginAccounts(
+                          item.targetId,
+                          force: true,
+                        ),
+                      );
+                    }
+                  }
+                  await Future.wait(futures);
+                },
+                child: ListView(
+                  controller: _scrollController,
+                  physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
                   WingSpacing.lg,
                   WingSpacing.lg,
@@ -666,7 +753,8 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                         catalog: catalog,
                       ),
                     },
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -769,13 +857,16 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
         children: [
           for (var i = 0; i < orderedFilters.length; i++) ...[
             if (i > 0) const SizedBox(width: WingSpacing.sm),
-            StudioButtonPress(
-              child: ChoiceChip(
-                key: ValueKey('connections-filter-${orderedFilters[i].name}'),
-                showCheckmark: false,
-                label: chipLabel(orderedFilters[i]),
-                selected: state.filter == orderedFilters[i],
-                onSelected: (_) => _selectFilter(orderedFilters[i]),
+            KeyedSubtree(
+              key: _filterChipKeys[orderedFilters[i]],
+              child: StudioButtonPress(
+                child: ChoiceChip(
+                  key: ValueKey('connections-filter-${orderedFilters[i].name}'),
+                  showCheckmark: false,
+                  label: chipLabel(orderedFilters[i]),
+                  selected: state.filter == orderedFilters[i],
+                  onSelected: (_) => _selectFilter(orderedFilters[i]),
+                ),
               ),
             ),
           ],

@@ -55,11 +55,13 @@ class AppConnectionsSession extends ChangeNotifier {
   int _notificationDepth = 0;
   String _query = '';
   AppConnectionsFilter _filter;
+  AppConnectionsFilter? _returnFilter;
   Object? _lastRuntime;
   String? _lastRuntimeError;
   int _lastTestsHash = 0;
 
   bool get loading => _sources.any((source) => source.loading);
+  bool get canGoBack => !_disposed && _returnFilter != null;
   bool isTogglingConnector(String slug) => _togglingConnectors.contains(slug);
   String? get toggleError => _toggleError;
   bool get verified => _verified;
@@ -297,8 +299,30 @@ class AppConnectionsSession extends ChangeNotifier {
   void selectFilter(AppConnectionsFilter value) {
     if (_disposed) return;
     if (_filter == value) return;
+    if (value == AppConnectionsFilter.all) {
+      _returnFilter = null;
+    } else if (_filter == AppConnectionsFilter.all) {
+      _returnFilter = AppConnectionsFilter.all;
+    }
     _filter = value;
     _filterChanged();
+  }
+
+  /// Steps back to the Connections overview when the user entered an inner
+  /// category view from [AppConnectionsFilter.all]. Returns `false` when Back
+  /// should pop the route instead.
+  bool goBack() {
+    if (_disposed) return false;
+    final target = _returnFilter;
+    if (target == null) return false;
+    _returnFilter = null;
+    if (_filter == target) {
+      _emit();
+      return true;
+    }
+    _filter = target;
+    _filterChanged();
+    return true;
   }
 
   // Typing and selecting a filter only change visibility. Preserve the
