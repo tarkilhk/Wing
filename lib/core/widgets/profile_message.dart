@@ -13,6 +13,7 @@ import '../theme/bot_bubble_colors.dart';
 import 'anchored_expansion_tile.dart';
 import 'package:flutter/services.dart';
 
+import '../models/app_preferences.dart';
 import '../models/chat_output.dart';
 import '../models/composer_citation.dart';
 import '../models/reading_snapshot_message.dart';
@@ -20,14 +21,17 @@ import '../models/remote_agent.dart';
 import '../models/user_message_content.dart';
 import '../models/bots.dart';
 import '../models/transcript_message.dart';
+import '../services/web_preview.dart';
 import 'email_draft_card.dart';
 import 'interactive_answer_card.dart';
 import 'markdown_message_content.dart';
 import 'profile_tool_activity.dart';
 import 'profile_review_notice_card.dart';
 import 'remote_report_card.dart';
+import 'studio_loading.dart';
 import 'user_message_attachment.dart';
 import 'bot_avatar.dart';
+import 'web_link_scope.dart';
 
 /// One message design shared by groups and canonical bot chats.
 /// Routes supply identity and action authority; this scope owns no reads or writes.
@@ -234,15 +238,52 @@ class ProfileMessage extends StatelessWidget {
     );
   }
 
+  TextSpan _userBubbleRichSpan(
+    BuildContext context,
+    String text,
+    ColorScheme colors, {
+    required double maxChipWidth,
+    bool includeMentions = true,
+  }) {
+    final mentions = includeMentions ? BotMentionScope.of(context) : null;
+    TextSpan proseSpan(String segment) =>
+        mentions?.text(segment, colors.primary) ?? TextSpan(text: segment);
+    final urlSpans = userMessageUrlDirectiveSpans(text);
+    if (urlSpans.isEmpty) return proseSpan(text);
+
+    final children = <InlineSpan>[];
+    var cursor = 0;
+    for (final (index, span) in urlSpans.indexed) {
+      if (span.start > cursor) {
+        children.add(proseSpan(text.substring(cursor, span.start)));
+      }
+      children.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: _UserUrlDirectiveChip(
+            key: ValueKey('user-url-directive-${message.id}-$index'),
+            span: span,
+            maxWidth: maxChipWidth,
+          ),
+        ),
+      );
+      cursor = span.end;
+    }
+    if (cursor < text.length) {
+      children.add(proseSpan(text.substring(cursor)));
+    }
+    return TextSpan(children: children);
+  }
+
   Widget _userBubbleText(
     BuildContext context,
     String text,
     ColorScheme colors,
-    ThemeData theme,
-  ) => viewportSelection(
+    ThemeData theme, {
+    required double maxWidth,
+  }) => viewportSelection(
     SelectableText.rich(
-      BotMentionScope.of(context)?.text(text, colors.primary) ??
-          TextSpan(text: text),
+      _userBubbleRichSpan(context, text, colors, maxChipWidth: maxWidth),
       style: theme.textTheme.bodyLarge?.copyWith(
         height: 1.45,
         color: colors.onPrimaryContainer,
@@ -256,13 +297,21 @@ class ProfileMessage extends StatelessWidget {
     BuildContext context,
     String content,
     ColorScheme colors,
-    ThemeData theme,
-  ) {
+    ThemeData theme, {
+    required double maxWidth,
+  }) {
     final blocks = parseUserBubbleBlocks(content);
     if (blocks.length == 1 && blocks.first is UserBubbleTextBlock) {
-      return _userBubbleText(context, content, colors, theme);
+      return _userBubbleText(
+        context,
+        content,
+        colors,
+        theme,
+        maxWidth: maxWidth,
+      );
     }
     final quoteBg = Color.lerp(colors.surface, colors.primaryContainer, 0.38)!;
+    final quoteChipMaxWidth = math.max(96.0, maxWidth - 36);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -299,7 +348,13 @@ class ProfileMessage extends StatelessWidget {
                     Flexible(
                       child: viewportSelection(
                         SelectableText.rich(
-                          TextSpan(text: text),
+                          _userBubbleRichSpan(
+                            context,
+                            text,
+                            colors,
+                            maxChipWidth: quoteChipMaxWidth,
+                            includeMentions: false,
+                          ),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: colors.onPrimaryContainer.withValues(
                               alpha: 0.92,
@@ -320,6 +375,7 @@ class ProfileMessage extends StatelessWidget {
               text,
               colors,
               theme,
+              maxWidth: maxWidth,
             ),
           },
         ],
@@ -385,6 +441,7 @@ class ProfileMessage extends StatelessWidget {
                             content,
                             colors,
                             theme,
+                            maxWidth: math.max(120.0, bubbleWidth - 20),
                           ),
                         ),
                       if (message.attachments.isNotEmpty)
@@ -1413,5 +1470,236 @@ class _MessageCopyButtonState extends State<_MessageCopyButton> {
               ),
       ),
     );
+  }
+}
+
+enum _UserUrlChipAction {
+  copyUrl('Copy URL'),
+  openExternally('Open in external browser'),
+  openHere('Open here');
+
+  const _UserUrlChipAction(this.label);
+  final String label;
+}
+
+class _UserUrlDirectiveChip extends StatefulWidget {
+  const _UserUrlDirectiveChip({
+    super.key,
+    required this.span,
+    required this.maxWidth,
+  });
+
+  final UserMessageUrlDirectiveSpan span;
+  final double maxWidth;
+
+  @override
+  State<_UserUrlDirectiveChip> createState() => _UserUrlDirectiveChipState();
+}
+
+class _UserUrlDirectiveChipState extends State<_UserUrlDirectiveChip> {
+  String? _openingLabel;
+
+  Uri? get _webUri => externalWebLink(widget.span.url);
+
+  Future<void> _openPreferred() async {
+    final uri = _webUri;
+    if (uri == null || _openingLabel != null) return;
+    final destination = WebLinkScope.destinationOf(context);
+    if (destination == null) {
+      showTransientError(
+        context,
+        'Choose where to open links in App settings.',
+        errorKey: ('user-url-directive-open', widget.span.url),
+        icon: Icons.link,
+        severity: StudioErrorSeverity.noResult,
+      );
+      return;
+    }
+    await _openWebLink(uri, destination);
+  }
+
+  Future<void> _openWebLink(Uri uri, WebLinkDestination destination) async {
+    if (_openingLabel != null) return;
+    final external = destination == WebLinkDestination.externalBrowser;
+    dismissTransientError(
+      context,
+      errorKey: ('user-url-directive-open', widget.span.url),
+    );
+    setState(() {
+      _openingLabel = external
+          ? 'Opening external browser'
+          : 'Opening web preview';
+    });
+    final opened = await openWebLink(uri, destination);
+    if (!mounted) return;
+    setState(() => _openingLabel = null);
+    if (!opened) {
+      showTransientError(
+        context,
+        external
+            ? 'Could not open the external browser.'
+            : 'Could not open here. Try opening the link in an external browser.',
+        errorKey: ('user-url-directive-open', widget.span.url),
+        icon: Icons.link,
+      );
+    }
+  }
+
+  Future<void> _copyUrl() async {
+    dismissTransientError(
+      context,
+      errorKey: ('user-url-directive-copy', widget.span.url),
+    );
+    try {
+      await Clipboard.setData(ClipboardData(text: widget.span.url));
+    } catch (_) {
+      if (!mounted) return;
+      showTransientError(
+        context,
+        'Could not copy the URL. Try again.',
+        errorKey: ('user-url-directive-copy', widget.span.url),
+        icon: Icons.copy_outlined,
+      );
+    }
+  }
+
+  Future<void> _showActionsMenu() async {
+    final overlay =
+        Navigator.of(context).overlay?.context.findRenderObject()
+            as RenderBox?;
+    final box = context.findRenderObject() as RenderBox?;
+    if (overlay == null || box == null) return;
+    final anchor = box.localToGlobal(
+      Offset(0, box.size.height),
+      ancestor: overlay,
+    );
+    final uri = _webUri;
+    final actions = <_UserUrlChipAction>[
+      _UserUrlChipAction.copyUrl,
+      if (uri != null) ...[
+        _UserUrlChipAction.openExternally,
+        _UserUrlChipAction.openHere,
+      ],
+    ];
+    final action = await showMenu<_UserUrlChipAction>(
+      context: context,
+      position: RelativeRect.fromSize(anchor & Size.zero, overlay.size),
+      constraints: const BoxConstraints(maxWidth: 280),
+      popUpAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      items: [
+        for (final item in actions)
+          StudioPopupMenuItem(
+            value: item,
+            enabled:
+                item == _UserUrlChipAction.copyUrl || _openingLabel == null,
+            child: Text(item.label),
+          ),
+      ],
+    );
+    if (!mounted ||
+        action == null ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    switch (action) {
+      case _UserUrlChipAction.copyUrl:
+        await _copyUrl();
+      case _UserUrlChipAction.openExternally:
+        if (uri != null) {
+          await _openWebLink(uri, WebLinkDestination.externalBrowser);
+        }
+      case _UserUrlChipAction.openHere:
+        if (uri != null) {
+          await _openWebLink(uri, WebLinkDestination.wing);
+        }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final canOpen = _webUri != null;
+    final busy = _openingLabel != null;
+    final bg = Color.lerp(colors.surface, colors.primaryContainer, 0.38)!;
+    final border = colors.onPrimaryContainer.withValues(alpha: 0.18);
+
+    final chip = StudioPageLoading(
+      active: busy,
+      label: _openingLabel ?? '',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: widget.maxWidth),
+          child: Tooltip(
+            message: widget.span.url,
+            child: Semantics(
+              link: canOpen,
+              button: !canOpen,
+              enabled: !busy,
+              label: 'Link: ${widget.span.displayLabel}',
+              hint: canOpen
+                  ? 'Tap to open or long-press for link actions'
+                  : 'Long-press to copy URL',
+              child: ExcludeSemantics(
+                child: AnimatedOpacity(
+                  opacity: busy ? 0.65 : 1,
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : WingMotion.fast,
+                  child: Material(
+                    color: bg,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: WingRadius.control,
+                      side: BorderSide(color: border),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: StudioButtonPress(
+                      child: InkWell(
+                        onTap: canOpen && !busy ? _openPreferred : null,
+                        onLongPress: _showActionsMenu,
+                        onSecondaryTap: _showActionsMenu,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.link,
+                                size: 15,
+                                color: colors.primary,
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  widget.span.displayLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: colors.onPrimaryContainer,
+                                    fontWeight: FontWeight.w500,
+                                    height: 1.25,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return chip;
   }
 }

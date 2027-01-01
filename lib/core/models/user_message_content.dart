@@ -463,3 +463,224 @@ _LeadingMediaNote? _parseLeadingMediaNote(String block) {
   if (notes.isEmpty) return null;
   return (text: text.substring(cursor), notes: notes);
 }
+
+/// An inline `@url:` directive found in rendered user message prose.
+final class UserMessageUrlDirectiveSpan {
+  const UserMessageUrlDirectiveSpan({
+    required this.start,
+    required this.end,
+    required this.rawToken,
+    required this.url,
+    required this.displayLabel,
+  });
+
+  final int start;
+  final int end;
+  final String rawToken;
+  final String url;
+  final String displayLabel;
+}
+
+/// Short, scannable label for a `@url:` chip (mirrors Hermes Desktop's
+/// `refChipLabel('url', id)` while preserving explicit non-default ports).
+String userMessageUrlDisplayLabel(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.host.isEmpty) return url;
+  final host = uri.host.replaceFirst(RegExp(r'^www\.', caseSensitive: false), '');
+  final defaultPort =
+      (uri.scheme == 'http' && uri.port == 80) ||
+      (uri.scheme == 'https' && uri.port == 443);
+  final authority = uri.hasPort && !defaultPort ? '$host:${uri.port}' : host;
+  final pathAndQuery = StringBuffer()
+    ..write(uri.path)
+    ..write(uri.hasQuery ? '?${uri.query}' : '')
+    ..write(uri.hasFragment ? '#${uri.fragment}' : '');
+  final suffix = pathAndQuery.toString().replaceFirst(RegExp(r'/$'), '');
+  final label = '$authority$suffix';
+  return label.isEmpty ? url : label;
+}
+
+final _urlDirectivePrefix = RegExp(
+  r'''@url:(`[^`\r\n]+`|"[^"\r\n]+"|'[^'\r\n]+'|\S+)''',
+);
+final _urlDirectiveBoundarySeparator = RegExp(
+  r'''[\s\(\[\{<,;:!?'"“‘—–-]''',
+);
+final _urlDirectiveInsideUrlPrefix = RegExp(r'(?:^|\s)[^\s]*://[^\s]*$');
+final _urlFenceLine = RegExp(r'^[ \t]{0,3}(`{3,}|~{3,})([^\r\n]*)$');
+
+/// Finds `@url:` directives in [text] outside Markdown fenced and inline code.
+///
+/// Supports backtick-, double-, and single-quoted values (preserving every
+/// character inside the quotes) as well as bare tokens (trimming trailing
+/// sentence punctuation and unbalanced closing brackets).
+List<UserMessageUrlDirectiveSpan> userMessageUrlDirectiveSpans(String text) {
+  if (!text.contains('@url:')) return const [];
+  final spans = <UserMessageUrlDirectiveSpan>[];
+  String? openFenceChar;
+  int openFenceLength = 0;
+
+  var lineStart = 0;
+  while (lineStart <= text.length) {
+    final newline = text.indexOf('\n', lineStart);
+    final lineEnd = newline < 0 ? text.length : newline;
+    final line = text.substring(lineStart, lineEnd);
+    final trimmedLine = line.endsWith('\r')
+        ? line.substring(0, line.length - 1)
+        : line;
+
+    final fenceMatch = _urlFenceLine.firstMatch(trimmedLine);
+    if (fenceMatch != null) {
+      final marker = fenceMatch.group(1)!;
+      final tail = fenceMatch.group(2)!;
+      if (openFenceChar == null) {
+        if (marker[0] != '`' || !tail.contains('`')) {
+          openFenceChar = marker[0];
+          openFenceLength = marker.length;
+        }
+      } else if (marker[0] == openFenceChar &&
+          marker.length >= openFenceLength &&
+          tail.trim().isEmpty) {
+        openFenceChar = null;
+        openFenceLength = 0;
+      }
+      if (newline < 0) break;
+      lineStart = newline + 1;
+      continue;
+    }
+
+    if (openFenceChar == null && trimmedLine.contains('@url:')) {
+      _scanUrlDirectivesInLine(trimmedLine, lineStart, spans);
+    }
+
+    if (newline < 0) break;
+    lineStart = newline + 1;
+  }
+
+  return List.unmodifiable(spans);
+}
+
+void _scanUrlDirectivesInLine(
+  String line,
+  int lineOffset,
+  List<UserMessageUrlDirectiveSpan> spans,
+) {
+  var index = 0;
+  int? openCodeTicks;
+  while (index < line.length) {
+    if (openCodeTicks == null) {
+      if (line[index] == '`' && !_isEscapedAt(line, index)) {
+        final run = _backtickRunLength(line, index);
+        openCodeTicks = run;
+        index += run;
+        continue;
+      }
+      if (line[index] == '@' && _hasUrlDirectiveBoundary(line, index)) {
+        final match = _urlDirectivePrefix.matchAsPrefix(line, index);
+        if (match != null) {
+          final parsed = _parseUrlDirectiveMatch(
+            match,
+            lineOffset: lineOffset,
+          );
+          if (parsed != null) {
+            spans.add(parsed);
+            index = parsed.end - lineOffset;
+            continue;
+          }
+        }
+      }
+      index++;
+    } else {
+      if (line[index] == '`' && !_isEscapedAt(line, index)) {
+        final run = _backtickRunLength(line, index);
+        if (run == openCodeTicks) {
+          openCodeTicks = null;
+        }
+        index += run;
+        continue;
+      }
+      index++;
+    }
+  }
+}
+
+bool _isEscapedAt(String text, int index) {
+  var backslashes = 0;
+  for (var i = index - 1; i >= 0 && text[i] == r'\'; i--) {
+    backslashes++;
+  }
+  return backslashes.isOdd;
+}
+
+int _backtickRunLength(String text, int start) {
+  var end = start;
+  while (end < text.length && text[end] == '`') {
+    end++;
+  }
+  return end - start;
+}
+
+bool _hasUrlDirectiveBoundary(String line, int start) {
+  if (start == 0) return true;
+  final prev = line[start - 1];
+  if (!_urlDirectiveBoundarySeparator.hasMatch(prev)) return false;
+  return !_urlDirectiveInsideUrlPrefix.hasMatch(line.substring(0, start));
+}
+
+UserMessageUrlDirectiveSpan? _parseUrlDirectiveMatch(
+  Match match, {
+  required int lineOffset,
+}) {
+  final rawValue = match.group(1)!;
+  final quoted =
+      rawValue.length >= 2 &&
+      '`"\''.contains(rawValue[0]) &&
+      rawValue[rawValue.length - 1] == rawValue[0];
+  String token;
+  String url;
+  if (quoted) {
+    token = match.group(0)!;
+    url = rawValue.substring(1, rawValue.length - 1).trim();
+  } else {
+    var trimmed = rawValue;
+    while (trimmed.isNotEmpty) {
+      final last = trimmed[trimmed.length - 1];
+      if (',.;!?'.contains(last)) {
+        trimmed = trimmed.substring(0, trimmed.length - 1);
+      } else if (_hasUnbalancedClosingBracket(trimmed, last)) {
+        trimmed = trimmed.substring(0, trimmed.length - 1);
+      } else {
+        break;
+      }
+    }
+    token = '@url:$trimmed';
+    url = trimmed;
+  }
+  if (url.isEmpty) return null;
+  final start = lineOffset + match.start;
+  return UserMessageUrlDirectiveSpan(
+    start: start,
+    end: start + token.length,
+    rawToken: token,
+    url: url,
+    displayLabel: userMessageUrlDisplayLabel(url),
+  );
+}
+
+bool _hasUnbalancedClosingBracket(String value, String closing) {
+  final opening = switch (closing) {
+    ')' => '(',
+    ']' => '[',
+    '}' => '{',
+    '>' => '<',
+    _ => null,
+  };
+  if (opening == null) return false;
+  var opens = 0;
+  var closes = 0;
+  for (var i = 0; i < value.length; i++) {
+    if (value[i] == opening) opens++;
+    if (value[i] == closing) closes++;
+  }
+  return closes > opens;
+}

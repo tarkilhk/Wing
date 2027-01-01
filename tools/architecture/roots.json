@@ -11071,6 +11071,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "test/user_url_directive_test.dart",
+      "area": "test",
+      "provenance": "tracked"
+    },
+    {
       "path": "test/voice_arbitration_owner_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -13508,6 +13513,7 @@
         "test/usage_calendar_test.dart",
         "test/usage_selection_color_test.dart",
         "test/user_message_attachment_test.dart",
+        "test/user_url_directive_test.dart",
         "test/voice_preferences_lifetime_test.dart",
         "test/voice_preferences_test.dart",
         "test/voice_processing_test.dart",
@@ -13861,6 +13867,7 @@
         "test/support/health_alerts_fixture.dart",
         "test/text_size_preference_test.dart",
         "test/transcript_preparation_work_budget_test.dart",
+        "test/user_url_directive_test.dart",
         "test/voice_preferences_lifetime_test.dart",
         "test/voice_preferences_session_test.dart",
         "test/voice_preferences_test.dart",
@@ -14638,6 +14645,7 @@
         "test/usage_selection_color_test.dart",
         "test/usage_view_dependency_guard_test.dart",
         "test/user_message_attachment_test.dart",
+        "test/user_url_directive_test.dart",
         "test/view_draft_write_guard_test.dart",
         "test/visibility_key_owner_guard_test.dart",
         "test/voice_preferences_lifetime_test.dart",
@@ -14717,6 +14725,7 @@
       "kind": "dev_dependencies",
       "import_consumers": [
         "test/support_wing_section_test.dart",
+        "test/user_url_directive_test.dart",
         "test/web_preview_test.dart"
       ],
       "status": "retain",

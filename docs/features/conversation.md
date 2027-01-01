@@ -17,6 +17,7 @@ Feature ID: `conversation`.
   membership read retains that project; confirmed reassignment or removal
   replaces it.
 - Normal chats, canonical Bot Chats and group discussions share the conversation frame and reading layout. Passive Recents cards use the same frame and composer presentation.
+- `@url:` directives authored in Desktop or typed directly (backtick-, double-, or single-quoted, or bare tokens outside fenced/inline code) render as compact inline link chips in user message bubbles with a clean host/path label and full-URL tooltip, while Copy/Edit/Replay retain the authored text. Tapping opens valid `http`/`https` links via the preferred web-link destination with header loading feedback; long-pressing offers **Copy URL** (unwrapped) and explicit open actions.
 - Automated updates stored by Hermes as `user` + `internal_notification` appear as assistant messages, including formatted content, Copy and the assistant identity in Find. Their stored role stays unchanged; these updates are not editable human prompts or regeneratable answers.
 - `conversation.reading-mode` — Use a table’s full-screen icon to hide the composer and portrait context row without leaving the conversation. The same icon or Android Back restores it; drafts remain intact. Landscape puts title and scope in one header row.
 - `conversation.email-draft` — Enable the Wing plugin and grant its conversation-card capability in the selected Hermes profile. Ask Hermes to draft an email. The native **Email draft** card appears after the turn and shows To, optional Cc/Bcc, subject and full body. Tap **Open in email app** to choose a composer with those exact fields. Sending and final edits happen there. Old cards keep their original version after revisions. A failed draft read offers Retry.
@@ -54,7 +55,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/profile_history_search_test.dart test/conversation_routes_test.dart test/conversation_reading_position_test.dart test/conversation_assembly_test.dart test/profile_row_actions_test.dart test/connection_diagnostics_test.dart test/transcript_timeline_rail_test.dart
+  flutter test --no-pub test/profile_history_search_test.dart test/conversation_routes_test.dart test/conversation_reading_position_test.dart test/conversation_assembly_test.dart test/profile_row_actions_test.dart test/connection_diagnostics_test.dart test/transcript_timeline_rail_test.dart test/user_url_directive_test.dart
   ```
 
   Conversation project retention and recovery use:
