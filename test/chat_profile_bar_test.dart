@@ -323,7 +323,7 @@ void main() {
         tester.getSemantics(find.bySemanticsLabel('profile-11')),
         matchesSemantics(
           label: 'profile-11',
-          hint: 'Clear profile filter. Long press to open Bot chat',
+          hint: 'Clear profile filter. Long press to open agent chat',
           isButton: true,
           isSelected: true,
           hasSelectedState: true,

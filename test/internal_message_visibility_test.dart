@@ -575,8 +575,8 @@ void main() {
         expect(
           message.text,
           exit == 0
-              ? 'Bot delivery process finished'
-              : 'Bot delivery process failed',
+              ? 'Agent delivery process finished'
+              : 'Agent delivery process failed',
         );
         expect(
           message.noticeResult,

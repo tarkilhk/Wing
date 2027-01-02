@@ -625,7 +625,7 @@ Future<void> runPeerGroupUiJourney(
   expect(tester.widget<IconButton>(icon('Attach file')).onPressed, isNull);
   expect(
     find.text(
-      'Bots on other instances can receive text only. Remove the files before sending.',
+      'Agents on other instances can receive text only. Remove the files before sending.',
     ),
     findsOneWidget,
   );

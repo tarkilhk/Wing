@@ -433,7 +433,7 @@ void main() {
           rosterGate = null;
           await tester.pumpAndSettle();
           expect(
-            find.textContaining('no available Bot Chat on Home server'),
+            find.textContaining('no available agent chat on Home server'),
             findsOneWidget,
           );
           expect(tester.takeException(), isNull);

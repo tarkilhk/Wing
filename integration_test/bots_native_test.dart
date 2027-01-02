@@ -336,7 +336,7 @@ void main() {
         Future<void> edit(String title) async {
           await tester.tap(find.byTooltip('Edit name & appearance for $title'));
           await until(
-            () => visible(find.widgetWithText(TextField, 'Bot name')),
+            () => visible(find.widgetWithText(TextField, 'Agent name')),
             'the bot appearance editor',
           );
         }
@@ -344,7 +344,7 @@ void main() {
         await edit('Atlas');
         expect(find.byType(BotProfileEditor), findsOneWidget);
         await _native(tester, '$label-avatar-editor');
-        final name = find.widgetWithText(TextField, 'Bot name');
+        final name = find.widgetWithText(TextField, 'Agent name');
         await tester.tap(name);
         await _native(
           tester,
@@ -495,7 +495,7 @@ void main() {
           find
               .descendant(
                 of: find.byType(BotsCreateScreen),
-                matching: find.byTooltip('Create bot'),
+                matching: find.byTooltip('Create agent'),
               )
               .hitTestable(),
         );

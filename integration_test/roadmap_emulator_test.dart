@@ -670,7 +670,7 @@ void main() {
     await _pumpUntil(
       tester,
       () => find
-          .textContaining('This teammate has no available Bot Chat')
+          .textContaining('This teammate has no available agent chat')
           .evaluate()
           .isNotEmpty,
     );

@@ -898,7 +898,7 @@ void main() {
                 home: ProfileWorkspaceScreen(
                   controller: controller,
                   initialDestination: fromGroup
-                      ? AppDestination.bots
+                      ? AppDestination.groups
                       : AppDestination.activity,
                   createBotsSession: () =>
                       BotsSession((_) async => [botFixture.repository]),
@@ -907,8 +907,6 @@ void main() {
             );
             await _finishFrames(tester);
             if (fromGroup) {
-              await tester.tap(find.text('Groups').first);
-              await _finishFrames(tester);
               await tester.tap(find.text('Research team').first);
             } else {
               final row = find.byKey(
@@ -4098,7 +4096,7 @@ void main() {
               ),
               home: ProfileWorkspaceScreen(
                 controller: controller,
-                initialDestination: AppDestination.bots,
+                initialDestination: AppDestination.groups,
                 savedConnections: () => [roomConnection],
                 voiceDevice: voiceDevice,
                 createBotsSession: () =>
@@ -4106,8 +4104,6 @@ void main() {
               ),
             ),
           );
-          await _finishFrames(tester);
-          await tester.tap(find.text('Groups').first);
           await _finishFrames(tester);
           final landingRead = Completer<void>();
           botFixture.readHook = (_, method, _) async {
@@ -4437,6 +4433,8 @@ void main() {
                     ? AppDestination.chats
                     : entry == 'Recents group'
                     ? AppDestination.activity
+                    : entry == 'Groups'
+                    ? AppDestination.groups
                     : AppDestination.bots,
                 createBotsSession: () =>
                     BotsSession((_) async => [bots.repository]),
@@ -4447,8 +4445,6 @@ void main() {
           if (entry == 'Bots') {
             await tester.tap(find.text('Atlas').first);
           } else if (entry == 'Groups') {
-            await tester.tap(find.text('Groups').first);
-            await _finishFrames(tester);
             await tester.enterText(
               find.byKey(const ValueKey('bots-search')),
               'Research',
@@ -4483,7 +4479,9 @@ void main() {
             );
             expect(
               search.decoration!.hintText,
-              entry == 'Groups' ? 'Search groups' : 'Search bots',
+              entry == 'Groups'
+                  ? 'Search groups'
+                  : 'Search agents and remote agents',
             );
             expect(
               search.controller!.text,

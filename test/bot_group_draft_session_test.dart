@@ -554,7 +554,7 @@ void main() {
       await draft.prepare();
       addTearDown(draft.dispose);
       expect(draft.editable, false);
-      expect(draft.error, contains('Refresh Bots'));
+      expect(draft.error, contains('Refresh Agents'));
       draft.setName('Blocked');
       expect(await draft.save(canUse: () => true), false);
       expect(fixture.commands, isEmpty);
