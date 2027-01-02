@@ -50,7 +50,7 @@ class ChatIntelligenceSelection {
     required this.reasoningEffort,
     required this.fastMode,
     this.useProfileDefault = false,
-    this.effortExplicitlyEdited = false,
+    this.effortExplicitlyEdited = true,
   });
 }
 

@@ -11089,6 +11089,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 reasoningEffort: 'medium',
                 fastMode: selection.fastMode,
                 useProfileDefault: selection.useProfileDefault,
+                effortExplicitlyEdited: false,
               )
             : selection;
       } else {

@@ -5393,6 +5393,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   ),
                   reasoningEffort: chat.reasoningEffort!,
                   fastMode: chat.fastMode!,
+                  effortExplicitlyEdited: false,
                 ),
                 confirmModelChange: (message) async => mounted
                     ? showChatModelConfirmation(context, message: message)

@@ -14,6 +14,7 @@ Stream<dynamic> gatewayApplicationRequests(WebSocket socket) => socket.where((
   if (frame['method'] != 'client.hello') return true;
   expect(frame['params']['capabilities'], {
     'server_requests': true,
+    'control_refusal_generation': true,
     'client': testWingClientIdentity.wire,
   });
   expect(frame['id'], isA<int>());

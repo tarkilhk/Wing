@@ -1302,6 +1302,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('model-openai-codex-gpt-5.6-sol')));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('chat-reasoning-control')).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('reasoning-xhigh')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Apply model settings'));
       await tester.pumpAndSettle();
 
@@ -1317,6 +1321,7 @@ void main() {
       expect(host.writes.last['operation'], 'model');
       expect(host.writes.last['payload'], host.writes.first['payload']);
       expect(controller.current!.chat!.model, 'gpt-5.6-sol');
+      expect(controller.current!.chat!.reasoningEffort, 'xhigh');
       expect(tester.takeException(), isNull);
     },
   );

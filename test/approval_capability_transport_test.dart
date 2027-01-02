@@ -299,6 +299,7 @@ void main() {
         expect(announcements, hasLength(connection + 1));
         expect(announcements.last['params']['capabilities'], {
           'server_requests': true,
+          'control_refusal_generation': true,
           'client': testWingClientIdentity.wire,
         });
         client.close();
@@ -337,6 +338,7 @@ void main() {
           expect(frame['params'], {
             'capabilities': {
               'server_requests': true,
+              'control_refusal_generation': true,
               'client': testWingClientIdentity.wire,
             },
             'watermarks': {'runtime': 4},

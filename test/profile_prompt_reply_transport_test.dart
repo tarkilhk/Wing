@@ -82,6 +82,7 @@ void main() {
             if (method == 'client.hello') {
               expect(params['capabilities'], {
                 'server_requests': true,
+                'control_refusal_generation': true,
                 'client': testWingClientIdentity.wire,
               });
               socket.add(
