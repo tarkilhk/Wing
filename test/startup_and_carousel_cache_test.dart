@@ -359,7 +359,6 @@ void main() {
       final session = controller.recentConversationSession(
         recents: recents,
         entries: [entry],
-        onOpenGroup: (_) async {},
         activity: activity,
       );
       addTearDown(session.dispose);

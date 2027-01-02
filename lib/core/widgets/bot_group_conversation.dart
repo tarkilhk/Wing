@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/bots.dart';
 import '../models/transcript_message.dart';
 import '../theme/wing_theme.dart';
+import '../theme/wing_window_class.dart';
 import '../theme/bot_bubble_colors.dart';
 import 'bot_avatar.dart';
 import 'bot_group_identity.dart';
@@ -30,7 +31,11 @@ class BotGroupConversation extends StatelessWidget {
     required this.transcript,
     required this.composer,
     required this.actions,
-    required this.onBack,
+    this.scaffoldKey,
+    this.drawer,
+    this.onOpenMenu,
+    this.onBack,
+    this.interceptSystemBack = false,
     this.beforeComposer = const [],
     this.suggestions,
     this.composerController,
@@ -46,9 +51,11 @@ class BotGroupConversation extends StatelessWidget {
   final List<Widget> actions, beforeComposer;
   final Widget? suggestions;
   final TextEditingController? composerController;
+  final GlobalKey<ScaffoldState>? scaffoldKey;
+  final Widget? drawer;
   final GlobalKey? membersAnchor;
-  final VoidCallback? onMembers, onEdit;
-  final VoidCallback onBack;
+  final VoidCallback? onMembers, onEdit, onOpenMenu, onBack;
+  final bool interceptSystemBack;
   final bool showMembers;
 
   @override
@@ -58,6 +65,7 @@ class BotGroupConversation extends StatelessWidget {
   Widget _build(BuildContext context) {
     final reading = ConversationReadingScope.maybeOf(context)!;
     final landscape = ConversationReadingScope.compact(context);
+    final desktopShell = WingWindowLayout.of(context).isTwoPane;
     final hideContext = reading.active && !landscape;
     final bots = BotGroupAppearance.forGroup(group, appearances).byHandle;
     final palette = botBubblePalette({
@@ -67,13 +75,28 @@ class BotGroupConversation extends StatelessWidget {
           bots[member.handle]?.title ?? member.name,
         ),
     }, Theme.of(context));
-    return ConversationPage(
+    final page = ConversationPage(
+      scaffoldKey: scaffoldKey,
+      drawer: desktopShell ? null : drawer,
       header: WingAppBar(
         context: context,
-        inlineContext: landscape || reading.active,
-        leading: StudioButtonPress(
-          child: BackButton(onPressed: reading.active ? reading.exit : onBack),
-        ),
+        inlineContext: landscape || reading.active || desktopShell,
+        automaticallyImplyLeading: !desktopShell,
+        leading: desktopShell
+            ? null
+            : onOpenMenu != null || onBack == null
+            ? StudioButtonPress(
+                child: IconButton(
+                  icon: const Icon(Icons.menu),
+                  tooltip: 'Open navigation menu',
+                  onPressed: onOpenMenu,
+                ),
+              )
+            : StudioButtonPress(
+                child: BackButton(
+                  onPressed: reading.active ? reading.exit : onBack,
+                ),
+              ),
         title: Builder(
           builder: (context) {
             final title = WingConversationTitle(
@@ -140,6 +163,22 @@ class BotGroupConversation extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (!interceptSystemBack) return page;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          if (reading.active) {
+            reading.exit();
+          } else if (scaffoldKey?.currentState?.isDrawerOpen == true) {
+            scaffoldKey!.currentState!.closeDrawer();
+          } else {
+            onBack?.call();
+          }
+        }
+      },
+      child: page,
     );
   }
 }

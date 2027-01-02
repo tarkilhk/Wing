@@ -492,7 +492,8 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
           selected:
               compactDesktop &&
               widget.selectedIdentity != null &&
-              widget.selectedIdentity == item.identity,
+              (widget.selectedIdentity == item.conversation.key ||
+                  widget.selectedIdentity == item.identity),
           onSecondaryTapDown: widget.onItemSecondaryTap == null
               ? null
               : (details) =>

@@ -52,7 +52,6 @@ void main() {
     final bots = BotsSession((_) async => const []);
     final recents = WorkspaceRecentsSession(controller, bots, foreground: true);
     final visit = controller.recentConversationSession(
-      onOpenGroup: (_) async {},
       recents: recents,
       entries: chats.map(
         (chat) => RecentConversationEntry.chat(

@@ -1031,6 +1031,9 @@ class BotGroupSession extends ChangeNotifier {
       _readCompletion != null &&
       (_runtime == null || !reading.historyAvailable);
   bool get sending => _sending;
+  bool get isClosed => _closed;
+  bool get hasInFlightWork =>
+      !_closed && (_sending || _acting || _attachmentPreparation != null);
   String? _readError, _actionError;
   bool _showReadFailure = false;
   String? get error =>

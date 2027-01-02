@@ -750,6 +750,58 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
 
   /// Borrow canonical identity for live and passive room visits. References
   /// observe the same owner without starting roster or avatar reads.
+  final _retiringGroupSessions =
+      <String, ({BotGroupSession session, VoidCallback listener})>{};
+
+  /// Reclaims a retiring discussion session with in-flight work for this exact
+  /// room authority, or opens a fresh session.
+  BotGroupSession claimGroup(BotGroup group) {
+    final retired = _retiringGroupSessions[group.key];
+    if (retired != null) {
+      _retiringGroupSessions.remove(group.key);
+      retired.session.removeListener(retired.listener);
+      if (!retired.session.isClosed && retired.session.group.sameAuthority(group)) {
+        retired.session.updateDetails(group);
+        return retired.session;
+      }
+      retired.session.dispose();
+    }
+    return openGroup(group);
+  }
+
+  /// Detaches visible polling/receipts immediately, keeping a bounded lease
+  /// only while an already-admitted send/action is still in flight.
+  void releaseGroup(BotGroupSession session) {
+    session.setVisible(false);
+    if (_closed || session.isClosed || !session.hasInFlightWork) {
+      session.dispose();
+      return;
+    }
+    final key = session.group.key;
+    final previous = _retiringGroupSessions.remove(key);
+    if (previous != null) {
+      previous.session.removeListener(previous.listener);
+      if (!identical(previous.session, session)) {
+        previous.session.dispose();
+      }
+    }
+    late final VoidCallback onChanged;
+    onChanged = () {
+      if (_closed || session.isClosed || !session.hasInFlightWork) {
+        session.removeListener(onChanged);
+        if (identical(_retiringGroupSessions[key]?.session, session)) {
+          _retiringGroupSessions.remove(key);
+        }
+        // Defer disposal until ChangeNotifier.notifyListeners() finishes unwinding.
+        scheduleMicrotask(() {
+          if (!session.isClosed) session.dispose();
+        });
+      }
+    };
+    _retiringGroupSessions[key] = (session: session, listener: onChanged);
+    session.addListener(onChanged);
+  }
+
   BotGroupSession openGroup(BotGroup group) {
     final preferences = _preferences;
     if (preferences == null) {
@@ -1818,6 +1870,11 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
     _avatarAvailable = null;
     _readGeneration++;
     _poll?.cancel();
+    for (final retired in _retiringGroupSessions.values.toList()) {
+      retired.session.removeListener(retired.listener);
+      if (!retired.session.isClosed) retired.session.dispose();
+    }
+    _retiringGroupSessions.clear();
     for (final source in _repositories ?? <BotsRepository>[]) {
       source.release();
     }

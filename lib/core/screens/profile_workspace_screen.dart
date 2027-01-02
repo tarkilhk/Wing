@@ -45,8 +45,7 @@ import '../services/scheduled_tasks_controller.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'bots/bot_group_screen.dart';
 import '../models/group_notification.dart';
-import '../widgets/recent_conversations/group_conversation_switcher.dart';
-import '../widgets/recent_conversations/conversation_route_scope.dart';
+import '../widgets/recent_conversations/conversation_presentation_scope.dart';
 import 'bots/bots_create_screen.dart';
 import '../models/recent_conversation.dart';
 import '../models/bots.dart';
@@ -186,6 +185,9 @@ class ProfileWorkspaceScreen extends StatefulWidget {
   final Future<void> Function(ProfileSessionKey)? onCapturePhoto;
   final Future<void> Function(BotGroup)? onCaptureGroupPhoto;
   final BotGroup? initialGroup;
+  final GroupNotificationTarget? initialNotificationGroup;
+  final bool Function()? initialNotificationGroupCanUse;
+  final ValueChanged<Object>? onInitialNotificationGroupError;
   final AppDestination initialDestination;
   final VoiceDevice? voiceDevice;
   final BotsSession Function()? createBotsSession;
@@ -197,6 +199,8 @@ class ProfileWorkspaceScreen extends StatefulWidget {
   final ProfileSessionKey? initialBotSession;
   final BotRecord? initialBot;
   final ScheduledTaskInvestigationRequest? initialInvestigation;
+  final WorkspaceRecentsSession? sharedRecents;
+  final ValueChanged<AppDestination>? onLeaveDetour;
   const ProfileWorkspaceScreen({
     super.key,
     required this.controller,
@@ -214,6 +218,9 @@ class ProfileWorkspaceScreen extends StatefulWidget {
     this.onCapturePhoto,
     this.onCaptureGroupPhoto,
     this.initialGroup,
+    this.initialNotificationGroup,
+    this.initialNotificationGroupCanUse,
+    this.onInitialNotificationGroupError,
     this.initialDestination = AppDestination.chats,
     this.voiceDevice,
     this.createBotsSession,
@@ -223,6 +230,8 @@ class ProfileWorkspaceScreen extends StatefulWidget {
     this.initialBotSession,
     this.initialBot,
     this.initialInvestigation,
+    this.sharedRecents,
+    this.onLeaveDetour,
   });
   @override
   ProfileWorkspaceScreenState createState() => ProfileWorkspaceScreenState();
@@ -246,9 +255,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   BotRecord? _pendingBot;
   String? _pendingChatError;
   Future<void> Function()? _retryChatEntry;
-  WorkspaceRecentsSession? get _borrowedRecents => context
-      .getInheritedWidgetOfExactType<RecentConversationRouteScope>()
-      ?.recents;
+  WorkspaceRecentsSession? get _borrowedRecents => widget.sharedRecents;
   BotsSession get _bots {
     if (_borrowedRecents case final borrowed?) return borrowed.bots;
     if (_botsOwner == null) {
@@ -463,6 +470,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   Future<void> _openBot(
     BotRecord bot, {
     AppDestination origin = AppDestination.bots,
+    AppDestination? returnOrigin,
   }) => _openConversationDestination(
     (current) => _bots.open(bot, canUse: current),
     title: bot.title,
@@ -471,6 +479,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     resumeStoredChat: true,
     bot: bot,
     origin: origin,
+    returnOrigin: returnOrigin,
   );
 
   /// Admit the chat destination synchronously, before creation/history/send I/O.
@@ -617,15 +626,19 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     required bool resumeStoredChat,
     BotRecord? bot,
     AppDestination origin = AppDestination.bots,
+    AppDestination? returnOrigin,
     bool keepDestination = false,
   }) async {
     if (_destination != origin) return;
-    final returnTo = _chatOrigin ?? origin;
+    final returnTo = returnOrigin ?? _chatOrigin ?? origin;
     final targetDestination = keepDestination ? origin : AppDestination.chats;
     // Enter before identity, resume or history I/O. The captured visit owns
     // completion; leaving the loading screen retires that navigation.
     if (!keepDestination) {
       _selectDestination(AppDestination.chats);
+    } else {
+      _activeGroup.value = null;
+      _groupRecordingKey = null;
     }
     _chatOrigin = returnTo;
     final navigation = ++_conversationNavigation;
@@ -649,6 +662,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         resumeStoredChat: resumeStoredChat,
         bot: bot,
         origin: targetDestination,
+        returnOrigin: returnTo,
         keepDestination: keepDestination,
       );
     });
@@ -1086,7 +1100,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   );
 
   void _syncVoiceTarget() {
-    final target = controller.voiceTarget;
+    final target = _activeGroup.value != null ? null : controller.voiceTarget;
     _voiceInput.retainTarget(target);
     _voiceOutput.retainTarget(target);
   }
@@ -1192,9 +1206,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   bool _routeIsCurrent = true;
   bool _appIsActive = true;
   RecentConversationSession? _recentVisit, _pendingRecentVisit;
+  final _activeGroup = ValueNotifier<BotGroup?>(null);
   final _recentSwitcher = GlobalKey<RecentConversationSwitcherState>();
   GlobalKey<ProfileLiveWorkDockState> _liveWorkDock = GlobalKey();
   ProfileChat? _recentRenderedChat;
+  BotGroup? _recentRenderedGroup;
+  String? _groupRecordingKey;
   bool _conversationObscured = false;
   bool _restoreComposerFocus = false;
   final _composerSelections = <ProfileSessionKey, TextSelection>{};
@@ -1205,9 +1222,33 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     _recentVisit?.dispose();
     _recentVisit = null;
     _recentRenderedChat = null;
+    _recentRenderedGroup = null;
+    _groupRecordingKey = null;
     _conversationObscured = false;
     _restoreComposerFocus = false;
     _composerSelections.clear();
+  }
+
+  void _replaceRecentVisit(RecentConversationSession visit) {
+    if (!identical(_recentVisit, visit)) {
+      _recentVisit?.dispose();
+      _recentVisit = visit;
+    }
+  }
+
+  void _selectGroupInVisit(BotGroup group) {
+    _groupRecordingKey = null;
+    _activeGroup.value = group;
+    controller.showList();
+    _syncRouteVisibility();
+    _syncVoiceTarget();
+  }
+
+  void _clearGroupInVisit() {
+    _groupRecordingKey = null;
+    _activeGroup.value = null;
+    _syncRouteVisibility();
+    _syncVoiceTarget();
   }
 
   SavedConnection? _groupConnection(BotGroup group) =>
@@ -1239,20 +1280,41 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
   }
 
-  Future<void> _openGroupChatWindow(
-    BuildContext groupContext, {
-    required AppDestination origin,
-    required ValueChanged<AppDestination> onLeave,
-    BotRecord? bot,
-  }) => Navigator.of(groupContext).push<void>(
-    MaterialPageRoute(
-      builder: (_) => RecentConversationRouteScope(
-        recents: _recents,
-        origin: origin,
-        onLeave: onLeave,
-        child: ProfileWorkspaceScreen(
+  Future<void> _openGroupBotChat(BotRecord bot) async {
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+    final returnOrigin = _recentVisit?.modeEnabled == true
+        ? AppDestination.activity
+        : (_chatOrigin ?? AppDestination.bots);
+    _activeGroup.value = null;
+    _groupRecordingKey = null;
+    _disposeRecentVisit();
+    await _openBot(bot, origin: _destination, returnOrigin: returnOrigin);
+  }
+
+  Future<void> _openGroupEditorBotChat(
+    BuildContext editorContext,
+    BotRecord bot,
+  ) async {
+    if (!mounted ||
+        !editorContext.mounted ||
+        ModalRoute.isCurrentOf(editorContext) != true) {
+      return;
+    }
+    final editorRoute = ModalRoute.of(editorContext);
+    await Navigator.of(editorContext).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ProfileWorkspaceScreen(
           controller: controller,
+          sharedRecents: _recents,
           initialBot: bot,
+          onLeaveDetour: (destination) {
+            if (destination != AppDestination.bots) {
+              _leaveConversation(destination);
+              return;
+            }
+            controller.showList();
+            Navigator.of(editorContext).popUntil((route) => route == editorRoute);
+          },
           enableNotifications: widget.enableNotifications,
           backgroundMonitoringState: widget.backgroundMonitoringState,
           retryBackgroundMonitoring: widget.retryBackgroundMonitoring,
@@ -1271,122 +1333,69 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           onOpenBotChat: widget.onOpenBotChat,
         ),
       ),
-    ),
-  );
-
-  Future<void> _openGroupBotChat(
-    BuildContext groupContext,
-    BotRecord bot,
-  ) async {
-    if (!mounted ||
-        !groupContext.mounted ||
-        ModalRoute.isCurrentOf(groupContext) != true) {
-      return;
-    }
-    await _openGroupChatWindow(
-      groupContext,
-      origin: AppDestination.bots,
-      onLeave: _leaveConversation,
-      bot: bot,
-    );
-  }
-
-  Future<void> _openGroupEditorBotChat(
-    BuildContext editorContext,
-    BotRecord bot,
-  ) async {
-    if (!mounted ||
-        !editorContext.mounted ||
-        ModalRoute.isCurrentOf(editorContext) != true) {
-      return;
-    }
-    final editorRoute = ModalRoute.of(editorContext);
-    await _openGroupChatWindow(
-      editorContext,
-      origin: AppDestination.bots,
-      bot: bot,
-      onLeave: (destination) {
-        if (destination != AppDestination.bots) {
-          _leaveConversation(destination);
-          return;
-        }
-        controller.showList();
-        Navigator.of(editorContext).popUntil((route) => route == editorRoute);
-      },
     );
   }
 
   Future<void> _openRecentGroup(
     BotGroup group, {
     AppDestination origin = AppDestination.activity,
-    bool notification = false,
-  }) {
-    final fromRecents =
-        origin == AppDestination.activity || _recentVisit?.modeEnabled == true;
-    final route = MaterialPageRoute<void>(
-      builder: (groupContext) {
-        final status = _groupConnectionStatus(group);
-        final connection = _groupConnection(group);
-        final discussion = BotAvatarScope(
-          session: _bots,
-          child: GroupConversationSwitcher(
-            groupKey: RecentConversationKey.group(group.key),
-            onLeave: () => _leaveConversation(origin),
-            onLeaveRecents: () => _leaveConversation(AppDestination.activity),
-            createSession: () => controller.groupRecentConversationSession(
-              group: group,
-              fromRecents: fromRecents,
-              recents: _recents,
-              onOpenGroup: _openRecentGroup,
-              activity: () => ChatNoticeActivityScope.of(groupContext),
-              onOpenChat: (_) => _openGroupChatWindow(
-                groupContext,
-                origin: AppDestination.activity,
-                onLeave: _leaveConversation,
-              ),
-            ),
-            previewBuilder: _recentPreview,
-            child: BotGroupScreen(
-              voiceInputSettings: () =>
-                  controller.appPreferences.current.voiceInputSettings,
-              voiceDevice: widget.voiceDevice,
-              stopVoicePlayback: _voiceOutput.stop,
-              createSession: () => _bots.openGroup(group),
-              onCapturePhoto: widget.onCaptureGroupPhoto == null
-                  ? null
-                  : () => widget.onCaptureGroupPhoto!(group),
-              onEdit: (group) => openGroupEditor(
-                groupContext,
-                _bots,
-                group,
-                onOpenMemberChat: _openGroupEditorBotChat,
-              ),
-              onOpenBotChat: (bot) => _openGroupBotChat(groupContext, bot),
-              onOpenBotSettings: (bot) =>
-                  _openBotSettings(bot, routeContext: groupContext),
-            ),
-          ),
-        );
-        return status == null
-            ? discussion
-            : ServerConnectionScope(
-                status: status,
-                icon: connection?.icon,
-                onPickWorkspace: (anchor, {required mode}) =>
-                    unawaited(_pickWorkspace(anchor, mode: mode)),
-                child: discussion,
-              );
-      },
+    bool stayInActivity = false,
+  }) async {
+    final current = origin == AppDestination.activity
+        ? (_bots.groupForKey(group.key) ?? group)
+        : group;
+    _conversationNavigation++;
+    _cancelVoice();
+    _pendingChatTitle = null;
+    _pendingChatScope = null;
+    _pendingBot = null;
+    _pendingChatError = null;
+    _retryChatEntry = null;
+    _conversationBot = null;
+    _chatOrigin = origin;
+    if (!stayInActivity) {
+      _destination = AppDestination.chats;
+      _botsOwner?.setVisible(false);
+    }
+    _groupRecordingKey = null;
+    _activeGroup.value = current;
+    controller.showList();
+    final entry = RecentConversationEntry.group(
+      current,
+      unread: _bots.groupReads.unread(current),
     );
-    if (notification) _notificationGroup = (key: group.key, route: route);
-    return Navigator.of(context).push<void>(route).whenComplete(() {
-      if (identical(_notificationGroup?.route, route)) {
-        _notificationGroup = null;
-      }
-    });
+    final fromRecents = origin == AppDestination.activity;
+    final visit = fromRecents
+        ? controller.recentConversationSession(
+            recents: _recents,
+            entries: [
+              for (final item in _recents.items()) item.conversation,
+              if (!_recents.items().any(
+                (item) => item.conversation.key == entry.key,
+              ))
+                entry,
+            ],
+            activeGroup: _activeGroup,
+            onSelectGroup: _selectGroupInVisit,
+            onClearGroup: _clearGroupInVisit,
+            activity: ChatNoticeActivityScope.of(context),
+          )
+        : controller.directRecentConversationSession(
+            entry: entry,
+            recents: _recents,
+            activeGroup: _activeGroup,
+            onSelectGroup: _selectGroupInVisit,
+            onClearGroup: _clearGroupInVisit,
+            activity: () => ChatNoticeActivityScope.of(context),
+          );
+    _replaceRecentVisit(visit);
+    _recentRenderedGroup = current;
+    _recentRenderedChat = null;
+    setState(() {});
+    _syncRouteVisibility();
+    _syncVoiceTarget();
   }
 
-  ({String key, Route<void> route})? _notificationGroup;
   Future<void> showNotificationGroup(
     GroupNotificationTarget target,
     bool Function() canUse,
@@ -1396,15 +1405,16 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         target.scope.connectionId != controller.connection.id) {
       throw StateError('Group belongs to another connection');
     }
-    if (_notificationGroup?.key == target.key &&
-        _notificationGroup!.route.isCurrent) {
+    if (_activeGroup.value?.key == target.key &&
+        _showsInlineConversation &&
+        _routeIsCurrent) {
       return;
     }
     await _bots.refresh();
     if (!mounted || !canUse()) return;
     final group = _bots.groupForKey(target.key);
     if (group == null) throw StateError('The shared group is unavailable');
-    unawaited(_openRecentGroup(group, notification: true));
+    await _openRecentGroup(group, origin: AppDestination.activity);
   }
 
   Future<void> _openRecentConversation(
@@ -1416,7 +1426,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       final visit = controller.recentConversationSession(
         recents: _recents,
         entries: displayed.map((item) => item.conversation),
-        onOpenGroup: _openRecentGroup,
+        activeGroup: _activeGroup,
+        onSelectGroup: _selectGroupInVisit,
+        onClearGroup: _clearGroupInVisit,
         activity: ChatNoticeActivityScope.of(context),
       );
       _pendingRecentVisit = visit;
@@ -1432,9 +1444,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         visit.dispose();
         throw StateError(error);
       }
-      _recentVisit = visit;
+      _replaceRecentVisit(visit);
       _recentRenderedChat =
           controller.notificationChat ?? controller.current?.chat;
+      _recentRenderedGroup = null;
       return item.key;
     },
     title: item.title,
@@ -1445,65 +1458,154 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     keepDestination: stayInActivity,
   );
 
-  Widget _withRecentSwitcher(ProfileChat chat, Widget child) {
+  Widget _groupDetailPane(BuildContext context, BotGroup group) {
+    final desktopShell = WingWindowLayout.of(context).isTwoPane;
+    final status = _groupConnectionStatus(group);
+    final connection = _groupConnection(group);
+    final screen = BotGroupScreen(
+      key: ValueKey(group.key),
+      voiceInputSettings: () =>
+          controller.appPreferences.current.voiceInputSettings,
+      voiceDevice: widget.voiceDevice,
+      stopVoicePlayback: _voiceOutput.stop,
+      createSession: () => _bots.claimGroup(group),
+      releaseSession: _bots.releaseGroup,
+      scaffoldKey: desktopShell ? null : _scaffoldKey,
+      drawer: desktopShell ? null : _drawer(),
+      onOpenMenu: desktopShell
+          ? null
+          : () => _scaffoldKey.currentState?.openDrawer(),
+      onBack: _leaveChat,
+      interceptSystemBack: true,
+      onCapturePhoto: widget.onCaptureGroupPhoto == null
+          ? null
+          : () => widget.onCaptureGroupPhoto!(group),
+      onEdit: (group) => openGroupEditor(
+        context,
+        _bots,
+        group,
+        onOpenMemberChat: _openGroupEditorBotChat,
+      ),
+      onOpenBotChat: _openGroupBotChat,
+      onOpenBotSettings: (bot) => _openBotSettings(bot),
+    );
+    return status == null
+        ? screen
+        : ServerConnectionScope(
+            status: status,
+            icon: connection?.icon,
+            onPickWorkspace: (anchor, {required mode}) =>
+                unawaited(_pickWorkspace(anchor, mode: mode)),
+            child: screen,
+          );
+  }
+
+  Widget _activeConversationPane(
+    BuildContext context, {
+    required ProfileChat? chat,
+    required BotGroup? group,
+  }) {
+    final chatKey = group != null
+        ? RecentConversationKey.group(group.key)
+        : RecentConversationKey.chat(chat!.key);
     if (_recentVisit?.active != true) {
       _recentVisit?.dispose();
-      final route = RecentConversationRouteScope.maybeOf(context);
-      _recentVisit = route?.origin != AppDestination.activity
-          ? controller.chatRecentConversationSession(
-              recents: _recents,
-              chat: chat,
-              onOpenGroup: _openRecentGroup,
-              activity: () => ChatNoticeActivityScope.of(context),
+      final entry = group != null
+          ? RecentConversationEntry.group(
+              group,
+              unread: _bots.groupReads.unread(group),
             )
-          : controller.recentConversationSession(
-              recents: route!.recents,
-              entries: route.recents.catalog.entries,
-              onOpenGroup: _openRecentGroup,
-              activity: ChatNoticeActivityScope.of(context),
+          : RecentConversationEntry.chat(
+              key: chat!.key,
+              title: chat.title,
+              unread: false,
             );
+      _recentVisit = controller.directRecentConversationSession(
+        entry: entry,
+        recents: _recents,
+        activeGroup: _activeGroup,
+        onSelectGroup: _selectGroupInVisit,
+        onClearGroup: _clearGroupInVisit,
+        activity: () => ChatNoticeActivityScope.of(context),
+      );
       _recentRenderedChat = chat;
+      _recentRenderedGroup = group;
     }
     final visit = _recentVisit!;
+    final groupRecording = group != null && _groupRecordingKey == group.key;
+    final chatEditingQueued =
+        group == null && chat?.composer.observation.editingEntry != null;
+    final content = group != null
+        ? _groupDetailPane(context, group)
+        : _chatDetailPane(context, chat!);
     return RecentConversationSwitcher(
       key: _recentSwitcher,
       session: visit,
-      chatKey: RecentConversationKey.chat(chat.key),
+      chatKey: chatKey,
       previewBuilder: _recentPreview,
       gesturesEnabled:
           _hasWorkspaceFocus &&
           !_voiceInput.active &&
           _voiceOutput.owner == null &&
-          chat.composer.observation.editingEntry == null,
+          !groupRecording &&
+          !chatEditingQueued,
       nudgesEnabled:
           _hasWorkspaceFocus &&
           !_voiceInput.active &&
-          _voiceOutput.owner == null,
+          _voiceOutput.owner == null &&
+          !groupRecording,
       onPresentationChanged: (obscured, stack) {
         final wasObscured = _conversationObscured;
         _conversationObscured = obscured;
-        if (stack && _composerFocus.hasFocus) {
+        final isChat = _activeGroup.value == null;
+        if (isChat && stack && _composerFocus.hasFocus) {
           // A focused Android field can retain focus after Back hides its
           // keyboard. Preserve the visible editing state when leaving cards.
           _restoreComposerFocus = MediaQuery.viewInsetsOf(context).bottom > 0;
           _composerFocus.unfocus();
         }
         _syncRouteVisibility();
-        if (wasObscured && !obscured) {
+        if (wasObscured != obscured && mounted) {
+          setState(() {});
+        }
+        if (isChat && wasObscured && !obscured) {
           // Recheck actual answer visibility once the normal transcript is
           // revealed. Captures and passive cards never acknowledge a read.
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted && _hasChatFocus) setState(() {});
           });
         }
-        if (!obscured && _restoreComposerFocus) {
+        if (isChat && !obscured && _restoreComposerFocus) {
           _restoreComposerFocus = false;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted && _hasChatFocus) _composerFocus.requestFocus();
           });
         }
       },
-      child: child,
+      child: ConversationPresentationScope(
+        // A popup disables gestures without hiding the discussion; BotGroupScreen
+        // owns its own ModalRoute.isCurrentOf / menu-retirement visibility fence.
+        visible:
+            _appIsActive &&
+            _pendingChatTitle == null &&
+            _showsInlineConversation &&
+            !_conversationObscured,
+        onRecordingChanged: (recording) {
+          if (!mounted) return;
+          final targetKey = group?.key;
+          final next = recording ? targetKey : null;
+          if (recording && _activeGroup.value?.key != targetKey) return;
+          if (!recording &&
+              _groupRecordingKey != null &&
+              _groupRecordingKey != targetKey) {
+            return;
+          }
+          if (_groupRecordingKey != next) {
+            setState(() => _groupRecordingKey = next);
+          }
+        },
+        child: content,
+      ),
     );
   }
 
@@ -1542,11 +1644,14 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   bool get _hasWorkspaceFocus => _routeIsCurrent && _appIsActive;
 
-  bool get _hasChatFocus =>
+  bool get _hasConversationFocus =>
       _hasWorkspaceFocus &&
       _pendingChatTitle == null &&
       _showsInlineConversation &&
       !_conversationObscured;
+
+  bool get _hasChatFocus =>
+      _hasConversationFocus && _activeGroup.value == null;
 
   @override
   void didChangeDependencies() {
@@ -1590,6 +1695,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     controller.addListener(_syncVoiceTarget);
     controller.addListener(_supervisionWorkspaceChanged);
     controller.addListener(_schedulePendingIntelligenceConfirmation);
+    controller.addListener(_reconcileExternalChatSelection);
     WidgetsBinding.instance.addObserver(this);
     controller.setRouteMounted(this, true);
     _syncRouteVisibility();
@@ -1600,6 +1706,38 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       _recents.warmUp();
       unawaited(_enter());
     });
+  }
+
+  void _reconcileExternalChatSelection() {
+    if (!mounted ||
+        _activeGroup.value == null ||
+        _recentVisit?.selecting == true) {
+      return;
+    }
+    final externalChat = controller.notificationChat ?? controller.current?.chat;
+    if (externalChat == null) return;
+    _activeGroup.value = null;
+    _groupRecordingKey = null;
+    _disposeRecentVisit();
+    _syncRouteVisibility();
+    _syncVoiceTarget();
+  }
+
+  Future<void> _openInitialNotificationGroup(
+    GroupNotificationTarget target,
+  ) async {
+    bool canUse() =>
+        mounted && (widget.initialNotificationGroupCanUse?.call() ?? true);
+    try {
+      await showNotificationGroup(target, canUse);
+    } catch (error) {
+      if (!canUse()) return;
+      if (widget.onInitialNotificationGroupError case final report?) {
+        report(error);
+      } else {
+        _handleRunError(error);
+      }
+    }
   }
 
   Future<void> _openInitialGroup(BotGroup group) async {
@@ -1649,6 +1787,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       await _openInitialGroup(group);
       return;
     }
+    if (widget.initialNotificationGroup case final target?) {
+      await _openInitialNotificationGroup(target);
+      return;
+    }
     if (widget.initialBot case final bot?) {
       await _openBot(bot, origin: AppDestination.chats);
       return;
@@ -1658,6 +1800,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   Future<void> _enter() async {
     if (widget.initialInvestigation case final request?) {
       await openTaskInvestigation(request);
+      return;
+    }
+    if (widget.initialNotificationGroup case final target?) {
+      await _openInitialNotificationGroup(target);
       return;
     }
     if (controller.notificationChat != null) {
@@ -1683,6 +1829,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     }
     if (widget.initialGroup case final group?) {
       await _openInitialGroup(group);
+      return;
+    }
+    if (widget.initialNotificationGroup case final target?) {
+      await _openInitialNotificationGroup(target);
       return;
     }
     if (widget.initialBot case final bot?) {
@@ -1772,9 +1922,11 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     _releaseRemoteAgents();
     _releaseHostRemoteAgents();
     _disposeRecentVisit();
+    _activeGroup.dispose();
     _recentsOwner?.dispose();
     _botsOwner?.dispose();
-    _conversationBody.dispose();
+    _conversationBody?.dispose();
+    _conversationBody = null;
     if (_renderedReadingFocus case final rendered?) {
       rendered.$1.releaseReadingFocus(rendered.$2);
     }
@@ -1786,6 +1938,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     controller.removeListener(_syncVoiceTarget);
     controller.removeListener(_supervisionWorkspaceChanged);
     controller.removeListener(_schedulePendingIntelligenceConfirmation);
+    controller.removeListener(_reconcileExternalChatSelection);
     _supervision?.dispose();
     _voiceInput.dispose();
     _voiceOutput.dispose();
@@ -2135,9 +2288,14 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
   }
 
-  Widget _desktopStatusStrip(BuildContext context, ProfileChat? chat) {
+  Widget _desktopStatusStrip(
+    BuildContext context,
+    ProfileChat? chat, {
+    BotGroup? group,
+  }) {
     final tokens = WingTokens.of(context);
-    final phase = controller.connectionStatus.phase;
+    final groupStatus = group == null ? null : _groupConnectionStatus(group);
+    final phase = groupStatus?.phase ?? controller.connectionStatus.phase;
     final statusColor = switch (phase) {
       ServerConnectionPhase.connected => tokens.success,
       ServerConnectionPhase.reconnecting ||
@@ -2145,15 +2303,19 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       ServerConnectionPhase.disconnected => tokens.danger,
       ServerConnectionPhase.unchecked => tokens.muted,
     };
-    final scopeLabel = chat != null
+    final scopeLabel = group != null
+        ? group.name
+        : chat != null
         ? controller.chatProjectLabel(chat)
         : controller.current?.scope.profileName ?? _destination.label;
-    final modelLabel = chat?.model;
-    final contextTag = chat?.context == null
+    final modelLabel = group == null ? chat?.model : null;
+    final contextTag = group != null
+        ? '${group.members.length} bots'
+        : chat?.context == null
         ? null
         : '${chat!.context!.percent.round()}% context';
     return AdaptiveDesktopStatusStrip(
-      statusLabel: controller.connection.label,
+      statusLabel: group?.instance ?? controller.connection.label,
       statusColor: statusColor,
       scopeLabel: scopeLabel,
       metadataTags: [
@@ -2166,6 +2328,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   void _openWideQuickCompose() {
     _disposeRecentVisit();
+    _activeGroup.value = null;
     controller.showList();
     setState(() {
       _pendingChatTitle = null;
@@ -2391,6 +2554,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     listenable: Listenable.merge([
       controller,
       _recents,
+      _activeGroup,
       _voiceInput,
       _voiceOutput,
       ?_recentVisit,
@@ -2404,16 +2568,23 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           ? windowLayout.expandedRailWidth
           : windowLayout.railWidth;
       final current = controller.current;
-      final selectedChat = controller.notificationChat ?? current?.chat;
-      final chat = _recentVisit?.selecting == true
-          ? _recentRenderedChat ?? selectedChat
+      final selectedGroup = _activeGroup.value;
+      final selectedChat = selectedGroup == null
+          ? (controller.notificationChat ?? current?.chat)
+          : null;
+      final selecting = _recentVisit?.selecting == true;
+      final group = selecting
+          ? (_recentRenderedGroup ??
+                (_recentRenderedChat == null ? selectedGroup : null))
+          : selectedGroup;
+      final chat = selecting
+          ? (_recentRenderedChat ?? (group == null ? selectedChat : null))
           : selectedChat;
-      if (chat != null &&
-          _recentVisit?.active == true &&
-          _recentVisit?.selecting != true) {
+      if (!selecting && _recentVisit?.active == true) {
+        _recentRenderedGroup = group;
         _recentRenderedChat = chat;
       }
-      _syncComposer(chat);
+      _syncComposer(group == null ? chat : null);
 
       // Recents Option A: List-Detail Split Workspace on >= 840dp (tablets & DeX).
       if (_destination == AppDestination.activity && windowLayout.isTwoPane) {
@@ -2423,10 +2594,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           windowLayout: windowLayout,
           effectiveRailWidth: effectiveRailWidth,
           chat: chat,
+          group: group,
           masterPane: _activityContent(
             context,
             desktopSplit: true,
             chat: chat,
+            group: group,
           ),
         );
       }
@@ -2438,6 +2611,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           windowLayout: windowLayout,
           effectiveRailWidth: effectiveRailWidth,
           chat: chat,
+          group: group,
           masterPane: _ensureBrowser(),
         );
       }
@@ -2456,14 +2630,14 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   layout: windowLayout,
                   rail: _navigationRail(context, windowLayout),
                   railWidth: effectiveRailWidth,
-                  statusStrip: _desktopStatusStrip(context, chat),
+                  statusStrip: _desktopStatusStrip(context, chat, group: group),
                   child: secondary,
                 )
               : secondary,
         );
       }
 
-      if (chat == null) {
+      if (chat == null && group == null) {
         _bots.setSelectedAvatar(null);
         _disposeRecentVisit();
         // Transcript notifications must not recreate the Chats subtree.
@@ -2472,7 +2646,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         return _wrapWorkspaceShortcuts(context, _ensureBrowser());
       }
       _browser = null;
-      return _wrapWorkspaceShortcuts(context, _chatDetailPane(context, chat));
+      return _wrapWorkspaceShortcuts(
+        context,
+        _activeConversationPane(context, chat: chat, group: group),
+      );
     },
   );
 
@@ -2579,7 +2756,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     setState(() => _conversationBot = null);
   }
 
-  final _conversationBody = ValueNotifier<Widget>(const SizedBox.shrink());
+  ValueNotifier<Widget>? _conversationBody;
   Object? _conversationFrameInputs;
   Widget? _conversationFrame;
 
@@ -2590,7 +2767,6 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   ) {
     // Publish the changing reading/composer below the stable Scaffold. The
     // frame retains its own keyboard, navigation and inherited-state listeners.
-    _conversationBody.value = body;
     final desktopShell = WingWindowLayout.of(context).isTwoPane;
     final inputs = (
       controller,
@@ -2601,14 +2777,21 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       controller.access,
       controller.connectionStatus,
     );
-    if (_conversationFrameInputs == inputs) return _conversationFrame!;
+    if (_conversationFrameInputs == inputs && _conversationBody != null) {
+      _conversationBody!.value = body;
+      return _conversationFrame!;
+    }
+    // Never mutate an earlier frame's ValueNotifier while RecentConversationSwitcher
+    // may still hold that outgoing ConversationPage in _selectionChild during expansion.
+    final notifier = ValueNotifier<Widget>(body);
+    _conversationBody = notifier;
     _conversationFrameInputs = inputs;
     return _conversationFrame = ConversationPage(
       scaffoldKey: _scaffoldKey,
       drawer: desktopShell ? null : _drawer(),
       header: header,
       body: ValueListenableBuilder<Widget>(
-        valueListenable: _conversationBody,
+        valueListenable: notifier,
         builder: (_, content, _) => content,
       ),
     );
@@ -2619,17 +2802,18 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     required WingWindowLayout windowLayout,
     required double effectiveRailWidth,
     required ProfileChat? chat,
+    BotGroup? group,
     required Widget masterPane,
   }) {
-    if (chat == null && _pendingChatTitle == null) {
+    if (chat == null && group == null && _pendingChatTitle == null) {
       _bots.setSelectedAvatar(null);
       _disposeRecentVisit();
     }
     final activeDetail = _pendingChatTitle != null
         ? _chatOpening(context)
-        : chat == null
+        : (chat == null && group == null)
         ? null
-        : _chatDetailPane(context, chat);
+        : _activeConversationPane(context, chat: chat, group: group);
     return _wrapWorkspaceShortcuts(
       context,
       AdaptiveSplitWorkspace(
@@ -2637,7 +2821,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         framed: true,
         rail: _navigationRail(context, windowLayout),
         railWidth: effectiveRailWidth,
-        statusStrip: _desktopStatusStrip(context, chat),
+        statusStrip: _desktopStatusStrip(context, chat, group: group),
         masterPane: masterPane,
         detailPane: activeDetail,
         emptyDetailPane: _emptyWideChatPane(context),
@@ -2708,12 +2892,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     void openRename() =>
         runChatAction((issued) => showChatRenameDialog(context, issued));
     void deleteChat() {
-      final isBorrowed = RecentConversationRouteScope.maybeOf(context) != null;
+      final isDetour = widget.onLeaveDetour != null;
       runChatAction(
         beforeAcquire: _composerFocus.unfocus,
         (issued) async {
           final deleted = await showChatDeleteDialog(this.context, issued);
-          if (deleted && mounted && (isBorrowed || !_isTwoPane)) {
+          if (deleted && mounted && (isDetour || !_isTwoPane)) {
             _leaveChat();
           }
         },
@@ -3229,18 +3413,15 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         ),
       ),
     );
-    return _withRecentSwitcher(
-      chat,
-      bot == null
-          ? conversation
-          : BotConversationScope(
-              bot: bot,
-              name: bot.title,
-              onSenderTap: (anchor) =>
-                  unawaited(_openBotSettings(bot, routeContext: anchor)),
-              child: conversation,
-            ),
-    );
+    return bot == null
+        ? conversation
+        : BotConversationScope(
+            bot: bot,
+            name: bot.title,
+            onSenderTap: (anchor) =>
+                unawaited(_openBotSettings(bot, routeContext: anchor)),
+            child: conversation,
+          );
   }
 
   Future<void> _openScreen(ProfileChat chat) async {
@@ -4580,7 +4761,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   void _clearConversationRendering() {
     _conversationFrameInputs = _conversationFrame = null;
-    _conversationBody.value = const SizedBox.shrink();
+    _conversationBody = null;
     _conversationHeaderInputs = _conversationHeader = null;
     _workDockInputs = _workDock = null;
     _contextRingInputs = _contextRing = null;
@@ -6041,24 +6222,22 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   void _leaveChat() {
     if (_recentSwitcher.currentState?.dismissStack() == true) return;
-    final origin =
-        _chatOrigin ??
-        RecentConversationRouteScope.maybeOf(context)?.origin ??
-        AppDestination.chats;
+    final origin = _chatOrigin ?? AppDestination.chats;
     _leaveConversation(
       _recentVisit?.modeEnabled == true ? AppDestination.activity : origin,
     );
   }
 
   void _leaveConversation(AppDestination destination) {
-    final borrowed = RecentConversationRouteScope.maybeOf(context);
-    if (borrowed != null) {
+    if (widget.onLeaveDetour case final onLeave?) {
       _conversationNavigation++;
+      _activeGroup.value = null;
       _disposeRecentVisit();
-      borrowed.onLeave(destination);
+      onLeave(destination);
       return;
     }
     final workspaceRoute = ModalRoute.of(context);
+    _activeGroup.value = null;
     _disposeRecentVisit();
     controller.showList();
     _selectDestination(destination);
@@ -6110,6 +6289,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     _pendingChatError = null;
     _retryChatEntry = null;
     _conversationBot = null;
+    _activeGroup.value = null;
     _disposeRecentVisit();
     _chatOrigin = null;
     _cancelVoice();
@@ -6142,6 +6322,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   /// Bring a reused workspace route back to its chat after a notification tap.
   void showNotificationChat() {
+    _activeGroup.value = null;
     _disposeRecentVisit();
     _chatOrigin = null;
     setState(() {});
@@ -6425,15 +6606,24 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     BuildContext context, {
     required bool desktopSplit,
     ProfileChat? chat,
+    BotGroup? group,
   }) => WorkspaceActivityContent(
     recents: _recents,
     visible: _appIsActive && _routeIsCurrent,
     desktopSplit: desktopSplit,
-    selectedIdentity: desktopSplit && chat != null
+    selectedIdentity: !desktopSplit
+        ? null
+        : group != null
+        ? RecentConversationKey.group(group.key)
+        : chat != null
         ? RecentConversationKey.chat(chat.key)
         : null,
     onNewChat: desktopSplit ? _openWideQuickCompose : null,
-    onOpenGroup: _openRecentGroup,
+    onOpenGroup: (group) => _openRecentGroup(
+      group,
+      origin: AppDestination.activity,
+      stayInActivity: desktopSplit,
+    ),
     onOpen: (item, displayed) => unawaited(
       _run(
         () => _openRecentConversation(

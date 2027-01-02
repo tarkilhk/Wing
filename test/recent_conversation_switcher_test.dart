@@ -1,6 +1,7 @@
 import 'support/wing_client_identity_fixture.dart';
 import 'package:wing/core/widgets/conversation_composer.dart';
 import 'package:wing/core/widgets/profile_message.dart';
+import 'package:wing/core/widgets/recent_identity_card.dart';
 import 'package:wing/core/services/group_observations.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/services/administration_repository.dart';
@@ -98,8 +99,6 @@ class _UiSource extends ChangeNotifier implements RecentConversationSource {
   late final List<RecentConversationEntry> entries;
   @override
   bool current = true;
-  @override
-  bool opensRoute(RecentConversationKey key) => key.group != null;
   @override
   late RecentConversationKey selected;
   final opens = <RecentConversationKey>[];
@@ -5541,6 +5540,278 @@ void main() {
         await _finishFrames(tester);
         expect(controller.notificationChat, isNull);
         expect(controller.current?.chat, isNotNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'unified Chat <-> Group switching reuses one switcher, one visit, hamburger drawer and frozen ripple order',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final preferences = await SharedPreferences.getInstance();
+        final appPreferences = AppPreferences(preferences);
+        final fixture = _ScreenFixture();
+        final controller = ProfileWorkspaceController(
+          access: ConnectionAccess(
+            connection: SavedConnection(
+              id: 'host',
+              label: 'Home server',
+              host: 'localhost',
+              port: 1,
+              apiKey: '',
+            ),
+            dashboardOAuth: null,
+          ),
+          connectionIdentity: 'instance-1',
+          preferences: preferences,
+          appPreferences: appPreferences,
+          gatewayFactory: fixture.gateway,
+        );
+        addTearDown(controller.dispose);
+        addTearDown(appPreferences.dispose);
+        await controller.initialize();
+        final botFixture = BotsFixture();
+        botFixture.events.add({
+          'room_id': 'room-1',
+          'seq': 1,
+          'kind': 'message.member',
+          'created_at': fixture.now + 5,
+          'actor': {'kind': 'member', 'id': 'atlas'},
+          'payload': {'text': 'Unified discussion reply'},
+        });
+        final activity = ValueNotifier<ChatNoticeActivity?>(null);
+        addTearDown(activity.dispose);
+        tester.view.physicalSize = const Size(390, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            builder: (_, child) =>
+                ChatNoticeActivityScope(activity: activity, child: child!),
+            home: ProfileWorkspaceScreen(
+              controller: controller,
+              initialDestination: AppDestination.activity,
+              createBotsSession: () =>
+                  BotsSession((_) async => [botFixture.repository]),
+            ),
+          ),
+        );
+        await _finishFrames(tester);
+
+        // Open the first chat from Recents.
+        await tester.tap(find.text('Review the Android gestures').first);
+        await _finishFrames(tester);
+        expect(
+          find.byType(ProfileWorkspaceScreen, skipOffstage: false),
+          findsOneWidget,
+        );
+        final initialSwitcher = tester.state<RecentConversationSwitcherState>(
+          find.byType(RecentConversationSwitcher),
+        );
+        final initialVisit = initialSwitcher.widget.session;
+        final initialOrder = initialVisit.entries.map((e) => e.key).toList();
+        expect(initialOrder.any((key) => key.group != null), isTrue);
+
+        // Switch inline from Chat -> Group inside the exact same visit & switcher.
+        final groupIndex = initialVisit.entries.indexWhere(
+          (entry) => entry.key.group != null,
+        );
+        unawaited(
+          initialSwitcher.selectAdjacent(
+            groupIndex - initialVisit.selectedIndex,
+          ),
+        );
+        await _finishFrames(tester);
+        expect(find.byType(BotGroupScreen), findsOneWidget);
+        expect(
+          find.byType(ProfileWorkspaceScreen, skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(
+          tester.state<RecentConversationSwitcherState>(
+            find.byType(RecentConversationSwitcher),
+          ),
+          same(initialSwitcher),
+        );
+        expect(
+          tester
+              .widget<RecentConversationSwitcher>(
+                find.byType(RecentConversationSwitcher),
+              )
+              .session,
+          same(initialVisit),
+        );
+
+        // Group header on mobile matches Chat/Bots with hamburger menu (no BackButton).
+        expect(find.byTooltip('Open navigation menu'), findsOneWidget);
+        expect(find.byType(BackButton), findsNothing);
+        await tester.tap(find.byTooltip('Open navigation menu'));
+        await _finishFrames(tester);
+        expect(find.text('Recents'), findsWidgets);
+        await tester.binding.handlePopRoute();
+        await _finishFrames(tester);
+
+        // While viewing the group, another chat finishes: ring stays frozen and
+        // its ripple matches the frozen direction.
+        final groupOrigin = initialVisit.selected!;
+        final chatTarget = initialOrder.lastWhere((key) => key.chat != null);
+        final expectedDirection = recentConversationDirection(
+          initialVisit.entries,
+          groupOrigin,
+          chatTarget,
+        );
+        activity.value = ChatNoticeActivity(
+          key: chatTarget,
+          kind: ConversationActivityKind.reply,
+          identity: 'unified-frozen-reply',
+          sequence: 1,
+        );
+        await tester.pump(const Duration(milliseconds: 220));
+        expect(initialVisit.entries.map((e) => e.key), initialOrder);
+        expect(initialVisit.nudges.value?.key, chatTarget);
+        expect(initialVisit.nudges.value?.direction, expectedDirection);
+
+        // Switch inline from Group -> Chat in the same visit & switcher.
+        final chatIndex = initialVisit.entries.indexWhere(
+          (entry) => entry.key == chatTarget,
+        );
+        unawaited(
+          initialSwitcher.selectAdjacent(
+            chatIndex - initialVisit.selectedIndex,
+          ),
+        );
+        await _finishFrames(tester);
+        expect(find.byType(BotGroupScreen, skipOffstage: false), findsNothing);
+        expect(controller.current?.chat?.key, chatTarget.chat);
+        expect(
+          find.byType(ProfileWorkspaceScreen, skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(
+          tester.state<RecentConversationSwitcherState>(
+            find.byType(RecentConversationSwitcher),
+          ),
+          same(initialSwitcher),
+        );
+        expect(initialVisit.selected, chatTarget);
+
+        // Android Back unwinds straight back to Recents.
+        await tester.binding.handlePopRoute();
+        await _finishFrames(tester);
+        expect(find.text('Recents'), findsOneWidget);
+        expect(controller.current?.chat, isNull);
+        expect(initialVisit.active, isFalse);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'wide Recents split opens groups inline in detail pane and highlights selected row by typed key',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final preferences = await SharedPreferences.getInstance();
+        final appPreferences = AppPreferences(preferences);
+        final fixture = _ScreenFixture();
+        final controller = ProfileWorkspaceController(
+          access: ConnectionAccess(
+            connection: SavedConnection(
+              id: 'host',
+              label: 'Home server',
+              host: 'localhost',
+              port: 1,
+              apiKey: '',
+            ),
+            dashboardOAuth: null,
+          ),
+          connectionIdentity: 'instance-1',
+          preferences: preferences,
+          appPreferences: appPreferences,
+          gatewayFactory: fixture.gateway,
+        );
+        addTearDown(controller.dispose);
+        addTearDown(appPreferences.dispose);
+        await controller.initialize();
+        final botFixture = BotsFixture();
+        botFixture.events.add({
+          'room_id': 'room-1',
+          'seq': 1,
+          'kind': 'message.member',
+          'created_at': fixture.now + 5,
+          'actor': {'kind': 'member', 'id': 'atlas'},
+          'payload': {'text': 'Wide split group reply'},
+        });
+        final activity = ValueNotifier<ChatNoticeActivity?>(null);
+        addTearDown(activity.dispose);
+        tester.view.physicalSize = const Size(1200, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            builder: (_, child) =>
+                ChatNoticeActivityScope(activity: activity, child: child!),
+            home: ProfileWorkspaceScreen(
+              controller: controller,
+              initialDestination: AppDestination.activity,
+              createBotsSession: () =>
+                  BotsSession((_) async => [botFixture.repository]),
+            ),
+          ),
+        );
+        await _finishFrames(tester);
+
+        // Tap group in left Recents master pane: opens inline in right detail pane.
+        await tester.tap(find.text('Research team').first);
+        await _finishFrames(tester);
+        expect(find.byType(BotGroupScreen), findsOneWidget);
+        expect(find.byType(RecentIdentityCard), findsWidgets);
+        // Wide two-pane omits leading menu/back button on group header.
+        expect(
+          find.descendant(
+            of: find.byType(BotGroupScreen),
+            matching: find.byTooltip('Open navigation menu'),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(BotGroupScreen),
+            matching: find.byType(BackButton),
+          ),
+          findsNothing,
+        );
+        final selectedGroupCards = find
+            .byType(RecentIdentityCard)
+            .evaluate()
+            .map((e) => e.widget as RecentIdentityCard)
+            .where((card) => card.selected)
+            .toList();
+        expect(selectedGroupCards, hasLength(1));
+        expect(selectedGroupCards.single.item.group?.name, 'Research team');
+
+        // Tap a chat in the left Recents master pane: switches detail pane inline.
+        await tester.tap(find.text('Review the Android gestures').first);
+        await _finishFrames(tester);
+        expect(find.byType(BotGroupScreen, skipOffstage: false), findsNothing);
+        expect(controller.current?.chat, isNotNull);
+        final selectedChatCards = find
+            .byType(RecentIdentityCard)
+            .evaluate()
+            .map((e) => e.widget as RecentIdentityCard)
+            .where((card) => card.selected)
+            .toList();
+        expect(selectedChatCards, hasLength(1));
+        expect(
+          selectedChatCards.single.item.chat?.title,
+          'Review the Android gestures',
+        );
+        expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();
       },

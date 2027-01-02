@@ -14,7 +14,6 @@ abstract interface class RecentConversationSource implements Listenable {
   bool get current;
   RecentConversationKey? get selected;
   bool admits(RecentConversationKey key);
-  bool opensRoute(RecentConversationKey key);
   Object previewRevision(RecentConversationKey key);
   RecentConversationAppearance appearanceFor(RecentConversationKey key);
   Future<void> prepareAppearances(
@@ -74,6 +73,7 @@ final class RecentConversationSession extends ChangeNotifier {
     if (this.entries.any((entry) => entry.key == _source.selected)) {
       _selected = _source.selected;
     }
+    _orderSeeded = _modeEnabled && _entries.isNotEmpty;
     _source.addListener(_sourceChanged);
     _activity?.addListener(_activityChanged);
   }
@@ -82,6 +82,9 @@ final class RecentConversationSession extends ChangeNotifier {
 
   List<RecentConversationEntry> _entries;
   List<RecentConversationEntry> get entries => _entries;
+  int _membershipRevision = 0;
+  int get membershipRevision => _membershipRevision;
+  bool _orderSeeded = false;
   bool _modeEnabled;
   bool get modeEnabled => active && _modeEnabled;
   bool _catalogReading = false, _membershipPaused = false;
@@ -110,7 +113,6 @@ final class RecentConversationSession extends ChangeNotifier {
   bool get selecting => _opening != null;
   RecentConversationSnapshots get snapshots => _source.snapshots;
   void setVisible(bool visible) => _source.setVisible(visible && modeEnabled);
-  bool opensRoute(RecentConversationKey key) => _source.opensRoute(key);
   String? _error;
   String? get error => _error;
   bool _closed = false;
@@ -124,7 +126,10 @@ final class RecentConversationSession extends ChangeNotifier {
   int _preparationGeneration = 0;
   int _nudgeSequence = 0;
   Timer? _cueTimer;
-  ChatNoticeActivity? _pendingCue;
+  ChatNoticeActivity? _pendingKnownCue;
+  ChatNoticeActivity? _pendingUnknownCue;
+  ChatNoticeActivity? _unresolvedCue;
+  final _activityArrivals = <RecentConversationKey>{};
 
   /// Activates switching lazily at a completed swipe or stack entry.
   /// Repeated intents borrow the same catalog completion while a read is held.
@@ -184,28 +189,92 @@ final class RecentConversationSession extends ChangeNotifier {
   }
 
   List<RecentConversationEntry> _orderedEntries(
-    RecentConversationCatalog catalog,
-  ) {
+    RecentConversationCatalog catalog, {
+    bool seedIfUnseeded = false,
+  }) {
+    final byKey = <RecentConversationKey, RecentConversationEntry>{
+      for (final entry in catalog.entries) entry.key: entry,
+    };
+    final anchorKey = _selected;
+    final anchorEntry = anchorKey == null
+        ? null
+        : byKey[anchorKey] ??
+              _entries.where((entry) => entry.key == anchorKey).firstOrNull;
+
+    if (!_orderSeeded) {
+      if (catalog.entries.isEmpty) {
+        return List.unmodifiable([
+          if (anchorEntry != null) anchorEntry else ..._entries,
+        ]);
+      }
+      if (seedIfUnseeded) _orderSeeded = true;
+      final keys = <RecentConversationKey>{};
+      return List.unmodifiable([
+        for (final entry in catalog.entries)
+          if (keys.add(entry.key)) entry,
+        if (anchorEntry != null && keys.add(anchorEntry.key)) anchorEntry,
+      ]);
+    }
+
+    final existingKeys = _entries.map((entry) => entry.key).toSet();
+    final firstExistingIndex = catalog.entries.indexWhere(
+      (entry) => existingKeys.contains(entry.key),
+    );
     final keys = <RecentConversationKey>{};
-    final anchor = entries.where((entry) => entry.key == _selected);
-    return List.unmodifiable([
-      for (final entry in catalog.entries)
-        if (keys.add(entry.key)) entry,
-      for (final entry in catalog.error == null ? anchor : entries)
-        if (keys.add(entry.key)) entry,
-    ]);
+    final result = <RecentConversationEntry>[];
+    // Brand-new entries newer than any already-admitted entry, or newly
+    // observed via arrival activity, prepend at index 0.
+    final prependLimit = firstExistingIndex < 0
+        ? catalog.entries.length
+        : firstExistingIndex;
+    for (var i = 0; i < catalog.entries.length; i++) {
+      final entry = catalog.entries[i];
+      if (!existingKeys.contains(entry.key) &&
+          (i < prependLimit || _activityArrivals.contains(entry.key)) &&
+          keys.add(entry.key)) {
+        result.add(entry);
+      }
+    }
+    // Existing entries keep their exact frozen relative order, updating
+    // metadata in place.
+    for (final entry in _entries) {
+      final fresh = byKey[entry.key];
+      if (fresh != null) {
+        if (keys.add(fresh.key)) result.add(fresh);
+      } else if (catalog.error != null || entry.key == anchorKey) {
+        if (keys.add(entry.key)) result.add(entry);
+      }
+    }
+    // Older entries recovered from slow or previously offline profiles append
+    // without displacing existing indices.
+    for (var i = prependLimit; i < catalog.entries.length; i++) {
+      final entry = catalog.entries[i];
+      if (!existingKeys.contains(entry.key) &&
+          !_activityArrivals.contains(entry.key) &&
+          keys.add(entry.key)) {
+        result.add(entry);
+      }
+    }
+    return List.unmodifiable(result);
   }
 
   void _adoptCatalog() {
     final catalog = _pendingCatalog!;
     _pendingCatalog = null;
-    _entries = _orderedEntries(catalog);
-    final keys = entries.map((entry) => entry.key).toSet();
+    final previousKeys = [for (final entry in _entries) entry.key];
+    _entries = _orderedEntries(catalog, seedIfUnseeded: true);
+    final nextKeys = [for (final entry in _entries) entry.key];
+    if (!listEquals(previousKeys, nextKeys)) {
+      _membershipRevision++;
+    }
+    final keys = nextKeys.toSet();
+    _activityArrivals.removeWhere(keys.contains);
     _catalogError = catalog.error;
     _wanted.removeWhere((key) => !keys.contains(key));
     _cards.removeWhere((key, _) => !keys.contains(key));
     _revisions.removeWhere((key, _) => !keys.contains(key));
     _emit();
+    _tryResolvePendingCue();
   }
 
   RecentConversationEntry entryAt(int index) => entries[index % entries.length];
@@ -279,7 +348,6 @@ final class RecentConversationSession extends ChangeNotifier {
     try {
       await _source.open(key, current);
       if (!current()) return false;
-      if (_source.opensRoute(key)) return true;
       if (_source.selected != key) return false;
       _selected = key;
       return true;
@@ -532,57 +600,141 @@ final class RecentConversationSession extends ChangeNotifier {
     _emit();
   }
 
+  static ChatNoticeActivity _preferCue(
+    ChatNoticeActivity? current,
+    ChatNoticeActivity incoming,
+  ) =>
+      current != null &&
+          current.kind == ConversationActivityKind.inputNeeded &&
+          incoming.kind != ConversationActivityKind.inputNeeded
+      ? current
+      : incoming;
+
   void _activityChanged() {
     final activity = _activity!.value;
     if (activity == null || activity.sequence <= _lastActivity) return;
     _lastActivity = activity.sequence;
     if (!_interactive || selecting || _cueOrigin == null) return;
-    final direction = recentConversationDirection(
-      entries,
-      _cueOrigin!,
-      activity.key,
-    );
-    if (direction == null) return;
-    if (_pendingCue?.kind != ConversationActivityKind.inputNeeded ||
-        activity.kind == ConversationActivityKind.inputNeeded) {
-      _pendingCue = activity;
+    if (activity.key == _cueOrigin) return;
+    if (!entries.any((entry) => entry.key == activity.key)) {
+      _activityArrivals.add(activity.key);
+    }
+    _reconcileCatalogIfReady();
+    if (_isKnownKey(activity.key)) {
+      _pendingKnownCue = _preferCue(_pendingKnownCue, activity);
+    } else {
+      _pendingUnknownCue = _preferCue(_pendingUnknownCue, activity);
+    }
+    if (_unresolvedCue != null &&
+        (_unresolvedCue!.kind != ConversationActivityKind.inputNeeded ||
+            activity.kind == ConversationActivityKind.inputNeeded)) {
+      _unresolvedCue = null;
     }
     _cueTimer ??= Timer(const Duration(milliseconds: 180), () {
       _cueTimer = null;
-      final pending = _pendingCue;
-      _pendingCue = null;
-      if (!active ||
-          !_interactive ||
-          selecting ||
-          pending == null ||
-          _cueOrigin == null) {
+      final known = _pendingKnownCue;
+      final unknown = _pendingUnknownCue;
+      _pendingKnownCue = null;
+      _pendingUnknownCue = null;
+      if (!active || !_interactive || selecting || _cueOrigin == null) {
         return;
       }
-      final direction = recentConversationDirection(
-        entries,
-        _cueOrigin!,
-        pending.key,
-      );
-      if (direction == null) return;
-      ++_notificationDepth;
-      try {
-        _nudge.value = ConversationNudge(
-          key: pending.key,
-          direction: direction,
-          kind: pending.kind,
-          sequence: ++_nudgeSequence,
+      _reconcileCatalogIfReady();
+      ChatNoticeActivity? chosen;
+      ConversationDirection? chosenDirection;
+      for (final candidate in [?known, ?unknown]) {
+        final direction = recentConversationDirection(
+          entries,
+          _cueOrigin!,
+          candidate.key,
         );
-      } finally {
-        --_notificationDepth;
-        if (_closed && _notificationDepth == 0) _disposeNotifier();
+        if (direction == null) continue;
+        if (chosen == null ||
+            (chosen.kind != ConversationActivityKind.inputNeeded &&
+                candidate.kind == ConversationActivityKind.inputNeeded)) {
+          chosen = candidate;
+          chosenDirection = direction;
+        }
+      }
+      if (chosen != null && chosenDirection != null) {
+        _publishNudge(chosen, chosenDirection);
+        return;
+      }
+      final fallback = unknown ?? known;
+      if (fallback != null && fallback.key != _cueOrigin) {
+        _unresolvedCue = _preferCue(_unresolvedCue, fallback);
       }
     });
+  }
+
+  bool _isKnownKey(RecentConversationKey key) =>
+      entries.any((entry) => entry.key == key) ||
+      _source.catalog.entries.any((entry) => entry.key == key);
+
+  void _reconcileCatalogIfReady() {
+    if (!active || !modeEnabled || selecting || _membershipPaused) return;
+    final catalog = _source.catalog;
+    final canonical = _orderedEntries(catalog);
+    final matches =
+        catalog.error == _catalogError &&
+        canonical.length == entries.length &&
+        Iterable.generate(canonical.length).every(
+          (index) =>
+              canonical[index].key == entries[index].key &&
+              canonical[index].title == entries[index].title &&
+              canonical[index].unread == entries[index].unread &&
+              canonical[index].group == entries[index].group,
+        );
+    if (!matches) {
+      _pendingCatalog = catalog;
+      _adoptCatalog();
+    }
+  }
+
+  void _tryResolvePendingCue() {
+    final unresolved = _unresolvedCue;
+    if (unresolved == null) return;
+    if (!active || !_interactive || selecting || _cueOrigin == null) {
+      _unresolvedCue = null;
+      return;
+    }
+    final direction = recentConversationDirection(
+      entries,
+      _cueOrigin!,
+      unresolved.key,
+    );
+    if (direction != null) {
+      _unresolvedCue = null;
+      _publishNudge(unresolved, direction);
+    } else if (!_catalogReading) {
+      _unresolvedCue = null;
+    }
+  }
+
+  void _publishNudge(
+    ChatNoticeActivity pending,
+    ConversationDirection direction,
+  ) {
+    ++_notificationDepth;
+    try {
+      _nudge.value = ConversationNudge(
+        key: pending.key,
+        direction: direction,
+        kind: pending.kind,
+        sequence: ++_nudgeSequence,
+      );
+    } finally {
+      --_notificationDepth;
+      if (_closed && _notificationDepth == 0) _disposeNotifier();
+    }
   }
 
   void _discardCue() {
     _cueTimer?.cancel();
     _cueTimer = null;
-    _pendingCue = null;
+    _pendingKnownCue = null;
+    _pendingUnknownCue = null;
+    _unresolvedCue = null;
   }
 
   void _emit() {

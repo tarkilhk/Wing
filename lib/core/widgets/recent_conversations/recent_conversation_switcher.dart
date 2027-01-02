@@ -99,6 +99,7 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
   bool _active = false, _stack = false, _selecting = false;
   int _base = 0;
   late List<RecentConversationEntry> _membership;
+  late int _membershipRevision;
   double _startPosition = 0, _pinchPosition = 0, _pinchLift = 0;
   ConversationGestureKind? _gesture;
   double _lastPosition = 0, _velocity = 0;
@@ -124,6 +125,7 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
   void initState() {
     super.initState();
     _membership = widget.session.entries;
+    _membershipRevision = widget.session.membershipRevision;
     _base = math.max(0, _indexOf(widget.chatKey));
     widget.session.snapshots.addListener(_snapshotsChanged);
     _motion.addListener(_motionChanged);
@@ -151,6 +153,7 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
       _active = _stack = _selecting = false;
       _base = math.max(0, _indexOf(widget.chatKey));
       _membership = widget.session.entries;
+      _membershipRevision = widget.session.membershipRevision;
       _motion.jump(position: 0, lift: 0, zoom: 0);
     } else if (oldWidget.chatKey != widget.chatKey && !_selecting) {
       _clearCue();
@@ -201,19 +204,51 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
 
   void _sessionChanged() {
     if (!mounted) return;
-    if (!identical(_membership, widget.session.entries)) {
+    if (_membershipRevision != widget.session.membershipRevision) {
       final focused = _membership.isEmpty
           ? widget.chatKey
           : _membership[_focusedIndex % _membership.length].key;
       _membership = widget.session.entries;
-      // Adding entries changes modulo arithmetic after a circular lap. Rebase
-      // the settled stack on its identity before exposing the expanded ring.
-      _base = math.max(0, _indexOf(focused));
+      _membershipRevision = widget.session.membershipRevision;
+      // Structural changes alter modulo arithmetic after a circular lap. Rebase
+      // the settled stack on its identity before exposing the updated ring.
+      final focusedIndex = _indexOf(focused);
+      final fallbackIndex = widget.session.selectedIndex;
+      _base = focusedIndex >= 0
+          ? focusedIndex
+          : fallbackIndex >= 0
+          ? fallbackIndex
+          : math.max(0, _indexOf(widget.chatKey));
       _motion.jump(position: 0, lift: _motion.lift, zoom: _motion.zoom);
       if (_stack && _membership.isNotEmpty) {
         _pauseCaptures();
         _beginBatch();
       }
+      if (_cue case final activeCue?) {
+        final origin = _active && _stack && _membership.isNotEmpty
+            ? widget.session.entryAt(_focusedIndex).key
+            : widget.chatKey;
+        final nextDirection = recentConversationDirection(
+          _membership,
+          origin,
+          activeCue.key,
+        );
+        if (nextDirection == null) {
+          _clearCue();
+        } else if (nextDirection != activeCue.direction) {
+          _cue = ConversationNudge(
+            key: activeCue.key,
+            direction: nextDirection,
+            kind: activeCue.kind,
+            sequence: activeCue.sequence,
+          );
+        }
+      }
+      _syncCueAdmission();
+    } else if (!identical(_membership, widget.session.entries)) {
+      // Metadata-only updates (unread/title/group facts) keep ring geometry,
+      // focus and ongoing idle captures intact.
+      _membership = widget.session.entries;
     }
     if (!widget.session.active || (_active && widget.session.entries.isEmpty)) {
       _clearCue();
@@ -388,9 +423,10 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
       }
       if (!current()) return;
       final membership = widget.session.entries;
+      final membershipRevision = widget.session.membershipRevision;
       if (membership.isEmpty) return;
       bool currentMembership() =>
-          current() && identical(membership, widget.session.entries);
+          current() && membershipRevision == widget.session.membershipRevision;
       final neighborhood = widget.session.keysAround(_focusedIndex, limit: 3);
       final order = <RecentConversationKey>{
         ...neighborhood,
@@ -866,7 +902,6 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
       _returnToChat(cardIndex: index);
       return Future.value();
     }
-    if (widget.session.opensRoute(key)) return _selectRoute(key);
     final fromStack = _stack;
     _captureLive();
     _endBatch();
@@ -895,26 +930,6 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
     );
     unawaited(_openSelected(index, fromStack, completion, expansion.future));
     return completion.future;
-  }
-
-  Future<void> _selectRoute(RecentConversationKey key) async {
-    final fromStack = _stack;
-    _endBatch();
-    ++_captureGeneration;
-    _motion.stop();
-    setState(() => _selecting = true);
-    _syncCueAdmission();
-    final session = widget.session;
-    await session.select(key);
-    if (!mounted || widget.session != session || !session.active) return;
-    setState(() => _selecting = false);
-    if (fromStack) {
-      _beginBatch();
-      _syncCueAdmission();
-      _queueIdleWork();
-    } else {
-      _returnToChat();
-    }
   }
 
   void _tryReveal(Completer<void> completion) {

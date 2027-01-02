@@ -4538,4 +4538,53 @@ void main() {
       expect(fixture.commands, isEmpty);
     },
   );
+  test(
+    'releaseGroup detaches visibility immediately, preserves in-flight send for claimGroup, and disposes once settled',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final fixture = BotsFixture();
+      final sendGate = Completer<void>();
+      fixture.beforeCommand = () => sendGate.future;
+      final bots = BotsSession(
+        (_) async => [fixture.repository],
+        loadPreferences: () async => BotsPreferences(preferences),
+      );
+      addTearDown(bots.dispose);
+      await bots.refresh();
+      final group = bots.observedGroups.single;
+
+      // Idle session disposes immediately on release.
+      final idle = bots.claimGroup(group);
+      bots.releaseGroup(idle);
+      expect(idle.isClosed, isTrue);
+
+      // In-flight send keeps a bounded lease while detaching visibility.
+      final active = bots.claimGroup(group);
+      active.setVisible(true);
+      await Future<void>.delayed(Duration.zero);
+      final sending = active.send('Finish this send after switching away');
+      await Future<void>.delayed(Duration.zero);
+      expect(active.hasInFlightWork, isTrue);
+
+      bots.releaseGroup(active);
+      expect(active.isClosed, isFalse);
+
+      // Reclaiming before settlement returns the exact live session.
+      final reclaimed = bots.claimGroup(group);
+      expect(reclaimed, same(active));
+
+      // Releasing again and letting the send settle disposes automatically.
+      bots.releaseGroup(reclaimed);
+      expect(reclaimed.isClosed, isFalse);
+      sendGate.complete();
+      expect(await sending, isTrue);
+      await Future<void>.delayed(Duration.zero);
+      expect(reclaimed.isClosed, isTrue);
+      expect(
+        fixture.commands.where((command) => command.$2 == 'groups.send'),
+        hasLength(1),
+      );
+    },
+  );
 }

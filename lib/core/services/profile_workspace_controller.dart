@@ -2191,76 +2191,40 @@ class ProfileWorkspaceController extends ChangeNotifier {
   RecentConversationSession recentConversationSession({
     required Iterable<RecentConversationEntry> entries,
     required WorkspaceRecentsCache recents,
-    required Future<void> Function(BotGroup) onOpenGroup,
     required ValueListenable<ChatNoticeActivity?> activity,
+    ValueListenable<BotGroup?>? activeGroup,
+    void Function(BotGroup)? onSelectGroup,
+    VoidCallback? onClearGroup,
   }) => RecentConversationSession.fromRecents(
     entries: entries,
     source: _WorkspaceRecentConversationSource(
       this,
       recents,
-      onOpenGroup,
-      routeOrigin: null,
-      onOpenChat: null,
+      activeGroup: activeGroup,
+      onSelectGroup: onSelectGroup,
+      onClearGroup: onClearGroup,
     ),
     activity: activity,
   );
 
-  RecentConversationSession chatRecentConversationSession({
-    required ProfileChat chat,
+  RecentConversationSession directRecentConversationSession({
+    required RecentConversationEntry entry,
     required WorkspaceRecentsCache recents,
-    required Future<void> Function(BotGroup) onOpenGroup,
     required ValueListenable<ChatNoticeActivity?> Function() activity,
+    ValueListenable<BotGroup?>? activeGroup,
+    void Function(BotGroup)? onSelectGroup,
+    VoidCallback? onClearGroup,
   }) => RecentConversationSession.fromChat(
-    chat: RecentConversationEntry.chat(
-      key: chat.key,
-      title: chat.title,
-      unread: false,
-    ),
+    chat: entry,
     source: _WorkspaceRecentConversationSource(
       this,
       recents,
-      onOpenGroup,
-      routeOrigin: null,
-      onOpenChat: null,
+      activeGroup: activeGroup,
+      onSelectGroup: onSelectGroup,
+      onClearGroup: onClearGroup,
     ),
     activity: activity,
   );
-
-  RecentConversationSession groupRecentConversationSession({
-    required BotGroup group,
-    required bool fromRecents,
-    required WorkspaceRecentsCache recents,
-    required Future<void> Function(BotGroup) onOpenGroup,
-    required Future<void> Function(RecentConversationKey) onOpenChat,
-    required ValueListenable<ChatNoticeActivity?> Function() activity,
-  }) {
-    final entry = RecentConversationEntry.group(
-      group,
-      unread: recents.bots.groupReads.unread(group),
-    );
-    final source = _WorkspaceRecentConversationSource(
-      this,
-      recents,
-      onOpenGroup,
-      routeOrigin: RecentConversationKey.group(group.key),
-      onOpenChat: onOpenChat,
-    );
-    return fromRecents
-        ? RecentConversationSession.fromRecents(
-            entries: [
-              ...recents.catalog.entries,
-              if (!recents.catalog.entries.any((item) => item.key == entry.key))
-                entry,
-            ],
-            source: source,
-            activity: activity(),
-          )
-        : RecentConversationSession.fromChat(
-            chat: entry,
-            source: source,
-            activity: activity,
-          );
-  }
 
   Future<void> refreshRecents({bool preferFreshProjects = false}) {
     if (_recentsRefresh case final pending?) return pending;

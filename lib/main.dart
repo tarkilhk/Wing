@@ -4,6 +4,7 @@ import 'core/services/live_voice_session.dart';
 import 'core/services/live_voice_transport.dart';
 import 'core/widgets/live_voice_scope.dart';
 import 'core/models/bots.dart';
+import 'core/models/group_notification.dart';
 import 'core/services/health_alert_incident_store.dart';
 import 'core/models/scheduled_task.dart';
 import 'core/theme/project_icon_glyphs.dart';
@@ -129,6 +130,9 @@ ProfileWorkspaceScreen _buildWorkspaceScreen({
   required AppDestination destination,
   ProfileSessionKey? initialBotSession,
   BotGroup? initialGroup,
+  GroupNotificationTarget? initialNotificationGroup,
+  bool Function()? initialNotificationGroupCanUse,
+  ValueChanged<Object>? onInitialNotificationGroupError,
   ScheduledTaskInvestigationRequest? initialInvestigation,
   bool initialQuickChat = false,
   bool initialSearchChats = false,
@@ -139,6 +143,9 @@ ProfileWorkspaceScreen _buildWorkspaceScreen({
   onOpenBotChat: onOpenBotChat,
   initialBotSession: initialBotSession,
   initialGroup: initialGroup,
+  initialNotificationGroup: initialNotificationGroup,
+  initialNotificationGroupCanUse: initialNotificationGroupCanUse,
+  onInitialNotificationGroupError: onInitialNotificationGroupError,
   initialInvestigation: initialInvestigation,
   initialDestination: destination,
   initialQuickChat: initialQuickChat,
@@ -264,6 +271,9 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
     ProfileWorkspaceController controller, {
     GlobalKey<ProfileWorkspaceScreenState>? key,
     required AppDestination destination,
+    GroupNotificationTarget? initialNotificationGroup,
+    bool Function()? initialNotificationGroupCanUse,
+    ValueChanged<Object>? onInitialNotificationGroupError,
     ScheduledTaskInvestigationRequest? initialInvestigation,
   }) => _buildWorkspaceScreen(
     key: key,
@@ -278,6 +288,9 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
     onOpenBotChat: (key, canUse) async =>
         _homeKey.currentState?.selectBotChat(key, canUse),
     destination: destination,
+    initialNotificationGroup: initialNotificationGroup,
+    initialNotificationGroupCanUse: initialNotificationGroupCanUse,
+    onInitialNotificationGroupError: onInitialNotificationGroupError,
     initialInvestigation: initialInvestigation,
     enableNotifications: enableProfileNotifications,
     backgroundMonitoringState: _backgroundMonitoring.state,
@@ -345,37 +358,38 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
     if (navigator == null) {
       throw StateError('Notification navigation is unavailable');
     }
-    var existing = _notificationRoutes[controller];
-    if (existing == null || !existing.route.isActive) {
-      final screenKey = GlobalKey<ProfileWorkspaceScreenState>();
-      final route = MaterialPageRoute<void>(
-        builder: (_) => _workspaceScreen(
-          controller,
-          key: screenKey,
-          destination: AppDestination.bots,
-        ),
+    final existing = _notificationRoutes[controller];
+    if (existing != null && existing.route.isCurrent) {
+      final screen = existing.screenKey.currentState;
+      if (screen == null) {
+        throw StateError('Group notification route is unavailable');
+      }
+      await screen.showNotificationGroup(
+        request.target,
+        () => mounted && request.current,
       );
-      existing = (route: route, screenKey: screenKey);
-      _notificationRoutes[controller] = existing;
-      unawaited(
-        route.popped.then((_) {
-          if (identical(_notificationRoutes[controller]?.route, route)) {
-            _notificationRoutes.remove(controller);
-          }
-        }),
-      );
-      navigator.push(route);
-      await WidgetsBinding.instance.endOfFrame;
+      return;
     }
-    if (!mounted || !request.current) return;
-    final screen = existing.screenKey.currentState;
-    if (screen == null) {
-      throw StateError('Group notification route is unavailable');
-    }
-    await screen.showNotificationGroup(
-      request.target,
-      () => mounted && request.current,
+    final screenKey = GlobalKey<ProfileWorkspaceScreenState>();
+    final route = MaterialPageRoute<void>(
+      builder: (_) => _workspaceScreen(
+        controller,
+        key: screenKey,
+        destination: AppDestination.bots,
+        initialNotificationGroup: request.target,
+        initialNotificationGroupCanUse: () => mounted && request.current,
+        onInitialNotificationGroupError: (_) => _showNotificationOpenError(),
+      ),
     );
+    _notificationRoutes[controller] = (route: route, screenKey: screenKey);
+    unawaited(
+      route.popped.then((_) {
+        if (identical(_notificationRoutes[controller]?.route, route)) {
+          _notificationRoutes.remove(controller);
+        }
+      }),
+    );
+    navigator.push(route);
   }
 
   Future<void> _reviewNotificationApproval(

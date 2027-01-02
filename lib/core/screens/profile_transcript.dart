@@ -5,7 +5,7 @@ import '../widgets/scroll_capture_viewport.dart';
 import '../widgets/conversation_page.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import '../widgets/recent_conversations/conversation_gestures.dart';
-import '../widgets/recent_conversations/conversation_route_scope.dart';
+import '../widgets/recent_conversations/conversation_presentation_scope.dart';
 import '../models/chat_output.dart';
 import '../models/git_review.dart';
 import '../services/server_connection_status.dart';

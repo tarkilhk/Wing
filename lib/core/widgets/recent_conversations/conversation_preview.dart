@@ -307,7 +307,6 @@ class _SavedGroupPageState extends State<_SavedGroupPage> {
       group: group,
       instanceHeader: widget.instanceHeader,
       appearances: widget.card.groupAppearance.byHandle.values,
-      onBack: () {},
       actions: [
         StudioButtonPress(
           child: IconButton(

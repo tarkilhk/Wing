@@ -357,7 +357,6 @@ void main() {
       final visit = controller.recentConversationSession(
         entries: recents.catalog.entries,
         recents: recents,
-        onOpenGroup: (_) async {},
         activity: activity,
       );
       addTearDown(visit.dispose);
@@ -1286,17 +1285,41 @@ void main() {
         final activity = ValueNotifier<ChatNoticeActivity?>(null);
         addTearDown(activity.dispose);
         var subscriptions = 0;
-        final visit = controller.groupRecentConversationSession(
-          group: group,
-          fromRecents: fromRecents,
-          recents: recents,
-          onOpenGroup: (_) async {},
-          onOpenChat: (_) async {},
-          activity: () {
-            subscriptions++;
-            return activity;
-          },
+        final activeGroup = ValueNotifier<BotGroup?>(group);
+        addTearDown(activeGroup.dispose);
+        final entry = RecentConversationEntry.group(
+          group,
+          unread: bots.groupReads.unread(group),
         );
+        final visit = fromRecents
+            ? controller.recentConversationSession(
+                entries: [
+                  ...recents.catalog.entries,
+                  if (!recents.catalog.entries.any(
+                    (item) => item.key == entry.key,
+                  ))
+                    entry,
+                ],
+                recents: recents,
+                activeGroup: activeGroup,
+                onSelectGroup: (next) => activeGroup.value = next,
+                onClearGroup: () => activeGroup.value = null,
+                activity: () {
+                  subscriptions++;
+                  return activity;
+                }(),
+              )
+            : controller.directRecentConversationSession(
+                entry: entry,
+                recents: recents,
+                activeGroup: activeGroup,
+                onSelectGroup: (next) => activeGroup.value = next,
+                onClearGroup: () => activeGroup.value = null,
+                activity: () {
+                  subscriptions++;
+                  return activity;
+                },
+              );
         addTearDown(visit.dispose);
         expect(visit.modeEnabled, fromRecents);
         expect(subscriptions, fromRecents ? 1 : 0);
@@ -1855,7 +1878,6 @@ void main() {
       final activity = ValueNotifier<ChatNoticeActivity?>(null);
       addTearDown(activity.dispose);
       final visit = controller.recentConversationSession(
-        onOpenGroup: (_) async {},
         entries: [
           for (final key in keys)
             RecentConversationEntry.chat(
@@ -1909,10 +1931,13 @@ void main() {
       final chat = controller.current!.chat!;
       await controller.updateDraft(chat, 'Unsent work');
       final activity = ValueNotifier<ChatNoticeActivity?>(null);
-      final visit = controller.chatRecentConversationSession(
-        onOpenGroup: (_) async {},
+      final visit = controller.directRecentConversationSession(
         recents: emptyRecents(),
-        chat: chat,
+        entry: RecentConversationEntry.chat(
+          key: chat.key,
+          title: chat.title,
+          unread: false,
+        ),
         activity: () => activity,
       );
       addTearDown(visit.dispose);
@@ -1976,7 +2001,6 @@ void main() {
         entries: [
           RecentConversationEntry.chat(key: key, title: 'Work', unread: false),
         ],
-        onOpenGroup: (_) async {},
         activity: activity,
       );
       addTearDown(visit.dispose);
@@ -2323,10 +2347,13 @@ void main() {
       addTearDown(activity.dispose);
       final chat = controller.current!.chat!;
       RecentConversationSession open() =>
-          controller.chatRecentConversationSession(
-            chat: chat,
+          controller.directRecentConversationSession(
+            entry: RecentConversationEntry.chat(
+              key: chat.key,
+              title: chat.title,
+              unread: false,
+            ),
             recents: recents,
-            onOpenGroup: (_) async {},
             activity: () => activity,
           );
       final first = open();
@@ -2376,7 +2403,6 @@ void main() {
         final visit = controller.recentConversationSession(
           recents: recents,
           entries: recents.catalog.entries,
-          onOpenGroup: (_) async {},
           activity: activity,
         );
         addTearDown(visit.dispose);
@@ -2476,7 +2502,6 @@ void main() {
       final visit = controller.recentConversationSession(
         recents: recents,
         entries: recents.catalog.entries,
-        onOpenGroup: (_) async {},
         activity: activity,
       );
       addTearDown(visit.dispose);
@@ -2523,7 +2548,6 @@ void main() {
       final visit = controller.recentConversationSession(
         recents: recents,
         entries: recents.catalog.entries,
-        onOpenGroup: (_) async {},
         activity: activity,
       );
       addTearDown(visit.dispose);
@@ -2615,7 +2639,6 @@ void main() {
       final visit = controller.recentConversationSession(
         recents: recents,
         entries: recents.catalog.entries,
-        onOpenGroup: (_) async {},
         activity: activity,
       );
       addTearDown(visit.dispose);
@@ -2697,7 +2720,6 @@ void main() {
       final visit = controller.recentConversationSession(
         recents: recents,
         entries: recents.catalog.entries,
-        onOpenGroup: (_) async {},
         activity: activity,
       );
       addTearDown(visit.dispose);
@@ -2792,18 +2814,22 @@ void main() {
       expect(expected, contains('Research team'));
       final activity = ValueNotifier<ChatNoticeActivity?>(null);
       addTearDown(activity.dispose);
-      BotGroup? openedGroup;
-      final closeRoom = Completer<void>();
-      final visit = controller.chatRecentConversationSession(
-        onOpenGroup: (group) async {
-          openedGroup = group;
-          botFixture.room['name'] = 'Renamed research team';
-          now = now.add(const Duration(minutes: 5));
-          await bots.refresh();
-          await closeRoom.future;
-        },
+      final activeGroup = ValueNotifier<BotGroup?>(null);
+      addTearDown(activeGroup.dispose);
+      final chat = controller.current!.chat!;
+      final visit = controller.directRecentConversationSession(
         recents: merged,
-        chat: controller.current!.chat!,
+        entry: RecentConversationEntry.chat(
+          key: chat.key,
+          title: chat.title,
+          unread: false,
+        ),
+        activeGroup: activeGroup,
+        onSelectGroup: (group) {
+          activeGroup.value = group;
+          controller.showList();
+        },
+        onClearGroup: () => activeGroup.value = null,
         activity: () => activity,
       );
       addTearDown(visit.dispose);
@@ -2816,7 +2842,6 @@ void main() {
         merged.items().map((item) => item.unread),
       );
       final room = visit.entries.singleWhere((entry) => entry.group != null);
-      final selected = visit.selected;
       final revision = visit.previewRevision(room.key);
       final commands = List.of(botFixture.commands);
       final chatCalls = List.of(fixture.calls);
@@ -2837,28 +2862,29 @@ void main() {
       expect(bots.groupReads.unread(room.group!), isTrue);
       expect(botFixture.commands, commands);
       expect(fixture.calls, chatCalls);
-      final opening = visit.select(room.key);
+      expect(await visit.select(room.key), isTrue);
+      expect(activeGroup.value?.key, room.key.group);
+      expect(visit.selecting, isFalse);
+      expect(visit.selected, room.key);
+      expect(controller.current?.chat, isNull);
+      botFixture.room['name'] = 'Renamed research team';
+      now = now.add(const Duration(minutes: 5));
+      await bots.refresh();
       await Future<void>.delayed(Duration.zero);
-      expect(openedGroup?.key, room.key.group);
-      expect(visit.selecting, isTrue);
-      expect(visit.selected, selected);
-      closeRoom.complete();
-      expect(await opening, isTrue);
       expect(
         visit.entries.singleWhere((entry) => entry.key == room.key).title,
         'Renamed research team',
       );
-      expect(visit.selected, selected);
-      expect(controller.current!.chat!.key, selected!.chat);
+      expect(visit.selected, room.key);
       expect(botFixture.commands, commands);
     },
   );
 
-  for (final outcome in ['closed', 'failed', 'retired']) {
-    final rejectRoute = outcome == 'failed';
+  for (final outcome in ['opened', 'failed', 'retired']) {
+    final rejectOpen = outcome == 'failed';
     final retired = outcome == 'retired';
     test(
-      'group-origin Recents fences selection after $outcome normal route',
+      'group-origin Recents fences inline chat selection ($outcome)',
       () async {
         var now = DateTime.now();
         final botFixture = BotsFixture();
@@ -2868,25 +2894,20 @@ void main() {
         );
         addTearDown(bots.dispose);
         await bots.refresh();
-        await controller.openSession(
-          ProfileSessionKey(controller.current!.scope, 'shared-id'),
-        );
-        final original = controller.current!.chat!;
         final activity = ValueNotifier<ChatNoticeActivity?>(null);
         addTearDown(activity.dispose);
-        final closed = Completer<void>();
-        RecentConversationKey? opened;
         final group = bots.observedGroups.single;
-        final visit = controller.groupRecentConversationSession(
-          group: group,
-          fromRecents: false,
+        final activeGroup = ValueNotifier<BotGroup?>(group);
+        addTearDown(activeGroup.dispose);
+        final visit = controller.directRecentConversationSession(
+          entry: RecentConversationEntry.group(group, unread: false),
           recents: recentsFor(bots),
-          onOpenGroup: (_) async {},
-          onOpenChat: (key) async {
-            opened = key;
-            await closed.future;
-            if (rejectRoute) throw StateError('Route unavailable');
+          activeGroup: activeGroup,
+          onSelectGroup: (next) {
+            activeGroup.value = next;
+            controller.showList();
           },
+          onClearGroup: () => activeGroup.value = null,
           activity: () => activity,
         );
         addTearDown(visit.dispose);
@@ -2909,28 +2930,31 @@ void main() {
                   entry.key.chat?.workspace.profileName == 'personal',
             )
             .key;
-        expect(visit.opensRoute(target), isTrue);
+        final resumeGate = Completer<void>();
+        final historyGate = Completer<void>();
+        fixture.heldResume = resumeGate;
+        fixture.historyDelays[('recent-5', 0)] = historyGate;
+        if (rejectOpen) fixture.failHistory = true;
         final opening = visit.select(target);
-        for (var i = 0; i < 20 && opened == null; i++) {
-          await Future<void>.delayed(Duration.zero);
-        }
-        expect(opened, target);
-        expect(controller.current!.chat!.key, target.chat);
+        await Future<void>.delayed(Duration.zero);
         expect(visit.selected, origin);
         expect(visit.selecting, isTrue);
         if (retired) visit.dispose();
-        closed.complete();
-        expect(await opening, !rejectRoute && !retired);
+        resumeGate.complete();
+        historyGate.complete();
+        expect(await opening, !rejectOpen && !retired);
         if (retired) {
-          expect(controller.current!.chat!.key, target.chat);
+          expect(activeGroup.value?.key, group.key);
           expect(visit.active, isFalse);
-        } else if (rejectRoute) {
-          expect(controller.current!.chat, same(original));
+        } else if (rejectOpen) {
+          expect(activeGroup.value?.key, group.key);
+          expect(controller.current?.chat, isNull);
           expect(visit.selected, origin);
           expect(visit.modeEnabled, isTrue);
         } else {
+          expect(activeGroup.value, isNull);
           expect(controller.current!.chat!.key, target.chat);
-          expect(visit.selected, origin);
+          expect(visit.selected, target);
           expect(visit.modeEnabled, isTrue);
         }
         expect(botFixture.commands, isEmpty);
@@ -3014,10 +3038,14 @@ void main() {
       };
       final bots = BotsSession((_) async => [botFixture.repository]);
       final activity = ValueNotifier<ChatNoticeActivity?>(null);
-      final visit = controller.chatRecentConversationSession(
-        onOpenGroup: (_) async {},
+      final chat = controller.current!.chat!;
+      final visit = controller.directRecentConversationSession(
         recents: recentsFor(bots),
-        chat: controller.current!.chat!,
+        entry: RecentConversationEntry.chat(
+          key: chat.key,
+          title: chat.title,
+          unread: false,
+        ),
         activity: () => activity,
       );
       addTearDown(() async {

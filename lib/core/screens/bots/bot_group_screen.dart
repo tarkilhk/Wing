@@ -10,7 +10,7 @@ import '../../models/transcript_timeline.dart';
 import '../../models/transcript_timeline_rail.dart';
 import '../../widgets/studio_loading.dart';
 import '../../widgets/bot_group_conversation.dart';
-import '../../widgets/recent_conversations/conversation_route_scope.dart';
+import '../../widgets/recent_conversations/conversation_presentation_scope.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import '../../models/chat_output.dart';
@@ -52,6 +52,12 @@ class BotGroupScreen extends StatefulWidget {
     required this.createSession,
     required this.voiceInputSettings,
     required this.stopVoicePlayback,
+    this.releaseSession,
+    this.scaffoldKey,
+    this.drawer,
+    this.onOpenMenu,
+    this.onBack,
+    this.interceptSystemBack = false,
     this.voiceDevice,
     this.onCapturePhoto,
     this.onEdit,
@@ -59,6 +65,11 @@ class BotGroupScreen extends StatefulWidget {
     this.onOpenBotSettings,
   });
   final BotGroupSession Function() createSession;
+  final void Function(BotGroupSession)? releaseSession;
+  final GlobalKey<ScaffoldState>? scaffoldKey;
+  final Widget? drawer;
+  final VoidCallback? onOpenMenu, onBack;
+  final bool interceptSystemBack;
   final VoiceInputSettings? Function() voiceInputSettings;
   final Future<void> Function() stopVoicePlayback;
   final VoiceDevice? voiceDevice;
@@ -96,7 +107,9 @@ class _BotGroupScreenState extends State<BotGroupScreen>
   bool _optionsMenuOpen = false;
   ModalRoute<dynamic>? _optionsMenuRoute;
   Object? _inspectedAvatarMessage;
-  bool _presentationVisible = true, _restoreComposerFocus = false;
+  bool _presentationInitialized = false;
+  bool _presentationVisible = false, _restoreComposerFocus = false;
+  ValueChanged<bool>? _onRecordingChanged;
   bool get _visible =>
       _presentationVisible &&
       _foreground &&
@@ -212,7 +225,14 @@ class _BotGroupScreenState extends State<BotGroupScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final presentation = ConversationPresentationScope.maybeOf(context);
+    _onRecordingChanged = presentation?.onRecordingChanged;
     final visible = presentation?.visible ?? true;
+    if (!_presentationInitialized) {
+      _presentationInitialized = true;
+      _presentationVisible = visible;
+      _syncVisibility();
+      return;
+    }
     if (_presentationVisible && !visible && _focus.hasFocus) {
       _restoreComposerFocus = MediaQuery.viewInsetsOf(context).bottom > 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -304,7 +324,6 @@ class _BotGroupScreenState extends State<BotGroupScreen>
     _session.addListener(_changed);
     _composer.addListener(_composerChanged);
     _voiceInput.addListener(_voiceChanged);
-    _session.setVisible(true);
   }
 
   void _observeGroupCitations() {
@@ -701,8 +720,18 @@ class _BotGroupScreenState extends State<BotGroupScreen>
     WidgetsBinding.instance.removeObserver(this);
     _session.removeListener(_changed);
     _voiceInput.removeListener(_voiceChanged);
+    if (_voiceInput.active) {
+      final report = _onRecordingChanged;
+      if (report != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => report(false));
+      }
+    }
     _voiceInput.dispose();
-    _session.dispose();
+    if (widget.releaseSession case final release?) {
+      release(_session);
+    } else {
+      _session.dispose();
+    }
     _composer.removeListener(_composerChanged);
     _composer.dispose();
     _focus.dispose();
@@ -952,7 +981,11 @@ class _BotGroupScreenState extends State<BotGroupScreen>
         for (final member in _session.group.members)
           ?_session.appearance(member.id),
       ],
-      onBack: () => Navigator.of(context).maybePop(),
+      scaffoldKey: widget.scaffoldKey,
+      drawer: widget.drawer,
+      onOpenMenu: widget.onOpenMenu,
+      onBack: widget.onBack ?? () => Navigator.of(context).maybePop(),
+      interceptSystemBack: widget.interceptSystemBack,
       membersAnchor: _membersAnchor,
       onMembers: _showMembers,
       onEdit: widget.onEdit == null ? null : _editGroup,

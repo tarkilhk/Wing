@@ -46,8 +46,6 @@ class _Source extends ChangeNotifier implements RecentConversationSource {
   @override
   bool current = true;
   @override
-  bool opensRoute(RecentConversationKey key) => key.group != null;
-  @override
   RecentConversationKey? selected;
   final opens = <RecentConversationKey>[];
   final reads = <RecentConversationKey, Completer<RecentConversationPreview>>{};
@@ -348,7 +346,7 @@ void main() {
   );
 
   test(
-    'canonical updates settle by identity and every entry point refreshes',
+    'canonical updates preserve frozen visit order by identity and every entry point refreshes',
     () async {
       await session.select(_entry(2).key);
       session.setMembershipPaused(true);
@@ -360,11 +358,11 @@ void main() {
       session.setMembershipPaused(false);
       expect(session.entries.map((entry) => entry.key), [
         _entry(0).key,
-        _entry(3).key,
         _entry(2).key,
+        _entry(3).key,
       ]);
       expect(session.selected, _entry(2).key);
-      expect(session.selectedIndex, 2);
+      expect(session.selectedIndex, 1);
       session.activate();
       await Future<void>.delayed(Duration.zero);
       expect(source.catalogReads, 1);
@@ -705,7 +703,7 @@ void main() {
         ),
         unread: true,
       );
-      source.currentEntries.insert(1, group);
+      source.currentEntries.insert(0, group);
       source.notifyListeners();
       await session.select(_entry(0).key);
       source.opens.clear();
@@ -717,8 +715,9 @@ void main() {
         sequence: 1,
       );
       await tester.pump(const Duration(milliseconds: 200));
+      expect(session.entries.first.key, group.key);
       expect(session.nudges.value?.key, group.key);
-      expect(session.nudges.value?.direction, ConversationDirection.right);
+      expect(session.nudges.value?.direction, ConversationDirection.left);
       expect(source.opens, isEmpty);
       expect(source.reads, isEmpty);
       final delivered = session.nudges.value;
@@ -794,4 +793,194 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(session.nudges.value, isNull);
   });
+
+  testWidgets(
+    'existing chat completion keeps frozen position, updates metadata in place and preserves ripple direction',
+    (tester) async {
+      await session.select(_entry(1).key);
+      session.setInteractive(true, origin: _entry(1).key);
+      final revisionBefore = session.membershipRevision;
+      final completed = RecentConversationEntry.chat(
+        key: _entry(3).key.chat!,
+        title: 'Chat 3 (done)',
+        unread: true,
+      );
+      // Live catalog promotes chat 3 to index 0 after completion.
+      source.currentEntries = [
+        completed,
+        for (final entry in source.currentEntries)
+          if (entry.key != completed.key) entry,
+      ];
+      source.notifyListeners();
+      // Frozen visit order stays [0..7]; chat 3 stays at index 3 (right of 1).
+      expect(session.membershipRevision, revisionBefore);
+      expect(
+        session.entries.map((entry) => entry.key),
+        List.generate(8, (i) => _entry(i).key),
+      );
+      expect(session.entries[3].unread, isTrue);
+      expect(session.entries[3].title, 'Chat 3 (done)');
+      activity.value = ChatNoticeActivity(
+        key: completed.key,
+        kind: ConversationActivityKind.reply,
+        identity: 'answer:3',
+        sequence: 1,
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(session.nudges.value?.key, completed.key);
+      expect(session.nudges.value?.direction, ConversationDirection.right);
+    },
+  );
+
+  testWidgets(
+    'brand-new active chat arriving before catalog publication prepends at index 0 and emits cue',
+    (tester) async {
+      await session.select(_entry(1).key);
+      session.setInteractive(true, origin: _entry(1).key);
+      final brandNew = _entry(42);
+      final revisionBefore = session.membershipRevision;
+      // Activity arrives before WorkspaceRecentsSession publishes the catalog.
+      activity.value = ChatNoticeActivity(
+        key: brandNew.key,
+        kind: ConversationActivityKind.reply,
+        identity: 'answer:42',
+        sequence: 1,
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      // Catalog publishes before the 180ms coalescing timer fires.
+      source.currentEntries = [brandNew, ...source.currentEntries];
+      source.notifyListeners();
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(session.membershipRevision, greaterThan(revisionBefore));
+      expect(session.entries.first.key, brandNew.key);
+      expect(session.selectedIndex, 2);
+      expect(session.nudges.value?.key, brandNew.key);
+      // From index 2 in a 9-item ring, index 0 is 2 steps left (vs 7 right).
+      expect(session.nudges.value?.direction, ConversationDirection.left);
+    },
+  );
+
+  testWidgets(
+    'brand-new active chat whose catalog refresh completes after 180ms still resolves its cue',
+    (tester) async {
+      await session.select(_entry(1).key);
+      session.setInteractive(true, origin: _entry(1).key);
+      source.catalogRead = Completer<RecentConversationCatalog>();
+      session.activate();
+      final brandNew = _entry(99);
+      activity.value = ChatNoticeActivity(
+        key: brandNew.key,
+        kind: ConversationActivityKind.inputNeeded,
+        identity: 'input:99',
+        sequence: 1,
+      );
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(session.nudges.value, isNull);
+      final updated = [brandNew, ...source.currentEntries];
+      source.currentEntries = updated;
+      source.catalogRead!.complete(
+        RecentConversationCatalog(entries: updated, error: null),
+      );
+      await tester.pump();
+      expect(session.entries.first.key, brandNew.key);
+      expect(session.nudges.value?.key, brandNew.key);
+      expect(session.nudges.value?.kind, ConversationActivityKind.inputNeeded);
+      expect(session.nudges.value?.direction, ConversationDirection.left);
+    },
+  );
+
+  test(
+    'multiple brand-new entries prepend deterministically while existing keys stay frozen',
+    () {
+      final firstNew = _entry(90);
+      final secondNew = RecentConversationEntry.group(
+        BotGroup(
+          authorityGatewayId: 'install:install-1',
+          authorityEpoch: 1,
+          scope: _scope,
+          instance: 'Home',
+          id: 'room-new',
+          name: 'Fresh room',
+          members: const [],
+          observationComplete: true,
+        ),
+        unread: true,
+      );
+      source.currentEntries = [
+        firstNew,
+        secondNew,
+        _entry(7),
+        _entry(6),
+        _entry(5),
+        _entry(4),
+        _entry(3),
+        _entry(2),
+        _entry(1),
+        _entry(0),
+      ];
+      source.notifyListeners();
+      expect(session.entries.map((entry) => entry.key), [
+        firstNew.key,
+        secondNew.key,
+        for (var i = 0; i < 8; i++) _entry(i).key,
+      ]);
+    },
+  );
+
+  testWidgets(
+    'new active chat prepends at index 0 even when an existing chat also completed ahead of it in catalog',
+    (tester) async {
+      await session.select(_entry(0).key);
+      session.setInteractive(true, origin: _entry(0).key);
+      final brandNew = _entry(77);
+      activity.value = ChatNoticeActivity(
+        key: brandNew.key,
+        kind: ConversationActivityKind.reply,
+        identity: 'answer:77',
+        sequence: 1,
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      // Existing chat 3 also completed slightly after brandNew, placing 3 at 0
+      // and brandNew at 1 in the live catalog.
+      source.currentEntries = [
+        _entry(3),
+        brandNew,
+        for (final entry in source.currentEntries)
+          if (entry.key != _entry(3).key) entry,
+      ];
+      source.notifyListeners();
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(session.entries.first.key, brandNew.key);
+      expect(session.nudges.value?.key, brandNew.key);
+      expect(session.nudges.value?.direction, ConversationDirection.left);
+    },
+  );
+
+  testWidgets(
+    'brand-new inputNeeded retains priority over an existing chat reply within 180ms window',
+    (tester) async {
+      await session.select(_entry(1).key);
+      session.setInteractive(true, origin: _entry(1).key);
+      final brandNew = _entry(88);
+      activity.value = ChatNoticeActivity(
+        key: brandNew.key,
+        kind: ConversationActivityKind.inputNeeded,
+        identity: 'input:88',
+        sequence: 1,
+      );
+      activity.value = ChatNoticeActivity(
+        key: _entry(3).key,
+        kind: ConversationActivityKind.reply,
+        identity: 'reply:3',
+        sequence: 2,
+      );
+      await tester.pump(const Duration(milliseconds: 60));
+      source.currentEntries = [brandNew, ...source.currentEntries];
+      source.notifyListeners();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(session.nudges.value?.key, brandNew.key);
+      expect(session.nudges.value?.kind, ConversationActivityKind.inputNeeded);
+      expect(session.nudges.value?.direction, ConversationDirection.left);
+    },
+  );
 }

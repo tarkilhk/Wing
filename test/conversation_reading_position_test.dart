@@ -14,7 +14,7 @@ import 'package:wing/core/services/markdown_parse_worker.dart';
 import 'package:wing/core/services/conversation_reading_memory.dart';
 import 'package:wing/core/services/transcript_reading.dart';
 import 'package:wing/core/services/profile_gateway.dart';
-import 'package:wing/core/widgets/recent_conversations/conversation_route_scope.dart';
+import 'package:wing/core/widgets/recent_conversations/conversation_presentation_scope.dart';
 
 final scope = WorkspaceScope(
   connectionId: 'server',

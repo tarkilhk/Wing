@@ -36,6 +36,12 @@ Feature ID: `chat-browser`.
   Opening it reuses the shared catalog or joins preparation already underway;
   an early visit retains loading feedback until the initial read settles.
   Hidden Recents does not poll, and warm-up does not repeat on every app resume.
+  Inside an active Recents switching visit across chats, Bot Chats and hosted
+  groups, already-admitted conversations retain their frozen left/right order
+  while updating metadata in place so edge ripples stay directionally accurate
+  (brand-new active conversations prepend at index 0; older recovered entries
+  append without displacing existing slots). On wide two-pane layouts
+  (`>= 840dp`), both chats and groups open inline in the Recents detail pane.
 - `chat-browser.inbox` — Find filed scheduled results in Recents under the **All recent** or **Inbox** filter pills (with unread badge count and a dedicated empty state linking to **Routines**). The Hermes
   Inbox label identifies the run, its age reflects delivery time, and unread
   results stay visible beyond 24 hours. Open the original run with its saved

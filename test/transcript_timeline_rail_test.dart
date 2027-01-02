@@ -24,7 +24,7 @@ import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profiles_repository.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/profile_message.dart';
-import 'package:wing/core/widgets/recent_conversations/conversation_route_scope.dart';
+import 'package:wing/core/widgets/recent_conversations/conversation_presentation_scope.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/models/hermes_question.dart';
 

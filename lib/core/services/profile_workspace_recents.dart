@@ -62,18 +62,18 @@ final class _WorkspaceRecentConversationSource
     implements RecentConversationSource {
   _WorkspaceRecentConversationSource(
     this.controller,
-    this.recents,
-    this.onOpenGroup, {
-    required this.routeOrigin,
-    required this.onOpenChat,
+    this.recents, {
+    this.activeGroup,
+    this.onSelectGroup,
+    this.onClearGroup,
   }) {
     if (!identical(controller, recents.workspaceOwner)) {
       throw ArgumentError('Recents belongs to another workspace');
     }
   }
-  final RecentConversationKey? routeOrigin;
-  final Future<void> Function(RecentConversationKey)? onOpenChat;
-  final Future<void> Function(BotGroup) onOpenGroup;
+  final ValueListenable<BotGroup?>? activeGroup;
+  final void Function(BotGroup)? onSelectGroup;
+  final VoidCallback? onClearGroup;
   BotGroup? _group(RecentConversationKey key) =>
       key.group == null ? null : bots.groupForKey(key.group!);
   final WorkspaceRecentsCache recents;
@@ -106,16 +106,20 @@ final class _WorkspaceRecentConversationSource
     }
   }
 
+  RecentConversationKey? get _activeGroupKey {
+    final group = activeGroup?.value;
+    return group == null ? null : RecentConversationKey.group(group.key);
+  }
+
   @override
-  bool get current =>
-      recents.current &&
-      !controller._closed &&
-      (routeOrigin == null || _group(routeOrigin!) != null);
+  bool get current {
+    if (!recents.current || controller._closed) return false;
+    final groupKey = _activeGroupKey;
+    return groupKey == null || _group(groupKey) != null;
+  }
+
   @override
-  bool opensRoute(RecentConversationKey key) =>
-      routeOrigin != null || key.group != null;
-  @override
-  RecentConversationKey? get selected => routeOrigin ?? _selectedChat;
+  RecentConversationKey? get selected => _activeGroupKey ?? _selectedChat;
   RecentConversationKey? get _selectedChat {
     final key = (controller.notificationChat ?? controller.current?.chat)?.key;
     return key == null ? null : RecentConversationKey.chat(key);
@@ -282,12 +286,14 @@ final class _WorkspaceRecentConversationSource
   void addListener(VoidCallback listener) {
     controller.addListener(listener);
     recents.addListener(listener);
+    activeGroup?.addListener(listener);
   }
 
   @override
   void removeListener(VoidCallback listener) {
     controller.removeListener(listener);
     recents.removeListener(listener);
+    activeGroup?.removeListener(listener);
     setVisible(false);
     _preparedAvatars?.dispose();
     _preparedAvatars = null;
@@ -456,16 +462,19 @@ final class _WorkspaceRecentConversationSource
     bool Function() isCurrent,
   ) async {
     if (target.group != null) {
-      if (!admits(target) || !isCurrent()) {
+      final group = _group(target);
+      final selectGroup = onSelectGroup;
+      if (group == null || selectGroup == null || !admits(target) || !isCurrent()) {
         throw StateError('Group is unavailable');
       }
-      await onOpenGroup(_group(target)!);
+      selectGroup(group);
       return;
     }
     final key = target.chat!;
     final inbox = controller._recentInbox[key];
     final previous = controller._current;
     final previousSession = previous?._selectedSession;
+    final hadActiveGroup = _activeGroupKey != null;
     final navigation = controller._navigationGeneration + 1;
     var openingFailed = false;
     try {
@@ -484,7 +493,7 @@ final class _WorkspaceRecentConversationSource
           inboxReading: inbox != null,
         );
         try {
-          // Cached reading releases the route transition while this owned
+          // Cached reading releases the transition while this owned
           // operation keeps checking the runtime and authoritative history.
           await Future.any([revealed.future, refresh]);
         } catch (error) {
@@ -501,8 +510,8 @@ final class _WorkspaceRecentConversationSource
           }
         }
       }
-      if (routeOrigin != null && isCurrent() && _selectedChat == target) {
-        await onOpenChat!(target);
+      if (isCurrent() && _selectedChat == target) {
+        onClearGroup?.call();
       }
     } catch (_) {
       openingFailed = true;
@@ -510,13 +519,15 @@ final class _WorkspaceRecentConversationSource
     } finally {
       final failedSelection =
           controller._navigationGeneration == navigation &&
-          (openingFailed || _selectedChat != RecentConversationKey.chat(key));
+          (openingFailed ||
+              !isCurrent() ||
+              _selectedChat != RecentConversationKey.chat(key));
       final restore =
-          failedSelection && (routeOrigin != null || previousSession != null);
-      // Only a failed selection restores its captured owner. Leaving a
-      // borrowed route is handled by the canonical workspace menu instead.
+          failedSelection && (hadActiveGroup || previousSession != null);
+      // Restore provisional selection on failure or cancellation while this
+      // opening's navigation generation still owns controller._current.
       if (restore &&
-          isCurrent() &&
+          !controller._closed &&
           (previous == null ||
               controller._resources[previous.scope] == previous) &&
           (previousSession == null ||
