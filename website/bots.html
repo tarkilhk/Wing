@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0c304a">
-<meta name="description" content="Keep a continuing chat with each bot, personalize its appearance, bring several bots into one hosted discussion, and connect async A2A remote agents.">
-<meta property="og:title" content="Bots and discussions · Wing">
-<meta property="og:description" content="Keep a continuing chat with each bot, personalize its appearance, bring several bots into one hosted discussion, and connect async A2A remote agents.">
+<meta name="description" content="Install curated agents from Agents Marketplace, keep a continuing chat with each agent, bring agents into hosted Groups, and connect async A2A remote agents.">
+<meta property="og:title" content="Agents, Marketplace, and groups · Wing">
+<meta property="og:description" content="Install curated agents from Agents Marketplace, keep a continuing chat with each agent, bring agents into hosted Groups, and connect async A2A remote agents.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
-<title>Bots and discussions · Wing</title>
+<title>Agents, Marketplace, and groups · Wing</title>
 <link rel="icon" type="image/png" href="assets/wing.png">
 <link rel="preload" href="assets/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/source-sans-3.woff2" as="font" type="font/woff2" crossorigin>
@@ -46,7 +46,7 @@
 <summary>Browse all guides</summary>
 <nav class="topic-nav" aria-label="Wing feature guides">
 <a href="workspaces.html">Profiles &amp; projects</a>
-<a href="bots.html" aria-current="page">Bots &amp; groups</a>
+<a href="bots.html" aria-current="page">Agents &amp; groups</a>
 <a href="recents.html">Recents</a>
 <a href="live-work.html">Live work</a>
 <a href="voice.html">Live voice</a>
@@ -62,46 +62,57 @@
 </details>
 <main id="main">
 <section class="guide-hero page-width" aria-labelledby="guide-title">
-<h1 id="guide-title">Bots and<br> group discussions</h1>
+<h1 id="guide-title">Agents, Marketplace<br> and groups</h1>
 </section>
 <div class="guide-layout page-width" id="guide-content">
 <aside><nav class="guide-toc" aria-label="Page contents">
-<a href="#roster">Return to each bot's conversation</a>
-<a href="#appearance">Name and configure your bots</a>
-<a href="#discussion">Ask several bots in one discussion</a>
+<a href="#roster">Return to each agent's conversation</a>
+<a href="#marketplace">Install curated agents from Marketplace</a>
+<a href="#appearance">Name and configure your agents</a>
+<a href="#discussion">Ask several agents in Groups</a>
 <a href="#members">Follow one teammate</a>
 <a href="#remote">Connect remote A2A agents</a>
-<a href="#screen">Take over a bot's desktop</a>
+<a href="#screen">Take over an agent's desktop</a>
 </nav></aside>
 <div class="guide-copy">
 <section id="roster" aria-labelledby="roster-title">
-<h2 id="roster-title">Return to each bot's conversation</h2>
-<p>Open <strong>Bots</strong> from the side menu to see agents across your saved Hermes connections. Each row shows the latest message from that bot's continuing chat. Tap the name or message to return to it.</p>
-<p>Pin the bots you use most. Filter by <strong>Working</strong> or <strong>Needs input</strong>, or hide a bot from the roster. Back restores your tab, search and filter.</p><figure class="guide-shot guide-inline-shot">
+<h2 id="roster-title">Return to each agent's conversation</h2>
+<p>Open <strong>Agents</strong> from the side menu to see local Hermes agents and external A2A remote agents together using the <strong>All · Local · Remote</strong> filter chips. Each row shows the latest message from that agent's continuing chat. Tap the name or message to return to it.</p>
+<p>Tap or press-and-drag up from the floating <strong>+</strong> button to pick <strong>Agent</strong>, <strong>Remote agent</strong>, or <strong>Marketplace</strong>, or tap the storefront icon in the header. Pin the agents you use most, filter by <strong>Working</strong> or <strong>Needs input</strong>, or hide an agent from the roster. Back restores your filter and search.</p><figure class="guide-shot guide-inline-shot">
 <div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/bots-dark.png" aria-label="Enlarge screenshot: Wing Bots roster with distinct avatars, a pinned bot, working and needs-input states"><img src="assets/screenshots/bots-dark.png" width="780" height="1688" alt="Wing Bots roster with distinct avatars, a pinned bot, working and needs-input states" loading="lazy"></a>
+<a class="screenshot-link" data-screenshot href="assets/screenshots/bots-dark.png" aria-label="Enlarge screenshot: Wing Agents roster with All, Local, and Remote filter chips, Marketplace header icon, and active agent states"><img src="assets/screenshots/bots-dark.png" width="780" height="1688" alt="Wing Agents roster with All, Local, and Remote filter chips, Marketplace header icon, and active agent states" loading="lazy"></a>
 </div>
 </figure>
 
 <figure class="guide-shot guide-inline-shot">
 <div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/bot-chat-dark.png" aria-label="Enlarge screenshot: A continuing Bot Chat with Atlas, including the reply and message composer"><img src="assets/screenshots/bot-chat-dark.png" width="390" height="844" alt="A continuing Bot Chat with Atlas, including the reply and message composer" loading="lazy"></a>
+<a class="screenshot-link" data-screenshot href="assets/screenshots/bot-chat-dark.png" aria-label="Enlarge screenshot: A continuing chat with Atlas, including the reply and message composer"><img src="assets/screenshots/bot-chat-dark.png" width="390" height="844" alt="A continuing chat with Atlas, including the reply and message composer" loading="lazy"></a>
+</div>
+</figure>
+</section>
+<section id="marketplace" aria-labelledby="marketplace-title">
+<h2 id="marketplace-title">Install curated agents from Marketplace</h2>
+<p>On Hermes 1.1.3+, tap the storefront icon in <strong>Agents</strong>, pick <strong>Marketplace</strong> from the <strong>+</strong> speed-dial, or open the catalog shortcut from <strong>Profiles</strong>. Search or filter by <strong>All</strong>, <strong>Installed</strong>, <strong>Updates</strong>, <strong>Official</strong>, and <strong>Community</strong>.</p>
+<p>Installing a catalog agent always creates a separate non-default profile with its routines paused by default so nothing runs unexpectedly. Copying your active model key is an explicit opt-in toggle (off by default). Post-install setup guides you through missing keys, connectors, and MCP servers, runs 3-phase plugin capability consent, gives you starter prompts, and handles reviewed catalog updates. Tap an installed catalog agent's storefront icon on its row anytime to check setup or updates.</p>
+<figure class="guide-shot guide-inline-shot">
+<div class="app-frame">
+<a class="screenshot-link" data-screenshot href="assets/screenshots/agent-marketplace-dark.png" aria-label="Enlarge screenshot: Curated Agents Marketplace with Official and Community filters, PR Reviewer update card, Morning Brief installed card, and Security Auditor"><img src="assets/screenshots/agent-marketplace-dark.png" width="780" height="1688" alt="Curated Agents Marketplace with Official and Community filters, PR Reviewer update card, Morning Brief installed card, and Security Auditor" loading="lazy"></a>
 </div>
 </figure>
 </section>
 <section id="appearance" aria-labelledby="appearance-title">
-<h2 id="appearance-title">Name and configure your bots</h2>
-<p>Tap an avatar to change the bot's display name, shape, color or image. Upload an avatar or generate one through the profile's configured image provider. Appearance edits save as you make them.</p>
-<p><strong>Bot settings</strong> opens that bot's instructions, models, accounts, skills and tools. Create a new bot or duplicate an existing one to start with its configuration.</p>
-<p>Saved bot avatars also appear beside their continuing chats in Chats, Recents and conversation titles. Hold a profile icon in the Chats header to open its Bot Chat directly.</p><figure class="guide-shot guide-inline-shot">
+<h2 id="appearance-title">Name and configure your agents</h2>
+<p>Tap an avatar to change the agent's display name, shape, color or image. Upload an avatar or generate one through the profile's configured image provider. Appearance edits save as you make them.</p>
+<p><strong>Agent settings</strong> opens that agent's instructions, models, accounts, skills and tools. Create a new agent or duplicate an existing one to start with its configuration.</p>
+<p>Saved agent avatars also appear beside their continuing chats in Chats, Recents and conversation titles. Hold a profile icon in the Chats header to open its continuing chat directly.</p><figure class="guide-shot guide-inline-shot">
 <div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/bot-appearance-dark.png" aria-label="Enlarge screenshot: Wing bot appearance editor with display name, shapes, colors and avatar controls"><img src="assets/screenshots/bot-appearance-dark.png" width="780" height="1688" alt="Wing bot appearance editor with display name, shapes, colors and avatar controls" loading="lazy"></a>
+<a class="screenshot-link" data-screenshot href="assets/screenshots/bot-appearance-dark.png" aria-label="Enlarge screenshot: Wing agent appearance editor with display name, shapes, colors and avatar controls"><img src="assets/screenshots/bot-appearance-dark.png" width="780" height="1688" alt="Wing agent appearance editor with display name, shapes, colors and avatar controls" loading="lazy"></a>
 </div>
 </figure>
 </section>
 <section id="discussion" aria-labelledby="discussion-title">
-<h2 id="discussion-title">Ask several bots in one discussion</h2>
-<p>Choose a host and 2–6 eligible bots. Ask the whole group, mention a bot by its @handle or reply to a message to continue that thread. Replying to a bot includes its mention.</p>
+<h2 id="discussion-title">Ask several agents in Groups</h2>
+<p>Open <strong>Groups</strong> in the side menu, choose a host, and pick 2 to 6 eligible agents. Ask the whole group, mention an agent by its @handle or reply to a message to continue that thread. Replying to an agent includes its mention.</p>
 <p>You can bring in bots from other saved instances when the servers already have reachable RoomLink endpoints. <strong>Mixed-instance discussions are text-only.</strong> If a bot fails to join, open the member list and retry that bot. Keep using the same room.</p>
 <p>Hermes runs the discussion on your server, so accepted work can continue when Wing goes into the background. Review approval requests, stop the work or retry an interrupted task from the group.</p>
 <p>Received messages stay readable if an automatic refresh fails. A pending action keeps its progress feedback. Use Refresh to retry and review persistent background issues under <strong>Hermes health → Alerts</strong>.</p>
@@ -120,13 +131,13 @@
 </section>
 <section id="remote" aria-labelledby="remote-title">
 <h2 id="remote-title">Connect remote A2A agents</h2>
-<p>With <a href="wing-plugin.html#remote-agents">Wing Companion 0.9.0+</a> on Hermes 1.1.2+, open <strong>Bots → Remote</strong> to manage external A2A v1.0 or v0.3 agents using the same <code>a2a_agents</code> config Hermes already reads. Every remote avatar carries an external badge so it never blends in with your local profiles.</p>
-<p>Tap <strong>+</strong> to add an agent with its name, custom avatar (auto-resized for server sync), shape, color, A2A URL, and optional bearer token (stored in <code>default</code>'s <code>.env</code>; loopback or open peers need no token). Run <strong>Test connection</strong> before saving to fetch its Agent Card and check whether it supports push callbacks, polling, or sync-only calls. Then choose which local profiles can reach it. Toggling a sibling profile turns on <code>wing_a2a</code> automatically or opens <strong>Deploy Wing</strong> if the plugin is missing. Tap any saved agent to edit its details, rename it in place with the pen icon, check recent delegations, or start a new one.</p>
+<p>With <a href="wing-plugin.html#remote-agents">Wing Companion 0.9.0+</a> on Hermes 1.1.2+, open <strong>Agents</strong> and select the <strong>Remote</strong> filter chip (or browse under <strong>All</strong>) to manage external A2A v1.0 or v0.3 agents using the same <code>a2a_agents</code> config Hermes already reads. Every remote avatar carries an external badge so it never blends in with your local profiles.</p>
+<p>Expand <strong>+</strong> and pick <strong>Remote agent</strong> to add an agent with its name, custom avatar (auto-resized for server sync), shape, color, A2A URL, and optional bearer token (stored in <code>default</code>'s <code>.env</code>; loopback or open peers need no token). Run <strong>Test connection</strong> before saving to fetch its Agent Card and check whether it supports push callbacks, polling, or sync-only calls. Then choose which local profiles can reach it. Toggling a sibling profile turns on <code>wing_a2a</code> automatically or opens <strong>Deploy Wing</strong> if the plugin is missing. Tap any saved agent to edit its details, rename it in place with the pen icon, check recent delegations, or start a new one.</p>
 <p>Polling works right away without setting up a callback URL. If you want instant push from peers that support it, set a Callback base URL on <code>default</code>. In any chat with <code>wing_a2a</code> enabled, type <strong>@</strong> to mention an allowed remote agent. Outgoing tasks sit on collapsed <strong>Message sent</strong> cards with a live Polling pill, a Last checked timestamp, and Check now / Cancel buttons. Finished reports appear in floating-avatar bubbles (collapsed when Completed, with an inline preview when Needs input or Failed) with Copy and Follow-up buttons.</p>
 <div class="setup-gallery">
 <figure class="guide-shot guide-inline-shot">
-  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agents-dark.png" aria-label="Enlarge screenshot: Wing Bots Remote tab showing Receiver ready and external A2A agents with status badges"><img src="assets/screenshots/remote-agents-dark.png" width="780" height="1688" alt="Wing Bots Remote tab showing Receiver ready and external A2A agents with status badges" loading="lazy"></a>
-  <figcaption>Bots → Remote with host receiver status and external-agent badges.</figcaption>
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agents-dark.png" aria-label="Enlarge screenshot: Wing Agents screen filtered to Remote showing Push and polling ready and external A2A agents with status badges"><img src="assets/screenshots/remote-agents-dark.png" width="780" height="1688" alt="Wing Agents screen filtered to Remote showing Push and polling ready and external A2A agents with status badges" loading="lazy"></a>
+  <figcaption>Agents filtered to Remote with host receiver status and external-agent badges.</figcaption>
 </figure>
 <figure class="guide-shot guide-inline-shot">
   <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agent-detail-dark.png" aria-label="Enlarge screenshot: Remote agent detail screen with Agent Card skills, inline URL and appearance controls, profile access toggles, and delegations"><img src="assets/screenshots/remote-agent-detail-dark.png" width="780" height="1688" alt="Remote agent detail screen with Agent Card skills, inline URL and appearance controls, profile access toggles, and delegations" loading="lazy"></a>
@@ -140,8 +151,8 @@
 <a class="text-link" href="wing-plugin.html#remote-agents">Configure host callback URL in Wing Companion</a>
 </section>
 <section id="screen" aria-labelledby="screen-title">
-<h2 id="screen-title">Take over a bot's desktop</h2>
-<p>Choose <strong>View screen</strong> from a bot's menu to watch its desktop. With Hermes Bot Screen configured on the host, take control to finish a step yourself, then hand it back to the agent.</p>
+<h2 id="screen-title">Take over an agent's desktop</h2>
+<p>Choose <strong>View screen</strong> from an agent's menu to watch its desktop. With Hermes Bot Screen configured on the host, take control to finish a step yourself, then hand it back to the agent.</p>
 <p>Tap to click, hold to right-click, pinch to zoom and use one finger to pan the zoomed view. Scroll with two fingers or the side strip. Open the phone keyboard to type, use special keys or paste clipboard text without pressing Enter.</p>
 <p>When opened from a chat, the agent panel keeps its latest reply or pending request beside the desktop in landscape and below it in portrait. Open <strong>Conversation</strong> to read or queue a message without replacing your main draft. Answer approvals and private-input requests in the main chat.</p>
 <p>Hand back control with an optional note asking the agent to continue. Wing returns control first and keeps the note for retry if it fails to send. A screen opened directly from the roster has no selected chat and simply returns control.</p>

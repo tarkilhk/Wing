@@ -46,7 +46,7 @@
 <summary>Browse all guides</summary>
 <nav class="topic-nav" aria-label="Wing feature guides">
 <a href="workspaces.html">Profiles &amp; projects</a>
-<a href="bots.html">Bots &amp; groups</a>
+<a href="bots.html">Agents &amp; groups</a>
 <a href="recents.html">Recents</a>
 <a href="live-work.html">Live work</a>
 <a href="voice.html">Live voice</a>
@@ -129,14 +129,14 @@
 <h2 id="remote-agents-title">Connect remote A2A agents</h2>
 <p>On Hermes 1.1.2+, Wing Companion <code>0.9.0+</code> adds opt-in A2A v1.0 and v0.3 delegation (the <code>wing_a2a</code> toolset and <code>wing:async</code> skill), plus host-synced custom connection icons. Delegation reads Hermes's existing <code>a2a_agents</code> config and runs one supervised host broker on <code>default</code>.</p>
 <ol>
-<li>Add external A2A agents in <a href="bots.html#remote">Bots → Remote</a> on Android (or <strong>Settings → Plugins → Wing Companion</strong> in Hermes Desktop). Run <strong>Test connection</strong> to check the Agent Card and polling support, add a bearer token if the peer requires one (stored in <code>default</code>'s <code>.env</code>), and pick which local profiles can reach it.</li>
+<li>Add external A2A agents in <a href="bots.html#remote">Agents</a> (expand <strong>+ → Remote agent</strong>, or select the <strong>Remote</strong> filter) on Android (or <strong>Settings → Plugins → Wing Companion</strong> in Hermes Desktop). Run <strong>Test connection</strong> to check the Agent Card and polling support, add a bearer token if the peer requires one (stored in <code>default</code>'s <code>.env</code>), and pick which local profiles can reach it.</li>
 <li>Polling works without extra network setup. Outgoing tasks check back on their own, and you can tap Check now or Cancel from the chat card. To get instant push callbacks instead, open <strong>Hermes administration → Agent plugins → Wing Companion</strong> on <code>default</code> and set a <strong>Callback base URL</strong> routing <code>/a2a/notifications</code> to port <code>8644</code>.</li>
 <li>Any allowed profile with Wing Companion and <code>wing_a2a</code> enabled can call <code>delegate_async</code>. Completed reports return through the broker to the exact profile and chat that sent the request.</li>
 </ol>
 <figure class="guide-shot guide-inline-shot">
-  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agents-dark.png" aria-label="Enlarge screenshot: Wing Bots Remote tab with Receiver ready and configured external A2A agents"><img src="assets/screenshots/remote-agents-dark.png" width="780" height="1688" alt="Wing Bots Remote tab with Receiver ready and configured external A2A agents" loading="lazy"></a>
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agents-dark.png" aria-label="Enlarge screenshot: Wing Agents screen filtered to Remote with Push and polling ready and configured external A2A agents"><img src="assets/screenshots/remote-agents-dark.png" width="780" height="1688" alt="Wing Agents screen filtered to Remote with Push and polling ready and configured external A2A agents" loading="lazy"></a>
 </figure>
-<a class="text-link" href="bots.html#remote">Manage remote agents in Bots</a>
+<a class="text-link" href="bots.html#remote">Manage remote agents in Agents</a>
 </section>
 <section id="voice" aria-labelledby="voice-title">
 <h2 id="voice-title">GPT Live voice needs no plugin</h2>

@@ -6,14 +6,16 @@ User-facing changes for Wing. Download published APKs from [GitHub Releases](htt
 
 ## [2.1.0] - 2027-01-02
 
-Wing 2.1 adds live camera and Android screen sharing in GPT-Live 1.2, a curved
-thinking dial and model brand icons right in the composer, external A2A remote
-agents with Wing Companion, inline Cite chips, background script audits on
+Wing 2.1 adds the curated Agents Marketplace on Hermes 1.1.3+, renames Bots to
+Agents with top-level Groups and a customizable Navigation menu, brings live
+camera and Android screen sharing to GPT-Live 1.2, adds a curved thinking dial
+and model brand icons right in the composer, connects external A2A remote
+agents with Wing Companion, adds inline Cite chips, background script audits on
 command approvals, a step-by-step live Focus Stage, and a cleaner Connections
 screen with 642 official icons, custom connection icons, and paste-first API
 key setup.
 
-[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2-1.html#shortcuts) · [Browse all 142 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
+[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2-1.html#shortcuts) · [Browse all 144 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ### Before you update
 
@@ -25,20 +27,41 @@ key setup.
   callback URL. Adding a Callback base URL on `default` is optional and turns
   on instant push for peers that support it.
 
-### Remote agents (Async A2A)
+### Agents Marketplace, unified Agents, and remote A2A agents
 
-- **Bots → Remote.** Manage external A2A v1.0 and v0.3 agents beside your local
-  bots and groups using Hermes's existing `a2a_agents` config. Every remote
-  avatar carries an external badge so remote peers never blend in with local
-  profiles.
-- **Setup, testing, and inline edits.** Tap `+` to add an agent with its name,
-  custom avatar (resized to 256 px / 45 KB for server sync), shape, color, A2A
-  URL, and optional bearer token. Run **Test connection** before saving to fetch
-  the Agent Card and see whether the peer supports instant push, polling, or
-  sync-only calls. Toggle which local profiles can reach the agent (turning on
-  a sibling profile enables `wing_a2a` or links to Deploy Wing). Tap any saved
-  agent to edit it in place, or use the pen icon beside its name to rename it
-  across `.env`, its Agent Card, avatar, and delegation history.
+- **Agents Marketplace (Hermes 1.1.3+).** Browse, search, and filter (`All`,
+  `Installed`, `Updates`, `Official`, `Community`) curated Hermes agents right
+  from the storefront icon in **Agents**, the **Agents** `+` speed-dial
+  (**Marketplace**), or **Profiles**. Installing always creates a separate
+  non-default profile with routines paused by default and an explicit opt-in
+  **Copy active model key** toggle (off by default). Post-install setup walks
+  through missing API keys, connectors, and MCP servers, 3-phase plugin
+  capability consent, starter prompts, and reviewed catalog updates.
+- **Agents rename, top-level Groups, and expandable `+` buttons.** Renamed
+  user-visible **Bots** labels across Wing to **Agents** to match Hermes
+  terminology, promoted **Groups** to its own top-level menu destination, and
+  unified local agents and external A2A peers under one tabless **Agents**
+  roster with **All · Local · Remote** filter chips. Tap or press-and-drag up
+  from `+` in **Agents** to pick **Agent**, **Remote agent**, or
+  **Marketplace** (and hold `+` in **Chats** for **Project** or **Chat**).
+- **Customizable Navigation menu.** Show or hide optional drawer and rail
+  sections and drag handles to reorder items within **Workspace**, **Wing**,
+  and **Server** under **App settings → Navigation menu**. **Chats**,
+  **Fleet**, and **App settings** stay pinned, and notifications or deep links
+  still open hidden sections.
+- **Remote A2A agents (`Agents` → `Remote`).** Manage external A2A v1.0 and
+  v0.3 agents right beside your local agents using Hermes's existing
+  `a2a_agents` config. Every remote avatar carries an external badge so remote
+  peers never blend in with local profiles.
+- **Setup, testing, and inline edits.** Pick **Remote agent** from `+` to add
+  an agent with its name, custom avatar (resized to 256 px / 45 KB for server
+  sync), shape, color, A2A URL, and optional bearer token. Run **Test
+  connection** before saving to fetch the Agent Card and see whether the peer
+  supports instant push, polling, or sync-only calls. Toggle which local
+  profiles can reach the agent (turning on a sibling profile enables `wing_a2a`
+  or links to Deploy Wing). Tap any saved agent to edit it in place, or use the
+  pen icon beside its name to rename it across `.env`, its Agent Card, avatar,
+  and delegation history.
 - **Mentions, cards, and reports in chat.** Type `@` in a chat with `wing_a2a`
   enabled to mention an allowed remote agent. Outgoing tasks sit on collapsed
   **Message sent** cards with a live Polling pill, a Last checked timestamp,

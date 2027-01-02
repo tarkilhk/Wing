@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0c304a">
-  <meta name="description" content="See what is new in Wing 2.1: live camera and screen sharing in GPT-Live 1.2, curved thinking dial, remote A2A agents, inline Cite chips, script-audited command approvals, and a cleaner Connections screen.">
+  <meta name="description" content="See what is new in Wing 2.1: curated Agents Marketplace, live camera and screen sharing in GPT-Live 1.2, curved thinking dial, remote A2A agents, inline Cite chips, script-audited command approvals, and a cleaner Connections screen.">
   <meta property="og:title" content="What's new in Wing 2.1">
-  <meta property="og:description" content="See what is new in Wing 2.1: live camera and screen sharing in GPT-Live 1.2, curved thinking dial, remote A2A agents, inline Cite chips, script-audited command approvals, and a cleaner Connections screen.">
+  <meta property="og:description" content="See what is new in Wing 2.1: curated Agents Marketplace, live camera and screen sharing in GPT-Live 1.2, curved thinking dial, remote A2A agents, inline Cite chips, script-audited command approvals, and a cleaner Connections screen.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -49,8 +49,8 @@
 <div class="page-width tour-head">
 <h1>What's new in <span>Wing 2.1</span></h1>
 <div>
-<p>Show Hermes your camera or Android screen during a GPT-Live 1.2 call. Dial in reasoning depth right from the composer with a curved thinking arc. Hand off long jobs to external A2A agents without setting up webhooks, cite any snippet straight into your draft, and read a background script audit before approving a command.</p>
-<nav aria-label="Skip ahead"><a href="#upgrade">Before you update</a><a href="#shortcuts">18 shortcuts</a><a href="https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0">All 142 commits since 2.0.0</a></nav>
+<p>Install curated agents straight from Hermes's Agents Marketplace, show Hermes your camera or Android screen during a GPT-Live 1.2 call, and dial in reasoning depth from a curved thinking arc in the composer. Hand off long jobs to external A2A agents without setting up webhooks, cite any snippet into your draft, and read a background script audit before approving a command.</p>
+<nav aria-label="Skip ahead"><a href="#upgrade">Before you update</a><a href="#shortcuts">18 shortcuts</a><a href="https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0">All 144 commits since 2.0.0</a></nav>
 </div>
 </div>
 </div>
@@ -58,6 +58,7 @@
 <section class="upgrade" id="upgrade" aria-labelledby="upgrade-title">
 <h2 id="upgrade-title">Before you update</h2>
 <nav class="tour-contents" aria-label="Explore the changes">
+<a href="#marketplace">Marketplace</a>
 <a href="#voice">GPT-Live 1.2</a>
 <a href="#thinking-dial">Thinking dial</a>
 <a href="#remote-agents">Remote A2A</a>
@@ -71,6 +72,15 @@
 <p>You need Android 10 or newer and a current Hermes gateway Webapp. GPT Live runs directly on stock Hermes with no plugin. Check your <a href="voice.html#voices">profile's voice settings</a> before your first call so you know which account pays for it.</p>
 </div>
 </section>
+<article class="tour-story" id="marketplace">
+<div><h2>Install curated agents from Agents Marketplace</h2>
+<p>Open the storefront icon in <strong>Agents</strong> (or expand <strong>+</strong> and pick <strong>Marketplace</strong>) to browse, search, and filter curated Official and Community agents on Hermes 1.1.3+ with no plugin required. Every install creates a separate non-default profile with routines paused by default and an explicit opt-in toggle if you want to copy your active model key.</p>
+<p>Post-install setup walks through missing API keys, connectors, and MCP servers, runs 3-phase plugin capability consent, offers starter prompts, and handles reviewed catalog updates. Across Wing, <strong>Bots</strong> is now <strong>Agents</strong> (with <code>All · Local · Remote</code> filter chips), <strong>Groups</strong> sits in the main menu, and you can arrange optional menu sections under <strong>App settings → Navigation menu</strong>.</p>
+<a class="text-link" href="bots.html#marketplace">Browse Agents Marketplace and groups</a></div>
+<figure class="guide-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/agent-marketplace-dark.png" aria-label="Enlarge screenshot: Curated Agents Marketplace with Official and Community filters, PR Reviewer update card, Morning Brief installed card, and Security Auditor"><img src="assets/screenshots/agent-marketplace-dark.png" width="780" height="1688" alt="Curated Agents Marketplace with Official and Community filters, PR Reviewer update card, Morning Brief installed card, and Security Auditor" loading="lazy"></a>
+</figure>
+</article>
 <article class="tour-story" id="voice">
 <div><h2>Show Hermes your camera or screen in GPT-Live 1.2</h2>
 <p>Start a GPT-Live 1.2 call on stock Hermes with regional voices, a live timer, and a running cost estimate when calling on an OpenAI API key. When a call supports video, tap the camera icon to point your front or rear lens at something, or share your Android screen while you jump into another app.</p>
@@ -97,15 +107,15 @@
 <h2 id="remote-agents-title">Delegate to external A2A remote agents</h2>
 </div>
 <div>
-<p>Open <strong>Bots → Remote</strong> to add standard A2A v1.0 or v0.3 agents using the same <code>a2a_agents</code> config Hermes already reads. Test the connection before saving, upload an avatar, rename agents in place, and pick which local profiles can reach them.</p>
+<p>Open <strong>Agents</strong> and filter to <strong>Remote</strong> (or expand <strong>+</strong> → <strong>Remote agent</strong>) to add standard A2A v1.0 or v0.3 agents using the same <code>a2a_agents</code> config Hermes already reads. Test the connection before saving, upload an avatar, rename agents in place, and pick which local profiles can reach them.</p>
 <p>Tasks poll automatically without exposing a callback URL, or switch to instant push if you configure a callback URL on <code>default</code>. Outgoing jobs sit on compact cards with Check now and Cancel buttons. Finished reports land back in your chat with Copy and Follow-up controls.</p>
 <a class="text-link" href="bots.html#remote">Set up Remote A2A agents</a>
 </div>
 </div>
 <div class="a2ui-gallery">
 <article class="a2ui-card">
-<p class="a2ui-prompt">Manage peers in Bots → Remote</p>
-<figure><a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agents-dark.png" aria-label="Enlarge screenshot: Wing Bots Remote tab with Receiver ready and configured external A2A agents"><img src="assets/screenshots/remote-agents-dark.png" width="780" height="1688" alt="Wing Bots Remote tab with Receiver ready and configured external A2A agents" loading="lazy"></a></figure>
+<p class="a2ui-prompt">Manage peers in Agents → Remote</p>
+<figure><a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agents-dark.png" aria-label="Enlarge screenshot: Wing Agents screen filtered to Remote with Push and polling ready and configured external A2A agents"><img src="assets/screenshots/remote-agents-dark.png" width="780" height="1688" alt="Wing Agents screen filtered to Remote with Push and polling ready and configured external A2A agents" loading="lazy"></a></figure>
 </article>
 <article class="a2ui-card">
 <p class="a2ui-prompt">Edit profile access &amp; Agent Card inline</p>
@@ -161,7 +171,8 @@
 <div class="shortcut-group">
 <h3>Recents, queues, and files</h3>
 <dl>
-<dt>Unified Recents switching</dt><dd>Chats, Bot Chats, and hosted bot groups share one inline Recents switcher and keep left/right slots steady while you browse so edge ripples stay directionally accurate.</dd>
+<dt>Customizable Navigation menu</dt><dd>Show, hide, or drag optional drawer and rail sections to reorder them under App settings → Navigation menu. Chats, Fleet, and App settings stay pinned.</dd>
+<dt>Unified Recents switching</dt><dd>Chats, agent chats, and hosted groups share one inline Recents switcher and keep left/right slots steady while you browse so edge ripples stay directionally accurate.</dd>
 <dt>Routine Inbox triage</dt><dd>Filter Inbox by Unread, mark all read in one tap, spot Failed runs, fold older runs per routine, and Archive with Undo on supporting servers.</dd>
 <dt>Interrupt and run next</dt><dd>Tap any queued message to interrupt the current turn and run that message ahead of the rest with its original attachments and quote.</dd>
 <dt>Single-file checkpoint History</dt><dd>Open a file's History icon in Chat items to compare checkpoints against disk and restore that one file without rewinding the chat.</dd>
@@ -191,8 +202,8 @@
 <dl>
 <dt>Jump back to a prompt</dt><dd>Drag the marks on the right edge of any transcript to preview a turn and jump to it, or scrub a long reply.</dd>
 <dt>Switch chats with two fingers</dt><dd>Swipe sideways with two fingers to cycle recent chats. Pinch inward to open the stack of previews.</dd>
-<dt>Hold a profile icon for Bot Chat</dt><dd>Tap a profile in Chats to filter. Hold it to jump directly into its continuing Bot Chat.</dd>
-<dt>Hold New chat for New project</dt><dd>Pick a server folder, color, and searchable icon without opening project settings first.</dd>
+<dt>Hold a profile icon for Agent Chat</dt><dd>Tap a profile in Chats to filter. Hold it to jump directly into its continuing agent chat.</dd>
+<dt>Hold + in Chats for Project</dt><dd>Long-press the + button in Chats to pick Project or Chat, then set a server folder, color, and searchable icon.</dd>
 </dl>
 </div>
 <div class="shortcut-group">

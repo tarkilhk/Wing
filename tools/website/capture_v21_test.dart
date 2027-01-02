@@ -13,12 +13,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/composer_citation.dart';
 import 'package:wing/core/models/connection.dart';
 import 'package:wing/core/models/gateway_approval.dart';
+import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/model_catalog.dart';
 import 'package:wing/core/models/transcript_message.dart';
 import 'package:wing/core/screens/administration/admin_app_connections_page.dart';
+import 'package:wing/core/screens/bots/agent_marketplace_screen.dart';
 import 'package:wing/core/screens/bots/bots_content.dart';
 import 'package:wing/core/screens/bots/remote_agent_detail_screen.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
+import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/agent_marketplace_session.dart';
 import 'package:wing/core/services/app_connections_session.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/bots_preferences.dart';
@@ -472,7 +476,27 @@ void main() {
     await remoteSession.refreshConfig(explicit: true);
     await remoteSession.refreshDelegations(explicit: true);
 
-    var viewState = const BotsViewState(tab: 2);
+    final marketplaceRepo = AdministrationRepository(
+      connectionId: 'home-server',
+      connectionIdentity: 'https://hermes.example',
+      connectionLabel: 'Home server',
+      request: (method, path, query, body) async => _demoCatalogPayload(),
+      settingsWrite: (_, _, _, _) async => const {'ok': true},
+      ownedMutation: (_, _, _, _, _, _) async => const {},
+      gateway: (name) => ProfileGateway(
+        scope: WorkspaceScope(
+          connectionId: 'home-server',
+          connectionIdentity: 'https://hermes.example',
+          profileName: name,
+        ),
+        get: (_, _) async => const {},
+        discover: () async => throw UnimplementedError(),
+        rpc: (_, _) async => const {},
+      ),
+    );
+
+    var viewState = const BotsViewState(filter: BotsRosterFilter.all);
+    late StateSetter setViewState;
     await tester.pumpWidget(
       MaterialApp(
         debugShowCheckedModeBanner: false,
@@ -484,24 +508,29 @@ void main() {
             disableAnimations: true,
           ),
           child: StatefulBuilder(
-            builder: (context, setState) => BotsContent(
-              session: botsSession,
-              remoteAgentsSession: remoteSession,
-              instanceHeader: const Align(
-                alignment: Alignment.centerLeft,
-                child: ServerConnectionLabel(label: 'Home server'),
-              ),
-              viewState: viewState,
-              onViewChanged: (next) => setState(() => viewState = next),
-              onOpenMenu: () {},
-              onOpenChat: (_) async {},
-              onOpenGroupMemberChat: (_, _) async {},
-              onOpenGroup: (_) async {},
-              onOpenWingCompanionSettings: () {},
-              onOpenDeployWing: (_) {},
-              onDelegateViaRemoteAgent: (_, _) async {},
-              onOpenDelegationChat: (_) async {},
-            ),
+            builder: (context, setState) {
+              setViewState = setState;
+              return BotsContent(
+                session: botsSession,
+                remoteAgentsSession: remoteSession,
+                createMarketplaceSession: () =>
+                    AgentMarketplaceSession(marketplaceRepo),
+                instanceHeader: const Align(
+                  alignment: Alignment.centerLeft,
+                  child: ServerConnectionLabel(label: 'Home server'),
+                ),
+                viewState: viewState,
+                onViewChanged: (next) => setState(() => viewState = next),
+                onOpenMenu: () {},
+                onOpenChat: (_) async {},
+                onOpenGroupMemberChat: (_, _) async {},
+                onOpenGroup: (_) async {},
+                onOpenWingCompanionSettings: () {},
+                onOpenDeployWing: (_) {},
+                onDelegateViaRemoteAgent: (_, _) async {},
+                onOpenDelegationChat: (_) async {},
+              );
+            },
           ),
         ),
       ),
@@ -509,7 +538,16 @@ void main() {
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
-    expect(find.text('Remote'), findsWidgets);
+    expect(find.text('Agents'), findsWidgets);
+    await capture(tester, 'bots-dark');
+
+    setViewState(() {
+      viewState = const BotsViewState(filter: BotsRosterFilter.remote);
+    });
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.textContaining('Remote'), findsWidgets);
     expect(find.text('ops-agent'), findsOneWidget);
     await capture(tester, 'remote-agents-dark');
 
@@ -1533,4 +1571,145 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('export Curated Agents Marketplace catalog', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    // ignore: invalid_use_of_visible_for_testing_member
+    SharedPreferences.setMockInitialValues({});
+
+    final repo = AdministrationRepository(
+      connectionId: 'home-server',
+      connectionIdentity: 'https://hermes.example',
+      connectionLabel: 'Home server',
+      request: (method, path, query, body) async => _demoCatalogPayload(),
+      settingsWrite: (_, _, _, _) async => const {'ok': true},
+      ownedMutation: (_, _, _, _, _, _) async => const {},
+      gateway: (name) => ProfileGateway(
+        scope: WorkspaceScope(
+          connectionId: 'home-server',
+          connectionIdentity: 'https://hermes.example',
+          profileName: name,
+        ),
+        get: (_, _) async => const {},
+        discover: () async => throw UnimplementedError(),
+        rpc: (_, _) async => const {},
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: wingTheme(Brightness.dark),
+        builder: (_, child) => RepaintBoundary(key: frame, child: child!),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            disableAnimations: true,
+          ),
+          child: AgentMarketplaceScreen(
+            createSession: () => AgentMarketplaceSession(repo),
+            existingProfileNames: const {'default', 'pr-reviewer', 'morning-brief'},
+          ),
+        ),
+      ),
+    );
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('PR Reviewer'), findsOneWidget);
+    expect(find.text('Morning Brief'), findsOneWidget);
+    await capture(tester, 'agent-marketplace-dark');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
+
+Map<String, dynamic> _demoCatalogPayload() => {
+  'entries': [
+    {
+      'name': 'pr-reviewer',
+      'title': 'PR Reviewer',
+      'description':
+          'Audits pull requests for regressions, missing tests, and risky shell changes.',
+      'tier': 'official',
+      'category': 'engineering',
+      'maintainer': 'Nous Research',
+      'version': '1.2.0',
+      'sha': '0123456789abcdef0123456789abcdef01234567',
+      'featured': 1,
+      'skills': [
+        {'name': 'diff-audit', 'description': 'Audits diffs line by line.'},
+        {'name': 'test-gaps', 'description': 'Checks missing edge-case tests.'},
+      ],
+      'plugins': [
+        {'name': 'gh-helper', 'title': 'GitHub Helper', 'required': true},
+      ],
+      'routines': [
+        {'name': 'pr-digest', 'schedule': '0 9 * * 1-5'},
+      ],
+      'starters': [
+        {'label': 'Review open PRs', 'prompt': 'Review the open pull requests.'},
+      ],
+    },
+    {
+      'name': 'morning-brief',
+      'title': 'Morning Brief',
+      'description':
+          'Delivers a weekday morning summary of calendar, inbox priorities, and overnight alerts.',
+      'tier': 'official',
+      'category': 'productivity',
+      'maintainer': 'Nous Research',
+      'version': '1.0.0',
+      'sha': '1234567890abcdef1234567890abcdef12345678',
+      'featured': 2,
+      'skills': [
+        {'name': 'daily-brief', 'description': 'Builds concise morning briefs.'},
+      ],
+      'routines': [
+        {'name': 'weekday-brief', 'schedule': '0 8 * * 1-5'},
+      ],
+      'starters': [
+        {'label': 'Preview today', 'prompt': 'Build today’s briefing.'},
+      ],
+    },
+    {
+      'name': 'security-auditor',
+      'title': 'Security Auditor',
+      'description':
+          'Checks repositories, secrets hygiene, and dependency advisories before releases.',
+      'tier': 'official',
+      'category': 'security',
+      'maintainer': 'Nous Research',
+      'version': '1.1.0',
+      'sha': '2345678901abcdef2345678901abcdef23456789',
+      'featured': 3,
+      'skills': [
+        {'name': 'secret-scan', 'description': 'Scans for leaked credentials.'},
+        {'name': 'dep-audit', 'description': 'Checks dependency advisories.'},
+      ],
+    },
+    {
+      'name': 'research-scout',
+      'title': 'Research Scout',
+      'description':
+          'Tracks primary sources, compares papers, and files structured summaries to Inbox.',
+      'tier': 'community',
+      'category': 'research',
+      'maintainer': 'Community',
+      'version': '0.9.4',
+      'sha': '3456789012abcdef3456789012abcdef34567890',
+      'skills': [
+        {'name': 'web-synthesis', 'description': 'Synthesizes primary sources.'},
+      ],
+      'routines': [
+        {'name': 'topic-watch', 'schedule': '0 18 * * 1,4'},
+      ],
+    },
+  ],
+  'installed': [
+    {'id': 'pr-reviewer', 'name': 'pr-reviewer', 'version': '1.1.0'},
+    {'id': 'morning-brief', 'name': 'morning-brief', 'version': '1.0.0'},
+  ],
+  'model_key': {'name': 'ANTHROPIC_API_KEY'},
+};

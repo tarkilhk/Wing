@@ -12696,6 +12696,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "website/assets/screenshots/agent-marketplace-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
       "path": "website/assets/screenshots/agents-light.png",
       "area": "website",
       "provenance": "tracked"

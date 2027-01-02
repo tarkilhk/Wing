@@ -141,16 +141,16 @@
 </section>
 <section id="remote-agents" class="page-width section-space operations" aria-labelledby="remote-agents-title">
 <div class="feature-copy">
-<h2 id="remote-agents-title">Delegate work to remote A2A agents</h2>
-<p>With <strong>Wing Companion</strong>, add external A2A agents in <strong>Bots → Remote</strong>, test the connection before saving, and choose which profiles can talk to them. Polling works right away without exposing a webhook. If you want instant callbacks, add a callback URL on <code>default</code>.</p>
-<p>Mention an agent with <code>@</code> in chat to hand off a task. Outgoing requests sit on compact cards where you can check status or cancel. When the agent finishes or needs input, its report lands back in the chat with Copy and Follow-up buttons.</p>
-<a class="text-link" href="bots.html#remote">Set up Remote A2A agents</a>
+<h2 id="remote-agents-title">Install curated agents or delegate remotely</h2>
+<p>Open <strong>Agents</strong> (<code>All · Local · Remote</code>) to browse Hermes 1.1.3+'s curated <strong>Agents Marketplace</strong> right from the header storefront icon or <strong>+ → Marketplace</strong>. Every install spins up a separate non-default profile with paused routines, guided key and plugin setup, starter prompts, and reviewed updates.</p>
+<p>With <strong>Wing Companion</strong>, add external A2A agents from <strong>+ → Remote agent</strong>, test the connection before saving, and choose which profiles can talk to them. Polling works right away without exposing a webhook (or add a callback URL on <code>default</code> for instant push). Mention <code>@agent</code> in chat and get signed reports back with Copy and Follow-up buttons.</p>
+<a class="text-link" href="bots.html#marketplace">Agents Marketplace and Remote A2A</a>
 </div>
 <figure class="guide-shot">
-  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agents-dark.png" aria-label="Enlarge screenshot: Wing Bots Remote tab with Push &amp; polling ready and ops-agent, build-bot, and research-peer remote A2A agents"><img src="assets/screenshots/remote-agents-dark.png" width="780" height="1688" alt="Wing Bots Remote tab with Push &amp; polling ready and ops-agent, build-bot, and research-peer remote A2A agents" loading="lazy"></a>
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/agent-marketplace-dark.png" aria-label="Enlarge screenshot: Curated Agents Marketplace with Official and Community filters, PR Reviewer update card, Morning Brief installed card, and Security Auditor"><img src="assets/screenshots/agent-marketplace-dark.png" width="780" height="1688" alt="Curated Agents Marketplace with Official and Community filters, PR Reviewer update card, Morning Brief installed card, and Security Auditor" loading="lazy"></a>
 </figure>
 <figure class="guide-shot">
-  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-report-dark.png" aria-label="Enlarge screenshot: In-chat Remote Agent report bubble from ops-agent showing Needs input, question, Follow-up, and Copy controls"><img src="assets/screenshots/remote-report-dark.png" width="780" height="1688" alt="In-chat Remote Agent report bubble from ops-agent showing Needs input, question, Follow-up, and Copy controls" loading="lazy"></a>
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/remote-agents-dark.png" aria-label="Enlarge screenshot: Wing Agents screen filtered to Remote with Push and polling ready and ops-agent, build-bot, and research-peer remote A2A agents"><img src="assets/screenshots/remote-agents-dark.png" width="780" height="1688" alt="Wing Agents screen filtered to Remote with Push and polling ready and ops-agent, build-bot, and research-peer remote A2A agents" loading="lazy"></a>
 </figure>
 </section>
 <section class="work-section page-width section-space" id="details" aria-labelledby="work-title">
@@ -224,17 +224,17 @@
 </section>
 <section class="craft-section" aria-labelledby="team-title">
 <div class="page-width section-space">
-<h2 id="team-title">Bring in another bot or talk it through</h2>
+<h2 id="team-title">Bring in another agent or talk it through</h2>
 <div class="team-layout">
 <div class="team-copy">
 <article id="bots">
 <h3>Ask for a second opinion or delegate remotely</h3>
-<p>Ask one bot to propose a rollout and another to poke holes in it in a hosted discussion for 2 to 6 bots (cross-server groups need RoomLink and accept text only). With Wing Companion, hand off longer jobs to external <a href="bots.html#remote">A2A remote agents</a> and get their reports back in the same chat.</p>
-<a class="text-link" href="bots.html#discussion">Bots, groups, and remote agents</a>
+<p>Ask one agent to propose a rollout and another to poke holes in it in a hosted <strong>Group</strong> for 2 to 6 agents (cross-server groups need RoomLink and accept text only). Install curated agents from <a href="bots.html#marketplace">Agents Marketplace</a>, or hand off longer jobs to external <a href="bots.html#remote">A2A remote agents</a> with Wing Companion and get their reports back in the same chat.</p>
+<a class="text-link" href="bots.html#discussion">Agents, Groups, and remote agents</a>
 </article>
 <article id="voice">
 <h3>Talk and show Hermes what you see</h3>
-<p>Start a GPT Live call in any chat or Bot Chat. Keep talking with the screen locked, or turn on your camera or share your Android screen during a GPT-Live 1.2 call. Calls use your profile's ChatGPT subscription, OpenAI API key, or paid Nous credits, with no plugin needed.</p>
+<p>Start a GPT Live call in any chat or agent chat. Keep talking with the screen locked, or turn on your camera or share your Android screen during a GPT-Live 1.2 call. Calls use your profile's ChatGPT subscription, OpenAI API key, or paid Nous credits, with no plugin needed.</p>
 <a class="text-link" href="voice.html">Set up voice, video, and screen sharing</a>
 </article>
 </div>
@@ -283,7 +283,7 @@
 <a href="workspaces.html">Profiles and projects</a>
 <a href="recents.html">Recents and Inbox</a>
 <a href="scheduled-tasks.html">Routines and schedules</a>
-<a href="bots.html">Bots, groups, and desktop control</a>
+<a href="bots.html">Agents, Marketplace, and groups</a>
 </div>
 <div><h3>In a conversation</h3>
 <a href="live-work.html">Live activity, steering, and approvals</a>
@@ -328,7 +328,7 @@
 <p>No. Wing connects to a Hermes gateway Webapp, which manages your profiles, tools, and model providers. Follow the <a href="get-started.html">connection guide</a> to get started.</p></details>
 </div>
 <div class="section-more">
-<a class="text-link" href="https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0">Browse all 142 commits since 2.0.0</a>
+<a class="text-link" href="https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0">Browse all 144 commits since 2.0.0</a>
 <a class="text-link" href="get-started.html">Connection guide</a>
 <a class="text-link" href="get-started.html#connection-help">Connection troubleshooting</a>
 </div>

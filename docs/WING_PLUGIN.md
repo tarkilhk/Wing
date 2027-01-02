@@ -113,8 +113,7 @@ module (`wing_a2a` toolset and `wing:async` skill) using Hermes's existing
 along with host-synced **custom connection icons** for services that do not
 have a built-in brand icon:
 
-1. Add remote agents in **Bots → Remote** on Android (or **Settings → Plugins →
-   Wing Companion** in Hermes Desktop). Run **Test connection** before saving
+1. Add remote agents in **Agents** (`+` → **Remote agent**, or filter by **Remote**) on Android (or **Settings → Plugins → Wing Companion** in Hermes Desktop). Run **Test connection** before saving
    to fetch the Agent Card, check polling support, and see whether the peer
    supports instant push, polling, or sync-only calls. Optional bearer tokens
    stay in `default`'s `.env` (loopback or open peers need no token), and you

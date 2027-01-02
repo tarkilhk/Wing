@@ -1,6 +1,6 @@
-# Bots
+# Agents, Marketplace, and Groups
 
-Open **Bots** from Wing's side menu to browse profiles from your saved Hermes instances. Bots and Groups have separate tabs and search. Bots show the most recent activity first, including conversation and background-worker activity. Bots without an activity timestamp appear last; pins break timestamp ties. Pinned groups lead their list. Names and message previews sit on the left, with saved artwork on the right. The floating + creates a bot or group for the selected tab. Status refreshes every ten seconds while Bots is visible. Known group messages refresh every thirty seconds. Groups created elsewhere appear when the background watcher observes them; the fallback discovery scan runs every five minutes. Usable lists refresh quietly.
+Open **Agents** from Wing's side menu to browse local Hermes profiles and external A2A remote agents together (`All · Local · Remote` filter chips), or open **Groups** for hosted multi-agent discussions. Tap or press-and-drag up from the floating `+` button in **Agents** to pick **Agent**, **Remote agent**, or **Marketplace** (or tap the storefront icon in the header). Agents show the most recent activity first, including conversation and background-worker activity. Agents without an activity timestamp appear last; pins break timestamp ties. Pinned groups lead their list. Names and message previews sit on the left, with saved artwork on the right. Status refreshes every ten seconds while Agents is visible. Known group messages refresh every thirty seconds. Groups created elsewhere appear when the background watcher observes them; the fallback discovery scan runs every five minutes. Usable lists refresh quietly.
 Wing's feather pulse appears when initial loading prevents you from using the
 list. It sits at the right of the instance row, without covering or moving the cards
 when loading finishes.
@@ -383,10 +383,17 @@ received status and stop polling until Retry or reopening Background. Automatic
 refresh runs only while this Bot Chat is visible and connected. Receipt time
 does not measure how long the teammate has been working.
 
+## Agents Marketplace
+
+On Hermes 1.1.3+, tap the storefront icon in **Agents**, pick **Marketplace** from the `+` speed-dial, or open the catalog shortcut from **Profiles** to browse curated agents (`All`, `Installed`, `Updates`, `Official`, `Community`).
+
+- **Isolated installs.** Installing a catalog agent always creates a separate non-default profile with routines paused by default and an explicit opt-in **Copy active model key** toggle (off by default).
+- **Guided setup and updates.** Post-install setup surfaces missing API keys, connectors, and MCP servers, runs 3-phase plugin capability consent (`prepare` -> `verify` -> `approve`), offers starter prompts, and handles reviewed catalog updates. Older servers without the catalog API show a clear unsupported notice.
+
 ## Remote agents (Async A2A)
 
-Open **Bots → Remote** to manage external A2A v1.0 or v0.3 agents through Wing Companion. Wing reads Hermes's existing `a2a_agents` config, and puts an external badge on every remote avatar so remote peers never look like local profiles.
+Open **Agents** and filter to **Remote** (or view them under **All**) to manage external A2A v1.0 or v0.3 agents through Wing Companion. Wing reads Hermes's existing `a2a_agents` config, and puts an external badge on every remote avatar so remote peers never look like local profiles.
 
-- **Add, edit, or rename an agent.** Tap `+` in **Bots → Remote** to enter a name, custom avatar (auto-resized to 256 px / 45 KB for server sync), shape, color, A2A URL, and an optional bearer token stored in `default`'s `.env`. Run **Test connection** before saving to fetch the Agent Card and check whether the peer supports push callbacks, polling, or sync-only calls. Then toggle which local profiles can reach it (enabling a sibling profile turns on `wing_a2a` or opens **Deploy Wing**). Tap any saved agent to edit its fields in place, or tap the pen icon beside its name to rename it across `.env`, its Agent Card, avatar, and delegation history.
+- **Add, edit, or rename an agent.** Expand `+` in **Agents** and pick **Remote agent** to enter a name, custom avatar (auto-resized to 256 px / 45 KB for server sync), shape, color, A2A URL, and an optional bearer token stored in `default`'s `.env`. Run **Test connection** before saving to fetch the Agent Card and check whether the peer supports push callbacks, polling, or sync-only calls. Then toggle which local profiles can reach it (enabling a sibling profile turns on `wing_a2a` or opens **Deploy Wing**). Tap any saved agent to edit its fields in place, or tap the pen icon beside its name to rename it across `.env`, its Agent Card, avatar, and delegation history.
 - **Polling first, push optional.** Delegations poll automatically with no callback URL required. If you want instant push callbacks from peers that support them, set a **Callback base URL** once on `default` under **Hermes administration → Agent plugins → Wing Companion** (or in Hermes Desktop under **Settings → Plugins → Wing Companion**).
 - **In chat.** Type `@` in any chat with `wing_a2a` enabled to mention an allowed remote agent. Outgoing tasks appear as collapsed **Message sent** cards with a live Polling pill, a Last checked timestamp, and Check now and Cancel buttons. Incoming reports arrive in floating-avatar bubbles (collapsed when Completed, with a preview when Needs input or Failed) with Copy and Follow-up controls. Active, uncertain, and Needs input delegations also appear in the chat's **Background** drawer.
