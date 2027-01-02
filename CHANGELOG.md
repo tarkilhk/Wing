@@ -13,7 +13,7 @@ command approvals, a step-by-step live Focus Stage, and a cleaner Connections
 screen with 642 official icons, custom connection icons, and paste-first API
 key setup.
 
-[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2-1.html#shortcuts) · [Browse all 138 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
+[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2-1.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2-1.html#shortcuts) · [Browse all 142 commits since 2.0.0](https://github.com/tarkilhk/Wing/compare/v2.0.0...v2.1.0)
 
 ### Before you update
 
@@ -55,13 +55,17 @@ key setup.
   a quiet vertical rail above the active step and its live tool calls. Once the
   answer lands, the sequence folds into saved **Activity** tabs (or starts
   collapsed in Minimal mode).
-- **Command approvals and script audits.** Tap any approval card to open the
-  full command sheet. Cards show syntax-highlighted code with compact
-  provenance pills and keep Reject, scope options, and Approve once pinned
-  along the bottom. Multi-line and long commands run an independent script
-  audit in the background to flag mismatches against what you asked while
+- **Command approvals, spend checks, and script audits.** Tap any approval card
+  to open the full command sheet. Cards show syntax-highlighted code with
+  compact provenance pills and keep Reject, scope options, and Approve once
+  pinned along the bottom. Multi-line and long commands run an independent
+  script audit in the background to flag mismatches against what you asked while
   keeping approve and reject ready. Short commands have an on-demand Audit
-  button.
+  button. Also adds paid-job (`spend`) approval cards (once or deny only, with
+  upfront price and balance), structured field-by-field diffs on routine edit
+  approvals (`schedule_edit`), server-supplied approval titles, and live
+  activity heartbeats while answering clarify questions so prompts do not time
+  out mid-reply (with a dismissible notice if one does).
 - **Pending-input chip and keyboard reveal.** If you scroll up while an
   approval, question, password, or secret prompt is waiting, a floating chip
   shows what needs you and jumps straight back to it. Sending a message snaps
@@ -75,7 +79,9 @@ key setup.
   now shows the active model family's brand icon (falling back to the provider
   mark or a chip icon). Tap the reasoning badge beside it to open a curved arc
   with every level offered by the selected model, or press and drag along the
-  arc with live badge preview and pull-away cancel.
+  arc with live badge preview and pull-away cancel. Switching models respects
+  each model's configured reasoning effort, and the model picker flags
+  unreachable providers and inline per-model warnings.
 - **Queue jumping, goals, and persistent reasoning.** Tap a queued message to
   **Interrupt and run next** while keeping its original attachments and quote.
   Stale steer errors clear when you resend, edit a draft, or switch chats.
@@ -102,7 +108,8 @@ key setup.
   states and hosted auth errors now reflect stock Hermes status accurately,
   with profile switching and readback checks restored on messaging editors.
   Also adds CLI-backed logins, pooled multi-account OAuth, one-tap recovery for
-  stale logins, and per-agent app toggles.
+  stale logins, per-agent app toggles, and phone loopback OAuth relay for
+  in-chat MCP sign-in requests on private hosts.
 - **Administration overview.** **Hermes administration** opens with a prominent
   **Connections** hero card under search showing brand badges and counts,
   groups **Models and reasoning** under **Agent setup** and **Skills and
@@ -123,14 +130,20 @@ key setup.
   estimate.
 - **Skills, plugins, and pending memory.** Revoked skills now show full notices
   and cannot be edited or enabled. **Skill Hub** shows pre-install security
-  scans. Plugins add capability consent, live hot-reload receipts, explicit
-  confirmation before removing a plugin active on another profile, and inline
-  **Update** buttons directly on plugin rows. Review, approve, or discard
-  **Pending memory changes** one by one under **Memory**.
-- **Update channels and paused routines.** Switch between **Stable**,
-  **Canary**, and **Main** Hermes update channels (with GitHub diff fallback
-  when Hermes truncates large comparisons), and save paused drafts in
-  **Routines**.
+  scans and adds single-skill updates alongside bulk updates. Plugins add
+  capability consent, live hot-reload receipts, explicit confirmation before
+  removing a plugin active on another profile, and inline **Update** buttons
+  directly on plugin rows. Review, approve, or discard **Pending memory
+  changes** one by one under **Memory**.
+- **Recents switching, Inbox triage, and update channels.** Ordinary chats, Bot
+  Chats, and hosted bot groups now share one inline Recents switcher and card
+  transition (including inline detail panes on wide screens), keeping left and
+  right card positions steady while you browse so edge ripples always point the
+  right way. **Routine Inbox** adds an **Unread** filter, **Mark all read**,
+  **Failed** badges, per-routine folding for older runs, and **Archive** with
+  **Undo** when supported by Hermes. Switch between **Stable**, **Canary**, and
+  **Main** Hermes update channels (with GitHub diff fallback when Hermes
+  truncates large comparisons), and save paused drafts in **Routines**.
 
 ### Files, sharing, notifications, and reliability
 
@@ -151,6 +164,10 @@ key setup.
   and handles coalesced WebSocket replay jumps. Fixes grouped alert counts in
   Health, draft status pips on chat source icons, wrapped scroll anchors in
   source viewers, user timestamp spacing, and delegation status header bounds.
+  Passes `exact_profile=true` on scheduled task edits, follows continued
+  sessions when replying inside an open scheduled-job chat, honors `hub_name`
+  lock identity for Hub skills, and restricts refused-control generation fence
+  adoption to `session.mutate`.
 
 ## [2.0.0] - 2026-12-24
 
