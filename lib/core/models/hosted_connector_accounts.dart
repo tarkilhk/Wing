@@ -237,6 +237,14 @@ final class HostedConnectionLaunch {
 
 enum HostedConnectionStep { signIn, enable, install, retry, working }
 
+final class ConnectionSignInFailure implements Exception {
+  const ConnectionSignInFailure(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 final class HostedConnectionField {
   const HostedConnectionField({
     required this.name,
@@ -334,8 +342,11 @@ final class HostedConnectionTarget {
       HostedConnectionStep.enable,
     ('mcp', 'pending') when action == 'install' => HostedConnectionStep.install,
     ('plugin' || 'skill', 'pending') => HostedConnectionStep.install,
-    ('mcp', 'initiated') || ('connector', 'pending' || 'initiated')
-        when connectUrl != null =>
+    ('mcp', 'initiated')
+        when connectUrl != null ||
+            !const {'enable', 'disable', 'remove', 'install'}.contains(action) =>
+      HostedConnectionStep.signIn,
+    ('connector', 'pending' || 'initiated') when connectUrl != null =>
       HostedConnectionStep.signIn,
     ('mcp' || 'plugin' || 'skill', 'initiated') => HostedConnectionStep.working,
     _ => null,

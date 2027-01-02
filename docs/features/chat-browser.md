@@ -42,7 +42,7 @@ Feature ID: `chat-browser`.
   (brand-new active conversations prepend at index 0; older recovered entries
   append without displacing existing slots). On wide two-pane layouts
   (`>= 840dp`), both chats and groups open inline in the Recents detail pane.
-- `chat-browser.inbox` — Find filed scheduled results in Recents under the **All recent** or **Inbox** filter pills (with unread badge count and a dedicated empty state linking to **Routines**). The Hermes
+- `chat-browser.inbox` — Find filed scheduled results in Recents under the **All recent** or **Inbox** filter pills (with unread badge count, **All** / **Unread** filter chips, bounded-batch **Mark all read** via `inbox.read`, **Failed** status badges, per-routine `job_id` folding with expandable older-run summaries, Archive + Undo gated strictly on `inbox.list`'s `archive: true`, and a dedicated empty state linking to **Routines**). The Hermes
   Inbox label identifies the run, its age reflects delivery time, and unread
   results stay visible beyond 24 hours. Open the original run with its saved
   history. A finished run accepts replies in that same conversation; Hermes

@@ -85,6 +85,11 @@ class _HostedConnectionRequestPanelState
           (target == null || widget.operation.sequence == sequence)) {
         setState(() => _feedback = feedback);
       }
+    } on ConnectionSignInFailure catch (error) {
+      if (!mounted || !identical(_action, token) || widget.operation.settled) {
+        return;
+      }
+      setState(() => _error = error.message);
     } catch (_) {
       if (!mounted || !identical(_action, token) || widget.operation.settled) {
         return;

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/chat_intelligence.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/model_catalog.dart';
+import 'package:wing/core/models/model_choice.dart';
 import 'package:wing/core/models/models_dev_prices.dart';
 import 'package:wing/core/models/model_catalog_details.dart';
 import 'package:wing/core/models/subscription_quota.dart';
@@ -598,6 +599,45 @@ void main() {
       expect(mutatePayload['model'], 'gpt-5.4-mini');
       expect(mutatePayload.containsKey('reasoning'), isFalse);
       expect(chat.reasoningEffort, isNull);
+
+      // Switching back to a model with configured_effort without explicit edit
+      // omits 'reasoning' so Hermes applies its configured level, while an
+      // explicit edit sends 'reasoning'.
+      final configuredChoice = ModelChoice(
+        provider: 'openai-codex',
+        model: 'gpt-6.3-astra',
+        controls: ModelControls.fromJson({
+          'reasoning': true,
+          'configured_effort': 'high',
+          'reasoning_efforts': ['low', 'medium', 'high'],
+        }),
+      );
+      await controller.setIntelligence(
+        chat,
+        ChatIntelligenceSelection(
+          choice: configuredChoice,
+          reasoningEffort: 'high',
+          fastMode: ChatFastMode.normal,
+          effortExplicitlyEdited: false,
+        ),
+        confirmModelChange: (_) async => true,
+      );
+      expect(
+        (mutations.last['payload'] as Map).containsKey('reasoning'),
+        isFalse,
+      );
+
+      await controller.setIntelligence(
+        chat,
+        ChatIntelligenceSelection(
+          choice: miniChoice,
+          reasoningEffort: 'low',
+          fastMode: ChatFastMode.normal,
+          effortExplicitlyEdited: true,
+        ),
+        confirmModelChange: (_) async => true,
+      );
+      expect((mutations.last['payload'] as Map)['reasoning'], 'low');
 
       // Live model_catalog.changed invalidates ProfileModelCatalog snapshot.
       catalogVersion = 2;

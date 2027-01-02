@@ -26,11 +26,20 @@ class OAuthLoopback {
         ? InternetAddress.loopbackIPv6
         : InternetAddress.loopbackIPv4;
     final server = await HttpServer.bind(address, redirect.port);
+    var inFlightResponses = 0;
+    var closeRequested = false;
+    Future<void>? closing;
+    Future<void> finishClose() {
+      return closing ??= server.close(force: true);
+    }
+
     server.listen((request) async {
+      inFlightResponses++;
       try {
         final hasError =
             (request.uri.queryParameters['error'] ?? '').isNotEmpty;
         final accepted =
+            !closeRequested &&
             request.method == 'GET' &&
             request.uri.path == redirect.path &&
             await receive(redirect.resolveUri(request.uri));
@@ -50,11 +59,19 @@ class OAuthLoopback {
       } catch (_) {
         // Browser disconnects must not expose the callback in exception logs.
         request.response.close().ignore();
+      } finally {
+        inFlightResponses--;
+        if (closeRequested && inFlightResponses == 0) {
+          finishClose().ignore();
+        }
       }
     });
     return OAuthLoopback(
       close: () async {
-        await server.close(force: true);
+        closeRequested = true;
+        if (inFlightResponses == 0) {
+          await finishClose();
+        }
       },
     );
   }

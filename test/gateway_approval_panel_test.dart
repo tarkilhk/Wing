@@ -1222,4 +1222,89 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'spend approval renders target and cost upfront with once/deny only and no code box or audit button',
+    (tester) async {
+      final request = GatewayApprovalRequest.fromEventData({
+        'approval_kind': 'spend',
+        'title': 'Start this paid video?',
+        'command': 'veo-3 · 8s clip',
+        'description': 'Price: \$1.20 · Remaining balance: \$18.80',
+        'choices': ['once', 'deny'],
+      });
+      GatewayApprovalChoice? chosen;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: GatewayApprovalPanel(
+              request: request,
+              onRespond: (choice, _) => chosen = choice,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Start this paid video?'), findsOneWidget);
+      expect(find.byKey(const Key('approval-spend-target')), findsOneWidget);
+      expect(find.text('veo-3 · 8s clip'), findsOneWidget);
+      expect(
+        find.byKey(const Key('approval-spend-description')),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Price: \$1.20 · Remaining balance: \$18.80'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('approval-audit-trigger')), findsNothing);
+      expect(find.byKey(const Key('approval-copy-command')), findsNothing);
+      expect(find.text('Hermes request details'), findsNothing);
+      expect(_decisionButton('Approve once'), findsOneWidget);
+      expect(_decisionButton('Reject'), findsOneWidget);
+      expect(_decisionButton('Approve for session'), findsNothing);
+      expect(_decisionButton('Always approve'), findsNothing);
+
+      await tester.tap(_decisionButton('Approve once'));
+      await tester.pump();
+      expect(chosen, GatewayApprovalChoice.once);
+    },
+  );
+
+  testWidgets(
+    'schedule_edit approval renders structured edit_changes before/after rows',
+    (tester) async {
+      final request = GatewayApprovalRequest.fromEventData({
+        'approval_kind': 'schedule_edit',
+        'title': 'Update morning routine?',
+        'description': 'Adjust schedule and destination',
+        'edit_changes': [
+          ['Schedule', '0 8 * * *', '0 9 * * *'],
+          ['Delivery', 'local', 'inbox'],
+        ],
+        'choices': ['once', 'deny'],
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: Scaffold(
+            body: GatewayApprovalPanel(request: request, onRespond: (_, _) {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Update morning routine?'), findsOneWidget);
+      expect(find.byKey(const Key('approval-edit-changes')), findsOneWidget);
+      expect(find.text('Schedule'), findsOneWidget);
+      expect(find.text('0 8 * * *'), findsOneWidget);
+      expect(find.text('0 9 * * *'), findsOneWidget);
+      expect(find.text('Delivery'), findsOneWidget);
+      expect(find.text('local'), findsOneWidget);
+      expect(find.text('inbox'), findsOneWidget);
+    },
+  );
 }

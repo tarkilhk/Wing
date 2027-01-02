@@ -275,6 +275,7 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
   late ModelChoice _selectedChoice;
   late String _selectedEffort;
   late ChatFastMode _fastMode;
+  bool _effortExplicitlyEdited = false;
   bool _applying = false;
   String? _applyError;
   int? _lastCatalogRevision;
@@ -348,19 +349,35 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
   }
 
   void _selectChoice(ModelChoice choice) {
+    final baseEffort = _effortExplicitlyEdited
+        ? _selectedEffort
+        : widget.initialReasoningEffort;
     final next = ChatIntelligenceSelection(
       choice: _selectedChoice,
-      reasoningEffort: _selectedEffort,
+      reasoningEffort: baseEffort,
       fastMode: _fastMode,
+      effortExplicitlyEdited: _effortExplicitlyEdited,
     ).withChoice(choice);
+    final isInitialRoute =
+        ModelSelection.model(choice) ==
+        ModelSelection.model(widget.initialChoice);
     setState(() {
       _selectedChoice = next.choice;
-      final acceptsEffort = choice.controls?.reasoningChoices.contains(
-        next.reasoningEffort,
-      );
-      _selectedEffort = acceptsEffort == false
-          ? widget.initialReasoningEffort
-          : next.reasoningEffort;
+      if (!_effortExplicitlyEdited && isInitialRoute) {
+        _selectedEffort = widget.initialReasoningEffort;
+      } else {
+        final acceptsEffort = choice.controls?.reasoningChoices.contains(
+          next.reasoningEffort,
+        );
+        _selectedEffort = acceptsEffort == false
+            ? (choice.controls?.configuredEffort != null &&
+                      choice.controls!.reasoningChoices.contains(
+                        choice.controls!.configuredEffort,
+                      )
+                  ? choice.controls!.configuredEffort!
+                  : widget.initialReasoningEffort)
+            : next.reasoningEffort;
+      }
       _fastMode = next.fastMode;
     });
   }
@@ -372,6 +389,7 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
       reasoningEffort: _selectedEffort,
       fastMode: _fastMode,
       useProfileDefault: useProfileDefault,
+      effortExplicitlyEdited: _effortExplicitlyEdited,
     );
     setState(() {
       _applying = true;
@@ -646,6 +664,30 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
                             },
                           ),
                   ),
+                  if (_selectedChoice.selectionWarning case final warning?)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                      child: Row(
+                        key: const Key('chat-model-selection-warning'),
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.warning_amber_rounded,
+                            size: 16,
+                            color: tokens.warning,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              warning,
+                              style: tokens.typography.label.copyWith(
+                                color: tokens.warning,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (_applyError != null)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -673,9 +715,10 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
                                 choices: controls!.reasoningChoices,
                                 onChanged: _applying
                                     ? null
-                                    : (value) => setState(
-                                        () => _selectedEffort = value,
-                                      ),
+                                    : (value) => setState(() {
+                                        _effortExplicitlyEdited = true;
+                                        _selectedEffort = value;
+                                      }),
                               ),
                             if (controls?.fast == true)
                               ChatFastControl(

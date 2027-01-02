@@ -6572,6 +6572,7 @@ void main() {
       'reason': 'timeout',
     });
     expect(chat.runtime.pendingQuestion, isNull);
+    expect(chat.runtime.expiredClarificationNotice, isNotNull);
     expect(chat.runtime.execution, ChatExecution.running);
     expect(
       host.calls.where(
@@ -6583,5 +6584,68 @@ void main() {
       ),
       isEmpty,
     );
+    controller.dismissExpiredClarification(chat);
+    expect(chat.runtime.expiredClarificationNotice, isNull);
   });
+
+  test(
+    'message.complete with continued_session_id opens the forked chat when active and visible, and never hijacks when hidden or navigated away',
+    () async {
+      final routeToken = Object();
+      controller.setRouteMounted(routeToken, true);
+      controller.setRouteVisibility(routeToken, true);
+
+      // 1) Active visible scheduled-job chat follows continued_session_id into the forked chat.
+      final jobChat = await controller.createChat(canDispatch: () => true);
+      jobChat.composer.editText('Follow up on run');
+      await controller.send(jobChat);
+      host.event('a', 'message.complete', {
+        'content': 'Continued in a new conversation.',
+        'continued_session_id': 'same',
+      });
+      for (var i = 0; i < 30; i++) {
+        if (controller.current?.chat?.key.sessionId == 'same') break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(controller.current?.chat?.key.sessionId, 'same');
+
+      // 2) Navigating to another chat before completion prevents focus hijacking.
+      final otherJob = await controller.createChat(canDispatch: () => true);
+      otherJob.composer.editText('Another follow up');
+      await controller.send(otherJob);
+      final switchedAway = await controller.createChat(canDispatch: () => true);
+      expect(controller.current?.chat, same(switchedAway));
+      emitChatEvent(controller, otherJob, 'message.complete', {
+        'content': 'Continued elsewhere.',
+        'continued_session_id': 'same',
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(controller.current?.chat, same(switchedAway));
+
+      // 3) Hidden route (e.g. Administration open on top) does NOT hijack navigation.
+      final backgroundJob = await controller.createChat(canDispatch: () => true);
+      backgroundJob.composer.editText('Hidden follow up');
+      await controller.send(backgroundJob);
+      controller.setRouteVisibility(routeToken, false);
+      expect(controller.current?.chat, same(backgroundJob));
+      emitChatEvent(controller, backgroundJob, 'message.complete', {
+        'content': 'Continued while away.',
+        'continued_session_id': 'same',
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(controller.current?.chat, same(backgroundJob));
+
+      // 4) Headless controller with zero mounted routes also does not auto-navigate.
+      controller.setRouteMounted(routeToken, false);
+      final headlessJob = await controller.createChat(canDispatch: () => true);
+      headlessJob.composer.editText('Headless follow up');
+      await controller.send(headlessJob);
+      emitChatEvent(controller, headlessJob, 'message.complete', {
+        'content': 'Continued headless.',
+        'continued_session_id': 'same',
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(controller.current?.chat, same(headlessJob));
+    },
+  );
 }

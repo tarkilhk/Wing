@@ -926,12 +926,13 @@ class ProfileAdministration {
     String method,
     String endpoint, [
     Map<String, dynamic> body = const {},
+    Map<String, String> query = const {},
   ]) async {
     await requireProfile();
     final result = await server.request(
       method,
       endpoint,
-      {'profile': name},
+      {...query, 'profile': name},
       {...body, 'profile': name},
     );
     if (result['ok'] == false && result['confirm_required'] != true) {

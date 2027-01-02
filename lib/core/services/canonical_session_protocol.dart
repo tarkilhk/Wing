@@ -259,13 +259,21 @@ final class CanonicalSessionProtocol {
       'session_read_only',
       'session_superseded',
     }.contains(error.reason);
+    // Only `session.mutate` refusals carry current mutation fences safe to adopt
+    // for the next attempt. Refused turn controls (`session.interrupt`,
+    // `session.steer`, `session.redirect`, `approval.respond`, `clarify.respond`,
+    // `prompt.cancel`) may name a newer turn's generation before `message.start`
+    // arrives; adopting it would bind a retry to an unseen turn.
+    final adoptFences = error.method == 'session.mutate';
+    if (!adoptFences && !readOnly) return;
     _sessions[id] = CanonicalSessionObservation(
       sessionId: id,
-      revision: _forward(previous.revision, error.data['revision']),
-      generation: _forward(
-        previous.generation,
-        error.data['execution_generation'],
-      ),
+      revision: adoptFences
+          ? _forward(previous.revision, error.data['revision'])
+          : previous.revision,
+      generation: adoptFences
+          ? _forward(previous.generation, error.data['execution_generation'])
+          : previous.generation,
       authorityEpoch: previous.authorityEpoch,
       replayEpoch: previous.replayEpoch,
       sequence: previous.sequence,

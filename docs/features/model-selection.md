@@ -6,11 +6,14 @@ Feature ID: `model-selection`.
 
 ## Sub-features
 
-- `model-selection.choose` — Browse and inspect supplied model options in Wing's dense `In`/`Out` pricing ledger, star phone-local **Favorites**, reuse **Recent** confirmed choices (last 5), see which row matches the **Profile default**, and jump to **Profile defaults & routing** from `More model options`. Routes already shown in **Favorites** or **Recent** are omitted from the catalog list below so each route appears once while browsing (and reappear in search results while filtering). Profile **Models and reasoning** organizes routing into four explicit scopes: **Profile default**, **Fallback chain**, **Delegation**, and **Helper models**.
+- `model-selection.choose` — Browse and inspect supplied model options in Wing's dense `In`/`Out` pricing ledger (including `unreachable` provider cues and inline per-model `selection_warnings`), star phone-local **Favorites**, reuse **Recent** confirmed choices (last 5), see which row matches the **Profile default**, and jump to **Profile defaults & routing** from `More model options`. Routes already shown in **Favorites** or **Recent** are omitted from the catalog list below so each route appears once while browsing (and reappear in search results while filtering). Profile **Models and reasoning** organizes routing into four explicit scopes: **Profile default**, **Fallback chain**, **Delegation**, and **Helper models**.
 - `model-selection.reasoning` — The picker, composer scrubber and profile
   defaults offer the levels declared for the selected model, including
   `persistent` reasoning strictly when `capabilities.persistent_reasoning` is
-  true (cleared automatically when switching to unsupported routes). In the
+  true (cleared automatically when switching to unsupported routes) and honoring
+  each model's `configured_effort` (`agent.reasoning_overrides`) by previewing it
+  in the picker and omitting `reasoning` on `session.mutate` model switches
+  unless the user explicitly edits effort. In the
   composer, tapping the reasoning badge opens a curved arc showing all offered
   levels for direct selection, while long-pressing and dragging scrubs along the
   fixed-landmark elastic circular arc with unidirectional particle feedback,

@@ -23,6 +23,8 @@ class RecentIdentityCard extends StatelessWidget {
     this.compactDesktop = false,
     this.selected = false,
     this.onSecondaryTapDown,
+    this.onArchive,
+    this.archiving = false,
   });
   final WorkspaceRecentItem item;
   final Iterable<BotRecord> bots;
@@ -33,6 +35,15 @@ class RecentIdentityCard extends StatelessWidget {
   final bool compactDesktop;
   final bool selected;
   final GestureTapDownCallback? onSecondaryTapDown;
+  final VoidCallback? onArchive;
+  final bool archiving;
+  bool get _isFailed =>
+      item.group?.blocked != true &&
+      item.chat?.state != ProfileLiveActivityState.needsInput &&
+      item.group?.working != true &&
+      item.chat?.activity == null &&
+      item.chat?.inbox?.running != true &&
+      item.chat?.inbox?.failed == true;
   String get statusLabel =>
       item.group?.blocked == true ||
           item.chat?.state == ProfileLiveActivityState.needsInput
@@ -41,7 +52,29 @@ class RecentIdentityCard extends StatelessWidget {
             item.chat?.activity != null ||
             item.chat?.inbox?.running == true
       ? 'Running'
+      : _isFailed
+      ? 'Failed'
       : '';
+
+  Widget _archiveAction(BuildContext context, WingTokens t) {
+    final disabledMotion = MediaQuery.disableAnimationsOf(context);
+    return IconButton(
+      key: ValueKey('inbox-archive-${item.identity}'),
+      tooltip: archiving ? 'Archiving result' : 'Archive result',
+      visualDensity: VisualDensity.compact,
+      onPressed: archiving ? null : onArchive,
+      icon: archiving
+          ? SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                value: disabledMotion ? 0.75 : null,
+                semanticsLabel: 'Archiving result',
+              ),
+            )
+          : Icon(Icons.archive_outlined, size: 18, color: t.muted),
+    );
+  }
   Widget _profileMarker(BuildContext context, String profile) {
     final color =
         profileChoiceColor(profile, profileChoice) ??
@@ -171,6 +204,7 @@ class RecentIdentityCard extends StatelessWidget {
       ),
     );
     final showFooter = active || row.unread;
+    final statusColor = _isFailed ? t.danger : t.accent;
     final status = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -180,6 +214,8 @@ class RecentIdentityCard extends StatelessWidget {
             size: 14,
             color: t.accent,
           )
+        else if (_isFailed)
+          Icon(Icons.error_outline, size: 14, color: t.danger)
         else
           Icon(Icons.chat_bubble_outline, size: 14, color: t.accent),
         const SizedBox(width: 6),
@@ -190,7 +226,7 @@ class RecentIdentityCard extends StatelessWidget {
               fontSize: 12,
               height: 1.3,
               fontWeight: FontWeight.w500,
-              color: t.accent,
+              color: statusColor,
             ),
           ),
         ),
@@ -283,6 +319,7 @@ class RecentIdentityCard extends StatelessWidget {
                             ),
                             const SizedBox(width: 8),
                             time,
+                            if (onArchive != null) _archiveAction(context, t),
                           ],
                         ),
                         const SizedBox(height: 4),
@@ -461,6 +498,7 @@ class RecentIdentityCard extends StatelessWidget {
         ),
       ],
     );
+    final statusColor = _isFailed ? t.danger : t.accent;
     final status = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -470,6 +508,8 @@ class RecentIdentityCard extends StatelessWidget {
             size: 14,
             color: t.accent,
           )
+        else if (_isFailed)
+          Icon(Icons.error_outline, size: 14, color: t.danger)
         else
           Icon(Icons.chat_bubble_outline, size: 14, color: t.accent),
         const SizedBox(width: 6),
@@ -480,7 +520,7 @@ class RecentIdentityCard extends StatelessWidget {
               fontSize: 13,
               height: 1.3,
               fontWeight: FontWeight.w500,
-              color: t.accent,
+              color: statusColor,
             ),
           ),
         ),
@@ -580,6 +620,7 @@ class RecentIdentityCard extends StatelessWidget {
                           context,
                           row.chat!.key.workspace.profileName,
                         ),
+                      if (onArchive != null) _archiveAction(context, t),
                     ],
                   ),
                 ),

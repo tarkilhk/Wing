@@ -13,7 +13,10 @@ Feature ID: `scheduled-tasks`.
   without arming on older servers).
 - `scheduled-tasks.inspect` — Read all routines across every profile on the connected instance from the drawer's **Routines** view (grouped by **Needs attention**, **Running**, **Scheduled**, **Paused**, **Finished**, with agent filter chips and search), or inspect one profile's task details and recent runs.
 - `scheduled-tasks.control` — Pause future runs, resume, run now, or stop the
-  current execution without changing its schedule.
+  current execution without changing its schedule. All scoped task mutations
+  (`PUT`, `pause`, `resume`, `trigger`, `cancel`, `DELETE`) pass
+  `exact_profile=true` so Hermes enforces server-side profile ownership even
+  when cloned profiles share a job ID.
 
 ## How to get to it (user POV)
 

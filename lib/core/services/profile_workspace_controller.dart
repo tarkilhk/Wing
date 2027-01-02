@@ -50,6 +50,8 @@ import 'dart:math' as math;
 import 'administration_health_session.dart';
 import 'host_resources_session.dart';
 import 'administration_repository.dart';
+import 'mcp_oauth.dart';
+import 'oauth_loopback.dart';
 import 'skill_reader_session.dart';
 import '../models/skill_reader.dart';
 import 'app_preferences.dart';
@@ -1298,6 +1300,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileGatewayFactory? readOnlyGatewayFactory,
     ProfileGatewayConnection? gatewayConnection,
     ProfileChatRuntimeFactory? runtimeFactory,
+    OAuthLoopbackFactory bindOAuthLoopback = OAuthLoopback.bind,
     AttachmentDraftService? attachmentService,
     ComposerDraftStore? draftStore,
     this.onAttention,
@@ -1337,6 +1340,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
        _ownsGatewayConnection = gatewayConnection == null,
        _usesRealGateway = gatewayFactory == null,
        _runtimeFactory = runtimeFactory ?? _createRuntime,
+       // ignore: prefer_initializing_formals
+       _bindOAuthLoopback = bindOAuthLoopback,
        attachments = attachmentService ?? AttachmentDraftService() {
     _factory = gatewayFactory ?? _gatewayConnection.create;
     _readOnlyFactory =
@@ -1543,7 +1548,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
 
   List<ProfileRecentChat> _savedRecents = const [];
   final _recentInbox = <ProfileSessionKey, ProfileInboxItem>{};
+  final _archivedInboxCache = <ProfileSessionKey, ProfileInboxItem>{};
   final _inboxReadVersions = <ProfileSessionKey, int>{};
+  final _inboxArchivedVersions = <ProfileSessionKey, int>{};
   final _inboxNotifiedBaseline = <WorkspaceScope, Set<String>>{};
   final _inboxNotificationChecks = <WorkspaceScope, Future<void>>{};
   final _inboxNotificationRecheck = <WorkspaceScope>{};
@@ -1682,11 +1689,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
           if (_recentInbox[key] case final item? when !_closed) {
             _recentInbox[key] = (
               sessionId: item.sessionId,
+              jobId: item.jobId,
               title: item.title,
               deliveredAt: item.deliveredAt,
               preview: item.preview,
               unread: false,
               running: item.running,
+              failed: item.failed,
+              supportsArchive: item.supportsArchive,
             );
             _inboxReadVersions[key] = ++_inboxReadVersion;
             chat._markReadFailed = false;
@@ -2153,6 +2163,120 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ]..sort((a, b) => b.lastActive.compareTo(a.lastActive));
   }
 
+  /// True when at least one profile's Inbox read failed in the latest refresh.
+  bool get inboxReadIncomplete => _recentsProfileErrors.keys.any(
+    (key) => key == 'recents' || key.startsWith('inbox:'),
+  );
+
+  /// Archives or unarchives an Inbox delivery session via stock session update.
+  /// Works across any owned profile in the Inbox, not only the active profile.
+  Future<void> archiveInboxItem(
+    ProfileSessionKey key, {
+    required bool archived,
+  }) async {
+    if (_closed) return;
+    if (!owns(key)) {
+      throw ArgumentError('Wrong connection settings or host');
+    }
+    final previous = _recentInbox[key];
+    if (archived && previous != null && !previous.supportsArchive) {
+      throw StateError('This Hermes server does not support Inbox archive.');
+    }
+    if (archived && previous?.running == true) {
+      throw StateError('Wait for this routine run to finish before archiving.');
+    }
+    final resource = _resource(key.workspace.profileName);
+    final chat = resource._chats[key.sessionId];
+    if (archived && chat?.runtime.blocksTurnAdmission == true) {
+      throw StateError('Wait for this chat to finish before archiving.');
+    }
+    await _retainWorkspaceOperation(() async {
+      await resource.gateway.updateSession(
+        key.sessionId,
+        {'archived': archived},
+        canDispatch: () => !_closed,
+      );
+      if (_closed) return;
+      if (chat != null) chat._archived = archived;
+      if (archived) {
+        final removed = _recentInbox.remove(key);
+        if (removed != null) {
+          _archivedInboxCache[key] = removed;
+          while (_archivedInboxCache.length > 16) {
+            _archivedInboxCache.remove(_archivedInboxCache.keys.first);
+          }
+        }
+        _inboxArchivedVersions[key] = ++_inboxReadVersion;
+        _inboxReadVersions.remove(key);
+        _changed();
+      } else {
+        _inboxArchivedVersions.remove(key);
+        final restored = _archivedInboxCache.remove(key);
+        if (restored != null) {
+          _recentInbox[key] = restored;
+        }
+        _changed();
+        unawaited(refreshRecents().catchError((_) {}));
+      }
+    });
+  }
+
+  /// Marks the given unread Inbox items read via stock `inbox.read` in bounded
+  /// batches. Never fails silently: returns counts of marked and failed items.
+  Future<({int marked, int failed})> markAllInboxRead(
+    Iterable<ProfileSessionKey> keys,
+  ) async {
+    if (_closed) return (marked: 0, failed: 0);
+    final targets = <ProfileSessionKey>[];
+    final seen = <ProfileSessionKey>{};
+    for (final key in keys) {
+      if (!owns(key) || !seen.add(key)) continue;
+      if (_recentInbox[key]?.unread == true) {
+        targets.add(key);
+      }
+    }
+    if (targets.isEmpty) return (marked: 0, failed: 0);
+    var marked = 0;
+    var failed = 0;
+    var cursor = 0;
+    Future<void> worker() async {
+      while (!_closed && cursor < targets.length) {
+        final key = targets[cursor++];
+        if (_recentInbox[key]?.unread != true) continue;
+        try {
+          final resource = _resource(key.workspace.profileName);
+          await resource.gateway.acknowledgeInbox(
+            key.sessionId,
+            canDispatch: () => !_closed && _recentInbox[key]?.unread == true,
+          );
+          if (_recentInbox[key] case final item? when !_closed) {
+            _recentInbox[key] = (
+              sessionId: item.sessionId,
+              jobId: item.jobId,
+              title: item.title,
+              deliveredAt: item.deliveredAt,
+              preview: item.preview,
+              unread: false,
+              running: item.running,
+              failed: item.failed,
+              supportsArchive: item.supportsArchive,
+            );
+            _inboxReadVersions[key] = ++_inboxReadVersion;
+          }
+          marked++;
+        } catch (_) {
+          failed++;
+        }
+      }
+    }
+
+    await Future.wait(
+      List.generate(math.min(4, targets.length), (_) => worker()),
+    );
+    if (!_closed && marked > 0) _changed();
+    return (marked: marked, failed: failed);
+  }
+
   /// All observed Hermes Inbox routine deliveries across profiles, newest first,
   /// without the 24-hour read cutoff used by the mixed Recents view.
   List<ProfileRecentChat> inboxChats() {
@@ -2617,7 +2741,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
           (key, _) => key.workspace == scope && !items.containsKey(key),
         );
         for (final MapEntry(key: key, value: item) in items.entries) {
-          // The listing may predate a read receipt confirmed during refresh.
+          // The listing may predate a read or archive confirmed during refresh.
+          if ((_inboxArchivedVersions[key] ?? 0) > capturedInboxReadVersion) {
+            continue;
+          }
           if ((_inboxReadVersions[key] ?? 0) > capturedInboxReadVersion) {
             continue;
           }
@@ -2627,6 +2754,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
             chat._inboxRunActive = item.running;
           }
         }
+        _inboxArchivedVersions.removeWhere(
+          (key, version) =>
+              key.workspace == scope &&
+              version <= capturedInboxReadVersion &&
+              !items.containsKey(key),
+        );
         _observeInboxNotifications(scope, inbox);
       }
       _inboxReadVersions.removeWhere(
@@ -2900,6 +3033,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
   void _changed({ProfileSessionKey? browserChat, bool saveReading = true}) {
     if (_closed) return;
     _syncProcessWatch();
+    _pruneDepartedConnectionOAuthRelays();
     _publishDeletedDraftCleanupPresentation();
     if (_closed) return;
     // Every general update already exposes the latest ingested text. Cancel
@@ -10890,7 +11024,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final acceptsEffort =
         effectiveEffort != null &&
         (targetControls?.reasoningChoices.contains(effectiveEffort) ?? true);
-    if (changedEffort && !acceptsEffort) {
+    if (changedEffort && !routeChanged && !acceptsEffort) {
+      throw StateError(
+        'Choose one of the reasoning levels available for this model.',
+      );
+    }
+    if (changedEffort &&
+        routeChanged &&
+        selection.effortExplicitlyEdited &&
+        !acceptsEffort) {
       throw StateError(
         'Choose one of the reasoning levels available for this model.',
       );
@@ -10898,11 +11040,17 @@ class ProfileWorkspaceController extends ChangeNotifier {
     var modelChangeAccepted = false;
     if (routeChanged || changedEffort) {
       final operation = routeChanged ? 'model' : 'reasoning';
+      // When switching models without explicitly changing effort, omit
+      // `reasoning` so Hermes applies the target model's `configured_effort`
+      // (`agent.reasoning_overrides`) instead of overwriting it with the
+      // previous chat effort.
+      final sendReasoningOnSwitch =
+          acceptsEffort && selection.effortExplicitlyEdited;
       final payload = <String, dynamic>{
         if (routeChanged) ...{
           'model': selection.choice.model,
           'provider': selection.choice.provider,
-          if (acceptsEffort) 'reasoning': effectiveEffort,
+          if (sendReasoningOnSwitch) 'reasoning': effectiveEffort,
         } else
           'effort': effectiveEffort,
       };
@@ -10958,8 +11106,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
               : effort;
         } else if (clearedPersistentOnSwitch) {
           chat._reasoningEffort = null;
-        } else if (acceptsEffort) {
+        } else if (!routeChanged && acceptsEffort) {
           chat._reasoningEffort = effectiveEffort;
+        } else if (routeChanged && sendReasoningOnSwitch) {
+          chat._reasoningEffort = effectiveEffort;
+        } else if (routeChanged && targetControls?.configuredEffort != null) {
+          chat._reasoningEffort = targetControls!.configuredEffort;
         } else if (targetControls != null) {
           chat._reasoningEffort = targetControls.normalizeEffortForModel(
             chat._reasoningEffort,
@@ -14228,6 +14380,60 @@ class ProfileWorkspaceController extends ChangeNotifier {
     await reconnect(resource.scope);
   }
 
+  final _clarifyActivityInFlight = <(ProfileSessionKey, String)>{};
+
+  /// Reports active user input on a pending clarify prompt so Hermes resets its
+  /// question timeout. Throttled at the card and guarded against overlapping
+  /// requests; unsupported or refused calls are ignored silently.
+  Future<void> reportClarifyActivity(
+    ProfileChat chat,
+    String requestId,
+  ) async {
+    if (_closed || requestId.isEmpty) return;
+    final pending = chat.runtime.pendingQuestion;
+    if (pending == null ||
+        pending.requestId != requestId ||
+        chat.answeringQuestion) {
+      return;
+    }
+    final runtimeId = chat.runtime.runtimeId;
+    if (runtimeId.isEmpty) return;
+    final key = (chat.key, requestId);
+    if (!_clarifyActivityInFlight.add(key)) return;
+    try {
+      final resource = _resources[chat._key.workspace];
+      if (resource == null ||
+          !identical(resource._chats[chat._key.sessionId], chat) ||
+          chat.runtime.offline) {
+        return;
+      }
+      final result = await resource.gateway.call('clarify.activity', {
+        'session_id': runtimeId,
+        'request_id': requestId,
+      });
+      if (_closed ||
+          chat.runtime.runtimeId != runtimeId ||
+          chat.runtime.pendingQuestion?.requestId != requestId) {
+        return;
+      }
+      if (result['status'] == 'ok' &&
+          chat._runtime.renewClarification(requestId)) {
+        _changed();
+      }
+    } catch (_) {
+      // Older gateways without `clarify.activity` (-32601), expired prompts, or
+      // transient network drops must never disrupt typing or show an error.
+    } finally {
+      _clarifyActivityInFlight.remove(key);
+    }
+  }
+
+  void dismissExpiredClarification(ProfileChat chat) {
+    if (_closed) return;
+    chat._runtime.dismissExpiredClarification();
+    _changed();
+  }
+
   Future<bool> _clarify(
     ProfileChat chat,
     String? answer, {
@@ -14890,7 +15096,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
         ? CompletionDiagnostics.start()
         : 0;
     final turnGeneration = chat._runtime.turnRevision;
+    final navigationGeneration = _navigationGeneration;
     bool isCurrentTurn() => chat._runtime.turnRevision == turnGeneration;
+    final rawContinued = completion['continued_session_id'];
+    final continuedSessionId =
+        rawContinued is String &&
+            rawContinued.trim().isNotEmpty &&
+            rawContinued.trim() != chat._key.sessionId &&
+            rawContinued.trim() != chat.runtime.runtimeId
+        ? rawContinued.trim()
+        : null;
     final failed = completion['status'] == 'error';
     final cancelled = completion['status'] == 'interrupted';
     final turnFailure = TurnFailure.fromCompletion(completion);
@@ -15043,7 +15258,24 @@ class ProfileWorkspaceController extends ChangeNotifier {
     await _journal();
     if (!isCurrentTurn()) return;
     if (!failed && !cancelled) {
-      unawaited(_drainQueuedPrompts(chat));
+      if (continuedSessionId != null) {
+        if (!_closed &&
+            !switching &&
+            visible &&
+            _navigationGeneration == navigationGeneration &&
+            identical(_current, resource) &&
+            identical(_current?.chat, chat)) {
+          _changed();
+          unawaited(
+            openSession(
+              ProfileSessionKey(resource.scope, continuedSessionId),
+            ).catchError((_) => null),
+          );
+          return;
+        }
+      } else {
+        unawaited(_drainQueuedPrompts(chat));
+      }
     }
     _changed();
   }
@@ -15272,13 +15504,17 @@ class ProfileWorkspaceController extends ChangeNotifier {
       changed = true;
     }
     for (final MapEntry(key: key, value: item) in items.entries) {
+      if ((_inboxArchivedVersions[key] ?? 0) > capturedReadVersion) continue;
       if ((_inboxReadVersions[key] ?? 0) > capturedReadVersion) continue;
       final previous = _recentInbox[key];
       if (previous == null ||
+          previous.jobId != item.jobId ||
           previous.title != item.title ||
           previous.preview != item.preview ||
           previous.unread != item.unread ||
           previous.running != item.running ||
+          previous.failed != item.failed ||
+          previous.supportsArchive != item.supportsArchive ||
           previous.deliveredAt != item.deliveredAt) {
         _recentInbox[key] = item;
         changed = true;
@@ -15291,6 +15527,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
         changed = true;
       }
     }
+    _inboxArchivedVersions.removeWhere(
+      (key, version) =>
+          key.workspace == scope &&
+          version <= capturedReadVersion &&
+          !items.containsKey(key),
+    );
     _observeInboxNotifications(scope, inbox);
     if (changed) {
       _changed();
@@ -16230,6 +16472,53 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
+  final OAuthLoopbackFactory _bindOAuthLoopback;
+  final _connectionOAuthRelays =
+      <(ProfileSessionKey, String), _InChatMcpOAuthRelay>{};
+
+  void _closeConnectionOAuthRelaysForChat(
+    ProfileSessionKey key, {
+    String? keepOpId,
+    Set<String>? keepInitiatedTargets,
+  }) {
+    final matching = _connectionOAuthRelays.entries
+        .where((entry) {
+          if (entry.key.$1 != key) return false;
+          if (keepOpId != null &&
+              entry.value.opId == keepOpId &&
+              (keepInitiatedTargets == null ||
+                  keepInitiatedTargets.contains(entry.key.$2))) {
+            return false;
+          }
+          return true;
+        })
+        .toList();
+    for (final entry in matching) {
+      _connectionOAuthRelays.remove(entry.key);
+      unawaited(entry.value.close());
+    }
+  }
+
+  void _pruneDepartedConnectionOAuthRelays() {
+    if (_connectionOAuthRelays.isEmpty) return;
+    final activeKey = _current?.chat?._key;
+    final departed = _connectionOAuthRelays.entries
+        .where((entry) => entry.key.$1 != activeKey)
+        .toList();
+    for (final entry in departed) {
+      _connectionOAuthRelays.remove(entry.key);
+      unawaited(entry.value.close());
+    }
+  }
+
+  void _closeAllConnectionOAuthRelays() {
+    final active = _connectionOAuthRelays.values.toList();
+    _connectionOAuthRelays.clear();
+    for (final relay in active) {
+      unawaited(relay.close());
+    }
+  }
+
   void _observeConnectionOperation(
     ProfileChat chat,
     Object? value, {
@@ -16239,6 +16528,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (value == null && snapshot) {
       chat._connectionOperation = null;
       chat._connectionOperationAction = null;
+      _closeConnectionOAuthRelaysForChat(chat._key);
       return;
     }
     if (value is! Map) return;
@@ -16249,9 +16539,20 @@ class ProfileWorkspaceController extends ChangeNotifier {
           value['op_id'] != previous.id) {
         return;
       }
-      chat._connectionOperation = previous.applyStatus(
-        Map<String, dynamic>.from(value),
-      );
+      final applied = previous.applyStatus(Map<String, dynamic>.from(value));
+      chat._connectionOperation = applied;
+      if (applied.settled) {
+        _closeConnectionOAuthRelaysForChat(chat._key);
+      } else {
+        _closeConnectionOAuthRelaysForChat(
+          chat._key,
+          keepOpId: applied.id,
+          keepInitiatedTargets: {
+            for (final t in applied.targets)
+              if (t.kind == 'mcp' && t.state == 'initiated') t.name,
+          },
+        );
+      }
       return;
     }
     final next = HostedConnectionOperation.fromJson(
@@ -16264,6 +16565,18 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
     if (previous?.id != next.id) chat._connectionOperationAction = null;
     chat._connectionOperation = next;
+    if (next.settled) {
+      _closeConnectionOAuthRelaysForChat(chat._key);
+    } else {
+      _closeConnectionOAuthRelaysForChat(
+        chat._key,
+        keepOpId: next.id,
+        keepInitiatedTargets: {
+          for (final t in next.targets)
+            if (t.kind == 'mcp' && t.state == 'initiated') t.name,
+        },
+      );
+    }
   }
 
   bool canRefreshConnectionOperation(
@@ -16309,6 +16622,242 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileChat chat,
     HostedConnectionOperation expected,
   ) => _connectionOperationRequest(chat, expected);
+
+  /// Authorizes a connection target on an in-chat connection card.
+  ///
+  /// Hosted connectors open their server-provided `connectUrl`. MCP targets call
+  /// stock `connection.sign_in` with Wing's phone-loopback `client_redirect_uri`
+  /// and relay the redirect back via `mcp.servers.oauth.callback`, falling back
+  /// to `target.connectUrl` only on older gateways that return `-32601`.
+  /// Returns `true` when an external sign-in URL was opened, or `false` when
+  /// Hermes indicated the row already moved on and status was refreshed.
+  Future<bool> authorizeConnectionTarget(
+    ProfileChat chat,
+    HostedConnectionOperation expected,
+    HostedConnectionTarget target, {
+    required Future<bool> Function(Uri uri) openUrl,
+  }) async {
+    final resource = _commandOwner(chat);
+    if (!canContinueConnectionOperation(chat, expected) ||
+        !expected.targets.contains(target) ||
+        !target.needsAuthorization) {
+      throw StateError('This connection request has changed.');
+    }
+    if (target.kind != 'mcp') {
+      final url = target.connectUrl;
+      if (url == null) {
+        throw StateError('Authorization link is unavailable.');
+      }
+      if (!await openUrl(url)) {
+        throw StateError('Authorization could not open.');
+      }
+      return true;
+    }
+
+    final key = chat._key;
+    final runtime = chat.runtime.runtimeId;
+    final relayKey = (key, target.name);
+    final previousRelay = _connectionOAuthRelays.remove(relayKey);
+    if (previousRelay != null) {
+      await previousRelay.close();
+    }
+
+    final defaultCallback = McpOAuth.stableLoopbackCallback(
+      connectionId: connection.id,
+      profileName: key.workspace.profileName,
+      name: target.name,
+    );
+    final relay = _InChatMcpOAuthRelay(opId: expected.id);
+
+    Future<bool> handleCallback(Uri callbackUri) async {
+      if (_closed || relay.closed || relay.relayed) return false;
+      final flowId = relay.flowId;
+      if (flowId == null || flowId.isEmpty) return false;
+      if (!McpOAuth.isValidLoopbackCallbackUri(
+        callbackUri,
+        expectedCallback: relay.expectedCallback,
+        expectedState: relay.expectedState,
+      )) {
+        return false;
+      }
+      final currentResource = _resources[key.workspace];
+      final currentChat = currentResource?._chats[key.sessionId];
+      if (currentResource == null ||
+          !identical(currentChat, chat) ||
+          !identical(_current, currentResource) ||
+          !identical(_current?.chat, chat) ||
+          chat.runtime.runtimeId != runtime ||
+          chat.connectionOperation?.id != expected.id ||
+          chat.connectionOperation?.settled == true) {
+        if (identical(_connectionOAuthRelays[relayKey], relay)) {
+          _connectionOAuthRelays.remove(relayKey);
+        }
+        unawaited(relay.close());
+        return false;
+      }
+      relay.relayed = true;
+      try {
+        final reply = await currentResource.gateway.call(
+          'mcp.servers.oauth.callback',
+          {
+            'name': target.name,
+            'session_id': flowId,
+            for (final param in ['code', 'state', 'error', 'iss'])
+              if (callbackUri.queryParameters.containsKey(param))
+                param: callbackUri.queryParameters[param],
+          },
+        );
+        if (reply['ok'] != true) {
+          relay.relayed = false;
+          return false;
+        }
+        if (identical(_connectionOAuthRelays[relayKey], relay)) {
+          _connectionOAuthRelays.remove(relayKey);
+        }
+        unawaited(relay.close());
+        final op = chat.connectionOperation;
+        if (op != null &&
+            op.id == expected.id &&
+            !op.settled &&
+            canRefreshConnectionOperation(chat, op)) {
+          unawaited(
+            refreshConnectionOperation(chat, op).catchError((_) {}),
+          );
+        }
+        return true;
+      } catch (_) {
+        relay.relayed = false;
+        return false;
+      }
+    }
+
+    OAuthLoopback? listener;
+    try {
+      listener = await _bindOAuthLoopback(defaultCallback, handleCallback);
+      relay.attach(listener);
+      Map<String, dynamic> reply;
+      try {
+        reply = await resource.gateway.call('connection.sign_in', {
+          'owner': {'type': 'session', 'session_id': runtime},
+          'op_id': expected.id,
+          'name': target.name,
+          'client_redirect_uri': defaultCallback.toString(),
+        });
+      } on JsonRpcError catch (error) {
+        await relay.close();
+        if (error.code == -32601) {
+          final fallback = target.connectUrl;
+          if (fallback != null) {
+            if (!await openUrl(fallback)) {
+              throw StateError('Authorization could not open.');
+            }
+            return true;
+          }
+          throw const ConnectionSignInFailure(
+            'This Hermes server does not support phone sign-in on chat cards. Update Hermes or sign in from Administration.',
+          );
+        }
+        if (error.reason == 'NO_PUBLIC_ADDRESS') {
+          throw ConnectionSignInFailure(
+            '${target.title} needs a public sign-in address on Hermes.',
+          );
+        }
+        if (error.reason == 'SIGN_IN_REFUSED' ||
+            error.reason == 'REISSUE_REFUSED') {
+          throw const ConnectionSignInFailure(
+            'Hermes refused this sign-in attempt. Refresh the request and try again.',
+          );
+        }
+        rethrow;
+      }
+
+      if (_closed ||
+          !identical(_resources[key.workspace], resource) ||
+          !identical(resource._chats[key.sessionId], chat) ||
+          !identical(_current, resource) ||
+          !identical(_current?.chat, chat) ||
+          chat.runtime.runtimeId != runtime ||
+          chat.connectionOperation?.id != expected.id ||
+          chat.connectionOperation?.settled == true) {
+        await relay.close();
+        throw StateError('This connection request has changed.');
+      }
+
+      final rawUrl = reply['connect_url'];
+      if (rawUrl == null || (rawUrl is String && rawUrl.trim().isEmpty)) {
+        await relay.close();
+        final currentOp = chat.connectionOperation;
+        if (currentOp != null &&
+            currentOp.id == expected.id &&
+            canRefreshConnectionOperation(chat, currentOp)) {
+          await refreshConnectionOperation(chat, currentOp);
+        }
+        return false;
+      }
+      final connectUrl = rawUrl is String ? Uri.tryParse(rawUrl.trim()) : null;
+      final flowId = reply['flow_id'] is String
+          ? (reply['flow_id'] as String).trim()
+          : '';
+      if (connectUrl == null ||
+          !{'http', 'https'}.contains(connectUrl.scheme) ||
+          connectUrl.host.isEmpty ||
+          connectUrl.userInfo.isNotEmpty) {
+        await relay.close();
+        throw const ConnectionSignInFailure(
+          'Hermes returned an invalid sign-in link. Refresh the request and try again.',
+        );
+      }
+
+      final returnedRedirect = Uri.tryParse(
+        connectUrl.queryParameters['redirect_uri'] ?? '',
+      );
+      var activeCallback = defaultCallback;
+      if (returnedRedirect != null &&
+          returnedRedirect.scheme.isNotEmpty &&
+          returnedRedirect != defaultCallback) {
+        if (OAuthLoopback.isPhoneLoopback(returnedRedirect)) {
+          await relay.closeListenerOnly();
+          listener = await _bindOAuthLoopback(returnedRedirect, handleCallback);
+          relay.attach(listener);
+          activeCallback = returnedRedirect;
+        } else {
+          // Server owns a non-loopback redirect (e.g. public HTTPS callback).
+          await relay.close();
+        }
+      }
+
+      if (!relay.closed) {
+        final state = connectUrl.queryParameters['state'];
+        if (flowId.isEmpty || state == null || state.isEmpty) {
+          await relay.close();
+          throw const ConnectionSignInFailure(
+            'Hermes returned an incomplete sign-in link. Refresh the request and try again.',
+          );
+        }
+        relay.arm(
+          flowId: flowId,
+          expectedCallback: activeCallback,
+          expectedState: state,
+        );
+        _connectionOAuthRelays[relayKey] = relay;
+      }
+
+      if (!await openUrl(connectUrl)) {
+        if (identical(_connectionOAuthRelays[relayKey], relay)) {
+          _connectionOAuthRelays.remove(relayKey);
+        }
+        await relay.close();
+        throw StateError('Authorization could not open.');
+      }
+      return true;
+    } catch (_) {
+      if (identical(_connectionOAuthRelays[relayKey], relay)) {
+        _connectionOAuthRelays.remove(relayKey);
+      }
+      await relay.close();
+      rethrow;
+    }
+  }
 
   Future<void> respondToConnectionTarget(
     ProfileChat chat,
@@ -16427,6 +16976,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
         if (receipt['settled'] == true) {
           // Stock closes the operation before replying; it can no longer be read.
+          _closeConnectionOAuthRelaysForChat(chat._key);
           if (answer['settled_by'] == 'continue' ||
               chat.connectionOperation?.settled != true) {
             chat._connectionOperation = null;
@@ -16754,6 +17304,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     appPreferences.state.removeListener(_visibilityChanged);
     _profileSelection.removeListener(_selectionChanged);
     _closed = true;
+    _closeAllConnectionOAuthRelays();
     _clearNotificationSessionDeltas();
     _notificationSessionMessageCounts.clear();
     _notificationBaselineSeeded.clear();
@@ -17095,3 +17646,48 @@ typedef _RecentObservationCacheEntry = ({
   String preview,
   bool unread,
 });
+
+final class _InChatMcpOAuthRelay {
+  _InChatMcpOAuthRelay({required this.opId});
+
+  final String opId;
+  OAuthLoopback? _listener;
+  String? flowId;
+  Uri? expectedCallback;
+  String? expectedState;
+  bool relayed = false;
+  bool _closed = false;
+
+  bool get closed => _closed;
+
+  void attach(OAuthLoopback listener) {
+    _listener = listener;
+  }
+
+  void arm({
+    required String flowId,
+    required Uri expectedCallback,
+    required String expectedState,
+  }) {
+    this.flowId = flowId;
+    this.expectedCallback = expectedCallback;
+    this.expectedState = expectedState;
+  }
+
+  Future<void> closeListenerOnly() async {
+    final listener = _listener;
+    _listener = null;
+    if (listener != null) {
+      await listener.close();
+    }
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    flowId = null;
+    expectedCallback = null;
+    expectedState = null;
+    await closeListenerOnly();
+  }
+}

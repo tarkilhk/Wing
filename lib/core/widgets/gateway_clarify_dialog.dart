@@ -16,6 +16,7 @@ class GatewayClarifyDialog extends StatefulWidget {
     required this.requests,
     required this.onRespond,
     required this.onSkip,
+    this.onActivity,
     this.answeredIds = const {},
     this.lockedAnswers = const {},
     this.monotonicNow,
@@ -26,6 +27,7 @@ class GatewayClarifyDialog extends StatefulWidget {
   final Map<String, String> lockedAnswers;
   final Future<void> Function(Map<String, String?> answers) onRespond;
   final Future<void> Function() onSkip;
+  final VoidCallback? onActivity;
   final Duration Function()? monotonicNow;
 
   @override
@@ -41,8 +43,27 @@ class _GatewayClarifyDialogState extends State<GatewayClarifyDialog>
   String? _error;
   final _errorAnchor = GlobalKey();
   Timer? _countdownTimer;
+  Duration? _lastActivityAt;
+  String? _lastActivityRequestId;
+  static const _activityThrottle = Duration(seconds: 5);
   String _id(GatewayClarifyRequest q) => q.questionId ?? q.requestId;
   bool _locked(GatewayClarifyRequest q) => widget.answeredIds.contains(_id(q));
+
+  void _reportActivity() {
+    final callback = widget.onActivity;
+    if (callback == null || _submitting || !mounted) return;
+    final requestId = widget.requests.firstOrNull?.requestId;
+    if (requestId == null || requestId.isEmpty) return;
+    final now = (widget.monotonicNow ?? clarifyMonotonicNow)();
+    if (_lastActivityRequestId == requestId &&
+        _lastActivityAt != null &&
+        now - _lastActivityAt! < _activityThrottle) {
+      return;
+    }
+    _lastActivityRequestId = requestId;
+    _lastActivityAt = now;
+    callback();
+  }
 
   Duration? _currentRemaining() {
     final now = (widget.monotonicNow ?? clarifyMonotonicNow)();
@@ -246,10 +267,13 @@ class _GatewayClarifyDialogState extends State<GatewayClarifyDialog>
                       choicePrefix: widget.requests.length == 1
                           ? 'clarify-choice'
                           : 'clarify-${_id(widget.requests[index])}-choice',
-                      onChanged: (answer) => setState(() {
-                        _answers[_id(widget.requests[index])] = answer;
-                        _error = null;
-                      }),
+                      onChanged: (answer) {
+                        setState(() {
+                          _answers[_id(widget.requests[index])] = answer;
+                          _error = null;
+                        });
+                        _reportActivity();
+                      },
                     ),
                   ],
                   if (_error != null) ...[

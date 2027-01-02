@@ -51,6 +51,7 @@ void main() {
     ValueChanged<ChatIntelligenceSelection>? apply,
     VoidCallback? cancel,
     List<ModelChoice>? rows,
+    String initialEffort = 'high',
   }) => tester.pumpWidget(
     MaterialApp(
       theme: wingTheme(Brightness.dark),
@@ -58,7 +59,7 @@ void main() {
         body: ChatIntelligenceSheet(
           choices: rows ?? choices,
           initialChoice: (rows ?? choices).first,
-          initialReasoningEffort: 'high',
+          initialReasoningEffort: initialEffort,
           initialFastMode: ChatFastMode.normal,
           defaultModel: choices.first.model,
           profileName: 'personal',
@@ -947,6 +948,100 @@ void main() {
       await tester.pumpAndSettle();
       expect(writes.last, 'ultra');
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'picker previews target model configured_effort, marks unreachable providers, and surfaces selection_warnings',
+    (tester) async {
+      final catalog = ModelCatalog.fromOptions({
+        'providers': [
+          {
+            'slug': 'openai',
+            'name': 'OpenAI',
+            'models': ['gpt-fast', 'gpt-flagship', 'gpt-plain'],
+            'capabilities': {
+              'gpt-fast': {'reasoning': true, 'configured_effort': 'low'},
+              'gpt-flagship': {'reasoning': true, 'configured_effort': 'high'},
+              'gpt-plain': {'reasoning': true},
+            },
+            'selection_warnings': {
+              'gpt-flagship': 'Higher cost tier — verify budget.',
+            },
+          },
+          {
+            'slug': 'ollama',
+            'name': 'Ollama Local',
+            'unreachable': true,
+            'models': ['llama3.3'],
+            'capabilities': {
+              'llama3.3': {'reasoning': false},
+            },
+          },
+        ],
+      });
+      ChatIntelligenceSelection? committed;
+      await open(
+        tester,
+        rows: catalog.choices,
+        initialEffort: 'medium',
+        apply: (selection) => committed = selection,
+      );
+
+      // Selecting gpt-flagship without editing effort previews its configured_effort ('high')
+      // and displays its selection_warning inline.
+      await tester.tap(find.byKey(const Key('model-openai-gpt-flagship')));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Reasoning: High'), findsOneWidget);
+      expect(
+        find.byKey(const Key('chat-model-selection-warning')),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Higher cost tier — verify budget.'),
+        findsAtLeastNWidgets(1),
+      );
+
+      // Then tapping an unconfigured model without editing effort resets preview
+      // back to initial effort ('medium'), not inheriting gpt-flagship's 'high'.
+      await tester.tap(find.byKey(const Key('model-openai-gpt-plain')));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Reasoning: Medium'), findsOneWidget);
+
+      // Switch back to gpt-flagship and apply without editing effort.
+      await tester.tap(find.byKey(const Key('model-openai-gpt-flagship')));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Reasoning: High'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Apply model settings'));
+      await tester.pumpAndSettle();
+      expect(committed?.choice.model, 'gpt-flagship');
+      expect(committed?.reasoningEffort, 'high');
+      expect(committed?.effortExplicitlyEdited, isFalse);
+
+      // Reopen, pick gpt-flagship AND explicitly override effort to 'low'.
+      await open(
+        tester,
+        rows: catalog.choices,
+        apply: (selection) => committed = selection,
+      );
+      await tester.tap(find.byKey(const Key('model-openai-gpt-flagship')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('chat-reasoning-control')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('reasoning-low')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Apply model settings'));
+      await tester.pumpAndSettle();
+      expect(committed?.choice.model, 'gpt-flagship');
+      expect(committed?.reasoningEffort, 'low');
+      expect(committed?.effortExplicitlyEdited, isTrue);
+
+      // Unreachable provider is marked cleanly in the chooser.
+      await open(tester, rows: catalog.choices);
+      await tester.tap(find.byKey(const Key('model-filter-ollama')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Unreachable'), findsAtLeastNWidgets(1));
     },
   );
 }

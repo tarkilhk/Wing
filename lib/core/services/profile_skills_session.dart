@@ -414,9 +414,10 @@ class ProfileSkillsSession extends ChangeNotifier {
       .firstOrNull;
   static List<InstalledSkill> _collidingInstalled(
     Iterable<InstalledSkill> rows,
-    String name,
+    InstalledSkill target,
   ) {
-    final matches = rows.where((s) => s.name == name).toList();
+    final key = target.hubLockKey;
+    final matches = rows.where((s) => s.hubLockKey == key).toList();
     return matches.length > 1 ? matches : const [];
   }
 
@@ -434,19 +435,30 @@ class ProfileSkillsSession extends ChangeNotifier {
     final guidance = target.isRevoked && target.path != null
         ? 'Remove ${target.path} directly on the server via CLI or Files instead.'
         : 'Remove the revoked or unwanted skill folder directly on the server via CLI or Files instead.';
-    return 'Multiple installed skills share the name "${target.name}" (${paths.join(', ')}). '
+    return 'Multiple installed skills share the name "${target.hubLockKey}" (${paths.join(', ')}). '
         'Hub uninstall only accepts a skill name and cannot safely target one duplicate without risking another installation. '
         '$guidance';
   }
 
   /// Explains why name-only Hub uninstall is disabled when multiple installed
-  /// skills share [route]'s name, or `null` when unambiguous.
+  /// skills share [route]'s Hub lock key, or `null` when unambiguous.
   String? hubUninstallAmbiguity(SkillDetailRoute route) {
     final current = currentSkill(route);
     if (current == null || !current.uninstallable) return null;
-    final collisions = _collidingInstalled(_installed, current.name);
+    final collisions = _collidingInstalled(_installed, current);
     if (collisions.isEmpty) return null;
     return _hubUninstallAmbiguityMessage(current, collisions);
+  }
+
+  HubSkillUpdate? pendingUpdateFor(InstalledSkill skill) {
+    final updates = _updates;
+    if (updates == null || !skill.uninstallable) return null;
+    for (final update in updates) {
+      if (update.name == skill.hubLockKey || update.name == skill.name) {
+        return update;
+      }
+    }
+    return null;
   }
 
   bool canEdit(SkillDetailRoute route) =>
@@ -460,7 +472,7 @@ class ProfileSkillsSession extends ChangeNotifier {
         state.canMutate &&
         current != null &&
         current.uninstallable &&
-        _collidingInstalled(_installed, current.name).isEmpty;
+        _collidingInstalled(_installed, current).isEmpty;
   }
 
   bool canSetLocked(SkillDetailRoute route) =>
@@ -729,9 +741,11 @@ class ProfileSkillsSession extends ChangeNotifier {
     required Future<void> Function(AdministrationOperationSession) showResult,
   }) async {
     if (!canUninstall(route)) return;
+    final initial = currentSkill(route) ?? route.skill;
+    var lockKey = initial.hubLockKey;
     await _operation(
       'uninstall',
-      route.skill.name,
+      lockKey,
       confirm,
       showResult,
       () => identical(_detail, route),
@@ -747,7 +761,8 @@ class ProfileSkillsSession extends ChangeNotifier {
             'This is no longer an installed Hub skill.',
           );
         }
-        final collisions = _collidingInstalled(rows, matched.name);
+        lockKey = matched.hubLockKey;
+        final collisions = _collidingInstalled(rows, matched);
         if (collisions.isNotEmpty) {
           _installed = rows;
           _libraryChecked = true;
@@ -756,6 +771,7 @@ class ProfileSkillsSession extends ChangeNotifier {
           );
         }
       },
+      resolveKey: () => lockKey,
     );
   }
 
@@ -770,6 +786,26 @@ class ProfileSkillsSession extends ChangeNotifier {
       confirm,
       showResult,
       () => true,
+      () async {},
+    );
+  }
+
+  /// Updates one installed Hub skill via stock `POST /api/skills/hub/update-one`.
+  /// Never falls back to bulk `POST /api/skills/hub/update` on 404/405.
+  Future<void> updateOne(
+    String hubName, {
+    required Future<bool> Function() confirm,
+    required Future<void> Function(AdministrationOperationSession) showResult,
+    bool Function()? isCurrent,
+  }) async {
+    final trimmed = hubName.trim();
+    if (!state.canMutate || trimmed.isEmpty) return;
+    await _operation(
+      'update-one',
+      trimmed,
+      confirm,
+      showResult,
+      isCurrent ?? () => true,
       () async {},
     );
   }
@@ -840,11 +876,12 @@ class ProfileSkillsSession extends ChangeNotifier {
     Future<bool> Function() confirm,
     Future<void> Function(AdministrationOperationSession) showResult,
     bool Function() child,
-    Future<void> Function() preflight,
-  ) async {
-    final expected = verb == 'update'
-        ? 'skills-update'
-        : skillHubActionName(verb, key);
+    Future<void> Function() preflight, {
+    String Function()? resolveKey,
+  }) async {
+    final isUpdate = verb == 'update' || verb == 'update-one';
+    final isSingleUpdate = verb == 'update-one';
+    String effectiveKey() => resolveKey?.call() ?? key;
     var updateDispatched = false;
     await _mutation(
       confirm: confirm,
@@ -852,31 +889,49 @@ class ProfileSkillsSession extends ChangeNotifier {
       preflight: preflight,
       method: 'POST',
       path: 'skills/hub/$verb',
-      body: {
-        if (verb == 'install') 'identifier': key,
-        if (verb == 'uninstall') 'name': key,
+      body: const {},
+      buildBody: () => {
+        if (verb == 'install') 'identifier': effectiveKey(),
+        if (verb == 'uninstall' || isSingleUpdate) 'name': effectiveKey(),
       },
-      ack: (r) =>
-          r['ok'] == true &&
-          r['name'] == expected &&
-          r['pid'] is int &&
-          (r['pid'] as int) > 0,
+      ack: (r) {
+        if (r['ok'] != true || r['pid'] is! int || (r['pid'] as int) <= 0) {
+          return false;
+        }
+        if (verb == 'update') return r['name'] == 'skills-update';
+        final actionVerb = isSingleUpdate ? 'update' : verb;
+        return r['name'] ==
+            skillHubActionName(
+              actionVerb,
+              effectiveKey(),
+              profile: _profile.name,
+            );
+      },
       notice:
-          '${verb == 'update'
+          '${isUpdate
               ? 'Update'
               : verb == 'install'
               ? 'Install'
               : 'Uninstall'} started.',
       result: showResult,
-      onDispatched: verb == 'update'
+      onDispatched: isUpdate && _hub
           ? () {
               updateDispatched = true;
               _retireUpdates();
             }
           : null,
+      errorOverride: isSingleUpdate
+          ? (error) {
+              if (error is DashboardHttpException &&
+                  (error.statusCode == 404 || error.statusCode == 405)) {
+                return 'This Hermes server does not support updating a single Hub skill. Update Hermes or use Update all.';
+              }
+              return null;
+            }
+          : null,
       after: () async {
         final rows = await _readInstalled();
-        final hub = verb == 'update' ? await _readHub(_query) : null;
+        final hub = isUpdate && _hub ? await _readHub(_query) : null;
         return () {
           _installed = rows;
           _libraryChecked = true;
@@ -892,7 +947,7 @@ class ProfileSkillsSession extends ChangeNotifier {
         };
       },
     );
-    if (updateDispatched && !_disposed) await checkUpdates();
+    if (updateDispatched && _hub && !_disposed) await checkUpdates();
   }
 
   Future<bool> _mutation({
@@ -902,11 +957,13 @@ class ProfileSkillsSession extends ChangeNotifier {
     required String method,
     required String path,
     required Map<String, dynamic> body,
+    Map<String, dynamic> Function()? buildBody,
     required bool Function(Map<String, dynamic>) ack,
     required String notice,
     required Future<void Function()> Function() after,
     Future<void> Function(AdministrationOperationSession)? result,
     VoidCallback? onDispatched,
+    String? Function(Object error)? errorOverride,
   }) async {
     if (_disposed || !state.canMutate) return false;
     final generation = ++_generation;
@@ -925,10 +982,16 @@ class ProfileSkillsSession extends ChangeNotifier {
       if (!active()) return false;
       await preflight();
       if (!active()) return false;
-      final receipt = await _send(method, path, body, active, () {
-        dispatched = true;
-        onDispatched?.call();
-      });
+      final receipt = await _send(
+        method,
+        path,
+        buildBody?.call() ?? body,
+        active,
+        () {
+          dispatched = true;
+          onDispatched?.call();
+        },
+      );
       if (!ack(receipt)) {
         throw const FormatException('Skill command was not acknowledged');
       }
@@ -969,13 +1032,20 @@ class ProfileSkillsSession extends ChangeNotifier {
           _review = false;
           _error = error.message;
         } else {
+          final overridden = errorOverride?.call(error);
           _verified = false;
-          _review = dispatched && !acknowledged && !_rejected(error);
-          _error = acknowledged
-              ? '$notice Its result or current library is unavailable; refresh to check it.'
-              : _review
-              ? 'The skill command was not confirmed. Refresh to check the server before trying again.'
-              : administrationError(error, writing: true);
+          _review =
+              overridden == null &&
+              dispatched &&
+              !acknowledged &&
+              !_rejected(error);
+          _error =
+              overridden ??
+              (acknowledged
+                  ? '$notice Its result or current library is unavailable; refresh to check it.'
+                  : _review
+                  ? 'The skill command was not confirmed. Refresh to check the server before trying again.'
+                  : administrationError(error, writing: true));
         }
       }
       return false;

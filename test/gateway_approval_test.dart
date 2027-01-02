@@ -170,5 +170,88 @@ void main() {
 
       expect(request.choices, isEmpty);
     });
+
+    test(
+      'spend approvals stay once/deny only, honor custom title, and disable command audit',
+      () {
+        final request = GatewayApprovalRequest.fromEventData({
+          'approval_kind': 'spend',
+          'title': 'Start this paid video?',
+          'command': 'veo-3 · 8s 1080p',
+          'description': 'Estimated cost: \$1.20 · Balance: \$18.80',
+          'choices': ['once', 'session', 'always', 'deny'],
+        });
+
+        expect(request.kind, GatewayApprovalKind.spend);
+        expect(request.valid, isTrue);
+        expect(request.isSpend, isTrue);
+        expect(request.supportsCommandAudit, isFalse);
+        expect(request.highlightLanguage, isNull);
+        expect(request.title, 'Start this paid video?');
+        expect(request.choices, [
+          GatewayApprovalChoice.once,
+          GatewayApprovalChoice.deny,
+        ]);
+        expect(request.answer('once'), {'choice': 'once'});
+        expect(request.answer('deny'), {'choice': 'deny'});
+        expect(() => request.answer('always'), throwsArgumentError);
+        expect(request.subjectFields['title'], 'Start this paid video?');
+        expect(request.subjectFields['approval_kind'], 'spend');
+
+        final untitled = GatewayApprovalRequest.fromEventData({
+          'approval_kind': 'spend',
+          'command': 'video job',
+          'description': 'Cost: \$0.50',
+          'choices': ['once', 'deny'],
+        });
+        expect(untitled.title, 'Approve paid action?');
+      },
+    );
+
+    test(
+      'custom title and schedule_edit edit_changes round-trip through subjectFields',
+      () {
+        final request = GatewayApprovalRequest.fromEventData({
+          'approval_kind': 'schedule_edit',
+          'title': 'Update morning briefing?',
+          'description': 'Change delivery time',
+          'edit_changes': [
+            ['Schedule', '0 8 * * *', '0 9 * * *'],
+            ['Delivery', 'telegram', 'inbox'],
+            ['Notes', 'old note', null],
+          ],
+          'choices': ['once', 'deny'],
+        });
+
+        expect(request.title, 'Update morning briefing?');
+        expect(request.hasEditChanges, isTrue);
+        expect(request.editChanges, [
+          const GatewayApprovalEditChange(
+            field: 'Schedule',
+            before: '0 8 * * *',
+            after: '0 9 * * *',
+          ),
+          const GatewayApprovalEditChange(
+            field: 'Delivery',
+            before: 'telegram',
+            after: 'inbox',
+          ),
+          const GatewayApprovalEditChange(
+            field: 'Notes',
+            before: 'old note',
+            after: null,
+          ),
+        ]);
+        final roundTrip = GatewayApprovalRequest.fromEventData({
+          ...request.subjectFields,
+          'command': request.command,
+          'description': request.description,
+          'choices': ['once', 'deny'],
+        });
+        expect(roundTrip.sameRequestAs(request), isTrue);
+        expect(roundTrip.title, 'Update morning briefing?');
+        expect(roundTrip.editChanges, request.editChanges);
+      },
+    );
   });
 }

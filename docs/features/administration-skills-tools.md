@@ -8,7 +8,7 @@ Feature ID: `administration-skills-tools`.
 
 - `administration-skills-tools.lock` — Lock or unlock a skill against agent edits
   from its existing detail actions, with captured-profile acknowledgement and readback.
-- `administration-skills-tools.hub-updates` — Check reported updates for installed Hub skills and run the existing group update in the captured profile.
+- `administration-skills-tools.hub-updates` — Check reported updates for installed Hub skills, run per-skill updates via `POST /api/skills/hub/update-one` (failing closed on 404/405 without falling back to bulk update) or run the existing group update in the captured profile, and honor `.hub/lock.json` `hub_name` identity on Hub uninstall and update actions.
 - `administration-skills-tools.library` — Browse and read skill instructions, keyed by `path ?? name` (so revoked skills colliding with clean skill names render cleanly without crashing), forwarding `path` on `skills/content`, `skills/lock`, and `skills/toggle`, showing full unclipped revocation notices, disabling edits/locks/toggles on revoked rows, and excluding revoked skills from pickers. Hub Skill Preview also fetches `GET /api/skills/hub/scan` to show security scan verdicts, findings, `files`/`repo`/`tags`, block `policy: block` / HTTP 409 installs, and confirm `policy: ask` installs explicitly.
 - `administration-skills-tools.readiness` — Inspect setup requirements and capability state.
 - `administration-skills-tools.configure` — Save supported tool settings with confirmed readback.

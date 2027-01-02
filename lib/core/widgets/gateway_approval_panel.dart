@@ -83,12 +83,43 @@ class ApprovalRequestDetails extends StatelessWidget {
                 request.displaySubject,
                 selectionWidthStyle: .tight,
               ),
-            )
-          else if (request.edit case final edit? when edit.isNotEmpty)
+            ),
+          if (request.hasEditChanges) ...[
+            if (request.displaySubject.isNotEmpty) const SizedBox(height: 8),
+            _ApprovalEditChangesSection(changes: request.editChanges),
+          ] else if (request.displaySubject.isEmpty &&
+              request.edit != null &&
+              request.edit!.isNotEmpty)
             Text(
-              edit.entries.map((e) => '${e.key}: ${e.value}').join('\n'),
+              request.edit!.entries
+                  .map((e) => '${e.key}: ${e.value}')
+                  .join('\n'),
               style: theme.textTheme.bodyMedium,
             ),
+        ] else if (request.isSpend) ...[
+          if (request.command.trim().isNotEmpty)
+            viewportSelection(
+              SelectableText(
+                request.command.trim(),
+                key: const Key('approval-spend-target'),
+                style: theme.textTheme.titleSmall,
+                selectionWidthStyle: .tight,
+              ),
+            ),
+          if (request.description.trim().isNotEmpty &&
+              request.description.trim() != request.command.trim()) ...[
+            if (request.command.trim().isNotEmpty) const SizedBox(height: 6),
+            _RecessedSurface(
+              child: viewportSelection(
+                SelectableText(
+                  request.description.trim(),
+                  key: const Key('approval-spend-description'),
+                  style: theme.textTheme.bodyMedium,
+                  selectionWidthStyle: .tight,
+                ),
+              ),
+            ),
+          ],
         ] else if (request.fileDiff case final change?) ...[
           viewportSelection(
             SelectableText(change.path, style: theme.textTheme.titleSmall),
@@ -164,6 +195,7 @@ class ApprovalRequestDetails extends StatelessWidget {
         if (showDetailsDisclosure &&
             !compactBoundary &&
             !request.isSchedule &&
+            !request.isSpend &&
             request.description.isNotEmpty)
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
@@ -195,6 +227,62 @@ class _RecessedSurface extends StatelessWidget {
         border: Border.all(color: tokens.border),
       ),
       child: child,
+    );
+  }
+}
+
+class _ApprovalEditChangesSection extends StatelessWidget {
+  const _ApprovalEditChangesSection({required this.changes});
+
+  final List<GatewayApprovalEditChange> changes;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final labelStyle = tokens.typography.label.copyWith(color: tokens.muted);
+    final beforeStyle = theme.textTheme.bodySmall?.copyWith(
+      color: tokens.muted,
+      decoration: TextDecoration.lineThrough,
+    );
+    final afterStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: tokens.onSurface,
+    );
+    return _RecessedSurface(
+      child: Column(
+        key: const Key('approval-edit-changes'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < changes.length; i++) ...[
+            if (i > 0) Divider(height: 14, color: tokens.border),
+            Text(changes[i].field, style: labelStyle),
+            const SizedBox(height: 2),
+            if (changes[i].before != null)
+              viewportSelection(
+                SelectableText(
+                  changes[i].before!,
+                  style: beforeStyle,
+                  selectionWidthStyle: .tight,
+                ),
+              ),
+            if (changes[i].after != null)
+              viewportSelection(
+                SelectableText(
+                  changes[i].after!,
+                  style: afterStyle,
+                  selectionWidthStyle: .tight,
+                ),
+              )
+            else if (changes[i].before != null)
+              Text(
+                'Removed',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -1705,6 +1793,7 @@ class _ApprovalPanelState extends State<GatewayApprovalPanel> {
                     mismatch: mismatch,
                     guardNote:
                         !widget.request.isSchedule &&
+                            !widget.request.isSpend &&
                             widget.request.description.isNotEmpty
                         ? widget.request.description
                         : null,

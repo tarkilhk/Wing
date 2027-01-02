@@ -9,6 +9,7 @@ import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/connection_access.dart';
+import 'package:wing/core/services/oauth_loopback.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/ws_client.dart';
@@ -65,6 +66,10 @@ class ConnectionRequestFixture extends ProfileBrowserFixture {
   bool reject = false, loseResponse = false;
   bool rejectStatus = false;
   String? runtimeOverride;
+  Future<Map<String, dynamic>> Function(Map<String, dynamic> params)?
+  signInHandler;
+  Future<Map<String, dynamic>> Function(Map<String, dynamic> params)?
+  oauthCallbackHandler;
 
   @override
   ProfileGateway gateway(WorkspaceScope scope) {
@@ -112,6 +117,16 @@ class ConnectionRequestFixture extends ProfileBrowserFixture {
           if (reject) throw StateError('Fixture retry refused');
           return status;
         }
+        if (method == 'connection.sign_in') {
+          connectionCalls.add((method, Map.of(params)));
+          if (signInHandler != null) return signInHandler!(params);
+          throw JsonRpcError(method, 'Method not found', code: -32601);
+        }
+        if (method == 'mcp.servers.oauth.callback') {
+          connectionCalls.add((method, Map.of(params)));
+          if (oauthCallbackHandler != null) return oauthCallbackHandler!(params);
+          return {'ok': true};
+        }
         if (method == 'connectors.operation.status') {
           connectionCalls.add((method, Map.of(params)));
           if (status['settled'] == true) {
@@ -157,7 +172,10 @@ class ConnectionRequestFixture extends ProfileBrowserFixture {
 }
 
 Future<(ProfileWorkspaceController, AppPreferences)>
-connectionRequestController(ConnectionRequestFixture fixture) async {
+connectionRequestController(
+  ConnectionRequestFixture fixture, {
+  OAuthLoopbackFactory bindOAuthLoopback = OAuthLoopback.bind,
+}) async {
   SharedPreferences.setMockInitialValues({});
   final preferences = await SharedPreferences.getInstance();
   final appPreferences = AppPreferences(preferences);
@@ -170,6 +188,7 @@ connectionRequestController(ConnectionRequestFixture fixture) async {
     preferences: preferences,
     appPreferences: appPreferences,
     gatewayFactory: fixture.gateway,
+    bindOAuthLoopback: bindOAuthLoopback,
   );
   await controller.initialize();
   await controller.openSession(

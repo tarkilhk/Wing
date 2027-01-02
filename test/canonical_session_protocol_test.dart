@@ -475,6 +475,48 @@ void main() {
     expect(owner.session('chat')!.readOnlyReason, 'session_superseded');
     expect(owner.session('other')!.readOnlyReason, isNull);
   });
+
+  test(
+    'refused turn controls do not advance cached execution_generation while session.mutate still adopts fences',
+    () {
+      final owner = CanonicalSessionProtocol()
+        ..snapshot(snapshot(revision: 4, generation: 7));
+      for (final method in const [
+        'session.interrupt',
+        'session.steer',
+        'session.redirect',
+        'approval.respond',
+        'clarify.respond',
+        'prompt.cancel',
+      ]) {
+        owner.refused(
+          'chat',
+          JsonRpcError(
+            method,
+            'stale generation',
+            reason: 'stale_generation',
+            data: {'revision': 9, 'execution_generation': 8},
+          ),
+        );
+        expect(owner.session('chat')!.generation, 7, reason: method);
+        expect(owner.session('chat')!.revision, 4, reason: method);
+        expect(owner.interrupt('chat')['execution_generation'], 7);
+      }
+
+      // Only an observed turn start/snapshot advances generation for turn controls.
+      owner.refused(
+        'chat',
+        JsonRpcError(
+          'session.mutate',
+          'stale mutation',
+          reason: 'revision_conflict',
+          data: {'revision': 9, 'execution_generation': 8},
+        ),
+      );
+      expect(owner.session('chat')!.revision, 9);
+      expect(owner.session('chat')!.generation, 8);
+    },
+  );
   test(
     'subscription overflow has no sequence and still requires resnapshot',
     () {

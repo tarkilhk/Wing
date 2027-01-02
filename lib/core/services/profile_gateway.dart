@@ -64,11 +64,14 @@ typedef ScopedOwnedPost =
 /// A result filed by Hermes for the profile that owns its saved conversation.
 typedef ProfileInboxItem = ({
   String sessionId,
+  String jobId,
   String title,
   double deliveredAt,
   String preview,
   bool unread,
   bool running,
+  bool failed,
+  bool supportsArchive,
 });
 
 /// The REST page may include extra pinned rows outside its offset window.
@@ -622,6 +625,7 @@ class ProfileGateway {
     Map<String, dynamic> params = const {},
   ]) => switch (method) {
     'mcp.servers.oauth.start' ||
+    'connection.sign_in' ||
     'connection.respond' ||
     'connectors.connect' => const Duration(seconds: 45),
     'command.dispatch' || 'slash.exec' => commandTimeout,
@@ -1424,6 +1428,7 @@ class ProfileGateway {
     final result = await call('inbox.list', {'limit': limit});
     final rows = result['items'];
     final unreadCount = result['unread_count'];
+    final supportsArchive = result['archive'] == true;
     if (rows is! List ||
         rows.length > limit ||
         unreadCount is! int ||
@@ -1447,13 +1452,18 @@ class ProfileGateway {
               deliveredAt.isFinite &&
               deliveredAt >= 0 &&
               seen.add(sessionId)) {
+        final rawJobId = row['job_id'];
+        final jobId = rawJobId is String ? rawJobId.trim() : '';
         items.add((
           sessionId: sessionId,
+          jobId: jobId,
           title: name.trim().isEmpty ? 'Scheduled result' : name.trim(),
           deliveredAt: deliveredAt.toDouble(),
           preview: preview,
           unread: unread,
           running: running,
+          failed: row['failed'] == true,
+          supportsArchive: supportsArchive,
         ));
       } else {
         throw const FormatException('Invalid Hermes Inbox item');

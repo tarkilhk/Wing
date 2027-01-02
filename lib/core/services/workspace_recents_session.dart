@@ -10,6 +10,26 @@ import 'recent_conversation_snapshots.dart';
 import 'server_connection_status.dart';
 import 'workspace_recents_cache.dart';
 
+/// One routine's folded Hermes Inbox runs, newest first.
+final class InboxRoutineGroup {
+  const InboxRoutineGroup({
+    required this.key,
+    required this.latest,
+    required this.older,
+  });
+
+  final String key;
+  final WorkspaceRecentItem latest;
+  final List<WorkspaceRecentItem> older;
+
+  int get olderCount => older.length;
+  int get olderUnreadCount => older.where((item) => item.unread).length;
+  int get olderFailedCount =>
+      older.where((item) => item.chat?.inbox?.failed == true).length;
+  int get olderRunningCount =>
+      older.where((item) => item.chat?.inbox?.running == true).length;
+}
+
 /// Workspace-owned Recents catalog shared by the list and conversation sources.
 /// Reads return cached immutable observations. Visible borrowers share refreshes.
 class WorkspaceRecentsSession extends ChangeNotifier
@@ -148,6 +168,33 @@ class WorkspaceRecentsSession extends ChangeNotifier
 
   int get inboxUnreadCount =>
       controller.inboxChats().where((chat) => chat.unread).length;
+
+  bool get inboxReadIncomplete => controller.inboxReadIncomplete;
+
+  /// Folds repeated Inbox deliveries sharing `(connectionId, profile, jobId)`
+  /// beneath the routine's newest result, preserving newest-first group order.
+  /// Items without a `jobId` remain standalone.
+  static List<InboxRoutineGroup> groupInboxItems(
+    List<WorkspaceRecentItem> items,
+  ) {
+    final byKey = <String, List<WorkspaceRecentItem>>{};
+    for (final item in items) {
+      final chat = item.chat;
+      final jobId = chat?.inbox?.jobId ?? '';
+      final key = chat != null && jobId.isNotEmpty
+          ? 'job:${chat.key.workspace.connectionId}:${chat.key.workspace.profileName}:$jobId'
+          : 'item:${item.identity}';
+      (byKey[key] ??= <WorkspaceRecentItem>[]).add(item);
+    }
+    return List.unmodifiable([
+      for (final entry in byKey.entries)
+        InboxRoutineGroup(
+          key: entry.key,
+          latest: entry.value.first,
+          older: List.unmodifiable(entry.value.skip(1)),
+        ),
+    ]);
+  }
 
   /// Prepare the shared catalog once after workspace startup, without admitting
   /// hidden-route polling or speculative image/transcript preparation.

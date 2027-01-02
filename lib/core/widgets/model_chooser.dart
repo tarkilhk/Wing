@@ -226,6 +226,7 @@ class _ModelChooserState extends State<ModelChooser> {
     final metadata = <String>[
       if (showRouteLabel) choice.routeLabel,
       if (_isDefault(choice)) 'Profile default',
+      if (choice.providerUnreachable) 'Unreachable',
       ?choice.allowanceLabel,
       if (choice.recommended) 'Recommended',
       ?choice.planLimitLabel,
@@ -273,6 +274,16 @@ class _ModelChooserState extends State<ModelChooser> {
                     metadata.join(' · '),
                     style: tokens.typography.label.copyWith(
                       color: tokens.muted,
+                    ),
+                  ),
+                if (choice.selectionWarning case final warning?)
+                  Text(
+                    warning,
+                    key: Key(
+                      '${widget.keyPrefix}-warning-${choice.provider}-${choice.model}',
+                    ),
+                    style: tokens.typography.label.copyWith(
+                      color: tokens.warning,
                     ),
                   ),
                 if (enlarged && (input != null || output != null))
@@ -747,10 +758,16 @@ class _ModelChooserState extends State<ModelChooser> {
                       ),
                     if (widget.groupByProvider)
                       for (final entry in groups.entries) ...[
-                        if (_provider == null || _hasPricing(entry.value))
+                        if (_provider == null ||
+                            _hasPricing(entry.value) ||
+                            entry.value.first.providerUnreachable)
                           _sectionHeader(
                             _provider == null
-                                ? entry.value.first.routeLabel
+                                ? entry.value.first.providerUnreachable
+                                      ? '${entry.value.first.routeLabel} · Unreachable'
+                                      : entry.value.first.routeLabel
+                                : entry.value.first.providerUnreachable
+                                ? 'Provider unreachable'
                                 : _priceUnits(entry.value),
                             entry.value,
                             key: Key(

@@ -164,6 +164,8 @@ class ScheduledTasksRepository {
     }
   }
 
+  static const _exactProfileQuery = <String, String>{'exact_profile': 'true'};
+
   Future<ScheduledTask> update(TaskEditIntent intent) async {
     final baseline = intent.baseline;
     if (baseline.profileName != profile.name) {
@@ -178,7 +180,12 @@ class ScheduledTasksRepository {
     final updates = resolution.updates;
     if (updates.isEmpty) return current;
     final result = _mutationResult(
-      await profile.write('PUT', path(id), {'updates': updates}),
+      await profile.write(
+        'PUT',
+        path(id),
+        {'updates': updates},
+        _exactProfileQuery,
+      ),
       id: id,
     );
     for (final key in ['name', 'prompt', 'deliver', 'model', 'provider']) {
@@ -206,14 +213,24 @@ class ScheduledTasksRepository {
     }
     await _requireMember(id);
     return _mutationResult(
-      await profile.write('POST', '${path(id)}/$action'),
+      await profile.write(
+        'POST',
+        '${path(id)}/$action',
+        const {},
+        _exactProfileQuery,
+      ),
       id: id,
     );
   }
 
   Future<TaskCancellation> cancel(String id) async {
     await _requireMember(id);
-    final result = await profile.write('POST', '${path(id)}/cancel');
+    final result = await profile.write(
+      'POST',
+      '${path(id)}/cancel',
+      const {},
+      _exactProfileQuery,
+    );
     final requested = result['cancelled'], execution = result['execution_id'];
     if (result['success'] != true ||
         result['job_id'] != id ||
@@ -228,7 +245,12 @@ class ScheduledTasksRepository {
 
   Future<void> delete(String id) async {
     await _requireMember(id);
-    final result = await profile.write('DELETE', path(id));
+    final result = await profile.write(
+      'DELETE',
+      path(id),
+      const {},
+      _exactProfileQuery,
+    );
     if (result['ok'] != true) {
       throw const TaskMutationUncertain();
     }

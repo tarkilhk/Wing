@@ -11,6 +11,7 @@ final class InstalledSkill {
     this.enabled = true,
     this.path,
     this.revoked,
+    this.hubName,
   });
   final String name, description, provenance;
   final int usage;
@@ -18,6 +19,10 @@ final class InstalledSkill {
   final bool enabled;
   final String? path;
   final String? revoked;
+
+  /// Lock-file key recorded in `.hub/lock.json` when it differs from [name].
+  final String? hubName;
+  String get hubLockKey => hubName ?? name;
   bool get isRevoked => revoked != null && revoked!.isNotEmpty;
   String get identityKey => path ?? name;
   bool get editable =>
@@ -25,9 +30,9 @@ final class InstalledSkill {
   bool get lockable => !isRevoked;
   bool get uninstallable => provenance == 'hub';
   bool matches(String query) =>
-      '$name $description ${revoked ?? ''}'.toLowerCase().contains(
-        query.toLowerCase(),
-      );
+      '$name ${hubName ?? ''} $description ${revoked ?? ''}'
+          .toLowerCase()
+          .contains(query.toLowerCase());
 
   static List<InstalledSkill> decode(Map<String, dynamic> response) {
     final rows = response['data'];
@@ -44,6 +49,7 @@ final class InstalledSkill {
       final name = _text(row, 'name');
       final path = _optionalString(row, 'path');
       final revoked = _optionalTrimmed(row, 'revoked');
+      final hubName = _optionalTrimmed(row, 'hub_name');
       final key = path ?? name;
       if (!keys.add(key)) {
         throw const FormatException('Invalid installed skill');
@@ -58,6 +64,7 @@ final class InstalledSkill {
           enabled: row['enabled'] as bool,
           path: path,
           revoked: revoked,
+          hubName: hubName,
         ),
       );
     }
@@ -424,13 +431,18 @@ final class ProfileSkillsState {
       edit?.closeGranted == true || !busy && edit?.dirty == false;
 }
 
-String skillHubActionName(String verb, String key) {
+String skillHubActionName(String verb, String key, {String? profile}) {
   final normalized = key.toLowerCase().replaceAll(RegExp('[^a-z0-9]+'), '-');
   final trimmed = normalized.replaceAll(RegExp(r'^-+|-+$'), '');
   final slug = trimmed.isEmpty
       ? 'skill'
       : trimmed.substring(0, trimmed.length > 48 ? 48 : trimmed.length);
-  return 'skills-$verb-$slug-${sha1.convert(utf8.encode(key)).toString().substring(0, 8)}';
+  final profileKey = (profile == null || profile.trim().isEmpty
+          ? 'current'
+          : profile.trim())
+      .toLowerCase();
+  final digestInput = '$profileKey:$key';
+  return 'skills-$verb-$slug-${sha1.convert(utf8.encode(digestInput)).toString().substring(0, 8)}';
 }
 
 String _text(Map row, String key, {bool empty = false}) {

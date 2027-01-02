@@ -11,7 +11,11 @@ Feature ID: `administration-connectors`.
 - `administration-connectors.suggestions` — Find a task, connect any missing app
   and start an editable draft in a fresh chat for the selected profile.
 - `administration-connectors.received-request` — Resolve a received conversation
-  connection request with browser authorization, explicit MCP enable, install,
+  connection request with browser authorization (calling stock `connection.sign_in`
+  with Wing's phone-loopback redirect URI for in-chat MCP OAuth rows—including
+  when `connect_url` is omitted on private hosts—and relaying callbacks via
+  `mcp.servers.oauth.callback`, with `-32601` fallback to `connect_url` on older
+  servers), explicit MCP enable, install,
   update (showing old→new `previous_target` diffs and settled `tool_count`),
   disable, or remove consent, in-chat `plugin`/`skill` catalog install/skip
   cards, per-target Skip and Retry, Check status, and Close. Canonical

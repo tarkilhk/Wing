@@ -86,6 +86,7 @@ class ModelControls {
     required this.canDisableReasoning,
     this.declaredReasoningEfforts,
     this.persistentReasoning = false,
+    this.configuredEffort,
   });
   final bool reasoning;
   final bool fast;
@@ -93,6 +94,7 @@ class ModelControls {
   final bool canDisableReasoning;
   final List<String>? declaredReasoningEfforts;
   final bool persistentReasoning;
+  final String? configuredEffort;
 
   List<String> get reasoningChoices => [
     if (reasoning)
@@ -132,6 +134,13 @@ class ModelControls {
     final persistent =
         control['persistent_reasoning'] == true ||
         (capabilities is Map && capabilities['persistent_reasoning'] == true);
+    final rawConfigured =
+        control['configured_effort'] ??
+        (capabilities is Map ? capabilities['configured_effort'] : null);
+    final configuredEffort =
+        rawConfigured is String && rawConfigured.trim().isNotEmpty
+        ? rawConfigured.trim().toLowerCase()
+        : null;
     return ModelControls(
       reasoning: control['reasoning'] == true,
       fast: control['fast'] == true,
@@ -141,6 +150,7 @@ class ModelControls {
           ? List.unmodifiable(declared.whereType<String>())
           : null,
       persistentReasoning: persistent,
+      configuredEffort: configuredEffort,
     );
   }
 }
@@ -221,6 +231,8 @@ class ModelProvider {
     this.usage,
     this.planUsage,
     this.usageLevels = const {},
+    this.unreachable = false,
+    this.selectionWarnings = const {},
   });
   final String slug;
   final String name;
@@ -229,6 +241,8 @@ class ModelProvider {
   final ProviderAccountUsage? usage;
   final PlanUsage? planUsage;
   final Map<String, String> usageLevels;
+  final bool unreachable;
+  final Map<String, String> selectionWarnings;
 }
 
 /// Server-owned plan allowances. Full gauges remain visible; missing is unknown.

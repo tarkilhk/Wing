@@ -148,11 +148,14 @@ class ChatRuntime {
     'effect',
     'why',
     'edit',
+    'edit_changes',
+    'title',
     'jobs',
     'approval_kind',
     'pattern_key',
     'rule_proposal',
   ];
+  String? _expiredClarificationNotice;
   bool _approvalResponding = false;
   Object? _answeringApproval;
   ChatQuestions? _serverQuestions;
@@ -224,6 +227,7 @@ class ChatRuntime {
     activityEntries: _activity,
     approvals: _approvals.requests.map(_approval),
     expiredApprovalRules: _freshExpiredApprovalRules(),
+    expiredClarificationNotice: _expiredClarificationNotice,
     approvalPosition: _approvals.position,
     approvalTotal: _approvals.total,
     approvalResponding: _approvalResponding,
@@ -298,6 +302,7 @@ class ChatRuntime {
     _approvals.total,
     _approvalResponding,
     _freshExpiredApprovalRules().map((r) => r.requestId).toList(),
+    _expiredClarificationNotice,
     _questions?.nativeGeneration,
     _questions?.questions
         .map(
@@ -1016,6 +1021,7 @@ class ChatRuntime {
     _approvals.clear();
     _approvalCorrelations.clear();
     _expiredApprovalRules.clear();
+    _expiredClarificationNotice = null;
     _serverQuestions = null;
     _nativeClarifications.clear();
     _nativeGeneration = null;
@@ -1090,7 +1096,12 @@ class ChatRuntime {
       if (reason == 'timeout') {
         _retainExpiredApprovalRule(raw);
       }
-      _settleQuestion(_approvalHistoryId(raw), HermesQuestionStatus.closed);
+      _settleQuestion(
+        _approvalHistoryId(raw),
+        reason == null
+            ? HermesQuestionStatus.closed
+            : HermesQuestionStatus.cancellation(reason),
+      );
       final correlation = _approvalCorrelations.remove(id);
       _approvals.remove(id);
       if (identical(_answeringApproval, correlation)) {
@@ -1099,14 +1110,93 @@ class ChatRuntime {
       }
     } else if (kind == 'clarify' &&
         _nativeClarifications[id]?.nativeGeneration == generation) {
+      final status = reason == null
+          ? HermesQuestionStatus.closed
+          : HermesQuestionStatus.cancellation(reason);
       for (final q in _nativeClarifications[id]!.questions) {
-        _settleQuestion(
-          _clarifyHistoryId(q, generation),
-          HermesQuestionStatus.closed,
-        );
+        _settleQuestion(_clarifyHistoryId(q, generation), status);
       }
       _nativeClarifications.remove(id);
+      if (reason == 'timeout') {
+        _expiredClarificationNotice =
+            'Question timed out — Hermes continued without an answer.';
+        _events++;
+      }
     }
+  }
+
+  /// Resets the local monotonic countdown anchor for a pending clarify prompt
+  /// after Hermes confirms `clarify.activity` renewal (`status: 'ok'`).
+  /// Only resets prompts that carry an explicit `timeoutS` duration so Wing
+  /// never invents a deadline the server did not advertise.
+  bool renewClarification(String requestId, {Duration? now}) {
+    if (_closed || requestId.isEmpty) return false;
+    final renewedAt = now ?? clarifyMonotonicNow();
+    List<GatewayClarifyRequest>? renewList(List<GatewayClarifyRequest> list) {
+      var changed = false;
+      final updated = [
+        for (final q in list)
+          if (q.requestId == requestId && q.timeoutS != null)
+            (() {
+              changed = true;
+              return GatewayClarifyRequest(
+                requestId: q.requestId,
+                questionId: q.questionId,
+                question: q.question,
+                choices: q.choices,
+                multiSelect: q.multiSelect,
+                createdAt: q.createdAt,
+                deadlineAt: q.deadlineAt,
+                remainingS: q.timeoutS!.toDouble(),
+                timeoutS: q.timeoutS,
+                restored: q.restored,
+                receivedAt: renewedAt,
+              );
+            })()
+          else
+            q,
+      ];
+      return changed ? updated : null;
+    }
+
+    var changed = false;
+    final native = _nativeClarifications[requestId];
+    if (native != null) {
+      final next = renewList(native.questions);
+      if (next != null) {
+        _nativeClarifications[requestId] = ChatQuestions(
+          correlation: native.correlation,
+          questions: next,
+          answeredIds: native.answeredIds,
+          lockedAnswers: native.lockedAnswers,
+          nativeGeneration: native.nativeGeneration,
+        );
+        changed = true;
+      }
+    }
+    final server = _serverQuestions;
+    if (server != null &&
+        server.questions.any((q) => q.requestId == requestId)) {
+      final next = renewList(server.questions);
+      if (next != null) {
+        _serverQuestions = ChatQuestions(
+          correlation: server.correlation,
+          questions: next,
+          answeredIds: server.answeredIds,
+          lockedAnswers: server.lockedAnswers,
+          nativeGeneration: server.nativeGeneration,
+        );
+        changed = true;
+      }
+    }
+    if (changed) _events++;
+    return changed;
+  }
+
+  void dismissExpiredClarification() {
+    if (_closed || _expiredClarificationNotice == null) return;
+    _expiredClarificationNotice = null;
+    _events++;
   }
 
   /// A full canonical native snapshot retires only native controls.
@@ -1399,7 +1489,10 @@ class ChatRuntime {
     // Request IDs cannot reopen after settlement. A late replay must not
     // restore its controls or displace a newer request.
     if (parsed.isNotEmpty && parsed.every(settled)) return;
-    if (parsed.isNotEmpty) _revokeCommandPrompt();
+    if (parsed.isNotEmpty) {
+      _revokeCommandPrompt();
+      _expiredClarificationNotice = null;
+    }
     final answeredIds = data['answers'] is Map
         ? (data['answers'] as Map).keys.whereType<String>().toSet()
         : <String>{};
@@ -1599,6 +1692,11 @@ class ChatRuntime {
     }
     if (method == 'clarify' && _serverQuestions?.pending?.requestId == id) {
       _serverQuestions = null;
+      if (data['reason'] == 'timeout') {
+        _expiredClarificationNotice =
+            'Question timed out — Hermes continued without an answer.';
+        _events++;
+      }
     }
     if (_secure?.requestId == id &&
         GatewaySensitivePromptRequest.kindForMethod(

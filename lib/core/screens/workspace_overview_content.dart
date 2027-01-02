@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../widgets/studio_form_actions.dart' show StudioFormHeader;
 import '../widgets/studio_loading.dart';
 import '../models/bots.dart';
+import '../models/profile_session_key.dart';
 import '../services/bots_session.dart';
 import '../services/profile_workspace_controller.dart';
 import '../services/workspace_recents_session.dart';
@@ -48,6 +49,12 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
   bool _opening = false;
   bool _refreshing = false;
   bool _inboxOnly = false;
+  bool _inboxUnreadOnly = false;
+  bool _markingAllRead = false;
+  bool _restoringInbox = false;
+  String? _inboxActionError;
+  final Set<ProfileSessionKey> _archivingInbox = <ProfileSessionKey>{};
+  final Set<String> _expandedInboxGroups = <String>{};
   String _filterQuery = '';
   void _attach() {
     _session = widget.recents;
@@ -157,6 +164,242 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
     return contains(item.messagePreview);
   }
 
+  Future<void> _archiveInboxItem(WorkspaceRecentItem item) async {
+    final chat = item.chat;
+    if (chat == null || _archivingInbox.contains(chat.key)) return;
+    final controller = widget.controller;
+    final key = chat.key;
+    final title = chat.title;
+    setState(() {
+      _archivingInbox.add(key);
+      _inboxActionError = null;
+    });
+    try {
+      await controller.archiveInboxItem(key, archived: true);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text('Archived $title'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () {
+              if (mounted) {
+                setState(() {
+                  _restoringInbox = true;
+                  _inboxActionError = null;
+                });
+              }
+              controller
+                  .archiveInboxItem(key, archived: false)
+                  .catchError((_) {
+                    if (mounted) {
+                      setState(
+                        () => _inboxActionError =
+                            'Could not restore $title. Refresh to check.',
+                      );
+                    }
+                  })
+                  .whenComplete(() {
+                    if (mounted) {
+                      setState(() => _restoringInbox = false);
+                    }
+                  });
+            },
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _inboxActionError = 'Could not archive $title. Try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _archivingInbox.remove(key));
+    }
+  }
+
+  Future<void> _markAllInboxRead(List<WorkspaceRecentItem> inboxItems) async {
+    if (_markingAllRead) return;
+    final unreadKeys = [
+      for (final item in inboxItems)
+        if (item.unread && item.chat != null) item.chat!.key,
+    ];
+    if (unreadKeys.isEmpty) return;
+    setState(() {
+      _markingAllRead = true;
+      _inboxActionError = null;
+    });
+    try {
+      final result = await widget.controller.markAllInboxRead(unreadKeys);
+      if (!mounted) return;
+      if (result.failed > 0) {
+        setState(
+          () => _inboxActionError =
+              'Could not mark ${result.failed} ${result.failed == 1 ? 'result' : 'results'} read.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _markingAllRead = false);
+    }
+  }
+
+  Widget _inboxToolbar(
+    BuildContext context, {
+    required List<WorkspaceRecentItem> allInboxItems,
+    required int inboxUnread,
+  }) {
+    final disabledMotion = MediaQuery.disableAnimationsOf(context);
+    return Row(
+      children: [
+        Expanded(
+          child: Wrap(
+            spacing: WingSpacing.sm,
+            runSpacing: WingSpacing.xs,
+            children: [
+              StudioButtonPress(
+                child: ChoiceChip(
+                  key: const ValueKey('recents-inbox-filter-all'),
+                  showCheckmark: false,
+                  label: const Text('All'),
+                  selected: !_inboxUnreadOnly,
+                  onSelected: (_) {
+                    if (_inboxUnreadOnly) {
+                      setState(() => _inboxUnreadOnly = false);
+                    }
+                  },
+                ),
+              ),
+              StudioButtonPress(
+                child: ChoiceChip(
+                  key: const ValueKey('recents-inbox-filter-unread'),
+                  showCheckmark: false,
+                  label: Text(
+                    inboxUnread > 0 ? 'Unread ($inboxUnread)' : 'Unread',
+                  ),
+                  selected: _inboxUnreadOnly,
+                  onSelected: (_) {
+                    if (!_inboxUnreadOnly) {
+                      setState(() => _inboxUnreadOnly = true);
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        StudioButtonPress(
+          child: IconButton(
+            key: const ValueKey('inbox-mark-all-read'),
+            tooltip: _markingAllRead ? 'Marking all read' : 'Mark all read',
+            onPressed: inboxUnread > 0 && !_markingAllRead
+                ? () => _markAllInboxRead(allInboxItems)
+                : null,
+            icon: _markingAllRead
+                ? SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      value: disabledMotion ? 0.75 : null,
+                      semanticsLabel: 'Marking all read',
+                    ),
+                  )
+                : const Icon(Icons.done_all_rounded),
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _foldedSummary(InboxRoutineGroup group) {
+    final parts = <String>[
+      '${group.olderCount} older ${group.olderCount == 1 ? 'run' : 'runs'}',
+      if (group.olderUnreadCount > 0) '${group.olderUnreadCount} unread',
+      if (group.olderFailedCount > 0) '${group.olderFailedCount} failed',
+      if (group.olderRunningCount > 0) '${group.olderRunningCount} running',
+    ];
+    return parts.join(' · ');
+  }
+
+  List<Widget> _buildInboxEntries(
+    BuildContext context, {
+    required List<WorkspaceRecentItem> displayed,
+    required Widget Function(
+      WorkspaceRecentItem item,
+      List<WorkspaceRecentItem> displayed,
+    )
+    cardBuilder,
+  }) {
+    final tokens = WingTokens.of(context);
+    final groups = WorkspaceRecentsSession.groupInboxItems(displayed);
+    final widgets = <Widget>[];
+    for (final group in groups) {
+      widgets.add(cardBuilder(group.latest, displayed));
+      if (group.older.isNotEmpty) {
+        final expanded = _expandedInboxGroups.contains(group.key);
+        widgets.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: InkWell(
+              key: ValueKey('inbox-fold-${group.key}'),
+              borderRadius: WingRadius.control,
+              onTap: () => setState(() {
+                if (!expanded) {
+                  _expandedInboxGroups.add(group.key);
+                } else {
+                  _expandedInboxGroups.remove(group.key);
+                }
+              }),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      expanded
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                      size: 18,
+                      color: tokens.muted,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _foldedSummary(group),
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.3,
+                          color: group.olderFailedCount > 0
+                              ? tokens.danger
+                              : tokens.muted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        if (expanded) {
+          for (final older in group.older) {
+            widgets.add(
+              Padding(
+                padding: const EdgeInsets.only(left: 12),
+                child: cardBuilder(older, displayed),
+              ),
+            );
+          }
+        }
+      }
+    }
+    return widgets;
+  }
+
   Widget _tabChips(int inboxUnread) => Wrap(
     spacing: WingSpacing.sm,
     runSpacing: WingSpacing.sm,
@@ -235,6 +478,7 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
         ),
       );
     }
+    final unreadFilteredEmpty = _inboxOnly && _inboxUnreadOnly;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 48),
       child: Column(
@@ -242,10 +486,16 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
           Icon(_inboxOnly ? Icons.inbox_outlined : Icons.history, size: 40),
           const SizedBox(height: 16),
           Text(
-            _inboxOnly ? 'No routine results yet' : 'No recent chats',
+            unreadFilteredEmpty
+                ? (_session.inboxReadIncomplete
+                      ? 'No unread results loaded'
+                      : 'No unread routine results')
+                : _inboxOnly
+                ? 'No routine results yet'
+                : 'No recent chats',
             textAlign: TextAlign.center,
           ),
-          if (_inboxOnly && widget.onOpenRoutines != null) ...[
+          if (_inboxOnly && !unreadFilteredEmpty && widget.onOpenRoutines != null) ...[
             const SizedBox(height: 12),
             StudioButtonPress(
               child: IconButton.outlined(
@@ -264,6 +514,7 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
   Widget _buildDesktopSplit(
     BuildContext context, {
     required List<WorkspaceRecentItem> items,
+    required List<WorkspaceRecentItem> allInboxItems,
     required int inboxUnread,
     required bool loadingActive,
     required String loadingLabel,
@@ -347,6 +598,14 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _tabChips(inboxUnread),
+                    if (_inboxOnly) ...[
+                      const SizedBox(height: WingSpacing.xs),
+                      _inboxToolbar(
+                        context,
+                        allInboxItems: allInboxItems,
+                        inboxUnread: inboxUnread,
+                      ),
+                    ],
                     const SizedBox(height: WingSpacing.sm),
                     viewportSelection(
                       TextField(
@@ -423,12 +682,21 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
                     children: [
                       if (_session.catalog.error case final error?)
                         _errorBanner(error),
+                      if (_inboxOnly && _inboxActionError != null)
+                        _errorBanner(_inboxActionError!),
                       if (visibleItems.isEmpty &&
                           _session.contentAvailable &&
                           _session.catalog.error == null)
                         _emptyState(filtered: hasFilter),
-                      for (final item in visibleItems)
-                        cardBuilder(item, visibleItems),
+                      if (_inboxOnly)
+                        ..._buildInboxEntries(
+                          context,
+                          displayed: visibleItems,
+                          cardBuilder: cardBuilder,
+                        )
+                      else
+                        for (final item in visibleItems)
+                          cardBuilder(item, visibleItems),
                     ],
                   ),
                 ),
@@ -458,15 +726,25 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
         ? const <WorkspaceRecentItem>[]
         : rawAllItems;
     final inboxItems = _session.inboxItems();
-    final items = _inboxOnly ? inboxItems : allItems;
+    final filteredInboxItems = _inboxUnreadOnly
+        ? List<WorkspaceRecentItem>.unmodifiable(
+            inboxItems.where((item) => item.unread),
+          )
+        : inboxItems;
+    final items = _inboxOnly ? filteredInboxItems : allItems;
     final inboxUnread = _session.inboxUnreadCount;
     final now = DateTime.now();
     final colors = controller.appPreferences.profileColorsFor(
       controller.connectionIdentity,
     );
     final loadingActive =
-        _session.contentLoading || _refreshing || awaitingInitial;
-    final loadingLabel = _refreshing
+        _session.contentLoading ||
+        _refreshing ||
+        _restoringInbox ||
+        awaitingInitial;
+    final loadingLabel = _restoringInbox
+        ? 'Restoring result'
+        : _refreshing
         ? 'Refreshing recent chats'
         : 'Loading recent chats';
     return ValueListenableBuilder(
@@ -476,42 +754,55 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
           WorkspaceRecentItem item,
           List<WorkspaceRecentItem> displayed, {
           required bool compactDesktop,
-        }) => RecentIdentityCard(
-          item: item,
-          bots: widget.bots.state.bots,
-          now: now,
-          profileChoice: choices
-              .profiles[item.chat?.key.workspace.profileName]
-              ?.displayChoice,
-          isDefault:
-              controller.discovery
-                  ?.named(item.chat?.key.workspace.profileName ?? '')
-                  ?.isDefault ==
-              true,
-          compactDesktop: compactDesktop,
-          selected:
-              compactDesktop &&
-              widget.selectedIdentity != null &&
-              (widget.selectedIdentity == item.conversation.key ||
-                  widget.selectedIdentity == item.identity),
-          onSecondaryTapDown: widget.onItemSecondaryTap == null
-              ? null
-              : (details) =>
-                    widget.onItemSecondaryTap!(item, details.globalPosition),
-          onTap: controller.switching || _opening
-              ? null
-              : () {
-                  if (item.group case final group?) {
-                    _openGroup(group);
-                  } else {
-                    widget.onOpen(item.chat!, displayed);
-                  }
-                },
-        );
+        }) {
+          final inbox = item.chat?.inbox;
+          final canArchive =
+              _inboxOnly &&
+              inbox != null &&
+              inbox.supportsArchive &&
+              !inbox.running;
+          final archiving =
+              item.chat != null && _archivingInbox.contains(item.chat!.key);
+          return RecentIdentityCard(
+            item: item,
+            bots: widget.bots.state.bots,
+            now: now,
+            profileChoice: choices
+                .profiles[item.chat?.key.workspace.profileName]
+                ?.displayChoice,
+            isDefault:
+                controller.discovery
+                    ?.named(item.chat?.key.workspace.profileName ?? '')
+                    ?.isDefault ==
+                true,
+            compactDesktop: compactDesktop,
+            selected:
+                compactDesktop &&
+                widget.selectedIdentity != null &&
+                (widget.selectedIdentity == item.conversation.key ||
+                    widget.selectedIdentity == item.identity),
+            onSecondaryTapDown: widget.onItemSecondaryTap == null
+                ? null
+                : (details) =>
+                      widget.onItemSecondaryTap!(item, details.globalPosition),
+            onArchive: canArchive ? () => _archiveInboxItem(item) : null,
+            archiving: archiving,
+            onTap: controller.switching || _opening
+                ? null
+                : () {
+                    if (item.group case final group?) {
+                      _openGroup(group);
+                    } else {
+                      widget.onOpen(item.chat!, displayed);
+                    }
+                  },
+          );
+        }
         if (widget.desktopSplit) {
           return _buildDesktopSplit(
             context,
             items: items,
+            allInboxItems: inboxItems,
             inboxUnread: inboxUnread,
             loadingActive: loadingActive,
             loadingLabel: loadingLabel,
@@ -531,16 +822,39 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
               children: [
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: _tabChips(inboxUnread),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _tabChips(inboxUnread),
+                      if (_inboxOnly) ...[
+                        const SizedBox(height: WingSpacing.xs),
+                        _inboxToolbar(
+                          context,
+                          allInboxItems: inboxItems,
+                          inboxUnread: inboxUnread,
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
                 if (_session.catalog.error case final error?)
                   _errorBanner(error),
+                if (_inboxOnly && _inboxActionError != null)
+                  _errorBanner(_inboxActionError!),
                 if (items.isEmpty &&
                     _session.contentAvailable &&
                     _session.catalog.error == null)
                   _emptyState(filtered: false),
-                for (final item in items)
-                  buildCard(item, items, compactDesktop: false),
+                if (_inboxOnly)
+                  ..._buildInboxEntries(
+                    context,
+                    displayed: items,
+                    cardBuilder: (item, displayed) =>
+                        buildCard(item, displayed, compactDesktop: false),
+                  )
+                else
+                  for (final item in items)
+                    buildCard(item, items, compactDesktop: false),
               ],
             ),
           ),

@@ -306,5 +306,60 @@ void main() {
       // The parent retires the accepted request; this panel waits for that update.
       await tester.pumpWidget(const SizedBox.shrink());
     });
+
+    testWidgets(
+      'throttles clarify activity reports to at most once per 5 seconds per request',
+      (tester) async {
+        var now = const Duration(seconds: 10);
+        var reports = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: GatewayClarifyDialog(
+                monotonicNow: () => now,
+                onActivity: () => reports++,
+                requests: [
+                  GatewayClarifyRequest.fromEventData({
+                    'request_id': 'clarify-act-1',
+                    'question': 'Choose an option',
+                    'choices': ['Alpha', 'Beta'],
+                  })!,
+                ],
+                onSkip: () async {},
+                onRespond: (_) async {},
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.byKey(const Key('clarify-choice-0')));
+        await tester.pump();
+        expect(reports, 1);
+
+        // Rapid edits within 5s are throttled.
+        now = const Duration(seconds: 12);
+        await tester.enterText(
+          find.byKey(const Key('clarify-other-field')),
+          'First draft',
+        );
+        await tester.pump();
+        now = const Duration(seconds: 14, milliseconds: 900);
+        await tester.enterText(
+          find.byKey(const Key('clarify-other-field')),
+          'First draft extended',
+        );
+        await tester.pump();
+        expect(reports, 1);
+
+        // After 5s, the next edit reports activity again.
+        now = const Duration(seconds: 15);
+        await tester.enterText(
+          find.byKey(const Key('clarify-other-field')),
+          'First draft extended more',
+        );
+        await tester.pump();
+        expect(reports, 2);
+      },
+    );
   });
 }

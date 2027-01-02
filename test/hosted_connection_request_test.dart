@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher_platform_interface/link.dart';
@@ -6,6 +7,7 @@ import 'package:url_launcher_platform_interface/url_launcher_platform_interface.
 import 'package:wing/core/screens/administration/admin_hosted_connector_accounts_page.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/bots_session.dart';
+import 'package:wing/core/services/oauth_loopback.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/services/ws_client.dart';
@@ -625,6 +627,326 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byTooltip('Close connection request'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test(
+    'in-chat MCP initiated target with null connect_url mints phone loopback via connection.sign_in and relays callback',
+    () async {
+      final request = connectionRequest(
+        id: 'mcp-oauth-op',
+        targets: [
+          {
+            'name': 'linear',
+            'kind': 'mcp',
+            'action': 'connect',
+            'state': 'initiated',
+          },
+        ],
+      );
+      final fixture = ConnectionRequestFixture()
+        ..pending = request
+        ..status = {
+          ...request,
+          'seq': 1,
+          'settled': true,
+          'targets': [
+            {
+              'name': 'linear',
+              'kind': 'mcp',
+              'action': 'connect',
+              'state': 'connected',
+              'tool_count': 4,
+            },
+          ],
+        };
+      Uri? boundRedirect;
+      Future<bool> Function(Uri)? boundReceiver;
+      var listenerClosed = 0;
+      fixture.signInHandler = (params) async {
+        final redirect = params['client_redirect_uri'] as String;
+        return {
+          'connect_url':
+              'https://auth.linear.example/authorize?state=st-42&redirect_uri=${Uri.encodeQueryComponent(redirect)}',
+          'flow_id': 'flow-linear-1',
+        };
+      };
+      final (controller, preferences) = await connectionRequestController(
+        fixture,
+        bindOAuthLoopback: (redirect, receive) async {
+          boundRedirect = redirect;
+          boundReceiver = receive;
+          return OAuthLoopback(
+            close: () async {
+              listenerClosed++;
+            },
+          );
+        },
+      );
+      addTearDown(() {
+        controller.dispose();
+        preferences.dispose();
+      });
+
+      final chat = controller.current!.chat!;
+      final op = chat.connectionOperation!;
+      final target = op.targets.single;
+      expect(target.connectUrl, isNull);
+      expect(target.step, HostedConnectionStep.signIn);
+      expect(target.needsAuthorization, isTrue);
+
+      final opened = <Uri>[];
+      final didOpen = await controller.authorizeConnectionTarget(
+        chat,
+        op,
+        target,
+        openUrl: (uri) async {
+          opened.add(uri);
+          return true;
+        },
+      );
+      expect(didOpen, isTrue);
+      expect(boundRedirect, isNotNull);
+      expect(OAuthLoopback.isPhoneLoopback(boundRedirect), isTrue);
+      expect(opened.single.host, 'auth.linear.example');
+
+      final signInCall = fixture.connectionCalls.firstWhere(
+        (call) => call.$1 == 'connection.sign_in',
+      );
+      expect(signInCall.$2['op_id'], 'mcp-oauth-op');
+      expect(signInCall.$2['name'], 'linear');
+      expect(signInCall.$2['client_redirect_uri'], boundRedirect.toString());
+
+      // Reject mismatched state before relaying.
+      expect(
+        await boundReceiver!(
+          boundRedirect!.replace(
+            queryParameters: {'code': 'abc', 'state': 'wrong'},
+          ),
+        ),
+        isFalse,
+      );
+
+      // Valid callback relays via mcp.servers.oauth.callback with flow_id as session_id.
+      expect(
+        await boundReceiver!(
+          boundRedirect!.replace(
+            queryParameters: {'code': 'auth-code-9', 'state': 'st-42'},
+          ),
+        ),
+        isTrue,
+      );
+      final cbCall = fixture.connectionCalls.firstWhere(
+        (call) => call.$1 == 'mcp.servers.oauth.callback',
+      );
+      expect(cbCall.$2['name'], 'linear');
+      expect(cbCall.$2['session_id'], 'flow-linear-1');
+      expect(cbCall.$2['code'], 'auth-code-9');
+      expect(cbCall.$2['state'], 'st-42');
+      expect(listenerClosed, 1);
+    },
+  );
+
+  test(
+    'in-chat MCP connection.sign_in handles null connect_url refresh, refusals, and -32601 fallback',
+    () async {
+      final request = connectionRequest(
+        id: 'mcp-edge-op',
+        targets: [
+          {
+            'name': 'notion',
+            'kind': 'mcp',
+            'action': 'connect',
+            'state': 'initiated',
+            'connect_url': 'https://fallback.example/oauth',
+          },
+        ],
+      );
+      var closedCount = 0;
+      final fixture = ConnectionRequestFixture()
+        ..pending = request
+        ..status = {...request, 'seq': 1, 'settled': false};
+      final (controller, preferences) = await connectionRequestController(
+        fixture,
+        bindOAuthLoopback: (_, _) async => OAuthLoopback(
+          close: () async {
+            closedCount++;
+          },
+        ),
+      );
+      addTearDown(() {
+        controller.dispose();
+        preferences.dispose();
+      });
+
+      final chat = controller.current!.chat!;
+      final op = chat.connectionOperation!;
+      final target = op.targets.single;
+
+      // 1) connect_url: null refreshes status and closes listener.
+      fixture.signInHandler = (_) async => {
+        'connect_url': null,
+        'flow_id': null,
+      };
+      final openedNull = <Uri>[];
+      expect(
+        await controller.authorizeConnectionTarget(
+          chat,
+          op,
+          target,
+          openUrl: (uri) async {
+            openedNull.add(uri);
+            return true;
+          },
+        ),
+        isFalse,
+      );
+      expect(openedNull, isEmpty);
+      expect(closedCount, 1);
+      expect(
+        fixture.connectionCalls.any(
+          (call) => call.$1 == 'connectors.operation.status',
+        ),
+        isTrue,
+      );
+
+      // 2) NO_PUBLIC_ADDRESS surfaces typed ConnectionSignInFailure.
+      fixture.signInHandler = (_) async => throw JsonRpcError(
+        'connection.sign_in',
+        'No public address',
+        reason: 'NO_PUBLIC_ADDRESS',
+      );
+      await expectLater(
+        controller.authorizeConnectionTarget(
+          chat,
+          chat.connectionOperation!,
+          chat.connectionOperation!.targets.single,
+          openUrl: (_) async => true,
+        ),
+        throwsA(isA<ConnectionSignInFailure>()),
+      );
+      expect(closedCount, 2);
+
+      // 3) REISSUE_REFUSED surfaces typed ConnectionSignInFailure.
+      fixture.signInHandler = (_) async => throw JsonRpcError(
+        'connection.sign_in',
+        'Refused',
+        reason: 'REISSUE_REFUSED',
+      );
+      await expectLater(
+        controller.authorizeConnectionTarget(
+          chat,
+          chat.connectionOperation!,
+          chat.connectionOperation!.targets.single,
+          openUrl: (_) async => true,
+        ),
+        throwsA(isA<ConnectionSignInFailure>()),
+      );
+      expect(closedCount, 3);
+
+      // 4) Older gateway (-32601) falls back to target.connectUrl.
+      fixture.signInHandler = null;
+      final fallbackOpened = <Uri>[];
+      expect(
+        await controller.authorizeConnectionTarget(
+          chat,
+          chat.connectionOperation!,
+          chat.connectionOperation!.targets.single,
+          openUrl: (uri) async {
+            fallbackOpened.add(uri);
+            return true;
+          },
+        ),
+        isTrue,
+      );
+      expect(fallbackOpened.single.toString(), 'https://fallback.example/oauth');
+      expect(closedCount, 4);
+    },
+  );
+
+  test(
+    'real OAuthLoopback writes 200 HTML response before closing when closed inside receive, and chat departure closes bound listener',
+    () async {
+      late OAuthLoopback realLoopback;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final port = server.port;
+      await server.close(force: true);
+      final redirect = Uri.parse('http://127.0.0.1:$port/callback');
+      realLoopback = await OAuthLoopback.bind(redirect, (uri) async {
+        // Closing inside receive must NOT sever the active HTTP response.
+        unawaited(realLoopback.close());
+        return uri.queryParameters['code'] == 'ok';
+      });
+      addTearDown(() => realLoopback.close());
+
+      final previousOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      late final int statusCode;
+      late final String body;
+      try {
+        final client = HttpClient();
+        try {
+          final req = await client.getUrl(
+            redirect.replace(queryParameters: {'code': 'ok', 'state': 's1'}),
+          );
+          final resp = await req.close();
+          statusCode = resp.statusCode;
+          body = await resp.transform(const SystemEncoding().decoder).join();
+        } finally {
+          client.close(force: true);
+        }
+      } finally {
+        HttpOverrides.global = previousOverrides;
+      }
+      expect(statusCode, 200);
+      expect(body, contains('Authorization received'));
+
+      // Chat departure closes an active in-chat OAuth listener immediately.
+      final request = connectionRequest(
+        id: 'mcp-depart-op',
+        targets: [
+          {
+            'name': 'linear',
+            'kind': 'mcp',
+            'action': 'connect',
+            'state': 'initiated',
+          },
+        ],
+      );
+      var departedClosed = 0;
+      final fixture = ConnectionRequestFixture()
+        ..pending = request
+        ..status = {...request, 'settled': false}
+        ..signInHandler = (params) async {
+          final uri = params['client_redirect_uri'] as String;
+          return {
+            'connect_url':
+                'https://auth.linear.example/oauth?state=s2&redirect_uri=${Uri.encodeQueryComponent(uri)}',
+            'flow_id': 'flow-depart-1',
+          };
+        };
+      final (controller, preferences) = await connectionRequestController(
+        fixture,
+        bindOAuthLoopback: (_, _) async => OAuthLoopback(
+          close: () async {
+            departedClosed++;
+          },
+        ),
+      );
+      addTearDown(() {
+        controller.dispose();
+        preferences.dispose();
+      });
+      final chat = controller.current!.chat!;
+      await controller.authorizeConnectionTarget(
+        chat,
+        chat.connectionOperation!,
+        chat.connectionOperation!.targets.single,
+        openUrl: (_) async => true,
+      );
+      expect(departedClosed, 0);
+      controller.showList();
+      expect(departedClosed, 1);
     },
   );
 }

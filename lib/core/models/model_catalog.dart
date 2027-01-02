@@ -149,6 +149,13 @@ class ModelCatalog {
               if (entry.key is String && entry.value is String)
                 entry.key as String: entry.value as String,
         }),
+        unreachable: row['unreachable'] == true,
+        selectionWarnings: Map.unmodifiable({
+          if (row['selection_warnings'] case final Map warnings)
+            for (final entry in warnings.entries)
+              if (entry.key is String && _text(entry.value) != null)
+                entry.key as String: _text(entry.value)!,
+        }),
       );
       providers.add(provider);
       final pricing = row['pricing'];

@@ -102,15 +102,49 @@ class McpOAuth extends ChangeNotifier {
 
   /// Stable per connector: repeated login must not change a DCR callback port.
   /// Explicit provider-approved redirect_uri settings take precedence.
-  Uri get defaultCallback {
+  static Uri stableLoopbackCallback({
+    required String connectionId,
+    required String profileName,
+    required String name,
+  }) {
     var hash = 2166136261;
-    for (final unit
-        in '${_administration.server.connectionId}/${_administration.name}/$name'
-            .codeUnits) {
+    for (final unit in '$connectionId/$profileName/$name'.codeUnits) {
       hash = ((hash ^ unit) * 16777619) & 0xffffffff;
     }
     return Uri.parse('http://127.0.0.1:${20000 + hash % 40000}/callback');
   }
+
+  /// Validates a phone-loopback OAuth callback URL before relaying it to Hermes.
+  static bool isValidLoopbackCallbackUri(
+    Uri? uri, {
+    required Uri? expectedCallback,
+    required String? expectedState,
+  }) {
+    final values = uri?.queryParametersAll;
+    return uri != null &&
+        expectedCallback != null &&
+        uri.scheme == expectedCallback.scheme &&
+        uri.host == expectedCallback.host &&
+        uri.port == expectedCallback.port &&
+        uri.path == expectedCallback.path &&
+        uri.userInfo.isEmpty &&
+        !uri.hasFragment &&
+        values != null &&
+        ['code', 'state', 'error', 'iss'].every(
+          (key) => !values.containsKey(key) || values[key]!.length == 1,
+        ) &&
+        expectedState != null &&
+        expectedState.isNotEmpty &&
+        uri.queryParameters['state'] == expectedState &&
+        ((uri.queryParameters['code'] ?? '').isNotEmpty !=
+            (uri.queryParameters['error'] ?? '').isNotEmpty);
+  }
+
+  Uri get defaultCallback => stableLoopbackCallback(
+    connectionId: _administration.server.connectionId,
+    profileName: _administration.name,
+    name: name,
+  );
 
   int _notificationDepth = 0;
   void _changed() {
@@ -351,30 +385,17 @@ class McpOAuth extends ChangeNotifier {
   Future<bool> submitCallback(String input) async {
     if (!pending || _busy || _callbackAccepted || _disposed) return false;
     final uri = Uri.tryParse(input.trim());
-    final target = _callbackUri;
-    final values = uri?.queryParametersAll;
-    final valid =
-        uri != null &&
-        target != null &&
-        uri.scheme == target.scheme &&
-        uri.host == target.host &&
-        uri.port == target.port &&
-        uri.path == target.path &&
-        uri.userInfo.isEmpty &&
-        !uri.hasFragment &&
-        values != null &&
-        ['code', 'state', 'error', 'iss'].every(
-          (key) => !values.containsKey(key) || values[key]!.length == 1,
-        ) &&
-        uri.queryParameters['state'] == _state &&
-        _state != null &&
-        ((uri.queryParameters['code'] ?? '').isNotEmpty !=
-            (uri.queryParameters['error'] ?? '').isNotEmpty);
+    final valid = isValidLoopbackCallbackUri(
+      uri,
+      expectedCallback: _callbackUri,
+      expectedState: _state,
+    );
     if (!valid) {
       _error = 'Paste the complete callback URL from this sign-in attempt.';
       _changed();
       return false;
     }
+    final callbackUri = uri!;
     _busy = true;
     _submitting = true;
     _error = null;
@@ -384,8 +405,8 @@ class McpOAuth extends ChangeNotifier {
       await _request('callback', {
         'session_id': _sessionId,
         for (final key in ['code', 'state', 'error', 'iss'])
-          if (uri.queryParameters.containsKey(key))
-            key: uri.queryParameters[key],
+          if (callbackUri.queryParameters.containsKey(key))
+            key: callbackUri.queryParameters[key],
       });
       _callbackAccepted = true;
       return true;

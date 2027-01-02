@@ -72,11 +72,57 @@ enum GatewayApprovalKind {
   network('network'),
   schedule('schedule'),
   scheduleEdit('schedule_edit'),
+  spend('spend'),
   invalid('invalid');
 
   final String wireValue;
 
   const GatewayApprovalKind(this.wireValue);
+}
+
+/// One field-level before/after diff row on a `schedule_edit` approval card.
+/// Wire shape: `[field, oldValue?, newValue?]`.
+final class GatewayApprovalEditChange {
+  const GatewayApprovalEditChange({
+    required this.field,
+    this.before,
+    this.after,
+  });
+
+  final String field;
+  final String? before;
+  final String? after;
+
+  static GatewayApprovalEditChange? fromJson(Object? raw) {
+    if (raw is! List || raw.isEmpty) return null;
+    final rawField = raw[0];
+    if (rawField is! String || rawField.trim().isEmpty) return null;
+    String? opt(int index) {
+      if (index >= raw.length) return null;
+      final value = raw[index];
+      if (value is! String) return null;
+      final trimmed = value.trim();
+      return trimmed.isEmpty ? null : trimmed;
+    }
+
+    return GatewayApprovalEditChange(
+      field: rawField.trim(),
+      before: opt(1),
+      after: opt(2),
+    );
+  }
+
+  List<String?> toJson() => [field, before, after];
+
+  @override
+  bool operator ==(Object other) =>
+      other is GatewayApprovalEditChange &&
+      field == other.field &&
+      before == other.before &&
+      after == other.after;
+
+  @override
+  int get hashCode => Object.hash(field, before, after);
 }
 
 enum GatewayApprovalAccess { read, readWrite, invalid }
@@ -407,6 +453,7 @@ final class ApprovalFileDiff {
 class GatewayApprovalRequest {
   final String command;
   final String description;
+  final String? customTitle;
   final bool allowPermanent;
   final bool smartDenied;
   final List<GatewayApprovalChoice> choices;
@@ -415,6 +462,7 @@ class GatewayApprovalRequest {
   final GatewayApprovalAccess? access;
   final List<GatewayApprovalJob> jobs;
   final Map<String, dynamic>? edit;
+  final List<GatewayApprovalEditChange> editChanges;
   final String? why;
   final String? patternKey;
   final String? runsOn;
@@ -426,6 +474,7 @@ class GatewayApprovalRequest {
   GatewayApprovalRequest._({
     required this.command,
     required this.description,
+    this.customTitle,
     required this.allowPermanent,
     required this.smartDenied,
     required Iterable<GatewayApprovalChoice> choices,
@@ -437,6 +486,7 @@ class GatewayApprovalRequest {
     this.access,
     Iterable<GatewayApprovalJob> jobs = const [],
     this.edit,
+    Iterable<GatewayApprovalEditChange> editChanges = const [],
     this.why,
     this.patternKey,
     this.runsOn,
@@ -445,14 +495,17 @@ class GatewayApprovalRequest {
     this.ruleProposal,
     this.fileDiff,
   }) : choices = List.unmodifiable(choices),
-       jobs = List.unmodifiable(jobs);
+       jobs = List.unmodifiable(jobs),
+       editChanges = List.unmodifiable(editChanges);
 
   bool get isSandbox =>
       kind == GatewayApprovalKind.access || kind == GatewayApprovalKind.network;
   bool get isSchedule =>
       kind == GatewayApprovalKind.schedule ||
       kind == GatewayApprovalKind.scheduleEdit;
+  bool get isSpend => kind == GatewayApprovalKind.spend;
   bool get hasJobs => jobs.isNotEmpty;
+  bool get hasEditChanges => editChanges.isNotEmpty;
   bool get hasNonLocalRunsOn =>
       runsOn != null && runsOn!.isNotEmpty && runsOn != 'local';
   bool get supportsCommandAudit =>
@@ -466,12 +519,18 @@ class GatewayApprovalRequest {
       '${boundary?.network.policy ?? ''}';
   bool sameRequestAs(GatewayApprovalRequest other) =>
       kind == other.kind &&
+      customTitle == other.customTitle &&
       command == other.command &&
       description == other.description &&
       path == other.path &&
       host == other.host &&
       access == other.access &&
       runsOn == other.runsOn &&
+      editChanges.length == other.editChanges.length &&
+      [
+        for (var i = 0; i < editChanges.length; i++)
+          editChanges[i] == other.editChanges[i],
+      ].every((eq) => eq) &&
       choices.length == other.choices.length &&
       [for (var i = 0; i < choices.length; i++) choices[i] == other.choices[i]]
           .every((eq) => eq);
@@ -491,6 +550,7 @@ class GatewayApprovalRequest {
     GatewayApprovalKind.command => true,
     GatewayApprovalKind.schedule => true,
     GatewayApprovalKind.scheduleEdit => true,
+    GatewayApprovalKind.spend => true,
     GatewayApprovalKind.access =>
       path != null &&
           path!.trim().isNotEmpty &&
@@ -498,20 +558,25 @@ class GatewayApprovalRequest {
     GatewayApprovalKind.network => host != null && host!.trim().isNotEmpty,
     GatewayApprovalKind.invalid => false,
   };
-  String get title => switch (kind) {
-    GatewayApprovalKind.command => 'Review command',
-    GatewayApprovalKind.access => 'Review folder access',
-    GatewayApprovalKind.network => 'Review website access',
-    GatewayApprovalKind.schedule =>
-      jobs.length > 1 ? 'Schedule these routines?' : 'Schedule this routine?',
-    GatewayApprovalKind.scheduleEdit => 'Change this routine?',
-    GatewayApprovalKind.invalid => 'Invalid approval request',
-  };
+  String get title =>
+      customTitle ??
+      switch (kind) {
+        GatewayApprovalKind.command => 'Review command',
+        GatewayApprovalKind.access => 'Review folder access',
+        GatewayApprovalKind.network => 'Review website access',
+        GatewayApprovalKind.schedule =>
+          jobs.length > 1 ? 'Schedule these routines?' : 'Schedule this routine?',
+        GatewayApprovalKind.scheduleEdit => 'Change this routine?',
+        GatewayApprovalKind.spend => 'Approve paid action?',
+        GatewayApprovalKind.invalid => 'Invalid approval request',
+      };
   String get subject => switch (kind) {
     GatewayApprovalKind.access => path ?? '',
     GatewayApprovalKind.network => host ?? '',
     GatewayApprovalKind.schedule || GatewayApprovalKind.scheduleEdit =>
       description.trim().isNotEmpty ? description.trim() : command,
+    GatewayApprovalKind.spend =>
+      command.trim().isNotEmpty ? command.trim() : description.trim(),
     _ => command,
   };
   String get displaySubject => isSandbox ? displayName(subject) : subject;
@@ -526,6 +591,16 @@ class GatewayApprovalRequest {
       ? '$title\n$displaySubject${accessLabel == null ? '' : ' · $accessLabel'}'
       : isSchedule
       ? '$title\n${subject.isNotEmpty ? subject : description}'
+      : isSpend
+      ? [
+          title,
+          [
+            if (subject.isNotEmpty) subject,
+            if (description.trim().isNotEmpty &&
+                description.trim() != subject)
+              description.trim(),
+          ].join(' · '),
+        ].where((line) => line.isNotEmpty).join('\n')
       : command;
   String choiceLabel(GatewayApprovalChoice choice) => switch (choice) {
     GatewayApprovalChoice.once =>
@@ -550,6 +625,8 @@ class GatewayApprovalRequest {
           ? scopeDescription
           : isSchedule
           ? 'Allow this routine change once.'
+          : isSpend
+          ? 'Approve this paid action once.'
           : 'Allow this request once.',
     GatewayApprovalChoice.session =>
       isSchedule
@@ -566,6 +643,8 @@ class GatewayApprovalRequest {
           ? 'Reject this access request.'
           : isSchedule
           ? 'Reject this routine request.'
+          : isSpend
+          ? 'Reject this paid action.'
           : 'Reject this request. The command will not run.',
   };
 
@@ -604,6 +683,7 @@ class GatewayApprovalRequest {
   Map<String, dynamic> get subjectFields => {
     'kind': kind.wireValue,
     'approval_kind': kind.wireValue,
+    if (customTitle != null) 'title': customTitle,
     'path': path,
     'host': host,
     'label': label,
@@ -616,6 +696,9 @@ class GatewayApprovalRequest {
     },
     'jobs': jobs.isEmpty ? null : [for (final job in jobs) job.toJson()],
     'edit': edit,
+    'edit_changes': editChanges.isEmpty
+        ? null
+        : [for (final change in editChanges) change.toJson()],
     'why': why,
     'pattern_key': patternKey,
     'runs_on': runsOn,
@@ -635,11 +718,15 @@ class GatewayApprovalRequest {
       'network' => GatewayApprovalKind.network,
       'schedule' => GatewayApprovalKind.schedule,
       'schedule_edit' => GatewayApprovalKind.scheduleEdit,
+      'spend' => GatewayApprovalKind.spend,
       _ => GatewayApprovalKind.invalid,
     };
     final smartDenied = data['smart_denied'] == true;
-    final allowSession = data['allow_session'] != false && !smartDenied;
+    final isOnceOnly = kind == GatewayApprovalKind.spend;
+    final allowSession =
+        !isOnceOnly && data['allow_session'] != false && !smartDenied;
     final allowPermanent =
+        !isOnceOnly &&
         data['allow_permanent'] != false &&
         !smartDenied &&
         (kind == GatewayApprovalKind.access ||
@@ -652,6 +739,7 @@ class GatewayApprovalRequest {
       return raw == null || raw.isEmpty ? null : raw;
     }
 
+    final customTitle = trimmedString('title');
     final jobs = <GatewayApprovalJob>[];
     if (data['jobs'] is List) {
       for (final rawJob in data['jobs'] as List) {
@@ -664,6 +752,13 @@ class GatewayApprovalRequest {
             Map<String, dynamic>.from(data['edit'] as Map),
           )
         : null;
+    final editChanges = <GatewayApprovalEditChange>[];
+    if (data['edit_changes'] is List) {
+      for (final rawChange in data['edit_changes'] as List) {
+        final change = GatewayApprovalEditChange.fromJson(rawChange);
+        if (change != null) editChanges.add(change);
+      }
+    }
     final why = trimmedString('why');
     final patternKey = trimmedString('pattern_key');
     final runsOn = trimmedString('runs_on');
@@ -677,6 +772,7 @@ class GatewayApprovalRequest {
     );
     final request = GatewayApprovalRequest._(
       kind: kind,
+      customTitle: customTitle,
       command: string('command') ?? '',
       description: string('description') ?? '',
       path: string('path'),
@@ -691,6 +787,7 @@ class GatewayApprovalRequest {
       },
       jobs: jobs,
       edit: edit,
+      editChanges: editChanges,
       why: why,
       patternKey: patternKey,
       runsOn: runsOn,
@@ -719,6 +816,7 @@ class GatewayApprovalRequest {
     }
     return GatewayApprovalRequest._(
       kind: kind,
+      customTitle: customTitle,
       command: request.command,
       description: request.description,
       path: request.path,
@@ -728,6 +826,7 @@ class GatewayApprovalRequest {
       access: request.access,
       jobs: jobs,
       edit: edit,
+      editChanges: editChanges,
       why: why,
       patternKey: patternKey,
       runsOn: runsOn,

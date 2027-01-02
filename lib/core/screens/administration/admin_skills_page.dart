@@ -316,6 +316,35 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
     }
   }
 
+  Future<void> _updateSingleDetail(InstalledSkill current) =>
+      _runConfirmedSkillOperation(
+        context: context,
+        isMounted: () => mounted,
+        session: _session,
+        operation: _operation,
+        confirm: () => adminConfirm(
+          context,
+          'Update ${current.name}?',
+          'Hermes will update ${current.name} in ${_session.profileName}.',
+          action: 'Update skill',
+          actionIcon: Icons.system_update_alt,
+          destructive: false,
+        ),
+        startTitle: 'Updating ${current.name}…',
+        startDetail: 'Starting skill update on Hermes',
+        startSemanticsLabel: 'Updating ${current.name}',
+        resultTitle: 'Update skill',
+        successTitle: 'Hub skill update finished',
+        successDetail: () => 'Skill inventory and update status refreshed.',
+        successSemanticsLabel: 'Hub skill update finished',
+        execute: ({required confirm, required showResult}) => _session.updateOne(
+          current.hubLockKey,
+          confirm: confirm,
+          showResult: showResult,
+          isCurrent: () => mounted,
+        ),
+      );
+
   Future<void> _uninstall() => _runConfirmedSkillOperation(
     context: context,
     isMounted: () => mounted,
@@ -396,6 +425,14 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
               onPressed: _session.canEdit(_route) ? _archive : null,
             ),
           ],
+          if (current.uninstallable && !current.isRevoked)
+            ActivityDetailAction(
+              label: 'Update Hub skill',
+              icon: Icons.system_update_alt,
+              onPressed: state.canMutate
+                  ? () => _updateSingleDetail(current)
+                  : null,
+            ),
           if (current.uninstallable)
             ActivityDetailAction(
               label: 'Uninstall Hub skill',
@@ -681,6 +718,33 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
     execute: ({required confirm, required showResult}) =>
         _session.update(confirm: confirm, showResult: showResult),
   );
+
+  Future<void> _updateOne(HubSkillUpdate update) => _runConfirmedSkillOperation(
+    context: context,
+    isMounted: () => mounted,
+    session: _session,
+    operation: _operation,
+    confirm: () => adminConfirm(
+      context,
+      'Update ${update.name}?',
+      'Hermes will update ${update.name} in ${_session.profileName}.',
+      action: 'Update skill',
+      actionIcon: Icons.system_update_alt,
+      destructive: false,
+    ),
+    startTitle: 'Updating ${update.name}…',
+    startDetail: 'Starting skill update on Hermes',
+    startSemanticsLabel: 'Updating ${update.name}',
+    resultTitle: 'Update skill',
+    successTitle: 'Hub skill update finished',
+    successDetail: () => 'Catalog and update status refreshed.',
+    successSemanticsLabel: 'Hub skill update finished',
+    execute: ({required confirm, required showResult}) => _session.updateOne(
+      update.name,
+      confirm: confirm,
+      showResult: showResult,
+    ),
+  );
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _session,
@@ -778,10 +842,12 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
                             ? const AdminNotice('Updates not checked')
                             : updates.updates!.isEmpty
                             ? const AdminNotice('No Hub skill updates reported')
-                            : SizedBox(
-                                height: MediaQuery.textScalerOf(
-                                  context,
-                                ).scale(72),
+                            : ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxHeight: MediaQuery.textScalerOf(
+                                    context,
+                                  ).scale(160),
+                                ),
                                 child: Scrollbar(
                                   controller: _updateNamesScroll,
                                   thumbVisibility: true,
@@ -802,9 +868,34 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
                                         for (final update in updates.updates!)
                                           Padding(
                                             padding: const EdgeInsets.only(
-                                              top: 4,
+                                              top: 2,
                                             ),
-                                            child: Text(update.name),
+                                            child: Row(
+                                              children: [
+                                                Expanded(
+                                                  child: Text(update.name),
+                                                ),
+                                                StudioButtonPress(
+                                                  child: IconButton(
+                                                    key: ValueKey(
+                                                      'hub-update-one-${update.name}',
+                                                    ),
+                                                    tooltip:
+                                                        'Update ${update.name}',
+                                                    visualDensity:
+                                                        VisualDensity.compact,
+                                                    onPressed: state.canMutate
+                                                        ? () =>
+                                                              _updateOne(update)
+                                                        : null,
+                                                    icon: const Icon(
+                                                      Icons.system_update_alt,
+                                                      size: 18,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
                                       ],
                                     ),

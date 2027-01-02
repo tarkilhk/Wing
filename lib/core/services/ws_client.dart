@@ -286,6 +286,7 @@ class WsClient {
           send('client.hello', {
             'capabilities': {
               'server_requests': true,
+              'control_refusal_generation': true,
               'client': _clientIdentity.wire,
             },
             'watermarks': {

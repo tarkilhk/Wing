@@ -79,4 +79,49 @@ void main() {
     expect(attempts, 2);
     expect(find.text('Review command'), findsNothing);
   });
+
+  testWidgets('spend approval notification review shows cost and approves once', (
+    tester,
+  ) async {
+    final changes = ChangeNotifier();
+    addTearDown(changes.dispose);
+    var submitted = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => NotificationApprovalReview(
+                request: GatewayApprovalRequest.fromEventData({
+                  'approval_kind': 'spend',
+                  'title': 'Start this paid video?',
+                  'command': 'veo-3 · 8s clip',
+                  'description': 'Price: \$1.20 · Balance: \$18.80',
+                  'choices': ['once', 'deny'],
+                }),
+                choice: 'once',
+                changes: changes,
+                offline: () => false,
+                pending: () => true,
+                submit: () async {
+                  submitted++;
+                },
+              ),
+            ),
+            child: const Text('Open spend'),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open spend'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start this paid video?'), findsOneWidget);
+    expect(find.text('Price: \$1.20 · Balance: \$18.80'), findsOneWidget);
+    expect(find.text('Approve this paid action once.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Allow once'));
+    await tester.pumpAndSettle();
+    expect(submitted, 1);
+  });
 }

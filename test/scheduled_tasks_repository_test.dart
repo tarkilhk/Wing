@@ -850,4 +850,34 @@ void main() {
       },
     );
   }
+
+  test(
+    'update, pause, resume, trigger, cancel, and delete pin exact_profile=true',
+    () async {
+      final f = ScheduledTasksFixture();
+      final repo = ScheduledTasksRepository(f.profile);
+      final baseline = await repo.get('morning');
+      await repo.update(
+        TaskEditIntent(baseline: baseline, values: {'name': 'Pinned morning'}),
+      );
+      await repo.action('morning', 'pause');
+      await repo.action('morning', 'resume');
+      await repo.action('morning', 'trigger');
+      await repo.cancel('morning');
+      await repo.delete('morning');
+
+      final writes = f.admin.requests
+          .where((r) => r.$1 != 'GET')
+          .toList(growable: false);
+      expect(writes, hasLength(6));
+      for (final req in writes) {
+        expect(
+          req.$3['exact_profile'],
+          'true',
+          reason: '${req.$1} ${req.$2} must pass exact_profile=true',
+        );
+        expect(req.$3['profile'], 'personal');
+      }
+    },
+  );
 }

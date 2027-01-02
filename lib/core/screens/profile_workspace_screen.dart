@@ -3723,6 +3723,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           requests: payload.questions,
           answeredIds: payload.answeredIds,
           lockedAnswers: payload.lockedAnswers,
+          onActivity: () => unawaited(
+            controller.reportClarifyActivity(chat, question.requestId),
+          ),
           onSkip: () => controller.skipClarification(chat, payload),
           onRespond: (answers) =>
               controller.clarifySet(chat, answers, expectedRequest: payload),
@@ -4485,19 +4488,13 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                       credentials: credentials,
                     ),
                 onAuthorize: (target) async {
-                  if (!controller.canContinueConnectionOperation(
-                        chat,
-                        operation,
-                      ) ||
-                      !target.needsAuthorization) {
-                    throw StateError('This connection request has changed.');
-                  }
-                  if (!await launchUrl(
-                    target.connectUrl!,
-                    mode: LaunchMode.externalApplication,
-                  )) {
-                    throw StateError('Authorization could not open.');
-                  }
+                  await controller.authorizeConnectionTarget(
+                    chat,
+                    operation,
+                    target,
+                    openUrl: (uri) =>
+                        launchUrl(uri, mode: LaunchMode.externalApplication),
+                  );
                 },
                 onOpenAccounts: () {
                   if (!controller.canContinueConnectionOperation(
@@ -4581,6 +4578,47 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 'question',
                 chat.runtime.pendingQuestion!.requestId,
                 _questionPanel(chat),
+              )
+            else if (!chat.readingInboxResult &&
+                chat.runtime.expiredClarificationNotice != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Container(
+                  key: const Key('clarify-expired-notice'),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    borderRadius: WingRadius.card,
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.timer_off_outlined,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          chat.runtime.expiredClarificationNotice!,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      StudioButtonPress(
+                        child: IconButton(
+                          key: const Key('clarify-expired-dismiss'),
+                          tooltip: 'Dismiss notice',
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () =>
+                              controller.dismissExpiredClarification(chat),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
           ],
         ),
@@ -4867,7 +4905,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           ),
         );
       },
-      reasoningEffort: chat.reasoningEffort ?? 'default',
+      reasoningEffort:
+          chat.reasoningEffort ?? observation?.configuredEffort ?? 'default',
       onPressed: enabled
           ? () => _run(() => _chooseIntelligence(chat, context))
           : null,
@@ -5501,6 +5540,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         initialReasoningEffort:
             chat.pendingIntelligence?.reasoningEffort ??
             chat.reasoningEffort ??
+            initial.configuredEffort ??
             'medium',
         initialFastMode: chat.fastMode!,
         defaultModel: options.defaultModel,

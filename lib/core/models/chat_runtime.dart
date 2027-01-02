@@ -149,6 +149,7 @@ class ChatRuntimeObservation {
     required this.decisionErrorRequestId,
     this.failure,
     this.diagnosticStatus,
+    this.expiredClarificationNotice,
     Iterable<ExpiredApprovalRule> expiredApprovalRules = const [],
   }) : activityEntries = List.unmodifiable(activityEntries),
        toolActivities = List.unmodifiable(toolActivities),
@@ -184,6 +185,9 @@ class ChatRuntimeObservation {
 
   /// Non-compression diagnostic status line from `status.update` (e.g. offline wait).
   final String? diagnosticStatus;
+
+  /// Notice shown when a pending clarify question timed out on the server.
+  final String? expiredClarificationNotice;
 
   /// Bounded list of recently expired approvals carrying a saveable rule proposal.
   final List<ExpiredApprovalRule> expiredApprovalRules;

@@ -60,6 +60,10 @@ class ModelChoice {
   String get label =>
       displayName?.trim().isNotEmpty == true ? displayName!.trim() : model;
 
+  String? get configuredEffort => controls?.configuredEffort;
+  bool get providerUnreachable => providerInfo?.unreachable == true;
+  String? get selectionWarning => providerInfo?.selectionWarnings[model];
+
   bool get _subscriptionBilled =>
       providerInfo?.planUsage?.subscriptionModelIds.contains(model) == true;
   bool get allowanceExempt =>

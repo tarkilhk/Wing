@@ -20,18 +20,29 @@ class ChatIntelligenceSelection {
   final String reasoningEffort;
   final ChatFastMode fastMode;
   final bool useProfileDefault;
+  final bool effortExplicitlyEdited;
 
-  /// Carry the staged reasoning level and constrain Fast to the new route.
+  /// Carry the staged reasoning level (or adopt [next]'s configured effort when
+  /// effort has not been explicitly edited) and constrain Fast to the new route.
   ChatIntelligenceSelection withChoice(ModelChoice next) =>
       ChatIntelligenceSelection(
         choice: next,
-        reasoningEffort: reasoningEffort,
+        reasoningEffort:
+            !effortExplicitlyEdited &&
+                next.controls?.configuredEffort != null &&
+                (next.controls?.reasoningChoices.contains(
+                      next.controls!.configuredEffort,
+                    ) ??
+                    true)
+            ? next.controls!.configuredEffort!
+            : reasoningEffort,
         fastMode: next.controls?.fast != true
             ? ChatFastMode.normal
             : fastMode == ChatFastMode.ultrafast &&
                   next.controls?.ultrafast != true
             ? ChatFastMode.fast
             : fastMode,
+        effortExplicitlyEdited: effortExplicitlyEdited,
       );
 
   const ChatIntelligenceSelection({
@@ -39,6 +50,7 @@ class ChatIntelligenceSelection {
     required this.reasoningEffort,
     required this.fastMode,
     this.useProfileDefault = false,
+    this.effortExplicitlyEdited = false,
   });
 }
 

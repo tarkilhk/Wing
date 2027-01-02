@@ -319,8 +319,16 @@ void main() {
   testWidgets(
     'AdminSkillPreview install and AdminSkillDetail uninstall show frame-0 StudioOperationBanner and auto-dismiss completion',
     (tester) async {
-      final installAction = skillHubActionName('install', 'qa/research');
-      final uninstallAction = skillHubActionName('uninstall', 'research');
+      final installAction = skillHubActionName(
+        'install',
+        'qa/research',
+        profile: 'personal',
+      );
+      final uninstallAction = skillHubActionName(
+        'uninstall',
+        'research',
+        profile: 'personal',
+      );
 
       // 1. AdminSkillPreview install
       final installFixture = AdministrationFixture();
@@ -1143,7 +1151,11 @@ void main() {
   testWidgets(
     'U22: AdminSkillPreview renders scan findings, disables Install on policy=block, requires StudioDialog confirmation on policy=ask, and handles 409 revoked',
     (tester) async {
-      final installAction = skillHubActionName('install', 'acme/deploy');
+      final installAction = skillHubActionName(
+        'install',
+        'acme/deploy',
+        profile: 'personal',
+      );
       Map<String, dynamic>? scanPayload;
       Object? scanError;
       Object? previewError;
@@ -1390,7 +1402,11 @@ void main() {
   test(
     'M7: install binds consent to reviewed scan across allow->ask escalation, changed findings, and preflight scan failure',
     () async {
-      final installAction = skillHubActionName('install', 'acme/deploy');
+      final installAction = skillHubActionName(
+        'install',
+        'acme/deploy',
+        profile: 'personal',
+      );
       Map<String, dynamic> currentScan = {
         'identifier': 'acme/deploy',
         'verdict': 'safe',
@@ -1573,6 +1589,174 @@ void main() {
       );
       expect(installCalls, 1);
       expect(showedResult, isTrue);
+    },
+  );
+
+  test(
+    'hub_name is sent on Hub uninstall when declared name differs from lock key and resolves collisions by lock key',
+    () async {
+      final fixture = AdministrationFixture();
+      addTearDown(fixture.server.close);
+      final uninstalledNames = <String>[];
+      var installed = [
+        {
+          'name': 'Pretty Weather',
+          'hub_name': 'weather-lock-key',
+          'description': 'Weather forecast',
+          'provenance': 'hub',
+          'path': '/skills/weather',
+          'locked': false,
+          'usage': 1,
+          'enabled': true,
+        },
+      ];
+      fixture.override = (method, path, query, body) async => switch (path) {
+        'profiles' => {
+          'profiles': [
+            {'name': 'personal'},
+          ],
+        },
+        'profiles/active' => {'current': 'personal', 'active': 'personal'},
+        'skills' => {'data': installed},
+        'skills/content' => {
+          'name': 'Pretty Weather',
+          'content': '# Weather',
+          'path': '/skills/weather/SKILL.md',
+        },
+        'skills/hub/uninstall' => () {
+          final key = body!['name'] as String;
+          uninstalledNames.add(key);
+          installed = const [];
+          return {
+            'ok': true,
+            'name': skillHubActionName('uninstall', key, profile: 'personal'),
+            'pid': 77,
+          };
+        }(),
+        _ => throw StateError('Unexpected $method $path'),
+      };
+
+      final session = ProfileSkillsSession.library(
+        fixture.server.profile('personal'),
+      );
+      addTearDown(session.dispose);
+      await session.refresh();
+      final skill = session.state.installed.single;
+      expect(skill.hubName, 'weather-lock-key');
+      expect(skill.hubLockKey, 'weather-lock-key');
+      final route = session.openSkill(skill);
+      await session.loadDetail(route);
+      expect(session.canUninstall(route), isTrue);
+
+      await session.uninstall(
+        route,
+        confirm: () async => true,
+        showResult: (_) async {},
+      );
+      expect(uninstalledNames, ['weather-lock-key']);
+      expect(session.state.error, isNull);
+    },
+  );
+
+  test(
+    'updateOne posts to skills/hub/update-one for one skill and fails closed on 404 without calling bulk update',
+    () async {
+      final fixture = AdministrationFixture();
+      addTearDown(fixture.server.close);
+      final singleUpdates = <String>[];
+      var bulkUpdates = 0;
+      var fail404 = false;
+      fixture.override = (method, path, query, body) async => switch (path) {
+        'profiles' => {
+          'profiles': [
+            {'name': 'personal'},
+          ],
+        },
+        'profiles/active' => {'current': 'personal', 'active': 'personal'},
+        'skills' => _library,
+        'skills/hub/official' => {'skills': const [], 'partial': false},
+        'skills/hub/updates' => {
+          'updates': [
+            {
+              'name': 'alpha-skill',
+              'identifier': 'official/alpha-skill',
+              'source': 'official',
+            },
+            {
+              'name': 'beta-skill',
+              'identifier': 'official/beta-skill',
+              'source': 'official',
+            },
+          ],
+        },
+        'skills/hub/update' => () {
+          bulkUpdates++;
+          return {'ok': true, 'name': 'skills-update', 'pid': 10};
+        }(),
+        'skills/hub/update-one' => () {
+          final name = body!['name'] as String;
+          singleUpdates.add(name);
+          if (fail404) {
+            throw const DashboardHttpException(
+              404,
+              'skills/hub/update-one',
+              responseDetail: 'Not Found',
+            );
+          }
+          return {
+            'ok': true,
+            'name': skillHubActionName('update', name, profile: 'personal'),
+            'pid': 88,
+          };
+        }(),
+        _ => throw StateError('Unexpected $method $path'),
+      };
+
+      final session = ProfileSkillsSession.hub(
+        fixture.server.profile('personal'),
+      );
+      addTearDown(session.dispose);
+      await session.refresh();
+      await session.checkUpdates();
+      expect(session.state.hubUpdates.updates, hasLength(2));
+
+      await session.updateOne(
+        'alpha-skill',
+        confirm: () async => true,
+        showResult: (_) async {},
+      );
+      expect(singleUpdates, ['alpha-skill']);
+      expect(bulkUpdates, 0);
+      expect(session.state.error, isNull);
+
+      fail404 = true;
+      await session.updateOne(
+        'beta-skill',
+        confirm: () async => true,
+        showResult: (_) async {},
+      );
+      expect(singleUpdates, ['alpha-skill', 'beta-skill']);
+      expect(bulkUpdates, 0);
+      expect(
+        session.state.error,
+        contains('does not support updating a single Hub skill'),
+      );
+
+      // Single-skill update also works from a library session (installed skill detail).
+      fail404 = false;
+      final librarySession = ProfileSkillsSession.library(
+        fixture.server.profile('personal'),
+      );
+      addTearDown(librarySession.dispose);
+      await librarySession.refresh();
+      await librarySession.updateOne(
+        'alpha-skill',
+        confirm: () async => true,
+        showResult: (_) async {},
+      );
+      expect(singleUpdates, ['alpha-skill', 'beta-skill', 'alpha-skill']);
+      expect(bulkUpdates, 0);
+      expect(librarySession.state.error, isNull);
     },
   );
 }
