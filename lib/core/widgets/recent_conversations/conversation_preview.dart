@@ -326,7 +326,7 @@ class _SavedGroupPageState extends State<_SavedGroupPage> {
             ? const Padding(
                 padding: EdgeInsets.symmetric(vertical: 24),
                 child: Text(
-                  'Start a discussion. Mention a bot to focus the reply, or ask the whole group.',
+                  'Start a discussion. Mention an agent to focus the reply, or ask the whole group.',
                 ),
               )
             : BotGroupMessage(

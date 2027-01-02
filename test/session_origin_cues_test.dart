@@ -63,7 +63,7 @@ void main() {
       ('subagent', Icons.account_tree_outlined, 'Source: Subagent'),
       ('tool', Icons.build_outlined, 'Source: Tool'),
       ('oneshot', Icons.build_outlined, 'Source: Tool'),
-      ('bot_room', Icons.groups_outlined, 'Source: Bot room'),
+      ('bot_room', Icons.groups_outlined, 'Source: Agent room'),
     ];
 
     for (final (source, expectedIcon, expectedLabel) in knownMappings) {

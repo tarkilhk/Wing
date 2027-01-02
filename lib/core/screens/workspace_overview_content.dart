@@ -154,7 +154,8 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
     }
     if (contains(item.chat?.project?.name) ||
         (item.chat?.inbox != null && 'hermes inbox'.contains(query)) ||
-        (item.group != null && 'bot group'.contains(query))) {
+        (item.group != null &&
+            ('agent group'.contains(query) || 'bot group'.contains(query)))) {
       return true;
     }
     if (contains(item.chat?.key.workspace.profileName) ||

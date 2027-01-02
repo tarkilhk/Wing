@@ -432,7 +432,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.byType(ProfileWorkspaceScreen), findsOneWidget);
-    expect(find.byTooltip('New chat'), findsOneWidget);
+    expect(find.byTooltip('Chat'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('workspace-new-chat')).hitTestable(),
       findsOneWidget,

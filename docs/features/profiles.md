@@ -12,7 +12,7 @@ Feature ID: `profiles`.
 
 ## How to get to it (user POV)
 
-Choose a profile from the workspace profile picker. Open Hermes administration or Bot settings to edit the captured profile; use the supported profile-management actions to create, duplicate or delete it.
+Choose a profile from the workspace profile picker. Open Hermes administration or Bot settings to edit the captured profile; use the supported profile-management actions to create, duplicate, delete, or install a curated profile from the Agents Marketplace catalog shortcut.
 
 ## Driving it with Wing harnesses
 

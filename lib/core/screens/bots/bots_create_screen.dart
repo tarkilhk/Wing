@@ -217,8 +217,8 @@ class _BotsCreateScreenState extends State<BotsCreateScreen> {
     final hint = draft.frozen && !draft.saving
         ? 'Retry with the same room details'
         : draft.memberCount < 2
-        ? 'Choose 2–6 bots'
-        : '${draft.memberCount} bots · ${draft.instance}';
+        ? 'Choose 2–6 agents'
+        : '${draft.memberCount} agents · ${draft.instance}';
     final name = viewportSelection(
       TextField(
         key: const ValueKey('group-name'),
@@ -426,7 +426,7 @@ class _BotsCreateScreenState extends State<BotsCreateScreen> {
                       liveRegion: true,
                       child: Text(
                         draft.editing
-                            ? '${draft.memberCount} bots'
+                            ? '${draft.memberCount} agents'
                             : '${draft.selected.length} of 6 selected',
                         style: theme.textTheme.bodySmall,
                       ),
@@ -450,11 +450,11 @@ class _BotsCreateScreenState extends State<BotsCreateScreen> {
                     ),
                 ] else if (draft.identity == null)
                   const Text(
-                    'Group chats are unavailable. Return to Bots and check that your Hermes instance is ready.',
+                    'Group chats are unavailable. Return to Agents and check that your Hermes instance is ready.',
                   )
                 else if (draft.bots.length < 2)
                   const Text(
-                    'This instance needs at least 2 bots. Return to Bots to create them, or choose another instance.',
+                    'This instance needs at least 2 agents. Return to Agents to create them, or choose another instance.',
                   ),
                 if (!draft.editing && draft.bots.isNotEmpty) ...[
                   if (draft.selected.isNotEmpty) ...[
@@ -472,7 +472,7 @@ class _BotsCreateScreenState extends State<BotsCreateScreen> {
                       controller: _search,
                       enabled: editable,
                       decoration: InputDecoration(
-                        hintText: 'Search bots',
+                        hintText: 'Search agents',
                         prefixIcon: const Icon(Icons.search),
                         suffixIcon: draft.query.isEmpty
                             ? null
@@ -500,8 +500,8 @@ class _BotsCreateScreenState extends State<BotsCreateScreen> {
                       child: Text(
                         draft.query.trim().isEmpty &&
                                 draft.selected.length == draft.bots.length
-                            ? 'All bots have been picked.'
-                            : 'No bots match your search.',
+                            ? 'All agents have been picked.'
+                            : 'No agents match your search.',
                       ),
                     )
                   else
@@ -678,7 +678,7 @@ class _BotsCreateScreenState extends State<BotsCreateScreen> {
           child: Scaffold(
             appBar: WingAppBar(
               context: context,
-              title: Text(widget.clone == null ? 'New bot' : 'Duplicate bot'),
+              title: Text(widget.clone == null ? 'New agent' : 'Duplicate agent'),
             ),
             bottomNavigationBar: SafeArea(
               top: false,
@@ -692,16 +692,16 @@ class _BotsCreateScreenState extends State<BotsCreateScreen> {
                 child: StudioFormActions(
                   onCancel: _busy ? null : () => Navigator.maybePop(context),
                   onConfirm: _busy || _identity == null ? null : _save,
-                  confirmLabel: 'Create bot',
+                  confirmLabel: 'Create agent',
                   busy: _busy,
-                  progressLabel: 'Creating bot',
+                  progressLabel: 'Creating agent',
                 ),
               ),
             ),
             body: StudioLoadingRegion(
               available: !_busy,
               busy: _busy,
-              label: 'Creating bot',
+              label: 'Creating agent',
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
@@ -712,7 +712,7 @@ class _BotsCreateScreenState extends State<BotsCreateScreen> {
                     ),
                   if (_identity == null)
                     const Text(
-                      'No instance is ready to create bots. Return to Bots and check your Hermes connection.',
+                      'No instance is ready to create agents. Return to Agents and check your Hermes connection.',
                     ),
                   if (widget.clone == null && _identity != null)
                     StudioSelect<String>(

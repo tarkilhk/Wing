@@ -201,7 +201,7 @@ class BotProfileEditSession extends ChangeNotifier {
     try {
       while (!_closed && dirty) {
         if (title.trim().isEmpty) {
-          _error = 'Give your bot a name.';
+          _error = 'Give your agent a name.';
           return;
         }
         final assetVersion = _assetVersion;

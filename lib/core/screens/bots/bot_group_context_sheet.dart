@@ -131,7 +131,7 @@ class _BotGroupContextSheetState extends State<BotGroupContextSheet> {
         if (_routing == 'lead') ...[
           const SizedBox(height: 16),
           StudioSelect<String>(
-            label: 'Lead bot',
+            label: 'Lead agent',
             value: _lead.isEmpty ? null : _lead,
             options: [
               for (final member in widget.session.group.members)

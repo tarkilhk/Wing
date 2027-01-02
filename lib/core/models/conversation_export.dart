@@ -366,7 +366,7 @@ ConversationExportDocument buildConversationExport({
                       senderHandle != senderName
                   ? '${scrub(senderName)} (@${scrub(senderHandle)})'
                   : scrub(senderName)
-            : 'Bot';
+            : 'Agent';
         items.add(
           _ExportItem.message(
             speaker: speaker,

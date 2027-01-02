@@ -656,7 +656,7 @@ final class BotGroupSelection {
         bots.length > 6 ||
         name.trim().isEmpty) {
       throw const BotGroupCreateRefused(
-        'Choose 2–6 available bots and name the group.',
+        'Choose 2–6 available agents and name the group.',
       );
     }
     final destinations = <String>{};
@@ -671,7 +671,7 @@ final class BotGroupSelection {
                 .toLowerCase(),
           )) {
         throw const BotGroupCreateRefused(
-          'A selected bot cannot join. Review the group’s members.',
+          'A selected agent cannot join. Review the group’s members.',
         );
       }
       var handle = 'bot_${bot.profile.name}';
@@ -1089,5 +1089,5 @@ class BotMetadataConflict implements Exception {
   const BotMetadataConflict();
   @override
   String toString() =>
-      'This bot changed in another client. Reload and review your changes before saving.';
+      'This agent changed in another client. Reload and review your changes before saving.';
 }

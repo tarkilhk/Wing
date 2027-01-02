@@ -1,3 +1,4 @@
+import '../models/navigation_menu_preferences.dart';
 import '../services/connection_access.dart';
 import 'drawer_versions.dart';
 import '../services/versions_controller.dart';
@@ -12,7 +13,8 @@ enum AppDestination {
   activity('Recents', Icons.history),
   library('Library', Icons.collections_bookmark_outlined),
   routines('Routines', Icons.event_repeat_outlined),
-  bots('Bots', Icons.smart_toy_outlined),
+  bots('Agents', Icons.smart_toy_outlined),
+  groups('Groups', Icons.groups_outlined),
   connections('Fleet', Icons.dns_outlined),
   settings('App settings', Icons.tune_outlined),
   administration('Hermes administration', Icons.manage_accounts_outlined),
@@ -35,6 +37,7 @@ class AppDrawer extends StatelessWidget {
     this.connectionStatus,
     this.hasConnection = true,
     this.badges = const {},
+    this.menuConfig,
   });
 
   final AppDestination selected;
@@ -44,11 +47,25 @@ class AppDrawer extends StatelessWidget {
   final ServerConnectionStatus? connectionStatus;
   final bool hasConnection;
   final Map<AppDestination, int> badges;
+  final NavigationMenuConfig? menuConfig;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final largeText = MediaQuery.textScalerOf(context).scale(16) > 24;
+    final config = menuConfig ?? NavigationMenuConfig.defaults();
+    final visible = config.visibleOrdered(
+      AppDestination.values,
+      (d) => d.name,
+    );
+    final sections = <List<AppDestination>>[
+      for (var section = 0; section <= 2; section++)
+        [
+          for (final destination in visible)
+            if (NavigationMenuConfig.sectionOfId(destination.name) == section)
+              destination,
+        ],
+    ].where((group) => group.isNotEmpty).toList(growable: false);
     return Drawer(
       backgroundColor: colors.surfaceContainerLow,
       child: SafeArea(
@@ -83,31 +100,31 @@ class AppDrawer extends StatelessWidget {
                           ],
                         ),
                       ),
-                      for (final destination in AppDestination.values) ...[
-                        if (destination == AppDestination.connections ||
-                            destination == AppDestination.administration)
+                      for (var i = 0; i < sections.length; i++) ...[
+                        if (i > 0)
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 12),
                             child: Divider(),
                           ),
-                        _DrawerTile(
-                          tileKey: ValueKey('nav-${destination.name}'),
-                          destination: destination,
-                          label: destination.label,
-                          icon: destination.icon,
-                          largeText: largeText,
-                          selected: selected == destination,
-                          badgeCount: badges[destination] ?? 0,
-                          isAlert: destination == AppDestination.health,
-                          enabled:
-                              hasConnection ||
-                              destination == AppDestination.connections ||
-                              destination == AppDestination.settings,
-                          onTap: () {
-                            Navigator.of(context).pop();
-                            onSelected(destination);
-                          },
-                        ),
+                        for (final destination in sections[i])
+                          _DrawerTile(
+                            tileKey: ValueKey('nav-${destination.name}'),
+                            destination: destination,
+                            label: destination.label,
+                            icon: destination.icon,
+                            largeText: largeText,
+                            selected: selected == destination,
+                            badgeCount: badges[destination] ?? 0,
+                            isAlert: destination == AppDestination.health,
+                            enabled:
+                                hasConnection ||
+                                destination == AppDestination.connections ||
+                                destination == AppDestination.settings,
+                            onTap: () {
+                              Navigator.of(context).pop();
+                              onSelected(destination);
+                            },
+                          ),
                       ],
                     ],
                   ),

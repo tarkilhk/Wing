@@ -441,8 +441,19 @@ void main() {
           find
               .descendant(
                 of: find.byType(BotsContent),
-                matching: find.byTooltip('Create bot'),
+                matching: find.byKey(const ValueKey('bots-create')),
               )
+              .hitTestable(),
+        );
+        await until(
+          () => visible(
+            find.byKey(const ValueKey('bots-speed-dial-new-bot')),
+          ),
+          'the bots create speed-dial menu',
+        );
+        await tester.tap(
+          find
+              .byKey(const ValueKey('bots-speed-dial-new-bot'))
               .hitTestable(),
         );
         await until(
@@ -494,7 +505,12 @@ void main() {
           hasLength(1),
         );
 
-        await tester.tap(find.widgetWithText(Tab, 'Groups'));
+        await tester.tap(find.byTooltip('Open menu').hitTestable());
+        await until(
+          () => visible(find.byKey(const ValueKey('nav-groups'))),
+          'the Groups drawer destination',
+        );
+        await tester.tap(find.byKey(const ValueKey('nav-groups')).hitTestable());
         await until(
           () => visible(rosterTitle('Research team')),
           'the group roster',
@@ -876,7 +892,7 @@ void main() {
         }
         await roster();
         expect(find.byType(BotsContent), findsOneWidget);
-        expect(find.widgetWithText(Tab, 'Groups'), findsOneWidget);
+        expect(find.byTooltip('Create group'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await runPeerGroupUiJourney(
           tester,

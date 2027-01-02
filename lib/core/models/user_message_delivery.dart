@@ -77,8 +77,8 @@ UserMessageDelivery? _processDelivery(String text) {
     final identity = RegExp(r'^Background process (\S+) ').firstMatch(headline);
     final deliveryTitle = botDelivery && exit != null
         ? exit.group(1) == '0'
-              ? 'Bot delivery process finished'
-              : 'Bot delivery process failed'
+              ? 'Agent delivery process finished'
+              : 'Agent delivery process failed'
         : headline;
     return UserMessageDelivery(
       'process_notification',

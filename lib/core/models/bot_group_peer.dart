@@ -156,24 +156,24 @@ final class BotGroupPeerFailure implements Exception {
   final String reason;
   String get message => switch (reason) {
     'peer_connection_missing' =>
-      'Connect to this bot’s saved instance, then retry.',
+      'Connect to this agent’s saved instance, then retry.',
     'peer_gateway_changed' || 'peer_target_mismatch' =>
-      'This bot’s instance or setup changed. Its saved group target cannot be replaced.',
+      'This agent’s instance or setup changed. Its saved group target cannot be replaced.',
     'registration_unconfirmed' =>
       'Joining could not be confirmed. Retry to check this member.',
     'room_ended' => 'This group ended or changed owner. Reopen Groups.',
-    'api_server_required' => 'Enable the API server on this bot’s instance.',
+    'api_server_required' => 'Enable the API server on this agent’s instance.',
     'durable_run_storage_required' =>
-      'Enable durable run storage on this bot’s instance.',
+      'Enable durable run storage on this agent’s instance.',
     'gateway_roomlink_secret_unavailable' =>
-      'Configure RoomLink on this bot’s instance.',
+      'Configure RoomLink on this agent’s instance.',
     'execution_policy_unsupported' =>
-      'Enable approval prompts on this bot’s instance.',
+      'Enable approval prompts on this agent’s instance.',
     'endpoint_required' =>
-      'Configure an available RoomLink address on this bot’s instance.',
-    'persistent_process_required' => 'Run this bot’s gateway persistently.',
+      'Configure an available RoomLink address on this agent’s instance.',
+    'persistent_process_required' => 'Run this agent’s gateway persistently.',
     _ =>
-      'This bot could not join. Check its instance’s RoomLink setup and retry.',
+      'This agent could not join. Check its instance’s RoomLink setup and retry.',
   };
   @override
   String toString() => message;

@@ -698,7 +698,7 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
             children: [
               if (bot != null)
                 Semantics(
-                  label: '${bot.title} bot avatar',
+                  label: '${bot.title} agent avatar',
                   image: true,
                   child: BorrowedBotAvatar(
                     key: ValueKey('bot-chat-avatar-${e.profile}-${e.id}'),
@@ -1550,62 +1550,167 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
           onTapOutside: (_) => _dismissProjectFab(),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               if (_showProjectFab) ...[
-                StudioButtonPress(
-                  child: FloatingActionButton(
-                    key: const ValueKey('workspace-new-project'),
-                    heroTag: 'workspace-new-project',
-                    tooltip: 'New project',
-                    elevation: 2,
-                    onPressed:
-                        !enabled || workspace.offline || workspace.recovering
-                        ? null
-                        : () => _menuAction('new-project'),
-                    child: const Icon(Icons.create_new_folder_outlined),
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-              Tooltip(
-                message: 'New chat',
-                triggerMode: TooltipTriggerMode.manual,
-                child: Semantics(
-                  hint: 'Long press to show New project',
-                  child: GestureDetector(
-                    onLongPress:
-                        !enabled || workspace.offline || workspace.recovering
-                        ? null
-                        : () {
-                            unawaited(Feedback.forLongPress(context));
-                            setState(() => _showProjectFab = !_showProjectFab);
-                          },
-                    child: StudioButtonPress(
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _WorkspaceFabLabel(
+                      key: const ValueKey('workspace-new-project-label'),
+                      label: 'Project',
+                      onTap:
+                          !enabled || workspace.offline || workspace.recovering
+                          ? null
+                          : () => _menuAction('new-project'),
+                    ),
+                    const SizedBox(width: 10),
+                    StudioButtonPress(
                       child: FloatingActionButton(
-                        key: const ValueKey('workspace-new-chat'),
-                        heroTag: 'workspace-new-chat',
+                        key: const ValueKey('workspace-new-project'),
+                        heroTag: 'workspace-new-project',
+                        tooltip: 'Project',
                         elevation: 2,
                         onPressed:
                             !enabled ||
                                 workspace.offline ||
                                 workspace.recovering
                             ? null
+                            : () => _menuAction('new-project'),
+                        child: const Icon(Icons.create_new_folder_outlined),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_showProjectFab) ...[
+                    _WorkspaceFabLabel(
+                      key: const ValueKey('workspace-new-chat-label'),
+                      label: 'Chat',
+                      highlighted: true,
+                      onTap:
+                          !enabled || workspace.offline || workspace.recovering
+                          ? null
+                          : () {
+                              _dismissProjectFab();
+                              unawaited(
+                                _run(() async {
+                                  final name = await _chooseOwner();
+                                  if (name != null) await _data.newChat(name);
+                                }),
+                              );
+                            },
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Tooltip(
+                    message: 'Chat',
+                    triggerMode: TooltipTriggerMode.manual,
+                    child: Semantics(
+                      hint: 'Long press to show Project',
+                      child: GestureDetector(
+                        onLongPress:
+                            !enabled ||
+                                workspace.offline ||
+                                workspace.recovering
+                            ? null
                             : () {
-                                _dismissProjectFab();
-                                unawaited(
-                                  _run(() async {
-                                    final name = await _chooseOwner();
-                                    if (name != null) await _data.newChat(name);
-                                  }),
+                                unawaited(Feedback.forLongPress(context));
+                                setState(
+                                  () => _showProjectFab = !_showProjectFab,
                                 );
                               },
-                        child: const Icon(WingIcons.newChat),
+                        child: StudioButtonPress(
+                          child: FloatingActionButton(
+                            key: const ValueKey('workspace-new-chat'),
+                            heroTag: 'workspace-new-chat',
+                            elevation: 2,
+                            onPressed:
+                                !enabled ||
+                                    workspace.offline ||
+                                    workspace.recovering
+                                ? null
+                                : () {
+                                    _dismissProjectFab();
+                                    unawaited(
+                                      _run(() async {
+                                        final name = await _chooseOwner();
+                                        if (name != null) {
+                                          await _data.newChat(name);
+                                        }
+                                      }),
+                                    );
+                                  },
+                            child: const Icon(WingIcons.newChat),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WorkspaceFabLabel extends StatelessWidget {
+  const _WorkspaceFabLabel({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.highlighted = false,
+  });
+
+  final String label;
+  final VoidCallback? onTap;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final enabled = onTap != null;
+    final bgColor = !enabled
+        ? tokens.raised.withValues(alpha: 0.6)
+        : highlighted
+        ? colors.primary
+        : tokens.raised;
+    final fgColor = !enabled
+        ? tokens.muted.withValues(alpha: 0.5)
+        : highlighted
+        ? colors.onPrimary
+        : tokens.onSurface;
+    return StudioButtonPress(
+      child: Material(
+        color: bgColor,
+        borderRadius: WingRadius.control,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: WingRadius.control,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              borderRadius: WingRadius.control,
+              border: Border.all(
+                color: highlighted && enabled ? colors.primary : tokens.border,
+              ),
+            ),
+            child: Text(
+              label,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: fgColor,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
         ),
       ),

@@ -36,7 +36,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="bots"></a>
 
-- [Chat with bots and coordinate discussions](features/bots.md) — `bots`; includes profile-specific status, cross-instance group discussions, sender teammate deliveries, exact existing-chat navigation and Wing Companion async A2A remote agents (**Bots → Remote**).
+- [Chat with bots and coordinate discussions](features/bots.md) — `bots`; includes profile-specific status, top-level **Groups** discussions, curated **Agents Marketplace** browse/install/setup/update, tap-or-drag-up `+` speed-dial FAB, sender teammate deliveries, exact existing-chat navigation and unified tabless Wing Companion async A2A remote agents (**All · Local · Remote**).
 
 <a id="connections"></a>
 

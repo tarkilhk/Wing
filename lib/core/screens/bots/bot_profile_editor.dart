@@ -103,7 +103,7 @@ class _BotProfileEditorState extends State<BotProfileEditor>
     child: Scaffold(
       appBar: WingAppBar(
         context: context,
-        title: const Text('Edit bot'),
+        title: const Text('Edit agent'),
         actions: [
           StudioButtonPress(
             child: IconButton(
@@ -119,7 +119,7 @@ class _BotProfileEditorState extends State<BotProfileEditor>
       body: StudioLoadingRegion(
         available: !_session.busy,
         busy: _session.busy || _session.saving,
-        label: 'Saving bot appearance',
+        label: 'Saving agent appearance',
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
@@ -186,9 +186,9 @@ class _BotProfileEditorState extends State<BotProfileEditor>
                 enabled: !_session.busy,
                 textCapitalization: TextCapitalization.words,
                 decoration: InputDecoration(
-                  labelText: 'Bot name',
+                  labelText: 'Agent name',
                   errorText: _session.title.trim().isEmpty
-                      ? 'Give your bot a name.'
+                      ? 'Give your agent a name.'
                       : null,
                 ),
                 onChanged: (text) => _session.change(title: text),

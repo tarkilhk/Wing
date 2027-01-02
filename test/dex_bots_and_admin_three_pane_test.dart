@@ -227,8 +227,26 @@ void main() {
         await flush();
         expect(find.text('Live & routines'), findsOneWidget);
 
-        // Switch to Groups tab and inspect Group activity right pane.
-        await tester.tap(find.text('Groups'));
+        // Mount Groups surface and inspect Group activity right pane.
+        final jumpedBots = <String>[];
+        await tester.pumpWidget(
+          _appShell(
+            StatefulBuilder(
+              builder: (context, setState) => BotsContent(
+                mode: BotsSurfaceMode.groups,
+                session: session,
+                instanceHeader: const Text('Home server'),
+                viewState: viewState,
+                onViewChanged: (next) => setState(() => viewState = next),
+                onOpenMenu: () {},
+                onOpenChat: (_) async {},
+                onOpenGroupMemberChat: (_, _) async {},
+                onOpenGroup: (_) async {},
+                onInspectBot: (bot) => jumpedBots.add(bot.profile.name),
+              ),
+            ),
+          ),
+        );
         await flush();
         expect(find.text('Group activity'), findsOneWidget);
         expect(find.text('GROUP MEMBERS'), findsOneWidget);
@@ -242,15 +260,10 @@ void main() {
           findsOneWidget,
         );
 
-        // Clicking a group member jumps to inspect that bot on the Bots tab.
+        // Clicking a group member invokes onInspectBot for that bot.
         await tester.tap(find.byKey(const ValueKey('group-member-jump-mira')));
         await flush();
-        expect(viewState.tab, 0);
-        expect(find.text('Live & routines'), findsOneWidget);
-        expect(
-          find.byKey(const ValueKey('bots-right-inspector-instance-1/mira')),
-          findsOneWidget,
-        );
+        expect(jumpedBots, ['mira']);
 
         // Shrinking below 1200dp hides the 3rd pane cleanly.
         tester.view.physicalSize = const Size(1100, 800);
@@ -269,7 +282,7 @@ void main() {
         addTearDown(session.dispose);
         await session.refresh();
 
-        var viewState = const BotsViewState(tab: 1);
+        var viewState = const BotsViewState();
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.reset);
@@ -283,6 +296,7 @@ void main() {
           _appShell(
             StatefulBuilder(
               builder: (context, setState) => BotsContent(
+                mode: BotsSurfaceMode.groups,
                 session: session,
                 instanceHeader: const Text('Home server'),
                 viewState: viewState,

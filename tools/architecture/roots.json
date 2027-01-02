@@ -3372,6 +3372,10 @@
   ],
   "files": [
     {
+      "path": "test/support/bot_group_peer_journey.dart",
+      "origin": "tracked"
+    },
+    {
       "path": ".agents/skills/verify-wing/SKILL.md",
       "area": ".agents",
       "provenance": "tracked"
@@ -3379,11 +3383,6 @@
     {
       "path": ".agents/skills/verify-wing/references/verification-policy.md",
       "area": ".agents",
-      "provenance": "tracked"
-    },
-    {
-      "path": ".gitattributes",
-      "area": "root",
       "provenance": "tracked"
     },
     {
@@ -3459,61 +3458,6 @@
     {
       "path": ".github/workflows/release.yml",
       "area": ".github",
-      "provenance": "tracked"
-    },
-    {
-      "path": ".gitignore",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": ".metadata",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "AGENTS.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "CHANGELOG.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "CONTRIBUTING.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "LICENSE",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "NOTICE.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "PRIVACY.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "README.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "SECURITY.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "analysis_options.yaml",
-      "area": "root",
       "provenance": "tracked"
     },
     {
@@ -5102,6 +5046,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/models/agent_marketplace.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "lib/core/models/answer_versions.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -5483,6 +5432,11 @@
     },
     {
       "path": "lib/core/models/models_dev_prices.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/models/navigation_menu_preferences.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
     },
@@ -6177,6 +6131,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/screens/bots/agent_marketplace_screen.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "lib/core/screens/bots/bot_group_context_sheet.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -6375,6 +6334,11 @@
       "path": "lib/core/services/administration_repository.dart",
       "area": "lib",
       "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/services/agent_marketplace_session.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "lib/core/services/android_file_delivery_service.dart",
@@ -7597,6 +7561,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/widgets/bots_speed_dial_fab.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "lib/core/widgets/chat_find_sheet.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -7880,6 +7849,11 @@
       "path": "lib/core/widgets/model_chooser.dart",
       "area": "lib",
       "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/widgets/navigation_menu_settings_card.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "lib/core/widgets/notification_approval_review.dart",
@@ -8302,6 +8276,66 @@
       "provenance": "tracked"
     },
     {
+      "path": ".gitattributes",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": ".gitignore",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": ".metadata",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "AGENTS.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "LICENSE",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "NOTICE.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "PRIVACY.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "README.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "SECURITY.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "analysis_options.yaml",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
       "path": "pubspec.lock",
       "area": "root",
       "provenance": "tracked"
@@ -8700,6 +8734,16 @@
       "path": "test/administration_usage_test.dart",
       "area": "test",
       "provenance": "tracked"
+    },
+    {
+      "path": "test/agent_marketplace_screen_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/agent_marketplace_session_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "test/analytics_content_test.dart",
@@ -9797,6 +9841,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "test/navigation_menu_preferences_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "test/notification_action_background_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -10780,10 +10829,6 @@
       "path": "test/support/bot_display_fixture.dart",
       "area": "test",
       "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/support/bot_group_peer_journey.dart",
-      "origin": "tracked"
     },
     {
       "path": "test/support/bots_fixture.dart",
@@ -12561,11 +12606,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "tools/website/capture_release_media_test.dart",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
       "path": "tools/website/capture_v21_test.dart",
       "area": "tools",
       "provenance": "tracked"
@@ -12573,6 +12613,11 @@
     {
       "path": "tools/website/review.cjs",
       "area": "tools",
+      "provenance": "tracked"
+    },
+    {
+      "path": "tools/website/capture_release_media_test.dart",
+      "area": "website",
       "provenance": "tracked"
     },
     {

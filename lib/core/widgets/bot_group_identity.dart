@@ -17,7 +17,7 @@ class BotGroupIdentity extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     image: true,
     label:
-        '${group.members.length} bots: ${group.members.map((m) => m.name).join(', ')}',
+        '${group.members.length} agents: ${group.members.map((m) => m.name).join(', ')}',
     child: BotGroupPicture(
       color: group.iconColor,
       image: group.picture,

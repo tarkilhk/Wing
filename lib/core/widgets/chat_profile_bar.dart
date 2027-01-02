@@ -96,14 +96,14 @@ class _ChatProfileBarState extends State<ChatProfileBar> {
                           button: true,
                           selected: selected,
                           label: profile.label,
-                          hint: '$hint. Long press to open Bot chat',
+                          hint: '$hint. Long press to open agent chat',
                           excludeSemantics: true,
                           onTap: () => widget.onSelected(profile.name),
                           onLongPress: () => widget.onOpenBotChat(profile.name),
                           child: Tooltip(
                             triggerMode: TooltipTriggerMode.manual,
                             message:
-                                '${profile.label} · $hint · Long press to open Bot chat',
+                                '${profile.label} · $hint · Long press to open agent chat',
                             child: StudioButtonPress(
                               child: TextButton(
                                 key: ValueKey('chat-profile-${profile.name}'),

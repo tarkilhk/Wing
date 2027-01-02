@@ -8,7 +8,7 @@ Feature ID: `app-preferences-backup`.
 
 - `app-preferences-backup.wing-plugin` — See the latest GitHub release and each backend profile’s installed Wing plugin version. Install, update and enable Wing in one profile or across all profiles through Hermes. See how many profiles grant conversation.cards, ask default to set up profiles with missing grants, and enable the answers toolset for an individual profile. The installed source in plugin details comes from the profile’s installation record, independently of the latest available release.
 - `app-preferences-backup.diagnostics` — Export recent local diagnostic events and device context as a ZIP through Android sharing, including while offline.
-- `app-preferences-backup.personalize` — Save and preview device preferences, including Activity display style (**Curated**, **Technical**, **Minimal**) and toggles (**Inline file diffs**, **Keep live thinking collapsed**, **Step timestamps**), **Subscriptions & usage cues** (composer quota cue mode, linear-time pace notch, low-credit floor, and postpaid daily soft target), plus **Routine Inbox** notification delivery.
+- `app-preferences-backup.personalize` — Save and preview device preferences, including customizable **Navigation menu** show/hide toggles and drag-to-reorder handles (`navigation.menu`, pinned `Chats`/`Fleet`/`App settings`), Activity display style (**Curated**, **Technical**, **Minimal**) and toggles (**Inline file diffs**, **Keep live thinking collapsed**, **Step timestamps**), **Subscriptions & usage cues** (composer quota cue mode, linear-time pace notch, low-credit floor, and postpaid daily soft target), plus **Routine Inbox** notification delivery.
 - `app-preferences-backup.export` — Write the chosen backup through Android.
 - `app-preferences-backup.restore` — Read back settings and credentials with explicit outcomes.
 
@@ -51,7 +51,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   ```sh
   flutter test --no-pub test/wing_plugin_settings_test.dart test/profile_plugins_session_test.dart
   flutter test --no-pub test/scheduled_task_investigation_test.dart --plain-name "cards permission opens"
-  flutter test --no-pub test/app_preferences_schema_test.dart test/app_preferences_test.dart test/app_preferences_pending_authority_test.dart test/backup_restore_outcomes_test.dart test/config_backup_exact_credentials_test.dart
+  flutter test --no-pub test/app_preferences_schema_test.dart test/app_preferences_test.dart test/navigation_menu_preferences_test.dart test/app_preferences_pending_authority_test.dart test/backup_restore_outcomes_test.dart test/config_backup_exact_credentials_test.dart
   flutter test --no-pub test/app_preferences_settings_test.dart test/app_preferences_composition_test.dart test/app_settings_design_test.dart test/config_backup_service_test.dart test/web_preview_test.dart test/activity_display_options_test.dart
   ```
 

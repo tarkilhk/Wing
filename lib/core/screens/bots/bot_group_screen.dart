@@ -560,7 +560,7 @@ class _BotGroupScreenState extends State<BotGroupScreen>
                         .firstOrNull;
                     return _GroupMemberActivityRow(
                       activity: activity,
-                      name: member?.name ?? 'Bot',
+                      name: member?.name ?? 'Agent',
                       bot: member == null
                           ? null
                           : _session.appearance(member.id),
@@ -587,7 +587,7 @@ class _BotGroupScreenState extends State<BotGroupScreen>
             .where((member) => member.id == action.member)
             .firstOrNull
             ?.name ??
-        'Bot';
+        'Agent';
     final severity = discard
         ? StudioErrorSeverity.noResult
         : StudioErrorSeverity.error;
@@ -676,7 +676,7 @@ class _BotGroupScreenState extends State<BotGroupScreen>
     } else if (runtime?.working == true &&
         (pendingAction ||
             (_session.error == null && _session.pendingText == null))) {
-      label = memberActivity.isEmpty ? 'Bots are working…' : memberActivity;
+      label = memberActivity.isEmpty ? 'Agents are working…' : memberActivity;
       active = true;
       icon = null;
     } else {
@@ -856,7 +856,7 @@ class _BotGroupScreenState extends State<BotGroupScreen>
             ),
             (
               _GroupBotAction.settings,
-              'Bot settings',
+              'Agent settings',
               Icons.tune_outlined,
               bot != null && widget.onOpenBotSettings != null,
             ),
@@ -1106,7 +1106,7 @@ class _BotGroupScreenState extends State<BotGroupScreen>
           emptyContent: const Padding(
             padding: EdgeInsets.all(24),
             child: Text(
-              'Start a discussion. Mention a bot to focus the reply, or ask the whole group.',
+              'Start a discussion. Mention an agent to focus the reply, or ask the whole group.',
             ),
           ),
           tail: [

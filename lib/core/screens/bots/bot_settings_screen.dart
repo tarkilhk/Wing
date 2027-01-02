@@ -150,7 +150,7 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
   @override
   Widget build(BuildContext context) => _scoped(
     Scaffold(
-      appBar: WingAppBar(context: context, title: const Text('Bot settings')),
+      appBar: WingAppBar(context: context, title: const Text('Agent settings')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -234,8 +234,8 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
           StudioButtonPress(
             child: ListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Duplicate bot'),
-              subtitle: const Text('Create a bot from this configuration'),
+              title: const Text('Duplicate agent'),
+              subtitle: const Text('Create an agent from this configuration'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _push(
                 context,
@@ -270,7 +270,7 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(
-              'Delete bot',
+              'Delete agent',
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
             subtitle: Text(
@@ -280,7 +280,7 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
             ),
             trailing: StudioButtonPress(
               child: IconButton(
-                tooltip: 'Delete bot',
+                tooltip: 'Delete agent',
                 icon: const Icon(Icons.delete_outline),
                 color: Theme.of(context).colorScheme.error,
                 onPressed: profile.name == 'default'

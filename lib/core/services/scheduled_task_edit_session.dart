@@ -248,7 +248,7 @@ class ScheduledTaskEditSession extends ChangeNotifier {
           id: target.id,
           label: target.label,
           description: target.isRoom
-              ? 'Group chat · Output @mentions wake those bots; no mention posts information only.'
+              ? 'Group chat · Output @mentions wake those agents; no mention posts information only.'
               : target.id == 'local'
               ? 'Saved by Hermes; not downloaded to this phone.'
               : TaskDeliveryTarget.isInbox(target.id)

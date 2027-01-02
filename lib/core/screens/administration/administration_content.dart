@@ -43,6 +43,8 @@ import '../../services/profile_workspace_controller.dart';
 import '../../services/profiles_management_session.dart';
 import '../../services/profile_identity_edit_session.dart';
 import 'admin_identity_page.dart';
+import '../../services/agent_marketplace_session.dart';
+import '../bots/agent_marketplace_screen.dart';
 import 'admin_profiles_page.dart';
 import '../profile_capabilities_screen.dart';
 import 'admin_widgets.dart';
@@ -635,6 +637,19 @@ class _HermesAdministrationBodyState extends State<_HermesAdministrationBody> {
           },
         ),
         footer: _AdminProfileArchiveHost(profile: archiveProfile),
+        onOpenCatalog: () => adminPush(
+          context,
+          (context) => AgentMarketplaceScreen(
+            createSession: () => AgentMarketplaceSession(
+              _server,
+              onProfileChanged: (_) => _controller.refresh(),
+            ),
+            existingProfileNames: {
+              for (final p in _controller.discovery?.profiles ?? const [])
+                p.name,
+            },
+          ),
+        ),
       ),
     );
     if (mounted) setState(() {});

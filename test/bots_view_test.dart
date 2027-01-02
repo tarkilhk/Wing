@@ -239,7 +239,7 @@ void main() {
             );
             tester.view.viewInsets = const FakeViewPadding(bottom: 260);
             await tester.pumpAndSettle();
-            final footer = find.byTooltip('Create bot');
+            final footer = find.byTooltip('Create agent');
             expect(footer.hitTestable(), findsOneWidget);
             expect(
               tester.getRect(footer).bottom,
@@ -615,11 +615,36 @@ void main() {
               ),
             ),
           );
-          final searchPosition = tester.getTopLeft(
-            find.byKey(const ValueKey('bots-search')),
-          );
-          for (final tab in ['Bots', 'Groups']) {
-            await tester.tap(find.widgetWithText(Tab, tab));
+          Offset? searchPosition;
+          for (final mode in [BotsSurfaceMode.bots, BotsSurfaceMode.groups]) {
+            await tester.pumpWidget(
+              MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: wingTheme(brightness),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(scale)),
+                  child: RepaintBoundary(key: frame, child: child!),
+                ),
+                home: StatefulBuilder(
+                  builder: (context, setState) => BotsContent(
+                    mode: mode,
+                    instanceHeader: const Align(
+                      alignment: Alignment.centerLeft,
+                      child: ServerConnectionLabel(label: 'Home server'),
+                    ),
+                    session: session,
+                    viewState: view,
+                    onViewChanged: (next) => setState(() => view = next),
+                    onOpenMenu: () {},
+                    onOpenGroupMemberChat: (_, _) async {},
+                    onOpenChat: (_) async {},
+                    onOpenGroup: (_) async {},
+                  ),
+                ),
+              ),
+            );
             await tester.pump(const Duration(milliseconds: 300));
             final progress = find.byWidgetPredicate(
               (widget) =>
@@ -627,23 +652,26 @@ void main() {
             );
             expect(progress, findsNothing);
             expect(
-              tester.getTopLeft(find.byKey(const ValueKey('bots-search'))),
-              searchPosition,
-            );
-            expect(
               tester
                   .widget<TextField>(find.byKey(const ValueKey('bots-search')))
                   .enabled,
               isNot(false),
             );
+            searchPosition ??= tester.getTopLeft(
+              find.byKey(const ValueKey('bots-search')),
+            );
             expect(
-              find.text(tab == 'Bots' ? 'Atlas' : 'Research team'),
+              tester.getTopLeft(find.byKey(const ValueKey('bots-search'))),
+              searchPosition,
+            );
+            expect(
+              find.text(mode == BotsSurfaceMode.bots ? 'Atlas' : 'Research team'),
               findsOneWidget,
             );
             await _capture(
               tester,
               frame,
-              'loading-${tab.toLowerCase()}-${brightness.name}-$scale',
+              'loading-${mode.name}-${brightness.name}-$scale',
               motion: true,
             );
             expect(tester.takeException(), isNull);
@@ -765,7 +793,7 @@ void main() {
             'Research team',
           );
           expect(tester.widget<IconButton>(save).onPressed, isNull);
-          expect(find.text('Search bots'), findsNothing);
+          expect(find.text('Search agents'), findsNothing);
           final memberNote = find.text(
             'Change members from Group options → Edit members.',
           );
@@ -892,12 +920,13 @@ void main() {
       final session = BotsSession((_) async => [fixture.repository]);
       addTearDown(session.dispose);
       await session.refresh();
-      var state = const BotsViewState(tab: 1);
+      var state = const BotsViewState();
       await tester.pumpWidget(
         MaterialApp(
           theme: wingTheme(Brightness.light),
           home: StatefulBuilder(
             builder: (context, setState) => BotsContent(
+              mode: BotsSurfaceMode.groups,
               session: session,
               viewState: state,
               onViewChanged: (next) => setState(() => state = next),
@@ -1449,7 +1478,7 @@ void main() {
       expect(find.text('5 of 6 selected'), findsOneWidget);
       await tester.enterText(search, 'no matching bot');
       await tester.pumpAndSettle();
-      expect(find.text('No bots match your search.'), findsOneWidget);
+      expect(find.text('No agents match your search.'), findsOneWidget);
       expect(find.text('5 of 6 selected'), findsOneWidget);
       await tester.enterText(search, 'memory');
       await tester.pumpAndSettle();
@@ -1966,6 +1995,7 @@ void main() {
     required GlobalKey frame,
     List<String>? opened,
     ServerConnectionStatus? connectionScopeStatus,
+    BotsSurfaceMode mode = BotsSurfaceMode.bots,
   }) async {
     var view = const BotsViewState();
     tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
@@ -1993,6 +2023,7 @@ void main() {
         },
         home: StatefulBuilder(
           builder: (context, setState) => BotsContent(
+            mode: mode,
             instanceHeader: const Align(
               alignment: Alignment.centerLeft,
               child: ServerConnectionLabel(label: 'Home server'),
@@ -2060,14 +2091,13 @@ void main() {
             );
             expect(find.text('All saved instances'), findsNothing);
             expect(find.byType(ServerConnectionLabel), findsOneWidget);
-            expect(
-              tester.getBottomLeft(find.byType(ServerConnectionLabel)).dy,
-              lessThanOrEqualTo(tester.getTopLeft(find.byType(TabBar)).dy),
-            );
+            expect(find.byType(TabBar), findsNothing);
             expect(find.byIcon(Icons.refresh), findsNothing);
             expect(find.byType(FloatingActionButton), findsOneWidget);
-            expect(find.byTooltip('Create bot'), findsOneWidget);
-            expect(find.byTooltip('Create bot').hitTestable(), findsOneWidget);
+            expect(
+              find.byKey(const ValueKey('bots-create')).hitTestable(),
+              findsOneWidget,
+            );
             expect(find.byType(StudioRefresh), findsOneWidget);
             expect(find.text('Pinned'), findsNothing);
             expect(find.byTooltip('Pinned'), findsOneWidget);
@@ -2105,8 +2135,15 @@ void main() {
               const Offset(0, 1200),
             );
             await tester.pumpAndSettle();
-            await tester.tap(find.text('Groups').first);
-            await tester.pumpAndSettle();
+            await pumpBotsRosterApp(
+              tester,
+              session: session,
+              brightness: brightness,
+              scale: scale,
+              frame: frame,
+              opened: opened,
+              mode: BotsSurfaceMode.groups,
+            );
             expect(find.text('Research team'), findsOneWidget);
             expect(find.byTooltip('Create group'), findsOneWidget);
             expect(find.text('Atlas'), findsNothing);
@@ -2123,8 +2160,15 @@ void main() {
             await tester.pumpAndSettle();
             expect(find.text('Research team'), findsOneWidget);
             expect(find.byTooltip('Create group'), findsOneWidget);
-            await tester.tap(find.widgetWithText(Tab, 'Bots'));
-            await tester.pumpAndSettle();
+            await pumpBotsRosterApp(
+              tester,
+              session: session,
+              brightness: brightness,
+              scale: scale,
+              frame: frame,
+              opened: opened,
+              mode: BotsSurfaceMode.bots,
+            );
             final avatar = find.byTooltip('Edit name & appearance for Atlas');
             expect(tester.getSize(avatar).width, greaterThanOrEqualTo(48));
             expect(tester.getSize(avatar).height, greaterThanOrEqualTo(48));
@@ -2184,7 +2228,7 @@ void main() {
             await tester.pumpAndSettle();
             await tester.tap(find.byKey(const ValueKey('bot-menu-settings')));
             await tester.pumpAndSettle();
-            expect(find.text('Bot settings'), findsOneWidget);
+            expect(find.text('Agent settings'), findsOneWidget);
             expect(find.text('Rename profile'), findsNothing);
             await _capture(tester, frame, 'settings-${brightness.name}-$scale');
             await tester.tap(find.text('Edit name & appearance'));
@@ -2201,13 +2245,13 @@ void main() {
             await _capture(tester, frame, 'editor-${brightness.name}-$scale');
             fixture.conflict = true;
             await tester.enterText(
-              find.widgetWithText(TextField, 'Bot name'),
+              find.widgetWithText(TextField, 'Agent name'),
               'Atlas draft',
             );
             await tester.pump(const Duration(milliseconds: 500));
             await tester.pumpAndSettle();
             expect(
-              find.textContaining('This bot changed in another client'),
+              find.textContaining('This agent changed in another client'),
               findsOneWidget,
             );
             await _capture(
@@ -2219,7 +2263,7 @@ void main() {
             await tester.tap(find.byTooltip('Reload saved appearance'));
             await tester.pumpAndSettle();
             expect(
-              find.textContaining('This bot changed in another client'),
+              find.textContaining('This agent changed in another client'),
               findsNothing,
             );
             expect(
@@ -2252,7 +2296,7 @@ void main() {
             expect(find.byTooltip('Upload avatar'), findsOneWidget);
             expect(find.byTooltip('Generate avatar'), findsOneWidget);
             await tester.scrollUntilVisible(
-              find.widgetWithText(TextField, 'Bot name'),
+              find.widgetWithText(TextField, 'Agent name'),
               -300,
               scrollable: find
                   .descendant(
@@ -2262,7 +2306,7 @@ void main() {
                   .first,
             );
             await tester.enterText(
-              find.widgetWithText(TextField, 'Bot name'),
+              find.widgetWithText(TextField, 'Agent name'),
               'Atlas revised',
             );
             await tester.pumpAndSettle();
@@ -2277,17 +2321,17 @@ void main() {
             await tester.pumpAndSettle();
             expect(
               tester
-                  .widget<TextField>(find.widgetWithText(TextField, 'Bot name'))
+                  .widget<TextField>(find.widgetWithText(TextField, 'Agent name'))
                   .controller!
                   .text,
               'Atlas revised',
             );
             await tester.pageBack();
             await tester.pumpAndSettle();
-            await tester.scrollUntilVisible(find.text('Duplicate bot'), 240);
-            await tester.ensureVisible(find.text('Duplicate bot'));
+            await tester.scrollUntilVisible(find.text('Duplicate agent'), 240);
+            await tester.ensureVisible(find.text('Duplicate agent'));
             await tester.pumpAndSettle();
-            await tester.tap(find.text('Duplicate bot'));
+            await tester.tap(find.text('Duplicate agent'));
             await tester.pumpAndSettle();
             expect(
               tester
@@ -2314,15 +2358,15 @@ void main() {
             await tester.pumpAndSettle();
             await tester.pageBack();
             await tester.pumpAndSettle();
-            expect(find.text('Bot settings'), findsOneWidget);
-            await tester.scrollUntilVisible(find.byTooltip('Delete bot'), 240);
+            expect(find.text('Agent settings'), findsOneWidget);
+            await tester.scrollUntilVisible(find.byTooltip('Delete agent'), 240);
             expect(
               tester
                   .widget<IconButton>(
                     find.byWidgetPredicate(
                       (widget) =>
                           widget is IconButton &&
-                          widget.tooltip == 'Delete bot',
+                          widget.tooltip == 'Delete agent',
                     ),
                   )
                   .onPressed,
@@ -2333,14 +2377,14 @@ void main() {
               frame,
               'settings-bottom-${brightness.name}-$scale',
             );
-            await tester.tap(find.byTooltip('Delete bot'));
+            await tester.tap(find.byTooltip('Delete agent'));
             await tester.pumpAndSettle();
             expect(find.byType(AlertDialog), findsOneWidget);
             await tester.tap(find.byTooltip('Cancel').last);
             await tester.pumpAndSettle();
             await tester.pageBack();
             await tester.pumpAndSettle();
-            expect(find.text('Bot settings'), findsOneWidget);
+            expect(find.text('Agent settings'), findsOneWidget);
             expect(
               administration.requests.where((request) => request.$1 != 'GET'),
               isEmpty,
@@ -2376,14 +2420,24 @@ void main() {
             );
             expect(tester.takeException(), isNull);
             session.setVisible(false);
-            await tester.tap(find.byTooltip('Create bot'));
+            await tester.tap(find.byKey(const ValueKey('bots-create')));
+            await tester.pumpAndSettle();
+            await tester.tap(
+              find.byKey(const ValueKey('bots-speed-dial-new-bot')),
+            );
             await tester.pumpAndSettle();
             expect(find.byType(BotsCreateScreen), findsOneWidget);
             await _capture(tester, frame, 'create-${brightness.name}-$scale');
             await tester.pageBack();
             await tester.pumpAndSettle();
-            await tester.tap(find.widgetWithText(Tab, 'Groups'));
-            await tester.pumpAndSettle();
+            await pumpBotsRosterApp(
+              tester,
+              session: session,
+              brightness: brightness,
+              scale: scale,
+              frame: frame,
+              mode: BotsSurfaceMode.groups,
+            );
             await tester.tap(find.byTooltip('Create group'));
             await tester.pumpAndSettle();
             await _capture(
@@ -2423,8 +2477,6 @@ void main() {
               'group-chat-${brightness.name}-$scale',
             );
             await tester.pageBack();
-            await tester.pumpAndSettle();
-            await tester.tap(find.widgetWithText(Tab, 'Bots'));
             await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);
           } finally {
@@ -2720,13 +2772,13 @@ void main() {
         await tester.tap(find.byTooltip('Open settings'));
         await tester.pumpAndSettle();
         if (action == 'default') {
-          await tester.scrollUntilVisible(find.byTooltip('Delete bot'), 240);
+          await tester.scrollUntilVisible(find.byTooltip('Delete agent'), 240);
           expect(
             tester
                 .widget<IconButton>(
                   find.byWidgetPredicate(
                     (widget) =>
-                        widget is IconButton && widget.tooltip == 'Delete bot',
+                        widget is IconButton && widget.tooltip == 'Delete agent',
                   ),
                 )
                 .onPressed,
@@ -2751,10 +2803,10 @@ void main() {
             await tester.pumpAndSettle();
             await tester.tap(find.byTooltip('Rename').last);
           } else {
-            await tester.scrollUntilVisible(find.byTooltip('Delete bot'), 240);
-            await tester.ensureVisible(find.byTooltip('Delete bot'));
+            await tester.scrollUntilVisible(find.byTooltip('Delete agent'), 240);
+            await tester.ensureVisible(find.byTooltip('Delete agent'));
             await tester.pumpAndSettle();
-            await tester.tap(find.byTooltip('Delete bot'));
+            await tester.tap(find.byTooltip('Delete agent'));
             await tester.pumpAndSettle();
             expect(writes, 0);
             await tester.tap(find.byTooltip('Delete profile'));
@@ -2878,7 +2930,7 @@ void main() {
             find.byKey(const ValueKey('chat-profile-personal')),
           );
           await tester.pumpAndSettle();
-          expect(find.text('Bot profile is unavailable'), findsOneWidget);
+          expect(find.text('Agent profile is unavailable'), findsOneWidget);
           expect(find.byType(StudioLoading), findsNothing);
           expect(controller.current!.chat, isNull);
           failSources = false;
@@ -2898,7 +2950,7 @@ void main() {
             );
             await tester.settleTranscript();
             await tester.pumpAndSettle();
-            expect(find.text('Bot profile is unavailable'), findsNothing);
+            expect(find.text('Agent profile is unavailable'), findsNothing);
             expect(controller.current!.chat, isNotNull);
             expect(
               controller.current!.chat!.key.workspace.profileName,
@@ -3841,7 +3893,7 @@ void main() {
           expect(rosterReads, reads);
           final chat = controller.current!.chat!;
           expect(
-            tester.getSize(find.byTooltip('Bot settings')).height,
+            tester.getSize(find.byTooltip('Agent settings')).height,
             greaterThanOrEqualTo(48),
           );
           for (final target in [
@@ -3935,7 +3987,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.byType(BotAvatar), findsNothing);
           expect(find.text('Bot Chat'), findsOneWidget);
-          expect(find.byTooltip('Bot settings'), findsNothing);
+          expect(find.byTooltip('Agent settings'), findsNothing);
           expect(
             find.byKey(const ValueKey('chat-project-picker')),
             findsOneWidget,
@@ -4235,14 +4287,12 @@ void main() {
                 ),
                 home: ProfileWorkspaceScreen(
                   controller: controller,
-                  initialDestination: AppDestination.bots,
+                  initialDestination: AppDestination.groups,
                   createBotsSession: () =>
                       BotsSession((_) async => [bots.repository]),
                 ),
               ),
             );
-            await tester.pumpAndSettle();
-            await tester.tap(find.widgetWithText(Tab, 'Groups'));
             await tester.pumpAndSettle();
             if (entry == 'roster') {
               await tester.tap(find.byTooltip('Edit group Research team'));
@@ -4471,14 +4521,12 @@ void main() {
               ),
               home: ProfileWorkspaceScreen(
                 controller: controller,
-                initialDestination: AppDestination.bots,
+                initialDestination: AppDestination.groups,
                 createBotsSession: () =>
                     BotsSession((_) async => [bots.repository]),
               ),
             ),
           );
-          await tester.pumpAndSettle();
-          await tester.tap(find.widgetWithText(Tab, 'Groups'));
           await tester.pumpAndSettle();
           await tester.tap(find.text('Research team'));
           await tester.pumpAndSettle();
@@ -4531,7 +4579,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.byTooltip('Options for Mira'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Bot settings'));
+          await tester.tap(find.text('Agent settings'));
           await tester.pumpAndSettle();
           final settings = tester.widget<BotSettingsScreen>(
             find.byType(BotSettingsScreen),
@@ -4599,7 +4647,7 @@ void main() {
           expect(find.byType(BotGroupScreen), findsNothing);
           expect(
             find.descendant(
-              of: find.byTooltip('Bot settings'),
+              of: find.byTooltip('Agent settings'),
               matching: find.text('Mira'),
             ),
             findsOneWidget,

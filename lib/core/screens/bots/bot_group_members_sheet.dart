@@ -127,7 +127,7 @@ class _BotGroupMembersSheetState extends State<BotGroupMembersSheet> {
             ),
             const SizedBox(height: 8),
             Text(
-              '${_members.length} of 6 bots · ${widget.session.group.instance}',
+              '${_members.length} of 6 agents · ${widget.session.group.instance}',
             ),
             const SizedBox(height: 8),
             const Text('Earlier replies stay in this group.'),
@@ -138,7 +138,7 @@ class _BotGroupMembersSheetState extends State<BotGroupMembersSheet> {
                 subtitle: Text('@${member.handle}'),
                 trailing: member.target.isPeer
                     ? const Tooltip(
-                        message: 'Remote bot stays in this group',
+                        message: 'Remote agent stays in this group',
                         child: Icon(Icons.link),
                       )
                     : StudioButtonPress(

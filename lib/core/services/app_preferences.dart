@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/app_preferences.dart';
+import '../models/navigation_menu_preferences.dart';
 import '../models/profile_colors.dart';
 import '../models/profile_selection.dart';
 import '../models/hermes_profile.dart';
@@ -97,6 +98,7 @@ class AppPreferencesState {
     required this.quotaPaceNotch,
     required this.quotaLowCreditFloorUsd,
     required this.quotaPostpaidDailyTargetUsd,
+    required this.navigationMenu,
     required this.reloadControl,
   }) : issues = List.unmodifiable(issues),
        pending = Set.unmodifiable(pending),
@@ -132,6 +134,7 @@ class AppPreferencesState {
   final AppPreferenceControl<bool> quotaPaceNotch;
   final AppPreferenceControl<int> quotaLowCreditFloorUsd;
   final AppPreferenceControl<int> quotaPostpaidDailyTargetUsd;
+  final AppPreferenceControl<String> navigationMenu;
   final AppPreferencesReloadControl reloadControl;
 
   bool isFieldCurrent(AppPreferenceField field) =>
@@ -189,6 +192,14 @@ class AppPreferencesState {
       isFieldCurrent(AppPreferenceField.webLinkDestination)
       ? values.webLinkDestination
       : null;
+
+  NavigationMenuConfig get navigationMenuConfig {
+    if (!isFieldCurrent(AppPreferenceField.navigationMenu)) {
+      return NavigationMenuConfig.defaults();
+    }
+    return NavigationMenuConfig.tryDecode(values.navigationMenu ?? '') ??
+        NavigationMenuConfig.defaults();
+  }
 
   VoiceInputSettings? get voiceInputSettings {
     if (!isFieldCurrent(AppPreferenceField.voiceInput)) return null;
@@ -322,6 +333,13 @@ class AppPreferences {
       _save(AppPreferenceField.quotaLowCreditFloorUsd, value);
   Future<AppPreferenceSaveResult> setQuotaPostpaidDailyTargetUsd(int value) =>
       _save(AppPreferenceField.quotaPostpaidDailyTargetUsd, value);
+  Future<AppPreferenceSaveResult> setNavigationMenuRaw(String value) =>
+      _save(AppPreferenceField.navigationMenu, value);
+  Future<AppPreferenceSaveResult> setNavigationMenu(
+    NavigationMenuConfig config,
+  ) => setNavigationMenuRaw(config.encode());
+  Future<AppPreferenceSaveResult> resetNavigationMenu() =>
+      setNavigationMenuRaw('');
 
   AppPreferencesRead _read() => AppPreferencesSchema.read({
     for (final field in AppPreferenceField.values)
@@ -436,6 +454,11 @@ class AppPreferences {
       AppPreferenceField.quotaPostpaidDailyTargetUsd,
       _values.quotaPostpaidDailyTargetUsd,
       setQuotaPostpaidDailyTargetUsd,
+    ),
+    navigationMenu: _control(
+      AppPreferenceField.navigationMenu,
+      _values.navigationMenu,
+      setNavigationMenuRaw,
     ),
     reloadControl: AppPreferencesReloadControl(
       visible:

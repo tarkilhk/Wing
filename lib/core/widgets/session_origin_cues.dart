@@ -139,7 +139,7 @@ class SessionSourceCue extends StatelessWidget {
       ),
       'bot_room' => (
         icon: Icons.groups_outlined,
-        label: 'Source: Bot room',
+        label: 'Source: Agent room',
         isWingMark: false,
       ),
       _ => (

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../models/navigation_menu_preferences.dart';
 import '../theme/wing_theme.dart';
 import '../theme/wing_window_class.dart';
 import 'app_drawer.dart';
@@ -57,7 +58,8 @@ int _destinationGroup(AppDestination destination) => switch (destination) {
   AppDestination.activity ||
   AppDestination.library ||
   AppDestination.routines ||
-  AppDestination.bots => 0,
+  AppDestination.bots ||
+  AppDestination.groups => 0,
   AppDestination.connections || AppDestination.settings => 1,
   AppDestination.administration ||
   AppDestination.health ||
@@ -91,19 +93,27 @@ class AdaptiveNavigationRail extends StatelessWidget {
     bool hasConnection = true,
     Set<AppDestination> badgedDestinations = const {},
     Map<AppDestination, int> badgeCounts = const {},
-  }) => [
-    for (final destination in AppDestination.values)
-      AdaptiveNavigationRailItem.fromDestination(
-        destination,
-        showBadge: badgedDestinations.contains(destination),
-        badgeCount: badgeCounts[destination] ?? 0,
-        isAlert: destination == AppDestination.health,
-        enabled:
-            hasConnection ||
-            destination == AppDestination.connections ||
-            destination == AppDestination.settings,
-      ),
-  ];
+    NavigationMenuConfig? menuConfig,
+  }) {
+    final config = menuConfig ?? NavigationMenuConfig.defaults();
+    final visible = config.visibleOrdered(
+      AppDestination.values,
+      (d) => d.name,
+    );
+    return [
+      for (final destination in visible)
+        AdaptiveNavigationRailItem.fromDestination(
+          destination,
+          showBadge: badgedDestinations.contains(destination),
+          badgeCount: badgeCounts[destination] ?? 0,
+          isAlert: destination == AppDestination.health,
+          enabled:
+              hasConnection ||
+              destination == AppDestination.connections ||
+              destination == AppDestination.settings,
+        ),
+    ];
+  }
 
   final List<AdaptiveNavigationRailItem> items;
   final AppDestination selected;

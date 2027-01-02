@@ -21,7 +21,7 @@ class BotScreenSession extends ChangeNotifier {
       connectionIdentity: bot.scope.connectionIdentity,
       profileName: bot.scope.profileName,
       operation: 'bot-screen:${bot.id}',
-      title: 'Bot screen unavailable',
+      title: 'Agent screen unavailable',
       error: error,
     ),
   );

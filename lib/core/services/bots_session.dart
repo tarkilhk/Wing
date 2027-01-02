@@ -388,7 +388,7 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
             connectionIdentity: key.connectionIdentity,
             profileName: key.profileName,
             operation: '$incident:${key.profileName}',
-            title: 'Bot updates unavailable',
+            title: 'Agent updates unavailable',
             error: validated ? null : error,
           ),
         );
@@ -441,7 +441,7 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
     final job = _job(
       _rosterJobs,
       source.scope,
-      '${source.instance}: bots could not refresh.',
+      '${source.instance}: agents could not refresh.',
       incident: 'bot-roster',
       hasReadableData: () => _bots.containsKey(source.scope.connectionIdentity),
       canReport: () => _sourceCurrent(source, generation),
@@ -456,7 +456,7 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
       return true;
     });
     final rows = _bots[source.scope.connectionIdentity];
-    if (rows == null) throw StateError('Bot identities unavailable');
+    if (rows == null) throw StateError('Agent identities unavailable');
     return rows;
   }
 
@@ -719,7 +719,7 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
   }
 
   BotsRepository repository(String identity) {
-    if (_closed) throw StateError('Bots screen closed');
+    if (_closed) throw StateError('Agents screen closed');
     final repository = _repositories
         ?.where((r) => r.scope.connectionIdentity == identity)
         .firstOrNull;
@@ -1136,7 +1136,7 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
     final job = _job(
       _statusJobs,
       source.scope,
-      '${source.instance}: bot activity is unavailable.',
+      '${source.instance}: agent activity is unavailable.',
       incident: 'bot-presence',
       hasReadableData: () => _bots.containsKey(source.scope.connectionIdentity),
       canReport: () =>
@@ -1467,10 +1467,10 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
     final identities = await identitiesForProfiles([scope], canRead: current);
     if (!current()) return null;
     final bot = identities[scope];
-    if (bot == null) throw StateError('Bot profile is unavailable');
+    if (bot == null) throw StateError('Agent profile is unavailable');
     final key = await open(bot, canUse: current);
     if (key == null && current()) {
-      throw StateError(_operationError ?? 'Bot chat could not be opened');
+      throw StateError(_operationError ?? 'Agent chat could not be opened');
     }
     return key;
   }
@@ -1582,7 +1582,7 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
     final target = '$identity/$name';
     if (_unconfirmedCreates.contains(target)) {
       _errors = [
-        'Creation of $name is unconfirmed. Refresh and inspect the roster before creating another bot.',
+        'Creation of $name is unconfirmed. Refresh and inspect the roster before creating another agent.',
       ];
       notifyListeners();
       return false;
@@ -1644,12 +1644,12 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
               bot.installationId == owner.gateway) {
             targets[bot.id] = BotGroupTarget.local(bot.profile.name);
           } else {
-            problems[bot.id] = 'This host cannot seat this bot.';
+            problems[bot.id] = 'This host cannot seat this agent.';
           }
           return;
         }
         if (!owner.canRegister) {
-          problems[bot.id] = 'This host cannot add bots from other instances.';
+          problems[bot.id] = 'This host cannot add agents from other instances.';
           return;
         }
         try {
@@ -1758,7 +1758,7 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
           final revision = group.iconRevision;
           if (revision == null) {
             throw StateError(
-              'Group picture is unavailable. Refresh Bots and reopen Edit group.',
+              'Group picture is unavailable. Refresh Agents and reopen Edit group.',
             );
           }
           final source = repository(group.scope.connectionIdentity);

@@ -127,7 +127,7 @@ class BotsRepository {
   void _owns(BotRecord bot) {
     if (bot.scope.connectionIdentity != scope.connectionIdentity ||
         bot.scope.connectionId != scope.connectionId) {
-      throw StateError('Bot belongs to another instance');
+      throw StateError('Agent belongs to another instance');
     }
   }
 
@@ -154,7 +154,7 @@ class BotsRepository {
             });
             if (result['bot_mode_protocol'] != true ||
                 result['install_id'] is! String) {
-              throw const FormatException('Invalid Bots roster');
+              throw const FormatException('Invalid Agents roster');
             }
             final installationId = (result['install_id'] as String).isEmpty
                 ? ''
@@ -189,7 +189,7 @@ class BotsRepository {
             : _map(row['ui_meta_revisions']);
         final revision = revisions['hermes-bots'] ?? 0;
         if (revision is! int || revision < 0) {
-          throw const FormatException('Invalid bot revision');
+          throw const FormatException('Invalid agent revision');
         }
         final canonical = row['canonical_session'] == null
             ? null
@@ -331,7 +331,7 @@ class BotsRepository {
     final key = targetBot?.resolvedChat ?? targetBot?.chat;
     if (key == null) {
       throw StateError(
-        'This teammate has no available Bot Chat on ${sender.instance}. Retry after it becomes available.',
+        'This teammate has no available agent chat on ${sender.instance}. Retry after it becomes available.',
       );
     }
     return key;
@@ -413,7 +413,7 @@ class BotsRepository {
     final applied = _map(result['applied']);
     if (applied['ui_meta_conflicts'] != null) throw const BotMetadataConflict();
     if (applied['ui_meta'] != true) {
-      throw StateError('Bot appearance was not saved');
+      throw StateError('Agent appearance was not saved');
     }
     final revisions = _map(applied['ui_meta_revisions']);
     final revision = revisions['hermes-bots'];
@@ -558,7 +558,7 @@ class BotsRepository {
     final current = (await bots())
         .where((row) => row.profile.name == bot.profile.name)
         .firstOrNull;
-    if (current == null) throw StateError('Bot no longer exists');
+    if (current == null) throw StateError('Agent no longer exists');
     if (current.chat != null) return current;
     try {
       final created = await _command(
@@ -588,7 +588,7 @@ class BotsRepository {
         .firstOrNull;
     if (resolved?.chat == null) {
       throw StateError(
-        'Bot Chat was not confirmed. Refresh before trying again.',
+        'Agent chat was not confirmed. Refresh before trying again.',
       );
     }
     return resolved!;
@@ -619,7 +619,7 @@ class BotsRepository {
       onDispatched,
     );
     if (result['ok'] != true) {
-      throw StateError('Bot creation was not confirmed');
+      throw StateError('Agent creation was not confirmed');
     }
   }
 
@@ -1815,7 +1815,7 @@ class BotsRepository {
           ),
         )) {
       throw const BotGroupEditConflict(
-        'Group changed on Hermes. Refresh Bots and reopen Edit group.',
+        'Group changed on Hermes. Refresh Agents and reopen Edit group.',
       );
     }
   }
@@ -1979,7 +1979,7 @@ class BotsRepository {
     }),
     List list => List<Object?>.unmodifiable(list.map(_freeze)),
     null || String() || bool() || num() => value,
-    _ => throw const FormatException('Invalid bot metadata'),
+    _ => throw const FormatException('Invalid agent metadata'),
   };
   static Uint8List _image(Object? value, {required int maxBytes}) {
     final text = _requiredText(value);

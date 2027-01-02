@@ -32,6 +32,7 @@ import '../widgets/selection_viewport.dart';
 import '../theme/wing_icons.dart';
 import '../theme/wing_window_class.dart';
 import '../widgets/adaptive_workspace_shell.dart';
+import '../widgets/bots_speed_dial_fab.dart';
 import '../widgets/health_alerts/health_alerts_scope.dart';
 import '../widgets/profile_subagent_panel.dart';
 import 'package:wing/core/models/transcript_presentation.dart';
@@ -246,6 +247,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   String? _routinesInitialProfile;
   int _routinesRevision = 0;
   BotsViewState _botsView = const BotsViewState();
+  BotsViewState _groupsView = const BotsViewState();
+  String? _selectedBotId;
+  final _botsSpeedDial = BotsSpeedDialController();
   final _senderAppearances =
       <(ProfileSessionKey, String), Future<BotRecord?>>{};
   int _conversationNavigation = 0;
@@ -447,8 +451,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
     await _openConversationDestination(
       (current) => _bots.openProfile(scope, canUse: current),
-      title: 'Bot Chat',
-      label: 'Opening bot chat',
+      title: 'Agent chat',
+      label: 'Opening agent chat',
       owner: scope,
       resumeStoredChat: true,
       origin: AppDestination.chats,
@@ -460,8 +464,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     AppDestination origin = AppDestination.bots,
   }) => _openConversationDestination(
     (_) async => key,
-    title: 'Bot Chat',
-    label: 'Opening bot chat',
+    title: 'Agent chat',
+    label: 'Opening agent chat',
     owner: key.workspace,
     resumeStoredChat: true,
     origin: origin,
@@ -474,7 +478,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   }) => _openConversationDestination(
     (current) => _bots.open(bot, canUse: current),
     title: bot.title,
-    label: 'Opening bot chat',
+    label: 'Opening agent chat',
     owner: bot.scope,
     resumeStoredChat: true,
     bot: bot,
@@ -674,16 +678,16 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         throw StateError(
           bot == null
               ? 'Chat could not be opened'
-              : _bots.state.errors.lastOrNull ?? 'Bot chat could not be opened',
+              : _bots.state.errors.lastOrNull ?? 'Agent chat could not be opened',
         );
       }
       if (!controller.owns(key)) {
         final open = widget.onOpenBotChat;
         if (open == null) {
-          throw StateError('Open this bot from its saved instance');
+          throw StateError('Open this agent from its saved instance');
         }
         await open(key, current);
-        if (current()) throw StateError('Bot chat could not be opened');
+        if (current()) throw StateError('Agent chat could not be opened');
         return;
       }
       // Creation already selected and initialized the fresh chat. Stored Bot
@@ -1685,7 +1689,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       _chatOrigin = AppDestination.bots;
       _pendingChatTitle = bot.title;
       _pendingChatScope = bot.scope;
-      _pendingChatLoadingLabel = 'Opening bot chat';
+      _pendingChatLoadingLabel = 'Opening agent chat';
       _pendingBot = bot;
     }
     _appIsActive =
@@ -1778,7 +1782,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             controller.error ??
             (widget.initialGroup != null
                 ? 'The group could not be opened. Refresh and try again.'
-                : 'Bot chat could not be opened.');
+                : 'Agent chat could not be opened.');
         _retryChatEntry = _retryInitialEntry;
       });
       return;
@@ -1821,7 +1825,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               controller.error ??
               (widget.initialGroup != null
                   ? 'The group could not be opened. Refresh and try again.'
-                  : 'Bot chat could not be opened.');
+                  : 'Agent chat could not be opened.');
           _retryChatEntry = _retryInitialEntry;
         });
       }
@@ -1843,7 +1847,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       await _openBotChat(key);
       return;
     }
-    if (_destination == AppDestination.bots) _bots.setVisible(_appIsActive);
+    if (_destination == AppDestination.bots ||
+        _destination == AppDestination.groups) {
+      _bots.setVisible(_appIsActive);
+    }
     if (_destination == AppDestination.activity) {
       await _recents.refresh();
     }
@@ -1873,7 +1880,11 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     }
     final active = state == AppLifecycleState.resumed;
     _recentsOwner?.setForeground(active);
-    _botsOwner?.setVisible(active && _destination == AppDestination.bots);
+    _botsOwner?.setVisible(
+      active &&
+          (_destination == AppDestination.bots ||
+              _destination == AppDestination.groups),
+    );
     _supervision?.setActive(active);
     if (_appIsActive != active) {
       // A notification handoff can render the answer while inactive. Rebuild
@@ -1925,6 +1936,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     _activeGroup.dispose();
     _recentsOwner?.dispose();
     _botsOwner?.dispose();
+    _botsSpeedDial.dispose();
     _conversationBody?.dispose();
     _conversationBody = null;
     if (_renderedReadingFocus case final rendered?) {
@@ -2263,25 +2275,29 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   Widget _navigationRail(BuildContext context, WingWindowLayout windowLayout) {
     final expanded = windowLayout.supportsExpandedRail && !_railCollapsed;
-    return HealthAlertsAttentionBuilder(
-      builder: (context, healthAlerts) => AdaptiveNavigationRail(
-        items: AdaptiveNavigationRail.defaultItems(
-          badgeCounts: _destinationBadges(healthAlerts),
-        ),
-        selected: _destination,
-        expanded: expanded,
-        expandedWidth: windowLayout.expandedRailWidth,
-        showBrandHeader: true,
-        backgroundColor: Colors.transparent,
-        showRightBorder: false,
-        onToggleExpanded: windowLayout.supportsExpandedRail
-            ? () => setState(() => _railCollapsed = !_railCollapsed)
-            : null,
-        onSearch: _focusWorkspaceSearch,
-        onSelected: (destination) => unawaited(
-          _requestDestination(
-            destination,
-            leaveConversation: destination == AppDestination.chats,
+    return ValueListenableBuilder<AppPreferencesState>(
+      valueListenable: controller.appPreferences.state,
+      builder: (context, prefsState, _) => HealthAlertsAttentionBuilder(
+        builder: (context, healthAlerts) => AdaptiveNavigationRail(
+          items: AdaptiveNavigationRail.defaultItems(
+            badgeCounts: _destinationBadges(healthAlerts),
+            menuConfig: prefsState.navigationMenuConfig,
+          ),
+          selected: _destination,
+          expanded: expanded,
+          expandedWidth: windowLayout.expandedRailWidth,
+          showBrandHeader: true,
+          backgroundColor: Colors.transparent,
+          showRightBorder: false,
+          onToggleExpanded: windowLayout.supportsExpandedRail
+              ? () => setState(() => _railCollapsed = !_railCollapsed)
+              : null,
+          onSearch: _focusWorkspaceSearch,
+          onSelected: (destination) => unawaited(
+            _requestDestination(
+              destination,
+              leaveConversation: destination == AppDestination.chats,
+            ),
           ),
         ),
       ),
@@ -2310,7 +2326,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         : controller.current?.scope.profileName ?? _destination.label;
     final modelLabel = group == null ? chat?.model : null;
     final contextTag = group != null
-        ? '${group.members.length} bots'
+        ? '${group.members.length} agents'
         : chat?.context == null
         ? null
         : '${chat!.context!.percent.round()}% context';
@@ -2537,8 +2553,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           ? () => setState(() => _railCollapsed = !_railCollapsed)
           : null,
       onSelectDestinationIndex: (index) {
-        if (index < 0 || index >= AppDestination.values.length) return;
-        final target = AppDestination.values[index];
+        final visible = controller.appPreferences.current.navigationMenuConfig
+            .visibleOrdered(AppDestination.values, (d) => d.name);
+        if (index < 0 || index >= visible.length) return;
+        final target = visible[index];
         unawaited(
           _requestDestination(
             target,
@@ -2965,7 +2983,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               ),
             ),
       title: canOpenBotSettings
-          ? interactiveTitle('Bot settings', () => _openBotSettings(bot))
+          ? interactiveTitle('Agent settings', () => _openBotSettings(bot))
           : bot != null
           ? title
           : interactiveTitle('Rename chat', openRename),
@@ -6236,6 +6254,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   }
 
   void _handleBack() {
+    if (_destination == AppDestination.bots && _botsSpeedDial.isOpen) {
+      _botsSpeedDial.close();
+      return;
+    }
     if (_scaffoldKey.currentState?.isDrawerOpen == true) {
       unawaited(SystemNavigator.pop());
     } else {
@@ -6244,10 +6266,11 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   }
 
   Widget _drawer() => ListenableBuilder(
-    listenable: _recents,
+    listenable: Listenable.merge([_recents, controller.appPreferences.state]),
     builder: (context, _) => HealthAlertsAttentionBuilder(
       builder: (context, healthAlerts) => AppDrawer(
         selected: _destination,
+        menuConfig: controller.appPreferences.current.navigationMenuConfig,
         access: controller.access,
         connectionStatus: controller.connectionStatus,
         badges: _destinationBadges(healthAlerts),
@@ -6350,7 +6373,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       _routinesInitialProfile = null;
     }
     setState(() => _destination = destination);
-    if (destination == AppDestination.bots) {
+    if (destination == AppDestination.bots ||
+        destination == AppDestination.groups) {
       _bots.setVisible(_appIsActive);
     } else {
       _botsOwner?.setVisible(false);
@@ -6395,6 +6419,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         appBar:
             _destination == AppDestination.administration ||
                 _destination == AppDestination.bots ||
+                _destination == AppDestination.groups ||
                 _destination == AppDestination.library ||
                 _destination == AppDestination.routines
             ? null
@@ -6453,6 +6478,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         body: () {
           final showWorkspaceChrome =
               _destination != AppDestination.bots &&
+              _destination != AppDestination.groups &&
               _destination != AppDestination.library &&
               _destination != AppDestination.routines &&
               _destination != AppDestination.settings &&
@@ -6483,6 +6509,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 Expanded(
                   child: switch (_destination) {
                     AppDestination.bots => BotsContent(
+                      key: const ValueKey('destination-bots'),
+                      mode: BotsSurfaceMode.bots,
+                      initialSelectedBotId: _selectedBotId,
+                      speedDialController: _botsSpeedDial,
                       onOpenConnectionDraft: _openConnectionDraft,
                       session: _bots,
                       activeServerIdentity: controller.connectionIdentity,
@@ -6494,7 +6524,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                       onOpenChat: _openBot,
                       onOpenGroupMemberChat: _openGroupEditorBotChat,
                       onOpenGroup: (group) =>
-                          _openRecentGroup(group, origin: AppDestination.bots),
+                          _openRecentGroup(group, origin: AppDestination.groups),
                       acquireRoutines: (profile) =>
                           ScheduledTasksController.acquire(
                             profile,
@@ -6520,6 +6550,34 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                             }
                           }),
                         );
+                      },
+                    ),
+                    AppDestination.groups => BotsContent(
+                      key: const ValueKey('destination-groups'),
+                      mode: BotsSurfaceMode.groups,
+                      onOpenConnectionDraft: _openConnectionDraft,
+                      session: _bots,
+                      activeServerIdentity: controller.connectionIdentity,
+                      instanceHeader: _instanceHeader(),
+                      viewState: _groupsView,
+                      onViewChanged: (view) =>
+                          setState(() => _groupsView = view),
+                      onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
+                      onOpenChat: _openBot,
+                      onOpenGroupMemberChat: _openGroupEditorBotChat,
+                      onOpenGroup: (group) =>
+                          _openRecentGroup(group, origin: AppDestination.groups),
+                      onInspectBot: (bot) {
+                        setState(() {
+                          _selectedBotId = bot.id;
+                          _botsView = BotsViewState(
+                            filter: BotsRosterFilter.all,
+                            showHidden: bot.hidden
+                                ? true
+                                : _botsView.showHidden,
+                          );
+                        });
+                        _selectDestination(AppDestination.bots);
                       },
                     ),
                     AppDestination.analytics => HermesAnalyticsContent(
@@ -6616,8 +6674,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                           await _openConversationDestination(
                             (current) =>
                                 _bots.openProfile(scope, canUse: current),
-                            title: 'Bot Chat',
-                            label: 'Opening bot chat',
+                            title: 'Agent chat',
+                            label: 'Opening agent chat',
                             owner: scope,
                             resumeStoredChat: true,
                             origin: AppDestination.administration,

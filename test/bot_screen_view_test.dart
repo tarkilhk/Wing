@@ -118,7 +118,7 @@ void main() {
             ),
           );
           await ready(tester, session);
-          expect(find.byTooltip('Bot has control'), findsOneWidget);
+          expect(find.byTooltip('Agent has control'), findsOneWidget);
           expect(f.calls.where((c) => c.$2.contains('lease.')), isEmpty);
           await capture(tester, key, 'watch-${brightness.name}-$scale');
           await tester.tap(find.byTooltip('More screen controls'));
@@ -195,7 +195,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.byTooltip('Hand back'));
           await tester.pumpAndSettle();
-          expect(find.byTooltip('Bot has control'), findsOneWidget);
+          expect(find.byTooltip('Agent has control'), findsOneWidget);
           expect(find.byType(TextField), findsNothing);
           expect(f.holder, 'agent');
           expect(tester.takeException(), isNull);

@@ -2869,7 +2869,7 @@ class _WingRemoteAgentsSection extends StatelessWidget {
                                 'wing-remote-open-bots-remote',
                               ),
                               onPressed: onOpenRemoteAgents,
-                              child: const Text('Open Bots → Remote'),
+                              child: const Text('Open Agents → Remote'),
                             ),
                           ),
                         ),

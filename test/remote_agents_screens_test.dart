@@ -508,7 +508,7 @@ void main() {
         configFetches = 0;
         requestsFetches = 0;
 
-        var viewState = const BotsViewState(tab: 2);
+        var viewState = const BotsViewState(filter: BotsRosterFilter.remote);
         var openedWingSettings = 0;
 
         await tester.pumpWidget(
@@ -532,9 +532,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Bots'), findsWidgets);
-        expect(find.text('Groups'), findsOneWidget);
-        expect(find.text('Remote'), findsOneWidget);
+        expect(find.text('Agents'), findsWidgets);
+        expect(find.byKey(const ValueKey('bots-filter-all')), findsOneWidget);
+        expect(find.byKey(const ValueKey('bots-filter-local')), findsOneWidget);
+        expect(find.byKey(const ValueKey('bots-filter-remote')), findsOneWidget);
 
         // Host receiver strip + settings shortcut.
         expect(
@@ -576,8 +577,12 @@ void main() {
         expect(configFetches, greaterThanOrEqualTo(1));
         expect(requestsFetches, greaterThanOrEqualTo(1));
 
-        // Floating + opens RemoteAgentAddScreen.
+        // Floating + speed-dial opens RemoteAgentAddScreen.
         await tester.tap(find.byKey(const ValueKey('bots-create')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('bots-speed-dial-remote-agent')),
+        );
         await tester.pumpAndSettle();
         expect(find.byType(RemoteAgentAddScreen), findsOneWidget);
         expect(find.text('New remote agent'), findsOneWidget);
@@ -662,7 +667,7 @@ void main() {
               session: botsSession,
               remoteAgentsSession: remoteSession,
               instanceHeader: const Text('Home Hermes'),
-              viewState: const BotsViewState(tab: 2),
+              viewState: const BotsViewState(filter: BotsRosterFilter.remote),
               onViewChanged: (_) {},
               onOpenMenu: () {},
               onOpenChat: (_) async {},
@@ -719,7 +724,7 @@ void main() {
               session: botsSession,
               remoteAgentsSession: remoteSession,
               instanceHeader: const Text('Home Hermes'),
-              viewState: const BotsViewState(tab: 2),
+              viewState: const BotsViewState(filter: BotsRosterFilter.remote),
               onViewChanged: (_) {},
               onOpenMenu: () {},
               onOpenChat: (_) async {},
@@ -2279,7 +2284,7 @@ void main() {
               session: botsSession,
               remoteAgentsSession: remoteSession,
               instanceHeader: const Text('Home Hermes'),
-              viewState: const BotsViewState(tab: 2),
+              viewState: const BotsViewState(filter: BotsRosterFilter.remote),
               onViewChanged: (_) {},
               onOpenMenu: () {},
               onOpenChat: (_) async {},

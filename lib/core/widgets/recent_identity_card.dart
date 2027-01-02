@@ -329,7 +329,7 @@ class RecentIdentityCard extends StatelessWidget {
                             Expanded(
                               child: row.group != null
                                   ? Text(
-                                      'Bot group',
+                                      'Agent group',
                                       style: TextStyle(
                                         fontSize: 12,
                                         height: 1.2,
@@ -587,7 +587,7 @@ class RecentIdentityCard extends StatelessWidget {
                             if (row.group != null) ...[
                               const SizedBox(height: 3),
                               Text(
-                                'Bot group',
+                                'Agent group',
                                 style: TextStyle(
                                   fontSize: 12,
                                   height: 1.2,

@@ -338,7 +338,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(controller.current!.chat, isNull);
-      expect(find.byTooltip('New chat'), findsOneWidget);
+      expect(find.byTooltip('Chat'), findsOneWidget);
       expect(find.text('Keep this draft'), findsNothing);
       expect(chat.composer.observation.displayedText, 'Keep this draft');
 

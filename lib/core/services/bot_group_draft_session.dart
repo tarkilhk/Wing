@@ -38,7 +38,7 @@ class BotGroupDraftSession extends ChangeNotifier {
     if (existing == null) unawaited(prepare());
     if (existing != null && existing!.iconRevision == null) {
       _error =
-          'Group picture is unavailable. Refresh Bots and reopen Edit group.';
+          'Group picture is unavailable. Refresh Agents and reopen Edit group.';
     }
   }
 
@@ -426,7 +426,7 @@ class BotGroupDraftSession extends ChangeNotifier {
                   _selection?.targets[bot.id],
             )) {
           _error =
-              'A selected bot’s availability changed. Review the members and retry.';
+              'A selected agent’s availability changed. Review the members and retry.';
           _selection = fresh.selection;
           return false;
         }

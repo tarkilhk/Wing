@@ -1031,7 +1031,7 @@ class HomeScreenState extends State<HomeScreen> {
     final connection = connections
         .where((c) => c.id == key.workspace.connectionId)
         .firstOrNull;
-    if (connection == null) throw StateError('Bot instance is no longer saved');
+    if (connection == null) throw StateError('Agent instance is no longer saved');
     await _navigateToWorkspace(
       connection,
       destination: AppDestination.bots,
@@ -1437,7 +1437,7 @@ class HomeScreenState extends State<HomeScreen> {
     final controller = plan.controller;
     if (botChat != null && !controller.owns(botChat)) {
       throw StateError(
-        'Bot instance changed. Reload Bots before opening its chat.',
+        'Agent instance changed. Reload Agents before opening its chat.',
       );
     }
     final launchAction = incomingSharedDraft == null
@@ -1763,20 +1763,27 @@ class HomeScreenState extends State<HomeScreen> {
                       connection,
                       () => _entrySession.controllerFor(connection),
                     ),
-              builder: (context, snapshot) => HealthAlertsAttentionBuilder(
-                builder: (context, alertsCount) => AppDrawer(
-                  selected: _destination,
-                  access: connection == null
-                      ? null
-                      : widget.connManager.accessFor(connection),
-                  connectionStatus: snapshot.data?.connectionStatus,
-                  hasConnection: connection != null,
-                  badges: {
-                    if (alertsCount > 0) AppDestination.health: alertsCount,
-                  },
-                  onSelected: _selectDestination,
-                ),
-              ),
+              builder: (context, snapshot) =>
+                  ValueListenableBuilder<AppPreferencesState>(
+                    valueListenable: widget.appPreferences.state,
+                    builder: (context, prefsState, _) =>
+                        HealthAlertsAttentionBuilder(
+                          builder: (context, alertsCount) => AppDrawer(
+                            selected: _destination,
+                            menuConfig: prefsState.navigationMenuConfig,
+                            access: connection == null
+                                ? null
+                                : widget.connManager.accessFor(connection),
+                            connectionStatus: snapshot.data?.connectionStatus,
+                            hasConnection: connection != null,
+                            badges: {
+                              if (alertsCount > 0)
+                                AppDestination.health: alertsCount,
+                            },
+                            onSelected: _selectDestination,
+                          ),
+                        ),
+                  ),
             ),
       appBar: WingAppBar(
         context: context,
@@ -1823,25 +1830,34 @@ class HomeScreenState extends State<HomeScreen> {
             ? AdaptiveDesktopFrame(
                 layout: windowLayout,
                 railWidth: effectiveRailWidth,
-                rail: HealthAlertsAttentionBuilder(
-                  builder: (context, alertsCount) => AdaptiveNavigationRail(
-                    items: AdaptiveNavigationRail.defaultItems(
-                      hasConnection: connection != null,
-                      badgeCounts: {
-                        if (alertsCount > 0) AppDestination.health: alertsCount,
-                      },
-                    ),
-                    selected: _destination,
-                    expanded: expandedRail,
-                    expandedWidth: windowLayout.expandedRailWidth,
-                    showBrandHeader: true,
-                    backgroundColor: Colors.transparent,
-                    showRightBorder: false,
-                    onToggleExpanded: windowLayout.supportsExpandedRail
-                        ? () => setState(() => _railCollapsed = !_railCollapsed)
-                        : null,
-                    onSelected: _selectDestination,
-                  ),
+                rail: ValueListenableBuilder<AppPreferencesState>(
+                  valueListenable: widget.appPreferences.state,
+                  builder: (context, prefsState, _) =>
+                      HealthAlertsAttentionBuilder(
+                        builder: (context, alertsCount) =>
+                            AdaptiveNavigationRail(
+                              items: AdaptiveNavigationRail.defaultItems(
+                                hasConnection: connection != null,
+                                menuConfig: prefsState.navigationMenuConfig,
+                                badgeCounts: {
+                                  if (alertsCount > 0)
+                                    AppDestination.health: alertsCount,
+                                },
+                              ),
+                              selected: _destination,
+                              expanded: expandedRail,
+                              expandedWidth: windowLayout.expandedRailWidth,
+                              showBrandHeader: true,
+                              backgroundColor: Colors.transparent,
+                              showRightBorder: false,
+                              onToggleExpanded: windowLayout.supportsExpandedRail
+                                  ? () => setState(
+                                      () => _railCollapsed = !_railCollapsed,
+                                    )
+                                  : null,
+                              onSelected: _selectDestination,
+                            ),
+                      ),
                 ),
                 statusStrip: AdaptiveDesktopStatusStrip(
                   statusLabel: connection?.label ?? 'No instance selected',

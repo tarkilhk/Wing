@@ -18,7 +18,7 @@ Feature ID: `app-shell`.
 
 ## How to get to it (user POV)
 
-Open the navigation drawer and choose Chats; enter a chat and choose Chats again. Also use the Android launcher Quick Chat, Recents and Search chats shortcuts.
+Open the navigation drawer and choose **Chats**, **Groups**, **Bots**, or another destination; enter a chat and choose Chats again. Also use the Android launcher Quick Chat, Recents and Search chats shortcuts. Customize which optional destinations appear and drag their order within each section under **App settings → Navigation menu** (`Chats`, `Fleet`, and `App settings` stay pinned; hiding a menu entry only hides its drawer/rail shortcut while notifications and deep links still open normally).
 
 Choose **Hermes health** in the navigation drawer to review unresolved issues in
 its **Alerts** section. The [Alerts recipe](health-alerts.md) covers this entry,
@@ -45,8 +45,10 @@ inspector (`Ctrl+.` or the icon-only header toggle):
   (agent session tool steps or script output preview) and quick actions.
 - **Library:** Collections/profile facets + docked **Item preview** for the
   selected File, Image, or Link.
-- **Bots:** **Live & routines** (per-bot scheduled routines with live switches,
-  agent screen, and profile summary) or **Group activity** (members jump list).
+- **Agents:** **Live & routines** (per-agent scheduled routines with live switches,
+  agent screen, and profile summary).
+- **Groups:** **Group activity** (members jump list opening the selected agent
+  in **Agents**).
 - **Fleet:** First-class **Restart Hermes gateway** (with confirmation and
   graceful-drain status on both mobile and DeX Fleet) plus docked **Resources &
   server** telemetry, versions, and status.
@@ -73,7 +75,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/app_shell_navigation_test.dart test/android_launch_intent_service_test.dart
+  flutter test --no-pub test/app_shell_navigation_test.dart test/navigation_menu_preferences_test.dart test/android_launch_intent_service_test.dart
   flutter test --no-pub test/profile_recents_visibility_test.dart
   ```
 

@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../models/agent_marketplace.dart';
 import '../../models/bots.dart';
 import '../../models/hermes_profile.dart';
 import '../../models/remote_agent.dart';
 import '../../models/scheduled_task.dart';
 import '../../services/administration_repository.dart';
+import '../../services/agent_marketplace_session.dart';
 import '../../services/bot_profile_edit_session.dart';
 import '../../services/bot_screen_session.dart';
 import '../../services/bots_session.dart';
@@ -19,6 +21,7 @@ import '../../theme/wing_window_class.dart';
 import '../../widgets/adaptive_inspector_pane.dart';
 import '../../widgets/bot_avatar.dart';
 import '../../widgets/bot_group_identity.dart';
+import '../../widgets/bots_speed_dial_fab.dart';
 import '../../widgets/compact_switch.dart';
 import '../../widgets/remote_agent_avatar.dart';
 import '../../widgets/selection_viewport.dart';
@@ -30,6 +33,7 @@ import '../../widgets/workspace_action_menu.dart';
 import '../administration/admin_plugin_detail_page.dart';
 import '../administration/admin_scheduled_tasks_page.dart';
 import '../administration/admin_widgets.dart';
+import 'agent_marketplace_screen.dart';
 import 'bot_profile_editor.dart';
 import 'bot_screen_view.dart';
 import 'bot_settings_screen.dart';
@@ -45,12 +49,29 @@ String _botPresenceLabel(BotPresence presence) => switch (presence) {
   BotPresence.idle => 'Ready',
 };
 
+/// Which top-level navigation surface [BotsContent] renders.
+enum BotsSurfaceMode { bots, groups }
+
+/// Filter applied to the unified tabless Bots roster (local bots + A2A remotes).
+enum BotsRosterFilter {
+  all('All'),
+  local('Local'),
+  remote('Remote');
+
+  const BotsRosterFilter(this.label);
+  final String label;
+}
+
 /// Presentation choices live with the workspace route, so Back from a bot chat
-/// returns to the same tab and search without giving them I/O authority.
+/// returns to the same filter and search without giving them I/O authority.
 @immutable
 class BotsViewState {
-  const BotsViewState({this.tab = 0, this.query = '', this.showHidden = false});
-  final int tab;
+  const BotsViewState({
+    this.filter = BotsRosterFilter.all,
+    this.query = '',
+    this.showHidden = false,
+  });
+  final BotsRosterFilter filter;
   final String query;
   final bool showHidden;
 }
@@ -66,6 +87,11 @@ class BotsContent extends StatefulWidget {
     required this.onOpenChat,
     required this.onOpenGroupMemberChat,
     required this.onOpenGroup,
+    this.mode = BotsSurfaceMode.bots,
+    this.initialSelectedBotId,
+    this.speedDialController,
+    this.onInspectBot,
+    this.createMarketplaceSession,
     this.acquireRoutines,
     this.onOpenRoutines,
     this.onOpenAdministration,
@@ -81,6 +107,11 @@ class BotsContent extends StatefulWidget {
   });
   final void Function(WorkspaceScope owner, String prompt)? onOpenConnectionDraft;
   final BotsSession session;
+  final BotsSurfaceMode mode;
+  final String? initialSelectedBotId;
+  final BotsSpeedDialController? speedDialController;
+  final ValueChanged<BotRecord>? onInspectBot;
+  final AgentMarketplaceSession Function()? createMarketplaceSession;
   final Widget instanceHeader;
   final BotsViewState viewState;
   final ValueChanged<BotsViewState> onViewChanged;
@@ -112,20 +143,40 @@ class _BotsContentState extends State<BotsContent> {
   String? _selectedBotId;
   String? _selectedGroupId;
   String? _selectedRemoteAgentName;
+  bool _selectedIsRemote = false;
   bool _inspectorOpen = true;
   RemoteAgentsSession? _ownedRemoteSession;
   String? _ownedRemoteServerIdentity;
   RemoteAgentsSession? _pollingRemoteSession;
+  AgentMarketplaceSession? _ownedMarketplaceSession;
+  String? _ownedMarketplaceServerIdentity;
   bool _pushedOverlay = false;
   BotsViewState get view => widget.viewState;
+  bool get _isGroupsMode => widget.mode == BotsSurfaceMode.groups;
   bool _canUse() => mounted && ModalRoute.of(context)?.isCurrent == true;
 
   @override
   void initState() {
     super.initState();
-    if (view.tab == 2) {
+    _selectedBotId = widget.initialSelectedBotId;
+    widget.session.addListener(_handleRosterSessionChanged);
+    if (!_isGroupsMode) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _ensureRemoteLoaded();
+        if (!mounted) return;
+        if (view.filter != BotsRosterFilter.local) {
+          _ensureRemoteLoaded();
+        }
+        _ensureCatalogLoaded();
+      });
+    }
+  }
+
+  void _handleRosterSessionChanged() {
+    if (!mounted || _isGroupsMode) return;
+    if (_ownedMarketplaceSession == null && _primaryServer() != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _ensureCatalogLoaded();
       });
     }
   }
@@ -133,6 +184,24 @@ class _BotsContentState extends State<BotsContent> {
   @override
   void didUpdateWidget(BotsContent oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.session != widget.session) {
+      oldWidget.session.removeListener(_handleRosterSessionChanged);
+      widget.session.addListener(_handleRosterSessionChanged);
+    }
+    if (widget.initialSelectedBotId != null &&
+        widget.initialSelectedBotId != oldWidget.initialSelectedBotId) {
+      _selectedBotId = widget.initialSelectedBotId;
+      _selectedIsRemote = false;
+    }
+    if (oldWidget.viewState.query != widget.viewState.query &&
+        _search.text != widget.viewState.query) {
+      _search.value = TextEditingValue(
+        text: widget.viewState.query,
+        selection: TextSelection.collapsed(
+          offset: widget.viewState.query.length,
+        ),
+      );
+    }
     if (oldWidget.remoteAgentsSession != widget.remoteAgentsSession) {
       _stopRemotePolling();
       if (widget.remoteAgentsSession != null) {
@@ -141,26 +210,41 @@ class _BotsContentState extends State<BotsContent> {
         _ownedRemoteServerIdentity = null;
       }
     }
-    if (oldWidget.activeServerIdentity != widget.activeServerIdentity &&
-        widget.remoteAgentsSession == null) {
-      _stopRemotePolling();
-      _ownedRemoteSession?.dispose();
-      _ownedRemoteSession = null;
-      _ownedRemoteServerIdentity = null;
-    }
-    if (oldWidget.viewState.tab != widget.viewState.tab) {
-      if (view.tab == 2) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _ensureRemoteLoaded();
-        });
-      } else {
+    if (oldWidget.activeServerIdentity != widget.activeServerIdentity) {
+      if (widget.remoteAgentsSession == null) {
         _stopRemotePolling();
+        _ownedRemoteSession?.dispose();
+        _ownedRemoteSession = null;
+        _ownedRemoteServerIdentity = null;
       }
-    } else if (view.tab == 2 &&
+      _ownedMarketplaceSession?.dispose();
+      _ownedMarketplaceSession = null;
+      _ownedMarketplaceServerIdentity = null;
+    }
+    if (oldWidget.mode != widget.mode) {
+      if (_isGroupsMode) {
+        _stopRemotePolling();
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (view.filter != BotsRosterFilter.local) {
+            _ensureRemoteLoaded();
+          }
+          _ensureCatalogLoaded();
+        });
+      }
+    } else if (!_isGroupsMode &&
         (oldWidget.remoteAgentsSession != widget.remoteAgentsSession ||
-            oldWidget.activeServerIdentity != widget.activeServerIdentity)) {
+            oldWidget.activeServerIdentity != widget.activeServerIdentity ||
+            oldWidget.viewState.filter != widget.viewState.filter)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _ensureRemoteLoaded();
+        if (!mounted) return;
+        if (view.filter != BotsRosterFilter.local) {
+          _ensureRemoteLoaded();
+        } else {
+          _stopRemotePolling();
+        }
+        _ensureCatalogLoaded();
       });
     }
   }
@@ -206,6 +290,164 @@ class _BotsContentState extends State<BotsContent> {
     return _ownedRemoteSession;
   }
 
+  AgentMarketplaceSession? _resolveCatalogSession({
+    required bool createIfMissing,
+  }) {
+    if (_isGroupsMode) return null;
+    if (!createIfMissing) return _ownedMarketplaceSession;
+    if (widget.createMarketplaceSession != null) {
+      return _ownedMarketplaceSession ??= widget.createMarketplaceSession!();
+    }
+    final server = _primaryServer();
+    if (server == null) return _ownedMarketplaceSession;
+    if (_ownedMarketplaceSession == null ||
+        _ownedMarketplaceServerIdentity != server.connectionIdentity) {
+      _ownedMarketplaceSession?.dispose();
+      _ownedMarketplaceServerIdentity = server.connectionIdentity;
+      final botsSession = widget.session;
+      _ownedMarketplaceSession = AgentMarketplaceSession(
+        server,
+        onProfileChanged: (_) =>
+            botsSession.refresh(explicit: true, retryFailures: true),
+      );
+    }
+    return _ownedMarketplaceSession;
+  }
+
+  void _ensureCatalogLoaded() {
+    final catalog = _resolveCatalogSession(createIfMissing: true);
+    if (catalog == null) return;
+    final state = catalog.state;
+    if (!state.hasObservation && !state.loading && state.error == null) {
+      unawaited(catalog.refresh());
+    }
+    if (mounted) setState(() {});
+  }
+
+  ({
+    AgentMarketplaceSession Function() create,
+    String? connectionIdentity,
+  })? _marketplaceFactory() {
+    if (widget.createMarketplaceSession case final factory?) {
+      return (
+        create: factory,
+        connectionIdentity:
+            _ownedMarketplaceSession?.connectionIdentity ??
+            widget.activeServerIdentity,
+      );
+    }
+    final server = _primaryServer();
+    if (server == null) return null;
+    final botsSession = widget.session;
+    return (
+      create: () => AgentMarketplaceSession(
+        server,
+        onProfileChanged: (_) =>
+            botsSession.refresh(explicit: true, retryFailures: true),
+      ),
+      connectionIdentity: server.connectionIdentity,
+    );
+  }
+
+  Future<void> _openMarketplace({
+    String? initialCatalogId,
+    String? initialSetupProfile,
+  }) async {
+    final factory = _marketplaceFactory();
+    if (factory == null) return;
+    final capturedIdentity = factory.connectionIdentity;
+    final botsSession = widget.session;
+    await _push(
+      AgentMarketplaceScreen(
+        createSession: factory.create,
+        existingProfileNames: {
+          for (final bot in botsSession.state.bots)
+            if (capturedIdentity == null ||
+                bot.scope.connectionIdentity == capturedIdentity)
+              bot.profile.name,
+        },
+        initialCatalogId: initialCatalogId,
+        initialSetupProfile: initialSetupProfile,
+        onOpenBotChat: (connectionIdentity, profileName, {initialPrompt}) async {
+          if (!mounted) return;
+          if (widget.activeServerIdentity != null &&
+              widget.activeServerIdentity != connectionIdentity) {
+            showStudioError(
+              context,
+              'The active server changed. Reopen Agents Marketplace on the current server.',
+            );
+            return;
+          }
+          var target = botsSession.state.bots
+              .where(
+                (b) =>
+                    b.scope.connectionIdentity == connectionIdentity &&
+                    b.profile.name == profileName,
+              )
+              .firstOrNull;
+          if (target == null) {
+            await botsSession.refresh(explicit: true, retryFailures: true);
+            target = botsSession.state.bots
+                .where(
+                  (b) =>
+                      b.scope.connectionIdentity == connectionIdentity &&
+                      b.profile.name == profileName,
+                )
+                .firstOrNull;
+          }
+          if (!mounted) return;
+          if (target == null) {
+            showStudioError(
+              context,
+              'Could not find profile "$profileName" on this server.',
+            );
+            return;
+          }
+          final trimmedPrompt = initialPrompt?.trim();
+          if (trimmedPrompt != null &&
+              trimmedPrompt.isNotEmpty &&
+              widget.onOpenConnectionDraft != null) {
+            widget.onOpenConnectionDraft!(target.scope, trimmedPrompt);
+            return;
+          }
+          Navigator.of(context).pop();
+          await widget.onOpenChat(target);
+        },
+        onOpenProfileAdministration: widget.onOpenAdministration == null
+            ? null
+            : (connectionIdentity, profileName) {
+                if (widget.activeServerIdentity != null &&
+                    widget.activeServerIdentity != connectionIdentity) {
+                  showStudioError(
+                    context,
+                    'The active server changed. Reopen Agents Marketplace on the current server.',
+                  );
+                  return;
+                }
+                if (mounted) Navigator.of(context).pop();
+                widget.onOpenAdministration!(profileName);
+              },
+        onOpenRoutines: widget.onOpenRoutines == null
+            ? null
+            : (connectionIdentity, profileName) {
+                if (widget.activeServerIdentity != null &&
+                    widget.activeServerIdentity != connectionIdentity) {
+                  showStudioError(
+                    context,
+                    'The active server changed. Reopen Agents Marketplace on the current server.',
+                  );
+                  return;
+                }
+                if (mounted) Navigator.of(context).pop();
+                widget.onOpenRoutines!(profileName);
+              },
+      ),
+    );
+    if (mounted) {
+      unawaited(_ownedMarketplaceSession?.refresh(explicit: true));
+    }
+  }
+
   void _stopRemotePolling() {
     final active = _pollingRemoteSession;
     _pollingRemoteSession = null;
@@ -213,7 +455,11 @@ class _BotsContentState extends State<BotsContent> {
   }
 
   void _syncRemotePolling({bool immediate = false}) {
-    final shouldPoll = mounted && view.tab == 2 && !_pushedOverlay;
+    final shouldPoll =
+        mounted &&
+        !_isGroupsMode &&
+        view.filter != BotsRosterFilter.local &&
+        !_pushedOverlay;
     final target = shouldPoll
         ? _resolveRemoteSession(createIfMissing: true)
         : null;
@@ -355,14 +601,21 @@ class _BotsContentState extends State<BotsContent> {
         conversation: widget.session,
         readConversation: () => [],
         readRequest: () =>
-            'Open the screen from a bot chat to see its conversation here.',
+            'Open the screen from an agent chat to see its conversation here.',
         sendMessage: null,
       ),
     );
   }
 
+  bool _matchesActiveWorkspaceServer(BotRecord bot) {
+    final activeIdentity = widget.activeServerIdentity?.trim();
+    if (activeIdentity == null || activeIdentity.isEmpty) return true;
+    return bot.scope.connectionIdentity == activeIdentity;
+  }
+
   Future<void> _openBotAdministration(BotRecord bot) async {
-    if (widget.onOpenAdministration case final openAdmin?) {
+    if (widget.onOpenAdministration case final openAdmin?
+        when _matchesActiveWorkspaceServer(bot)) {
       openAdmin(bot.profile.name);
       return;
     }
@@ -380,7 +633,8 @@ class _BotsContentState extends State<BotsContent> {
   }
 
   Future<void> _openBotRoutines(BotRecord bot) async {
-    if (widget.onOpenRoutines case final openRoutines?) {
+    if (widget.onOpenRoutines case final openRoutines?
+        when _matchesActiveWorkspaceServer(bot)) {
       openRoutines(bot.profile.name);
       return;
     }
@@ -409,34 +663,44 @@ class _BotsContentState extends State<BotsContent> {
     }
   }
 
-  void _inspectBotFromGroup(BuildContext tabContext, BotRecord bot) {
-    setState(() => _selectedBotId = bot.id);
-    _change(tab: 0);
-    DefaultTabController.maybeOf(tabContext)?.animateTo(0);
+  void _inspectBotFromGroup(BotRecord bot) {
+    if (widget.onInspectBot case final inspect?) {
+      inspect(bot);
+      return;
+    }
+    unawaited(widget.onOpenChat(bot));
   }
+
   @override
   void dispose() {
+    widget.session.removeListener(_handleRosterSessionChanged);
     _stopRemotePolling();
     _ownedRemoteSession?.dispose();
+    _ownedMarketplaceSession?.dispose();
     _search.dispose();
     super.dispose();
   }
 
-  void _change({int? tab, String? query, bool? hidden}) {
-    final nextTab = tab ?? view.tab;
+  void _change({BotsRosterFilter? filter, String? query, bool? hidden}) {
+    final nextFilter = filter ?? view.filter;
+    if (nextFilter == BotsRosterFilter.local && _selectedIsRemote) {
+      setState(() => _selectedIsRemote = false);
+    }
     widget.onViewChanged(
       BotsViewState(
-        tab: nextTab,
+        filter: nextFilter,
         query: query ?? view.query,
         showHidden: hidden ?? view.showHidden,
       ),
     );
-    if (nextTab == 2) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _ensureRemoteLoaded();
-      });
-    } else if (tab != null) {
-      _stopRemotePolling();
+    if (!_isGroupsMode) {
+      if (nextFilter == BotsRosterFilter.local) {
+        _stopRemotePolling();
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _ensureRemoteLoaded();
+        });
+      }
     }
   }
 
@@ -462,7 +726,10 @@ class _BotsContentState extends State<BotsContent> {
 
   Future<void> _open(BotRecord bot) {
     if (WingWindowLayout.of(context).isTwoPane) {
-      setState(() => _selectedBotId = bot.id);
+      setState(() {
+        _selectedBotId = bot.id;
+        _selectedIsRemote = false;
+      });
       return Future.value();
     }
     return widget.onOpenChat(bot);
@@ -499,11 +766,11 @@ class _BotsContentState extends State<BotsContent> {
         ('pin', bot.pinned ? 'Unpin' : 'Pin', Icons.push_pin_outlined, true),
         (
           'hide',
-          bot.hidden ? 'Show bot' : 'Hide bot',
+          bot.hidden ? 'Show agent' : 'Hide agent',
           Icons.visibility_outlined,
           true,
         ),
-        ('settings', 'Bot settings', Icons.tune_outlined, server != null),
+        ('settings', 'Agent settings', Icons.tune_outlined, server != null),
       ],
       keyPrefix: 'bot-menu',
     );
@@ -575,7 +842,7 @@ class _BotsContentState extends State<BotsContent> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Stops group work and removes this room. The bots and their private chats stay available.',
+                    'Stops group work and removes this room. The agents and their private chats stay available.',
                   ),
                   if (failure != null) ...[
                     const SizedBox(height: 12),
@@ -653,13 +920,24 @@ class _BotsContentState extends State<BotsContent> {
   );
 
   Widget _buildWithAvatars(BuildContext context) {
-    final remoteSession = _resolveRemoteSession(createIfMissing: view.tab == 2);
+    final remoteSession = _isGroupsMode
+        ? null
+        : _resolveRemoteSession(createIfMissing: false);
+    final catalogSession = _isGroupsMode
+        ? null
+        : _resolveCatalogSession(createIfMissing: false);
+    final listenables = <Listenable>[
+      widget.session,
+      ?remoteSession,
+      ?catalogSession,
+    ];
     return AnimatedBuilder(
-      animation: remoteSession == null
+      animation: listenables.length == 1
           ? widget.session
-          : Listenable.merge([widget.session, remoteSession]),
+          : Listenable.merge(listenables),
       builder: (context, _) {
         final state = widget.session.state;
+        final catalogSnapshot = catalogSession?.state.snapshot;
         final query = view.query.trim().toLowerCase();
         final bots =
             state.bots
@@ -720,133 +998,201 @@ class _BotsContentState extends State<BotsContent> {
             remoteSession.config != null ||
             remoteSession.pluginUnavailable ||
             remoteSession.configError != null;
+        final showRemoteOnly = !_isGroupsMode && view.filter == BotsRosterFilter.remote;
+        final showLocal = !_isGroupsMode && view.filter != BotsRosterFilter.remote;
+        final showRemoteSectionInAll =
+            !_isGroupsMode &&
+            view.filter == BotsRosterFilter.all &&
+            (remoteAgents.isNotEmpty ||
+                (remoteSession?.configError != null && remoteConfig == null));
+        final showFilterRow =
+            !_isGroupsMode &&
+            (remoteSession != null || _primaryServer() != null);
+        final hasCatalog = !_isGroupsMode && _marketplaceFactory() != null;
 
-        final masterPane = Column(
-          children: [
-            TabBar(
-              onTap: (tab) => _change(tab: tab),
-              tabs: const [
-                StudioButtonPress(child: Tab(text: 'Bots')),
-                StudioButtonPress(child: Tab(text: 'Groups')),
-                StudioButtonPress(child: Tab(text: 'Remote')),
-              ],
-            ),
-            Expanded(
-              child: StudioLoadingRegion(
-                busy: view.tab == 2 ? remoteLoading : state.loading || state.busy,
-                available: view.tab == 2
-                    ? !remoteLoading && remoteAvailable
-                    : !state.busy &&
-                          (view.tab == 0
-                              ? state.botsAvailable
-                              : state.groupsAvailable),
-                label: view.tab == 2
-                    ? 'Loading remote agents'
-                    : 'Loading bots and groups',
-                child: StudioRefresh(
-                  available: false,
-                  enabled: view.tab == 2
-                      ? remoteSession != null && !remoteLoading
-                      : !(state.loading || state.busy),
-                  label: view.tab == 2
-                      ? 'Refreshing remote agents'
-                      : 'Refreshing bots and groups',
-                  onRefresh: view.tab == 2
-                      ? () async {
-                          final activeRemote = _resolveRemoteSession(
-                            createIfMissing: true,
-                          );
-                          if (activeRemote == null) return;
-                          await Future.wait([
-                            activeRemote.refreshConfig(explicit: true),
-                            activeRemote.refreshDelegations(explicit: true),
-                          ]);
-                        }
-                      : () => widget.session.refresh(
-                          explicit: true,
-                          retryFailures: true,
-                        ),
-                  child: ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
-                    children: [
-                      viewportSelection(
-                        TextField(
-                          key: const ValueKey('bots-search'),
-                          controller: _search,
-                          onChanged: (text) => _change(query: text),
-                          decoration: InputDecoration(
-                            hintText: view.tab == 0
-                                ? 'Search bots'
-                                : view.tab == 1
-                                ? 'Search groups'
-                                : 'Search remote agents',
-                            prefixIcon: const Icon(Icons.search),
-                            suffixIcon: view.query.isEmpty
-                                ? null
-                                : StudioButtonPress(
-                                    child: IconButton(
-                                      tooltip: 'Clear search',
-                                      onPressed: () {
-                                        _search.clear();
-                                        _change(query: '');
-                                      },
-                                      icon: const Icon(Icons.close),
-                                    ),
-                                  ),
-                          ),
-                          selectionWidthStyle: .tight,
-                        ),
-                      ),
-                      if (view.tab != 2)
-                        for (final error in state.errors)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: StudioError(error),
-                          ),
-                      const SizedBox(height: 16),
-                      if (view.tab != 2 &&
-                          (view.tab == 0 ? bots.isEmpty : groups.isEmpty) &&
-                          !state.loading)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 40),
-                          child: Text(
-                            query.isNotEmpty
-                                ? 'No matches. Try another search.'
-                                : view.tab == 0
-                                ? 'Your saved profiles appear here as bots.'
-                                : 'No groups yet. Create a group to bring bots into one discussion.',
-                          ),
-                        ),
-                      if (view.tab == 0 && bots.isNotEmpty)
-                        Column(
-                          children: [
-                            for (final bot in bots)
-                              _botRow(context, bot, state.busy),
-                          ],
-                        ),
-                      if (view.tab == 1 && groups.isNotEmpty)
-                        Column(
-                          children: [
-                            for (final group in groups)
-                              _groupRow(context, group, state.busy),
-                          ],
-                        ),
-                      if (view.tab == 2)
-                        ..._buildRemoteTabChildren(
-                          context,
-                          remoteSession: remoteSession,
-                          remoteConfig: remoteConfig,
-                          remoteAgents: remoteAgents,
-                          query: query,
-                          twoPane: twoPane,
-                        ),
-                    ],
+        final masterList = StudioLoadingRegion(
+          busy: showRemoteOnly ? remoteLoading : state.loading || state.busy,
+          available: showRemoteOnly
+              ? !remoteLoading && remoteAvailable
+              : !state.busy &&
+                    (_isGroupsMode
+                        ? state.groupsAvailable
+                        : state.botsAvailable),
+          label: _isGroupsMode
+              ? 'Loading groups'
+              : showRemoteOnly
+              ? 'Loading remote agents'
+              : 'Loading agents',
+          child: StudioRefresh(
+            available: false,
+            enabled: showRemoteOnly
+                ? remoteSession != null && !remoteLoading
+                : !(state.loading || state.busy),
+            label: _isGroupsMode
+                ? 'Refreshing groups'
+                : showRemoteOnly
+                ? 'Refreshing remote agents'
+                : 'Refreshing agents',
+            onRefresh: () async {
+              if (_isGroupsMode) {
+                await widget.session.refresh(
+                  explicit: true,
+                  retryFailures: true,
+                );
+                return;
+              }
+              final tasks = <Future<void>>[];
+              if (!showRemoteOnly) {
+                tasks.add(
+                  widget.session.refresh(explicit: true, retryFailures: true),
+                );
+                if (catalogSession != null) {
+                  tasks.add(catalogSession.refresh(explicit: true));
+                }
+              }
+              if (view.filter != BotsRosterFilter.local) {
+                final activeRemote = _resolveRemoteSession(
+                  createIfMissing: true,
+                );
+                if (activeRemote != null) {
+                  tasks.add(activeRemote.refreshConfig(explicit: true));
+                  tasks.add(activeRemote.refreshDelegations(explicit: true));
+                }
+              }
+              await Future.wait(tasks);
+            },
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+              children: [
+                viewportSelection(
+                  TextField(
+                    key: const ValueKey('bots-search'),
+                    controller: _search,
+                    onChanged: (text) => _change(query: text),
+                    decoration: InputDecoration(
+                      hintText: _isGroupsMode
+                          ? 'Search groups'
+                          : 'Search agents and remote agents',
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: view.query.isEmpty
+                          ? null
+                          : StudioButtonPress(
+                              child: IconButton(
+                                tooltip: 'Clear search',
+                                onPressed: () {
+                                  _search.clear();
+                                  _change(query: '');
+                                },
+                                icon: const Icon(Icons.close),
+                              ),
+                            ),
+                    ),
+                    selectionWidthStyle: .tight,
                   ),
                 ),
-              ),
+                if (showFilterRow) ...[
+                  const SizedBox(height: 12),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final filter in BotsRosterFilter.values) ...[
+                          StudioButtonPress(
+                            child: ChoiceChip(
+                              key: ValueKey('bots-filter-${filter.name}'),
+                              showCheckmark: false,
+                              label: Text(switch (filter) {
+                                BotsRosterFilter.local =>
+                                  'Local (${bots.length})',
+                                BotsRosterFilter.remote
+                                    when remoteAgents.isNotEmpty =>
+                                  'Remote (${remoteAgents.length})',
+                                _ => filter.label,
+                              }),
+                              selected: view.filter == filter,
+                              onSelected: (_) => _change(filter: filter),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+                if (!showRemoteOnly)
+                  for (final error in state.errors)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: StudioError(error),
+                    ),
+                const SizedBox(height: 16),
+                if (_isGroupsMode) ...[
+                  if (groups.isEmpty && !state.loading)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 40),
+                      child: Text(
+                        query.isNotEmpty
+                            ? 'No matches. Try another search.'
+                            : 'No groups yet. Create a group to bring agents into one discussion.',
+                      ),
+                    )
+                  else
+                    for (final group in groups)
+                      _groupRow(context, group, state.busy),
+                ] else ...[
+                  if (showLocal) ...[
+                    if (showRemoteSectionInAll && bots.isNotEmpty)
+                      _rosterSectionHeader(context, 'My agents', bots.length),
+                    if (bots.isEmpty && !state.loading && !showRemoteSectionInAll)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 40),
+                        child: Text(
+                          query.isNotEmpty
+                              ? 'No matches. Try another search.'
+                              : 'Your saved profiles appear here as agents.',
+                        ),
+                      )
+                    else
+                      for (final bot in bots)
+                        _botRow(
+                          context,
+                          bot,
+                          state.busy,
+                          catalogSnapshot: catalogSnapshot,
+                          catalogConnectionIdentity:
+                              catalogSession?.connectionIdentity,
+                        ),
+                  ],
+                  if (showRemoteSectionInAll) ...[
+                    const SizedBox(height: 8),
+                    _rosterSectionHeader(
+                      context,
+                      'Remote agents',
+                      remoteAgents.length,
+                    ),
+                    ..._buildRemoteTabChildren(
+                      context,
+                      remoteSession: remoteSession,
+                      remoteConfig: remoteConfig,
+                      remoteAgents: remoteAgents,
+                      query: query,
+                      twoPane: twoPane,
+                    ),
+                  ],
+                  if (showRemoteOnly)
+                    ..._buildRemoteTabChildren(
+                      context,
+                      remoteSession: remoteSession,
+                      remoteConfig: remoteConfig,
+                      remoteAgents: remoteAgents,
+                      query: query,
+                      twoPane: twoPane,
+                    ),
+                ],
+              ],
             ),
-          ],
+          ),
         );
 
         final supportsInspector = windowLayout.supportsInspector;
@@ -856,32 +1202,84 @@ class _BotsContentState extends State<BotsContent> {
             !remoteLoading &&
             remoteConfig != null &&
             remoteConfig.writable;
-        final createFab = StudioButtonPress(
+        final canCreateLocal = !state.busy && state.instances.isNotEmpty;
+        final canCreateGroup = !state.busy && state.groupHosts.isNotEmpty;
+
+        final groupFab = StudioButtonPress(
           child: FloatingActionButton(
-            key: const ValueKey('bots-create'),
-            tooltip: view.tab == 0
-                ? 'Create bot'
-                : view.tab == 1
-                ? 'Create group'
-                : 'Add remote agent',
+            key: const ValueKey('groups-create'),
+            tooltip: 'Create group',
             elevation: 2,
-            onPressed: view.tab == 2
-                ? (canAddRemote ? () => _openAddRemoteAgent(remoteSession) : null)
-                : state.busy ||
-                      state.instances.isEmpty ||
-                      view.tab == 1 && state.groupHosts.isEmpty
-                ? null
-                : () => _push(
-                    BotsCreateScreen(
-                      session: widget.session,
-                      group: view.tab == 1,
-                    ),
-                  ),
+            onPressed: canCreateGroup
+                ? () => _push(
+                    BotsCreateScreen(session: widget.session, group: true),
+                  )
+                : null,
             child: const Icon(Icons.add),
           ),
         );
 
-        Widget buildScaffold(BuildContext tabContext) => Scaffold(
+        // Order bottom-to-top from +: Agent -> Remote agent -> Marketplace.
+        final speedDialActions = <BotsSpeedDialAction>[
+          BotsSpeedDialAction(
+            key: const ValueKey('bots-speed-dial-new-bot'),
+            label: 'Agent',
+            tooltip: 'Create agent',
+            icon: Icons.smart_toy_outlined,
+            highlighted: true,
+            onSelected: canCreateLocal
+                ? () => _push(
+                    BotsCreateScreen(session: widget.session, group: false),
+                  )
+                : null,
+          ),
+          BotsSpeedDialAction(
+            key: const ValueKey('bots-speed-dial-remote-agent'),
+            label: 'Remote agent',
+            tooltip: 'Add remote agent',
+            icon: Icons.language_outlined,
+            onSelected: canAddRemote
+                ? () => unawaited(_openAddRemoteAgent(remoteSession))
+                : (remoteSession != null
+                      ? () => _change(filter: BotsRosterFilter.remote)
+                      : null),
+          ),
+          BotsSpeedDialAction(
+            key: const ValueKey('bots-speed-dial-marketplace'),
+            label: 'Marketplace',
+            tooltip: 'Browse Agents Marketplace',
+            icon: Icons.account_balance_outlined,
+            onSelected: hasCatalog ? () => unawaited(_openMarketplace()) : null,
+          ),
+        ];
+
+        final showingRemoteDetail =
+            !_isGroupsMode &&
+            view.filter != BotsRosterFilter.local &&
+            (showRemoteOnly || (_selectedIsRemote && selectedRemote != null));
+
+        final masterWithFab = _isGroupsMode
+            ? (twoPane
+                  ? Stack(
+                      children: [
+                        Positioned.fill(child: masterList),
+                        PositionedDirectional(
+                          end: 16,
+                          bottom: 16,
+                          child: groupFab,
+                        ),
+                      ],
+                    )
+                  : masterList)
+            : BotsSpeedDialOverlay(
+                controller: widget.speedDialController,
+                enabled:
+                    hasCatalog || canCreateLocal || remoteSession != null,
+                actions: speedDialActions,
+                child: masterList,
+              );
+
+        final scaffold = Scaffold(
           appBar: WingAppBar(
             context: context,
             leading: twoPane
@@ -893,31 +1291,41 @@ class _BotsContentState extends State<BotsContent> {
                       icon: const Icon(Icons.menu),
                     ),
                   ),
-            title: const Text('Bots'),
+            title: Text(_isGroupsMode ? 'Groups' : 'Agents'),
             contextRow: widget.instanceHeader,
             actions: [
-              StudioButtonPress(
-                child: PopupMenuButton<String>(
-                  tooltip: 'Roster options',
-                  icon: const Icon(Icons.more_horiz),
-                  onSelected: (_) => _change(hidden: !view.showHidden),
-                  itemBuilder: (_) => [
-                    StudioCheckedPopupMenuItem(
-                      entry: CheckedPopupMenuItem(
-                        value: 'hidden',
-                        checked: view.showHidden,
-                        child: const Text('Show hidden bots'),
-                      ),
-                    ),
-                  ],
+              if (hasCatalog)
+                StudioButtonPress(
+                  child: IconButton(
+                    key: const ValueKey('bots-open-catalog'),
+                    tooltip: 'Browse agent catalog',
+                    onPressed: () => unawaited(_openMarketplace()),
+                    icon: const Icon(Icons.account_balance_outlined),
+                  ),
                 ),
-              ),
+              if (!_isGroupsMode)
+                StudioButtonPress(
+                  child: PopupMenuButton<String>(
+                    tooltip: 'Roster options',
+                    icon: const Icon(Icons.more_horiz),
+                    onSelected: (_) => _change(hidden: !view.showHidden),
+                    itemBuilder: (_) => [
+                      StudioCheckedPopupMenuItem(
+                        entry: CheckedPopupMenuItem(
+                          value: 'hidden',
+                          checked: view.showHidden,
+                          child: const Text('Show hidden agents'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
             ],
           ),
           body: SafeArea(
             top: false,
             child: !twoPane
-                ? masterPane
+                ? masterWithFab
                 : Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -929,76 +1337,86 @@ class _BotsContentState extends State<BotsContent> {
                               end: BorderSide(color: tokens.border),
                             ),
                           ),
-                          child: Stack(
-                            children: [
-                              Positioned.fill(child: masterPane),
-                              PositionedDirectional(
-                                end: 16,
-                                bottom: 16,
-                                child: createFab,
-                              ),
-                            ],
-                          ),
+                          child: masterWithFab,
                         ),
                       ),
                       Expanded(
-                        child: view.tab == 0
-                            ? _buildWideBotInspector(
-                                context,
-                                selectedBot,
-                                state.busy,
-                                supportsInspector: supportsInspector,
-                              )
-                            : view.tab == 1
+                        child: _isGroupsMode
                             ? _buildWideGroupInspector(
                                 context,
                                 selectedGroup,
                                 state.busy,
                                 supportsInspector: supportsInspector,
                               )
-                            : _buildWideRemoteAgentInspector(
+                            : showingRemoteDetail
+                            ? _buildWideRemoteAgentInspector(
                                 context,
                                 remoteSession,
                                 selectedRemote,
                                 supportsInspector: supportsInspector,
-                              ),
-                      ),
-                      if (supportsInspector && _inspectorOpen && view.tab != 2)
-                        view.tab == 0
-                            ? _buildBotRightInspectorPane(
+                              )
+                            : _buildWideBotInspector(
                                 context,
                                 selectedBot,
                                 state.busy,
-                                windowLayout,
-                              )
-                            : _buildGroupRightInspectorPane(
-                                tabContext,
+                                supportsInspector: supportsInspector,
+                              ),
+                      ),
+                      if (supportsInspector &&
+                          _inspectorOpen &&
+                          !showingRemoteDetail)
+                        _isGroupsMode
+                            ? _buildGroupRightInspectorPane(
+                                context,
                                 selectedGroup,
                                 state.bots,
+                                state.busy,
+                                windowLayout,
+                              )
+                            : _buildBotRightInspectorPane(
+                                context,
+                                selectedBot,
                                 state.busy,
                                 windowLayout,
                               ),
                     ],
                   ),
           ),
-          floatingActionButton: twoPane ? null : createFab,
+          floatingActionButton: _isGroupsMode && !twoPane ? groupFab : null,
         );
 
-        return DefaultTabController(
-          length: 3,
-          initialIndex: view.tab.clamp(0, 2),
-          child: Builder(
-            builder: (tabContext) {
-              final scaffold = buildScaffold(tabContext);
-              if (!supportsInspector) return scaffold;
-              return AdaptiveInspectorShortcutScope(
-                onToggle: _toggleInspector,
-                child: Focus(autofocus: true, child: scaffold),
-              );
-            },
-          ),
+        if (!supportsInspector) return scaffold;
+        return AdaptiveInspectorShortcutScope(
+          onToggle: _toggleInspector,
+          child: Focus(autofocus: true, child: scaffold),
         );
       },
+    );
+  }
+
+  Widget _rosterSectionHeader(BuildContext context, String title, int count) {
+    final tokens = WingTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: Theme.of(context).textTheme.labelLarge?.copyWith(
+              color: tokens.muted,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            '$count',
+            style: tokens.typography.mono.copyWith(
+              fontSize: 11.5,
+              color: tokens.muted,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1243,7 +1661,10 @@ class _BotsContentState extends State<BotsContent> {
         child: InkWell(
           onTap: () {
             if (twoPane) {
-              setState(() => _selectedRemoteAgentName = agent.agent);
+              setState(() {
+                _selectedRemoteAgentName = agent.agent;
+                _selectedIsRemote = true;
+              });
             } else {
               unawaited(_openRemoteAgentDetail(remoteSession, agent));
             }
@@ -1462,10 +1883,25 @@ class _BotsContentState extends State<BotsContent> {
     );
   }
 
-  Widget _botRow(BuildContext context, BotRecord bot, bool busy) {
+  Widget _botRow(
+    BuildContext context,
+    BotRecord bot,
+    bool busy, {
+    AgentCatalogSnapshot? catalogSnapshot,
+    String? catalogConnectionIdentity,
+  }) {
     final t = WingTokens.of(context);
     final key = GlobalKey();
     final label = _botPresenceLabel(bot.presence);
+    final matchesCatalogServer =
+        catalogConnectionIdentity != null &&
+        bot.scope.connectionIdentity == catalogConnectionIdentity;
+    final installedCopy = matchesCatalogServer
+        ? catalogSnapshot?.copyByProfileName(bot.profile.name)
+        : null;
+    final catalogHasUpdate =
+        installedCopy != null &&
+        (catalogSnapshot?.hasUpdateForCopy(installedCopy) ?? false);
     return card(
       identity: 'bot-${bot.id}',
       main: Padding(
@@ -1486,6 +1922,7 @@ class _BotsContentState extends State<BotsContent> {
                       Wrap(
                         crossAxisAlignment: WrapCrossAlignment.center,
                         spacing: 6,
+                        runSpacing: 4,
                         children: [
                           Text(
                             bot.title,
@@ -1503,6 +1940,16 @@ class _BotsContentState extends State<BotsContent> {
                                 size: 13,
                                 color: t.muted,
                               ),
+                            ),
+                          if (installedCopy?.isRecalled == true)
+                            AdminStatusPill(
+                              label: 'Recalled',
+                              color: t.danger,
+                            )
+                          else if (catalogHasUpdate)
+                            AdminStatusPill(
+                              label: 'Update',
+                              color: t.warning,
                             ),
                         ],
                       ),
@@ -1553,6 +2000,30 @@ class _BotsContentState extends State<BotsContent> {
         child: Row(
           children: [
             Expanded(child: status(label)),
+            if (installedCopy != null && _marketplaceFactory() != null)
+              StudioButtonPress(
+                child: IconButton(
+                  key: ValueKey('bot-catalog-setup-${bot.profile.name}'),
+                  tooltip: catalogHasUpdate
+                      ? 'Review catalog update for ${bot.title}'
+                      : 'Review catalog setup for ${bot.title}',
+                  onPressed: busy
+                      ? null
+                      : () => unawaited(
+                          _openMarketplace(
+                            initialCatalogId: installedCopy.id,
+                            initialSetupProfile: bot.profile.name,
+                          ),
+                        ),
+                  icon: Icon(
+                    catalogHasUpdate
+                        ? Icons.system_update_alt
+                        : Icons.account_balance_outlined,
+                    size: 18,
+                    color: catalogHasUpdate ? t.warning : t.muted,
+                  ),
+                ),
+              ),
             ConstrainedBox(
               constraints: BoxConstraints(
                 maxWidth: MediaQuery.textScalerOf(context).scale(16) >= 24
@@ -1633,7 +2104,7 @@ class _BotsContentState extends State<BotsContent> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Bot group · ${group.members.length}',
+                        'Agent group · ${group.members.length}',
                         style: TextStyle(fontSize: 11, color: t.muted),
                       ),
                       const SizedBox(height: 8),
@@ -1727,7 +2198,7 @@ class _BotsContentState extends State<BotsContent> {
             child: Padding(
               padding: const EdgeInsets.all(WingSpacing.xl),
               child: Text(
-                'Select a bot to view its status and quick controls.',
+                'Select an agent to view its status and quick controls.',
                 style: theme.textTheme.bodyMedium?.copyWith(color: tokens.muted),
                 textAlign: TextAlign.center,
               ),
@@ -1833,7 +2304,7 @@ class _BotsContentState extends State<BotsContent> {
                 StudioButtonPress(
                   child: IconButton.filledTonal(
                     key: const ValueKey('bots-inspector-settings'),
-                    tooltip: 'Bot settings',
+                    tooltip: 'Agent settings',
                     icon: const Icon(Icons.tune_outlined),
                     onPressed: busy
                         ? null
@@ -2035,7 +2506,7 @@ class _BotsContentState extends State<BotsContent> {
           child: Padding(
             padding: const EdgeInsets.all(WingSpacing.lg),
             child: Text(
-              'Select a bot to inspect its routines, screen, and profile.',
+              'Select an agent to inspect its routines, screen, and profile.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13, color: tokens.muted),
             ),
@@ -2439,7 +2910,7 @@ class _BotsContentState extends State<BotsContent> {
     return StudioButtonPress(
       child: InkWell(
         key: ValueKey('group-member-jump-${member.id}'),
-        onTap: () => _inspectBotFromGroup(tabContext, matchedBot),
+        onTap: () => _inspectBotFromGroup(matchedBot),
         child: Tooltip(
           message: 'Inspect ${matchedBot.title}',
           child: rowContent,
@@ -2659,7 +3130,7 @@ class _BotRoutinesInspectorSectionState
     if (botTasks == null || botTasks.isEmpty) {
       return AdaptiveInspectorCard(
         child: Text(
-          'No scheduled routines for this bot.',
+          'No scheduled routines for this agent.',
           style: TextStyle(fontSize: 12.5, color: tokens.muted),
         ),
       );

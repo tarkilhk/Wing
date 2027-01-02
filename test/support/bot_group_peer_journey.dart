@@ -216,11 +216,12 @@ class _PeerRoster extends StatefulWidget {
 }
 
 class _PeerRosterState extends State<_PeerRoster> {
-  BotsViewState view = const BotsViewState(tab: 1);
+  BotsViewState view = const BotsViewState();
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: widget.session,
     builder: (context, _) => BotsContent(
+      mode: BotsSurfaceMode.groups,
       session: widget.session,
       instanceHeader: const Text('Saved instances'),
       viewState: view,
@@ -547,7 +548,7 @@ Future<void> runPeerGroupUiJourney(
   await tester.tap(find.text('Mixed team').hitTestable());
   final composer = find.byKey(const ValueKey('group-message-composer'));
   await until(() => composer.evaluate().isNotEmpty, 'mixed room conversation');
-  final members = find.byTooltip('Show group members · 3 bots');
+  final members = find.byTooltip('Show group members · 3 agents');
   await until(
     () => members.hitTestable().evaluate().isNotEmpty,
     'reachable member popup',
@@ -665,7 +666,7 @@ Future<void> runPeerGroupUiJourney(
     'Keep these words',
   );
   expect(
-    find.text('Bots on other instances can receive text only.'),
+    find.text('Agents on other instances can receive text only.'),
     findsOneWidget,
   );
   expect(find.textContaining('Remove the files before sending.'), findsNothing);

@@ -404,7 +404,7 @@ final class _WorkspaceRecentConversationSource
           historySessionId: null,
         ),
         draft: '',
-        scopeLabel: 'Bot group',
+        scopeLabel: 'Agent group',
         group: GroupConversationPreview(
           messages: [
             for (final event in messages)

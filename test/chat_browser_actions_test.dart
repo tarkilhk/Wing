@@ -215,7 +215,21 @@ void main() {
             expect(tester.getRect(project).bottom, lessThan(initial.top));
             expect(
               tester.widget<FloatingActionButton>(project).tooltip,
-              'New project',
+              'Project',
+            );
+            expect(
+              find.descendant(
+                of: find.byKey(const ValueKey('workspace-new-project-label')),
+                matching: find.text('Project'),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(
+                of: find.byKey(const ValueKey('workspace-new-chat-label')),
+                matching: find.text('Chat'),
+              ),
+              findsOneWidget,
             );
             expect(
               host.wireCalls.where((method) => method == 'session.create'),

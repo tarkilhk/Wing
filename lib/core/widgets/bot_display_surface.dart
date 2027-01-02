@@ -275,7 +275,7 @@ class _BotDisplaySurfaceState extends State<BotDisplaySurface> {
               animation: v,
               builder: (context, _) => Semantics(
                 label:
-                    'Bot desktop. Tap to click. One finger moves the view; two fingers scroll the computer. Pinch to zoom. Hold to right-click; double-tap and hold to drag.',
+                    'Agent desktop. Tap to click. One finger moves the view; two fingers scroll the computer. Pinch to zoom. Hold to right-click; double-tap and hold to drag.',
                 child: Listener(
                   behavior: HitTestBehavior.opaque,
                   onPointerDown: _down,

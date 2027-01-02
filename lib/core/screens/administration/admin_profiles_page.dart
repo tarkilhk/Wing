@@ -19,11 +19,13 @@ class AdminProfilesPage extends StatefulWidget {
     this.footer,
     this.initialProfile,
     this.initialAction,
+    this.onOpenCatalog,
   });
   final ProfilesManagementSession Function() createSession;
   final Widget? footer;
   final String? initialProfile;
   final ProfileManagementEntry? initialAction;
+  final Future<void> Function()? onOpenCatalog;
   @override
   State<AdminProfilesPage> createState() => _AdminProfilesPageState();
 }
@@ -111,6 +113,15 @@ class _AdminProfilesPageState extends State<AdminProfilesPage> {
     if (mounted && opened) Navigator.pop(context);
   }
 
+  Future<void> _openCatalog() async {
+    final openCatalog = widget.onOpenCatalog;
+    if (openCatalog == null) return;
+    await openCatalog();
+    if (mounted) {
+      await _session.reload();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = _session.state;
@@ -163,14 +174,29 @@ class _AdminProfilesPageState extends State<AdminProfilesPage> {
               ),
             Align(
               alignment: Alignment.centerLeft,
-              child: StudioButtonPress(
-                child: IconButton.filled(
-                  tooltip: 'Create profile',
-                  onPressed: state.canCreate
-                      ? () => unawaited(_edit(_session.beginCreate()))
-                      : null,
-                  icon: const Icon(Icons.add),
-                ),
+              child: Wrap(
+                spacing: WingSpacing.sm,
+                runSpacing: WingSpacing.sm,
+                children: [
+                  StudioButtonPress(
+                    child: IconButton.filled(
+                      tooltip: 'Create profile',
+                      onPressed: state.canCreate
+                          ? () => unawaited(_edit(_session.beginCreate()))
+                          : null,
+                      icon: const Icon(Icons.add),
+                    ),
+                  ),
+                  if (widget.onOpenCatalog != null)
+                    StudioButtonPress(
+                      child: IconButton.filledTonal(
+                        key: const ValueKey('admin-profiles-open-catalog'),
+                        tooltip: 'Browse agent catalog',
+                        onPressed: () => unawaited(_openCatalog()),
+                        icon: const Icon(Icons.account_balance_outlined),
+                      ),
+                    ),
+                ],
               ),
             ),
             const SizedBox(height: 16),

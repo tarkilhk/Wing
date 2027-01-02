@@ -1,4 +1,5 @@
 import 'composer_action.dart';
+import 'navigation_menu_preferences.dart';
 
 enum AppThemePreference { system, light, dark }
 
@@ -127,7 +128,8 @@ enum AppPreferenceField {
   composerQuotaCue('quota.composer_cue'),
   quotaPaceNotch('quota.pace_notch'),
   quotaLowCreditFloorUsd('quota.low_credit_floor_usd'),
-  quotaPostpaidDailyTargetUsd('quota.postpaid_daily_target_usd');
+  quotaPostpaidDailyTargetUsd('quota.postpaid_daily_target_usd'),
+  navigationMenu('navigation.menu');
 
   const AppPreferenceField(this.storageKey);
   final String storageKey;
@@ -157,6 +159,7 @@ class AppPreferencesSnapshot {
     required this.quotaPaceNotch,
     required this.quotaLowCreditFloorUsd,
     required this.quotaPostpaidDailyTargetUsd,
+    this.navigationMenu = '',
   });
 
   final AppThemePreference theme;
@@ -181,6 +184,7 @@ class AppPreferencesSnapshot {
   final bool quotaPaceNotch;
   final int quotaLowCreditFloorUsd;
   final int quotaPostpaidDailyTargetUsd;
+  final String navigationMenu;
 
   /// Product defaults apply only to absent settings, never malformed values.
   factory AppPreferencesSnapshot.freshInstall() => AppPreferencesSnapshot(
@@ -206,6 +210,7 @@ class AppPreferencesSnapshot {
     quotaPaceNotch: true,
     quotaLowCreditFloorUsd: 5,
     quotaPostpaidDailyTargetUsd: 0,
+    navigationMenu: '',
   );
 
   Map<String, Object> toStorage() => Map.unmodifiable({
@@ -237,6 +242,7 @@ class AppPreferencesSnapshot {
         quotaLowCreditFloorUsd,
     AppPreferenceField.quotaPostpaidDailyTargetUsd.storageKey:
         quotaPostpaidDailyTargetUsd,
+    AppPreferenceField.navigationMenu.storageKey: navigationMenu,
   });
 }
 
@@ -329,6 +335,8 @@ class AppPreferencesValues {
       _values[AppPreferenceField.quotaLowCreditFloorUsd] as int?;
   int? get quotaPostpaidDailyTargetUsd =>
       _values[AppPreferenceField.quotaPostpaidDailyTargetUsd] as int?;
+  String? get navigationMenu =>
+      _values[AppPreferenceField.navigationMenu] as String?;
 
   @override
   bool operator ==(Object other) =>
@@ -386,6 +394,8 @@ class AppPreferencesSchema {
         AppPreferenceField.voiceRate => AppVoiceRate.values.any(
           (choice) => choice.storageValue == value,
         ),
+        AppPreferenceField.navigationMenu =>
+          NavigationMenuConfig.isValidEncoded(value),
       };
 
   static AppPreferencesRead read(Map<String, Object?> stored) {

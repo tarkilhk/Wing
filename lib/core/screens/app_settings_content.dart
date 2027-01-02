@@ -29,6 +29,7 @@ import '../widgets/installed_app_version_card.dart';
 import '../widgets/activity_display_settings_card.dart';
 import '../widgets/quota_display_settings_card.dart';
 import '../widgets/composer_action_settings.dart';
+import '../widgets/navigation_menu_settings_card.dart';
 import '../widgets/voice_preferences_card.dart';
 import 'desktop_pane_header.dart';
 import 'privacy_policy_screen.dart';
@@ -42,7 +43,7 @@ enum _SettingsCategory {
   ),
   workspace(
     'Workspace & composer',
-    'Composer, activity & links',
+    'Menu, composer, activity & links',
     Icons.tune_outlined,
   ),
   notifications(
@@ -387,10 +388,15 @@ class _AppSettingsContentState extends State<AppSettingsContent> {
 
   Widget _buildChatSection(BuildContext context, AppPreferencesState state) =>
       _SettingsSection(
-        title: 'Chat',
+        title: 'Workspace',
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            NavigationMenuSettingsCard(
+              state: state,
+              preferences: widget.preferences,
+            ),
+            const SizedBox(height: 12),
             ComposerActionSettings(preferences: widget.preferences),
             const SizedBox(height: 12),
             QuotaDisplaySettingsCard(state: state),

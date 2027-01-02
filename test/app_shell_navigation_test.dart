@@ -307,7 +307,7 @@ void main() {
         await tester.pumpAndSettle();
         if (chatsMenu) {
           expect(find.byType(WorkspaceActivityContent), findsNothing);
-          expect(find.byTooltip('New chat'), findsOneWidget);
+          expect(find.byTooltip('Chat'), findsOneWidget);
           expect(controller.current!.chat, isNull);
           return;
         }
@@ -598,6 +598,7 @@ void main() {
             'library',
             'routines',
             'bots',
+            'groups',
             'connections',
             'settings',
             'administration',
@@ -626,7 +627,7 @@ void main() {
         expect(find.text('Usage'), findsNothing);
         await navigate(tester, AppDestination.chats);
         expect(controller.current!.chat, isNull);
-        expect(find.byTooltip('New chat'), findsOneWidget);
+        expect(find.byTooltip('Chat'), findsOneWidget);
         expect(chat.composer.observation.text, 'Keep my analytics draft');
         expect(tester.takeException(), isNull);
       });
@@ -802,7 +803,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('nav-chats')));
       await tester.pumpAndSettle();
       expect(controller.current!.chat, isNull);
-      expect(find.byTooltip('New chat'), findsOneWidget);
+      expect(find.byTooltip('Chat'), findsOneWidget);
       expect(chat.composer.observation.text, 'Keep this unsent');
       await controller.openSession(chat.key);
       await tester.pumpAndSettle();
@@ -829,12 +830,12 @@ void main() {
       expect(find.byType(AppDrawer), findsOneWidget);
       await navigate(tester, AppDestination.chats);
       expect(controller.current!.chat, isNull);
-      expect(find.byTooltip('New chat'), findsOneWidget);
+      expect(find.byTooltip('Chat'), findsOneWidget);
       expect(chat.composer.observation.text, 'Keep this unsent');
       await navigate(tester, AppDestination.health);
       await tester.pumpAndSettle();
       await navigate(tester, AppDestination.chats);
-      expect(find.byTooltip('New chat'), findsOneWidget);
+      expect(find.byTooltip('Chat'), findsOneWidget);
       expect(chat.composer.observation.text, 'Keep this unsent');
       expect(tester.takeException(), isNull);
     },
@@ -1256,7 +1257,10 @@ void main() {
         ]) {
           expect(find.byTooltip(action).hitTestable(), findsOneWidget);
         }
-        final title = find.text('App settings');
+        final title = find.descendant(
+          of: find.byType(WingAppBar),
+          matching: find.text('App settings'),
+        );
         final header = tester.getRect(
           find.descendant(
             of: find.byType(WingAppBar),
@@ -1339,7 +1343,10 @@ void main() {
         isFalse,
       );
     }
-    await tester.tap(find.byKey(const ValueKey('nav-settings')));
+    final settingsTile = find.byKey(const ValueKey('nav-settings'));
+    await tester.ensureVisible(settingsTile);
+    await tester.pumpAndSettle();
+    await tester.tap(settingsTile);
     await tester.pumpAndSettle();
     expect(find.text('Theme'), findsOneWidget);
     await tester.binding.handlePopRoute();

@@ -36,6 +36,11 @@
       "feature": "administration-health",
       "library": "lib/core/models/administration_operation.dart"
     },
+    "lib/core/models/agent_marketplace.dart": {
+      "role": "domain",
+      "feature": "bots",
+      "library": "lib/core/models/agent_marketplace.dart"
+    },
     "lib/core/models/answer_versions.dart": {
       "role": "domain",
       "feature": "conversation",
@@ -420,6 +425,11 @@
       "role": "domain",
       "feature": "model-selection",
       "library": "lib/core/models/models_dev_prices.dart"
+    },
+    "lib/core/models/navigation_menu_preferences.dart": {
+      "role": "domain",
+      "feature": "app-preferences-backup",
+      "library": "lib/core/models/navigation_menu_preferences.dart"
     },
     "lib/core/models/notification_focus.dart": {
       "role": "domain",
@@ -1111,6 +1121,11 @@
       "feature": "versions-updates",
       "library": "lib/core/screens/backend_update_changes_screen.dart"
     },
+    "lib/core/screens/bots/agent_marketplace_screen.dart": {
+      "role": "view",
+      "feature": "bots",
+      "library": "lib/core/screens/bots/agent_marketplace_screen.dart"
+    },
     "lib/core/screens/bots/bot_group_context_sheet.dart": {
       "role": "view",
       "feature": "bots",
@@ -1310,6 +1325,11 @@
       "role": "data",
       "feature": "administration",
       "library": "lib/core/services/administration_repository.dart"
+    },
+    "lib/core/services/agent_marketplace_session.dart": {
+      "role": "application",
+      "feature": "bots",
+      "library": "lib/core/services/agent_marketplace_session.dart"
     },
     "lib/core/services/android_file_delivery_service.dart": {
       "role": "platform",
@@ -2526,6 +2546,11 @@
       "feature": "bots",
       "library": "lib/core/widgets/bot_mention_scope.dart"
     },
+    "lib/core/widgets/bots_speed_dial_fab.dart": {
+      "role": "view",
+      "feature": "bots",
+      "library": "lib/core/widgets/bots_speed_dial_fab.dart"
+    },
     "lib/core/widgets/chat_find_sheet.dart": {
       "role": "view",
       "feature": "conversation",
@@ -2810,6 +2835,11 @@
       "role": "view",
       "feature": "model-selection",
       "library": "lib/core/widgets/model_chooser.dart"
+    },
+    "lib/core/widgets/navigation_menu_settings_card.dart": {
+      "role": "view",
+      "feature": "app-preferences-backup",
+      "library": "lib/core/widgets/navigation_menu_settings_card.dart"
     },
     "lib/core/widgets/notification_approval_review.dart": {
       "role": "view",

@@ -135,7 +135,7 @@ class BotGroupConversation extends StatelessWidget {
               child: StudioButtonPress(
                 child: IconButton(
                   key: const ValueKey('group-members-entry'),
-                  tooltip: 'Show group members · ${group.members.length} bots',
+                  tooltip: 'Show group members · ${group.members.length} agents',
                   onPressed: onMembers,
                   icon: const Icon(Icons.group_outlined, size: 18),
                 ),

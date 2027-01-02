@@ -413,7 +413,7 @@ class BotGroupSession extends ChangeNotifier {
   ComposerAttachmentPreparation? get attachmentPreparation =>
       _attachmentPreparation;
   String? get attachmentRestriction =>
-      group.hasPeers ? 'Bots on other instances can receive text only.' : null;
+      group.hasPeers ? 'Agents on other instances can receive text only.' : null;
   bool get canAddAttachments =>
       attachmentRestriction == null && canRemoveAttachments;
   bool get canRemoveAttachments =>
@@ -819,7 +819,7 @@ class BotGroupSession extends ChangeNotifier {
           (member) =>
               member.target.isPeer && !group.members.any(member.sameSeat),
         )) {
-      _actionError = 'Choose 2–6 bots and keep the existing remote bots.';
+      _actionError = 'Choose 2–6 agents and keep the existing remote agents.';
       notifyListeners();
       return false;
     }

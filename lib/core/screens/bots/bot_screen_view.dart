@@ -133,7 +133,7 @@ class _BotScreenViewState extends State<BotScreenView>
       builder: (context) => StudioDialog(
         title: const Text('Hand control back?'),
         content: const Text(
-          'This releases the current human controller, including another device, and lets the bot use its screen.',
+          'This releases the current human controller, including another device, and lets the agent use its screen.',
         ),
         actions: [
           StudioFormActions(
@@ -992,7 +992,7 @@ class _BotScreenViewState extends State<BotScreenView>
         : _session.humanHasControl
         ? 'Human has control'
         : _session.connected
-        ? 'Bot has control'
+        ? 'Agent has control'
         : 'Screen offline';
     final message =
         _actionError ??
@@ -1001,12 +1001,12 @@ class _BotScreenViewState extends State<BotScreenView>
         (status == null
             ? null
             : !status.supported
-            ? 'Bot Screen needs a supported Linux host.'
+            ? 'Agent Screen needs a supported Linux host.'
             : !status.installed
-            ? 'Install the Bot Screen components on the bot’s host to use its screen.'
+            ? 'Install the Agent Screen components on the agent’s host to use its screen.'
             : status.blocker ??
                   (!status.running
-                      ? 'Start the bot’s screen to view it.'
+                      ? 'Start the agent’s screen to view it.'
                       : null));
     return StudioLoadingFrame(
       child: PopScope(
@@ -1063,7 +1063,7 @@ class _BotScreenViewState extends State<BotScreenView>
                         (_session.frame == null &&
                             (_session.busy || _session.connecting)))
                       StudioPageLoading.waiting(
-                        label: _working ?? 'Connecting to bot screen',
+                        label: _working ?? 'Connecting to agent screen',
                       ),
                     Positioned(
                       left: 0,
@@ -1175,7 +1175,7 @@ class _BotScreenViewState extends State<BotScreenView>
                                 enableIMEPersonalizedLearning: false,
                                 enableInteractiveSelection: false,
                                 decoration: const InputDecoration.collapsed(
-                                  hintText: 'Type on the bot’s screen',
+                                  hintText: 'Type on the agent’s screen',
                                 ),
                                 onSubmitted: (_) {
                                   _key(0xff0d);
